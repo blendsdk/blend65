@@ -310,10 +310,10 @@ export function directAggregateAccess(
   const inA = indexInA ? byteInA(index) : null;
   /**
    * An index moved from A is taken only when it is proved inside the array.
-   * The element is then inside the object, which layout confines to memory
-   * whose page-crossing discarded read stays in ordinary RAM; an unproved
-   * byte could carry the access past the object, toward device space, where
-   * the pointer form's bus traffic is the established one.
+   * Layout confines the element and the page-crossing discarded read to
+   * non-I/O memory. The read may reach BASIC ROM when it is banked in. An
+   * unproved index could carry the access past the object into device space,
+   * where the pointer form's bus traffic is the established one.
    */
   if (
     inA !== null &&

@@ -4,8 +4,8 @@
 > [#127](https://github.com/blendsdk/blend65/issues/127),
 > [#128](https://github.com/blendsdk/blend65/issues/128) · **Type**: Task
 > **CodeOps Artifact Schema**: 1
-> **Status**: Complete and verified — part A (#127, #128, #104 part 2) and B1 (#104 part 1, lowering); B2 (admission) is #240
-> **Progress**: 9/9 tasks for part A; B1 delivered
+> **Status**: #127 delivered; #128's reload removed, with the expert window still open. The final B1 audit reopened row 9 for an observable status regression. #104's exact witnesses and the observer follow-up remain open.
+> **Progress**: Parts A and B1 committed; remaining issue and review obligations are tracked below
 > **Last Updated**: 2026-11-28
 
 ## Tasks (part A)
@@ -19,8 +19,8 @@
 | A5 | Implement in the existing owners: bounds emission and the cleanup pipeline | Done |
 | A6 | Canonical identities, implementation tests, corpus differential (bounds as configured and forced on) | Done — below |
 | A7 | Behaviour oracle in VICE: stores, early returns, safety stop for out-of-range indices | Done — 46 / 46, and the affected emulator files on the final code |
-| A8 | Independent reviews (correctness, semantics, SFA/ABI, machine code) and dispositions | Done — below |
-| A9 | Complete gate and closeout | Done — below |
+| A8 | Independent reviews (correctness, semantics, SFA/ABI, machine code) and dispositions | Open for RV-002 and the B1 status regression; see below |
+| A9 | Complete gate and closeout | Gate ran with one failure; see exact results below |
 
 ## The witnesses, measured
 
@@ -34,7 +34,7 @@ Measured on `69b3e916`, PAL/6581, programBytes of the shipped PRG:
 | #127 witness; bounds off | — | 207 | none: this is the floor the bounds-on build should reach |
 | #128 guard, shift, call, store; bounds off | 282 | 232 | `sta col / jsr touch / ldy col` where `tay / jsr touch` serves (3 B / 4 c; 5 B / 6 c with the store gone) |
 | #128 witness; bounds on | — | 254 | the same, plus a check the guard already proves (`ordinal < 64` gives `ordinal >> 3 < 8`) |
-| #104 two-call fixed aggregate caller | 920 | 798 | none for the caller: `main` is 22 B against the issue's 39 B candidate; the hidden high-address staging the issue quotes is gone at every optimizing goal |
+| #104 two-call fixed aggregate caller | 920 | 798 | `balanced` already selects a representation without hidden high-address staging. Its 22 B caller is a different construction from the issue's `none` candidate; see the mode-matched measurement below |
 | #104 borrowed-base masked leaf | 716 | 716 | the optimizer's candidates are both rejected for this program, so the canonical `row` ships: part B |
 
 So #127 is not a call barrier on today's tree. A bounds check never consults
@@ -152,37 +152,31 @@ unchanged.
 
 ## Corpus differential (part A)
 
-Every project the host tiers build on `69b3e916` (4,103, captured through a
-temporary hook in a separate worktree, never committed), built with the
-baseline and the part A compiler, once as configured and once with bounds
-checks forced on:
+The host capture on `69b3e916` collected 4,103 project inputs through a
+temporary hook; six tests did not finish because of Vitest worker timeouts.
+Every captured input was replayed with the baseline and final part A compiler,
+once as configured and once with bounds checks forced on:
 
 | Configuration | Smaller | Saved | Larger | Construction changed | Build outcome changed | `none` changed |
 | --- | --- | --- | --- | --- | --- | --- |
 | As configured | 4 | 88 B | 0 | 0 | 0 | 0 |
 | Bounds forced on | 74 | 4,090 B | 0 | 12, each to a smaller `mixed` construction (861 -> 703, 1,286 -> 937) | 0 | 0 |
 
-Figures are for the final rule. The first form (8 smaller, 96 B; 74, 4,098 B)
-was re-measured after the call-scope fix below by rebuilding the 78 projects
-whose output differed from the baseline: a restriction of the rule can change
-only an output the rule had changed.
-
-The 1,994 further projects only the emulator tier builds (captured by running
-that tier with no emulator available, so each test stops after its builds):
+The emulator-tier capture added 1,994 distinct inputs. That capture ran with
+VICE unavailable, so cases that stopped early may have omitted later builds:
 
 | Configuration | Smaller | Saved | Larger | Construction changed | Build outcome changed | `none` changed |
 | --- | --- | --- | --- | --- | --- | --- |
 | As configured | 0 | 0 B | 0 | 0 | 0 | 0 |
 | Bounds forced on | 44 | 1,824 B | 0 | 4, each to a smaller `mixed` construction (2,172 -> 1,874) | 0 | 0 |
 
-The host figures were confirmed by a full re-run on the final code (RV-003),
-identical to the partial one.
-
-178 projects fail on both trees (diagnostic fixtures). Four forced-bounds
-programs keep their size with different bytes: their code shrinks 16 B and an
-NMI adapter's alignment fill grows by the same amount. `none` is unchanged in
-both configurations, which with the nine identities is the corpus evidence for
-requirement 6.
+The call-scope fix was checked by replaying all captured inputs (RV-003):
+6,097 per configuration, of which 5,916 built on both trees and 181 failed on
+both (178 host, three emulator-tier; causes were not classified). Four
+forced-bounds programs kept their byte count while their emitted bytes changed;
+inspection of a representative case showed a 16 B code saving absorbed by
+alignment fill. The replay found no `none` output changes among successful
+builds. The nine example identities also agree.
 
 The older shift-count and raw-address paths that shared SM-001's
 strip-and-copy were probed on the baseline with `word(sword(sbyte(a)))` for a
@@ -204,9 +198,8 @@ construction, so `size` fell back to canonical (1,084 -> 1,192 B). Fixed: with
 no call between them, only a compiler temporary's pair is folded, which is the
 call scope requirement 3 states; a declared local's pair is left to the
 existing in-block folds the observers know. Load-bearing implementation test;
-the program is back to 1,084 B on the low-byte construction. A capture of every
-project the emulator tier builds, run with no emulator available, closes the
-coverage gap for the differential.
+the program is back to 1,084 B on the low-byte construction. The separate
+emulator-tier capture extends the replay coverage within the limits above.
 
 ## Review dispositions (part A)
 
@@ -217,8 +210,8 @@ coverage gap for the differential.
 | MC-001 (minor, machine code) | The rule's recorded saving uses pre-binding absolute costs; #128's zero-page reload saves 1 B, not 2 | Recorded as provisional in the code, like every cleanup record; the witness figures above are measured from the published PRG |
 | SFA/ABI | No findings. Suggested an interrupt probe between the inserted transfer and its consumer | Not added: every generated sequence that holds Y or X across an instruction already relies on interrupt entry preserving them; this rule adds no new kind of exposure |
 | RV-001 (minor, correctness) | Round 2 was not recorded | Recorded above |
-| RV-002 (major, correctness, round 2) | The call-scope restriction does not make the observers compatible in general: a temporary's no-call fold, or a declared local's call-crossing fold, can still be taken by one layout only, and the observers' reload-fold tolerance covers X only, one direction, no calls | Size-only exposure (a refused construction falls back; nothing miscompiles). Kept the restriction, pinned the exposing program's selection in the host tier (`test/rd08/call-register-retention-selection.impl.test.ts`, fails without the restriction), measured the full host and emulator-tier corpus, and filed the observer generalization with its path to the win as #241 |
-| RV-003 (major, evidence, round 2) | Re-running only previously differing projects does not cover a candidate whose acceptance changes while the shipped output does not | Agreed: the full corpus is re-run on the final code, host and emulator tier, both configurations |
+| RV-002 (major, correctness, round 2) | The call-scope restriction does not make the observers compatible in general: a temporary's no-call fold, or a declared local's call-crossing fold, can still be taken by one layout only, and the observers' reload-fold tolerance covers X only, one direction, no calls | Mitigated for the known case. The restriction and load-bearing host pin restore its smaller construction. General observer correspondence remains open as #241; filing did not resolve the finding or approve deferral |
+| RV-003 (major, evidence, round 2) | Re-running only previously differing projects does not cover a candidate whose acceptance changes while the shipped output does not | Replayed all captured inputs on the final code in both configurations; capture coverage remains bounded as above |
 
 Filed: #238 (a declared local's home store stays, so #128's window is 6 B / 11 c
 against 4 B / 8 c), #239 (the older X reload fold matches by request only and
@@ -241,9 +234,16 @@ label-root argument (a typed object cannot be placed over device space,
 E10273, so the discarded read of a page crossing stays in ordinary memory).
 An opaque base keeps the pointer form.
 
-#104 part 2 (the two-call caller's X staging) is already met on the measured
-tree: `main` is 22 B against the issue's 39 B candidate. Closing #104 is the
-maintainer's decision once B1 lands; B2 stays open as #240.
+#104 part 2 (the two-call caller's X staging) remains open. Rebuilt the exact
+`input-call-output` fixture at `c464ce8b` (PAL/6581, bounds off) and decoded
+the caller's published byte ranges. The `none` caller is **41 B / 55 nominal
+cycles**, excluding both callee bodies: the issue's proposed **39 B / 53 cycles**
+has not shipped in that construction. `balanced` and `size` ship **22 B / 32
+cycles** using `closed:original:full`, which omits hidden-address delivery;
+this is a separate construction and does not exercise X retention in this
+caller. The exact `input-index-output` fixture at all three goals still ships
+a **716 B PRG** with its **23 B** generic leaf; `balanced` and `size` select
+the canonical construction. B1's 10 B leaf is on a separate, admitted witness.
 
 ### B1 delivered
 
@@ -273,10 +273,10 @@ fold) is unaffected.
 
 Verification: affected emulator files (the B1 oracle, the construction pins,
 the bounds files) 11 files, 373 / 373; host checkpoint green (compiler 275 /
-4,664, root 297 / 6,376). Corpus differential against the part A results, all
-6,097 host and emulator-tier projects in both configurations: no change at all
-— no program in the corpus that the optimizer admits indexes a known array by
-a computed byte, so B1's effect is shown by its witnesses and oracle only.
+4,664, root 297 / 6,376). B1 versus part A: for both configurations of all
+captured inputs, 5,916 successful builds had identical shipped bytes and
+construction; the other 181 failed on both sides. B1's effect is shown by the
+directed witnesses and oracle, rather than by this replay.
 
 Loop probes (the shapes where a construction compares the reference access by
 access): a word-counted loop with `data[seed & 7]` read and written inside it
@@ -292,25 +292,54 @@ change to a smaller construction. The leaf-in-loop shape is pinned in
 
 | ID | Finding | Disposition |
 | --- | --- | --- |
-| Correctness | No findings; store allowlist and root-less stand-down judged conservative | — |
-| Machine code | No findings; `row` meets the expert form (10 B, 18–19 c). Noted Y now ends at the ordinal and C/V differ, which no caller relies on: the ABI gives no register-preservation guarantee across an element access | Possible residual: a value in A stored through a staged index (`sta t / ldy i / lda t / sta a,y`, measured in the two-access program) filed as #243 |
+| Correctness | Initial review found no issues with the store allowlist and root-less stand-down; it preceded the in-bounds fix | Final-code follow-up and any limitations are recorded below |
+| Machine code | Partial audit: `row` matches the expert form (10 B, 18–19 cycles). Y can now end at the ordinal, and omitting pointer arithmetic can change C/V | The audit did not establish that no continuation consumes the old machine state. Store staging residual filed as #243 |
 | Platform (TP) | The new branch did not require an in-bounds index; an unchecked out-of-range index on an object near `$CFFF` could move a page-crossing discarded read into I/O | Fixed: the branch requires a proved maximum below the extent, so every access stays inside a confined object; load-bearing test (`data[seed & 200]`). The same question for the older, canonical absolute-indexed paths (present at `none` since before this row) filed as #242. Follow-up: no findings for the revised B1; banking caveat recorded: an unchecked store can change `$01`, so under BASIC banking a discarded read may reach ROM rather than RAM, still with no read-to-clear effect |
+
+### Final-code follow-up
+
+- **Correctness:** Final B1's in-bounds proof and operand selection passed the
+  bounded source review. The review flagged one comment: a discarded read can
+  reach banked BASIC ROM as well as RAM; the invariant is that it avoids I/O.
+  Both specification files were additions; scratch originals were unavailable
+  for a second independent provenance comparison.
+- **RV-002 (#241):** The affected comparisons require a feasible reference
+  and return candidate rejections. This is not itself a hard build failure.
+  Adding `let index: byte = input >> 3; touch(); result = data[index];` (32-byte
+  `data`, `touch` increments a byte global) after the selection pin's nested
+  loops produces a 1,244 B canonical PRG. With retention enabled the low-byte
+  candidate fails `Composed main remaining code disagrees`; disabling only
+  the rule in an isolated compiler moves its rejection to `Typed access is
+  not proved contained in its source object`. Both builds ship the same
+  size. This isolates a correspondence mismatch without establishing a
+  recoverable saving for this additional witness.
+- **B1 status regression (major):** In a PAL/6581 build with bounds checks
+  off, a real VICE probe saved C/V with an explicit source `asm_php()` after
+  `poke($C101, data[seed & 7])`, then read the saved byte through `peek`.
+  The inputs set C/V with `$80 + $81` and select index 7 of the array placed
+  at `$30FC`. The sum and array byte were `$01` and `$65` in both runs. The
+  source saw `$00` for C/V at `none` and `$41` at `size`: B1 removes the
+  high-byte `ADC` that cleared those flags. The exact `PHP` and volatile read
+  effects are specified in §§2.2 and 3.1 of the intrinsics chapter. Existing
+  frame and array oracles did not cover this observation. The follow-up
+  must keep the pre-B1 address recipe when a reachable source status save
+  can still observe the changed flags; preserve the in-bounds optimization
+  where that observation is excluded.
 
 ## Verification (row)
 
 | Gate | Result |
 | --- | --- |
 | Commits | `14119af0` (part A), `39f4ebe5` (B1) |
-| Complete gate `yarn test:full` on `39f4ebe5` | install, build, typecheck clean; nine identities unchanged; host 297 / 6,376; VICE 2,503 passed, 1 failed: `vic-collision` (#191), which passes 16 / 16 alone twice |
+| Complete gate `yarn test:full` on `39f4ebe5` | Exited 1. Install, build and typecheck passed; nine identities unchanged; root host 297 files / 6,376 passed; VICE 2,503 passed, 4 skipped, 1 failed (`vic-collision`, #191); two isolated reruns passed 16 / 16 each |
 | Emulator claims | VICE-verified / hardware-unverified |
 
 ## Deferral expiry
 
-Did this row expire any deferral's stated rationale? #104 part 2 was deferred
-for a callee clobber fact; the measured caller already meets it (22 B against
-39 B), and part A adds the call-crossing fact for Y and X. #104 part 1 was
-deferred for a borrowed-footprint proof; B1 removes the need where the base is
-known, and the remaining blocker, admission of raw reads in unbounded loops,
-is now owned by #240. No expressiveness-ledger row changes and no deferral
-names this row as its landing place. Residuals: #238, #239, #240, #241, #242,
-#243.
+Part A adds a transitive call-crossing fact for Y and X, but the canonical
+two-call caller still has the staging that #104 part 2 owns. B1 uses direct
+indexing when the borrowed base is known; the exact #104 part 1 witness is
+still refused, with admission tracked by #240. #128's remaining 2 B / 3-cycle
+window gap is tracked in #238; RV-002 remains open in #241. These are open
+obligations rather than qualified wins. No expressiveness-ledger row changed.
+Other residuals: #239, #242, #243.

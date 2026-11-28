@@ -90,3 +90,29 @@ after each executable slice; relevant compiler forwarding/capture tests; `yarn t
 then `yarn test` before a commit; `yarn install --frozen-lockfile`, `yarn build`, `yarn typecheck`
 and `yarn test:full` at closeout. VICE executions are serialized. Markdown-only maintenance
 uses targeted formatting/link/source-key checks rather than the compiler suite.
+
+## Current row 10 baseline
+
+Built the unmodified example from `c464ce8b` via `buildProject`, on
+`c64-pal-prg-kernal-6581` with bounds checks off, and assembled the existing
+twin with ACME 0.97. Code is the compiler's published `code` component or the
+twin's assembled `start`–`codeEnd` range. Payload excludes the load-address word.
+
+| Artifact | Code | Gap to twin | Payload | Padding | ZP | Reported resident RAM |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Compiler, `none` | 1,100 B | 658 B | 7,167 B | 5,031 B | 0 B | 7,238 B |
+| Compiler, `balanced` / `size` | 1,016 B | 574 B | 7,167 B | 5,115 B | 10 B | 7,247 B |
+| Hand-written twin | 442 B | — | 7,167 B | — | — | — |
+
+This reproduces T-43's code counts. The compiler's two optimizing goals emit
+identical PRGs and select the canonical construction. Each compiler build
+reports a one-byte stack peak and no scratch. The 84 B optimized code saving
+becomes padding; it does not reduce the shipped payload. Whole-frame timing
+remains unknown. The existing frame oracle compares state at raster checkpoints;
+it does not measure time. A timing comparison needs both active update cycles
+(after the successful poll through the next wait) and elapsed raster time,
+using the same initial state and including bounce and rotation paths.
+
+The existing cost pin passed (1/1). The three serialized VICE files for frame
+state, source store order and startup passed 5/5. This verifies the tested
+behavior in VICE; it does not establish timing or hardware parity.
