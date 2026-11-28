@@ -4,8 +4,8 @@
 > [#127](https://github.com/blendsdk/blend65/issues/127),
 > [#128](https://github.com/blendsdk/blend65/issues/128) · **Type**: Task
 > **CodeOps Artifact Schema**: 1
-> **Status**: Part A in progress (#127, #128, #104 part 2); part B (#104 part 1) follows
-> **Progress**: 8/9 tasks for part A
+> **Status**: Complete and verified — part A (#127, #128, #104 part 2) and B1 (#104 part 1, lowering); B2 (admission) is #240
+> **Progress**: 9/9 tasks for part A; B1 delivered
 > **Last Updated**: 2026-11-28
 
 ## Tasks (part A)
@@ -20,7 +20,7 @@
 | A6 | Canonical identities, implementation tests, corpus differential (bounds as configured and forced on) | Done — below |
 | A7 | Behaviour oracle in VICE: stores, early returns, safety stop for out-of-range indices | Done — 46 / 46, and the affected emulator files on the final code |
 | A8 | Independent reviews (correctness, semantics, SFA/ABI, machine code) and dispositions | Done — below |
-| A9 | Complete gate and closeout | Pending |
+| A9 | Complete gate and closeout | Done — below |
 
 ## The witnesses, measured
 
@@ -265,3 +265,22 @@ a computed byte, so B1's effect is shown by its witnesses and oracle only.
 | Correctness | No findings; store allowlist and root-less stand-down judged conservative | — |
 | Machine code | No findings; `row` meets the expert form (10 B, 18–19 c). Noted Y now ends at the ordinal and C/V differ, which no caller relies on: the ABI gives no register-preservation guarantee across an element access | Possible residual: a value in A stored through a staged index (`sta t / ldy i / lda t / sta a,y`, measured in the two-access program) filed as #243 |
 | Platform (TP) | The new branch did not require an in-bounds index; an unchecked out-of-range index on an object near `$CFFF` could move a page-crossing discarded read into I/O | Fixed: the branch requires a proved maximum below the extent, so every access stays inside a confined object; load-bearing test (`data[seed & 200]`). The same question for the older, canonical absolute-indexed paths (present at `none` since before this row) filed as #242. Follow-up: no findings for the revised B1; banking caveat recorded: an unchecked store can change `$01`, so under BASIC banking a discarded read may reach ROM rather than RAM, still with no read-to-clear effect |
+
+## Verification (row)
+
+| Gate | Result |
+| --- | --- |
+| Commits | `14119af0` (part A), `39f4ebe5` (B1) |
+| Complete gate `yarn test:full` on `39f4ebe5` | install, build, typecheck clean; nine identities unchanged; host 297 / 6,376; VICE 2,503 passed, 1 failed: `vic-collision` (#191), which passes 16 / 16 alone twice |
+| Emulator claims | VICE-verified / hardware-unverified |
+
+## Deferral expiry
+
+Did this row expire any deferral's stated rationale? #104 part 2 was deferred
+for a callee clobber fact; the measured caller already meets it (22 B against
+39 B), and part A adds the call-crossing fact for Y and X. #104 part 1 was
+deferred for a borrowed-footprint proof; B1 removes the need where the base is
+known, and the remaining blocker, admission of raw reads in unbounded loops,
+is now owned by #240. No expressiveness-ledger row changes and no deferral
+names this row as its landing place. Residuals: #238, #239, #240, #241, #242,
+#243.
