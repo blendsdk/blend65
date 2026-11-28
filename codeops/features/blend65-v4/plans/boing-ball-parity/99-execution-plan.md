@@ -107,12 +107,82 @@ twin's assembled `start`–`codeEnd` range. Payload excludes the load-address wo
 This reproduces T-43's code counts. The compiler's two optimizing goals emit
 identical PRGs and select the canonical construction. Each compiler build
 reports a one-byte stack peak and no scratch. The 84 B optimized code saving
-becomes padding; it does not reduce the shipped payload. Whole-frame timing
-remains unknown. The existing frame oracle compares state at raster checkpoints;
-it does not measure time. A timing comparison needs both active update cycles
-(after the successful poll through the next wait) and elapsed raster time,
-using the same initial state and including bounce and rotation paths.
+becomes padding; it does not reduce the shipped payload.
+
+### Code by region
+
+| Region | `none` | `balanced` / `size` | Twin | Optimized gap |
+| --- | ---: | ---: | ---: | ---: |
+| Cooperative entry to application entry | 326 B | 371 B | 36 B | 335 B |
+| Application entry to first raster poll | 279 B | 236 B | 84 B | 152 B |
+| Raster poll | 7 B | 7 B | 7 B | 0 B |
+| Remaining frame code, including shared helpers counted once | 488 B | 402 B | 315 B | 87 B |
+| **Total** | **1,100 B** | **1,016 B** | **442 B** | **574 B** |
+
+The startup-to-main boundaries are `$080D` to `$0953` / `$0980` / `$0831`,
+respectively. The compiler emits register, device and port captures on entry,
+plus borrowed zero-page snapshots in the optimized artifact. The twin
+establishes the runtime machine state without a restore snapshot. The 335 B
+entry difference measures those shipped designs; deleting that entire range is
+not an established safe saving. The twin's 315 B frame region includes 103 B
+for `pointers` and `positions`, also called by its initialization.
+
+### PAL frame timing in VICE
+
+Built and assembled without changing the source or twin. VICE 3.10 used its
+pinned ROMs, MOS6569R3 (312 lines, 63 clocks per line), SID 6581 and the
+cooperative `$06` mapping. The BASIC SYS stub is 12 B and firmware owns loading;
+the 1,024-byte asset is loaded at `$2000` in VIC bank 0. No generated interrupt
+wrapper or handler runs. Stock CIA1 Timer A service uses the KERNAL `$FF48`
+entry and `$EA86` `RTI`; no NMI entry was observed and none was injected.
+Autostart transfer time, interrupt-independent startup cycles, and physical
+timing remain unmeasured.
+
+Collect the first 251 successful poll exits and the first 250 final back-edge
+jumps with VICE non-stopping execute tracepoints and `stopwatch`. Check the
+PCs against the assembled PRGs. Active update starts at the instruction after
+the successful poll and ends immediately before the final `JMP` back to the
+poll. The next interval includes that three-cycle nominal jump, all raster
+waiting, and the next successful poll. All table times are elapsed VICE
+machine clocks; they include any IRQ time and VIC stalls unless filtered.
+
+| Artifact | Poll exit / final `JMP` PC | Active (mean; range) | Jump + wait (range) | Poll exit to next (range) | Missed windows |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `none` | `$0A71` / `$0B5A` | 340.0; 248–635 | 19,023–39,046 | 19,601–39,320 | 2 / 250 |
+| `balanced` / `size` | `$0A73` / `$0B3A` | 293.7; 217–577 | 19,077–39,091 | 19,604–39,317 | 2 / 250 |
+| Twin | `$088C` / `$095D` | 244.1; 184–508 | 19,149–39,126 | 19,603–39,314 | 3 / 250 |
+
+Without a traced IRQ during the active window, non-rotation / rotation
+updates are 248–267 / 399–457 clocks at `none`, 217–234 / 340–387 optimized,
+and 184–198 / 287–316 for the twin. The rotation counts include color swaps,
+and the sample covers X bounces at updates 98 and 234 and Y bounces at 49,
+118 and 187. A separate trace reads VIC coordinates and ninth-X bits before
+the back edge; all 250 samples per artifact match motion calculated from the
+source's initial state and bounds.
+
+One PAL frame is 19,656 clocks. Every observed two-frame interval coincided
+with stock IRQ service spanning the *entire* 63-clock line-251 acceptance
+window. Repeat runs shifted the affected update numbers (and the optimized
+count was two or three). This is a limitation of the shared exact-line poll:
+the measurements do not establish one update per video frame or show that
+one artifact has better cadence.
 
 The existing cost pin passed (1/1). The three serialized VICE files for frame
-state, source store order and startup passed 5/5. This verifies the tested
-behavior in VICE; it does not establish timing or hardware parity.
+state, source store order and startup passed 5/5. These results and the trace
+are VICE-verified / hardware-unverified.
+
+### Smallest next code unit
+
+Reuse A across consecutive fixed VIC sprite-color stores of the same
+immediate. At `main.blend:68–72` and in each color branch at `:136–148`,
+`$D027`–`$D02A` get one color in source order. The emitted code reloads the
+same immediate before each store; the twin uses one load and four stores.
+The three redundant two-byte loads in each sequence expose 18 code bytes
+and six nominal CPU cycles on each executed sequence. This is an assembled
+window estimate, not a measured compiler reduction.
+
+Start with the existing optimized machine cleanup and prove the same
+immediate, unchanged A/N/Z, and the exact same four ordered bus writes. Do not
+broaden the first unit to computed-value reuse, bank-affecting stores, or
+startup snapshot ownership. Retain the `none` comparison, and qualify emitted
+bytes and VICE write order independently before claiming a saving.
