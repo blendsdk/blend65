@@ -86,6 +86,22 @@ tree; nothing here is new authority.
 6. **`none` is byte-identical.** Canonical lowering is the reference every
    build is measured against.
 
+B1, frozen before its oracle was commissioned:
+
+7. **A known array is addressed through Y from an index in A.** In an
+   optimizing build, a one-byte element of a module array, or of a `const`
+   borrowed parameter every caller passes the same module array, whose
+   unsigned byte index is computed by an expression and proved inside the
+   array, moves that byte to Y and is read or written as `label,y`; no 16-bit
+   pointer is built. The borrowed leaf is `lda col / and #7 / tay / lda rows,y /
+   rts`.
+8. **A value computed through A keeps the index staged.** The store is then
+   reached through Y loaded from the index's home.
+9. **Unchanged:** `none` keeps its canonical forms (a read through `(zp),y`; a
+   write as `ldy home / sta data,y`), a two-byte element and a signed or
+   unproved index keep their paths, and every element read or written, its
+   neighbours and page-crossing reads are as before.
+
 ## The oracle
 
 Implementation-blind, from the requirements above, the frozen specification
@@ -124,7 +140,7 @@ guards what must not change should.
 | Seam | Change |
 | --- | --- |
 | `machine/lower-bounds.ts` | A bounds check is not emitted for an unsigned index whose use-site maximum is below a fixed extent, in an optimizing build that is not the metadata-only copy unoptimized builds compare against. Signed indices and runtime extents keep their check. A loaded private local now carries the bound of its dominating store in the same block to every use of the loaded value; the mask witness needed it |
-| `machine/call-register-retention.ts` (new) | `sta home … ldy/ldx home` in one block becomes `sta home; tay/tax …` when nothing between touches that register and every call between reaches only code that neither reads nor writes it nor names the home. The home is the caller's own, not persistent, never named by another body and never address-taken. N and Z are proved unchanged or dead on both sides. A compiler temporary nothing reads any more loses its store too |
+| `machine/call-register-retention.ts` (new) | `sta home … ldy/ldx home` in one block becomes `sta home; tay/tax …` when nothing between touches that register and every call between reaches only code that neither reads nor writes it nor names the home. A declared local's pair needs a call between store and reload; with none, only a compiler temporary's pair is folded (see the emulator-tier regression below). The home is the caller's own, not persistent, never named by another body and never address-taken. N and Z are proved unchanged or dead on both sides. A compiler temporary nothing reads any more loses its store too |
 | `machine/optimization-cleanup.ts` | The new rule runs last, on the bodies as they will be emitted |
 | `services/size-observer-effects.impl.test.ts` | The typed-access shape comparison between `size` and `none` now uses bounds off: with bounds on, the optimizing build legitimately drops the checks its masks prove |
 
@@ -249,7 +265,11 @@ requirement 9 said `none` keeps a pointer form for writes too, but a write at
 write/copy controls failed on the unchanged tree and were corrected to that
 measured form. Both files then changed only formatting under Prettier
 (confirmed by the reviewer against the author's copies). RED on the part A
-code: 8 / 21, all delivery; 21 / 21 after.
+code: 8 / 21, all delivery; 21 / 21 after. RED was measured on the part A build
+from just before its call-scope fix; that fix only narrows which declared-local
+pairs part A folds and keeps temporaries' folds, so the one delivery case it
+could touch (the plain write, which passes before B1 through a temporary's
+fold) is unaffected.
 
 Verification: affected emulator files (the B1 oracle, the construction pins,
 the bounds files) 11 files, 373 / 373; host checkpoint green (compiler 275 /
@@ -257,6 +277,16 @@ the bounds files) 11 files, 373 / 373; host checkpoint green (compiler 275 /
 6,097 host and emulator-tier projects in both configurations: no change at all
 — no program in the corpus that the optimizer admits indexes a known array by
 a computed byte, so B1's effect is shown by its witnesses and oracle only.
+
+Loop probes (the shapes where a construction compares the reference access by
+access): a word-counted loop with `data[seed & 7]` read and written inside it
+and after it, a loop with a stable-byte complement candidate, and the borrowed
+leaf called from a counted loop, each at `balanced` and `size`, bounds on and
+off, against `14119af0`: all 16 builds succeed, none larger (bounds off 191 ->
+151, 192 -> 163, 285 -> 274, 212 -> 183; bounds on equal), every selection
+change to a smaller construction. The leaf-in-loop shape is pinned in
+`test/rd08/register-index-access.impl.test.ts`; host checkpoint green after it
+(root 297 / 6,378).
 
 ### B1 review dispositions
 

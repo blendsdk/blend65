@@ -98,6 +98,32 @@ describe("an index computed into A reaching a known array", () => {
     180_000,
   );
 
+  it.each(["balanced", "size"] as const)(
+    "keeps a counted loop around the borrowed leaf on a selected construction in %s mode",
+    async (mode) => {
+      // The loop's constructions are checked against the reference access by
+      // access; the leaf's direct view must not make them refuse.
+      const looped = `module Game;
+let seed: byte = 3;
+let rows: byte[8];
+let out: byte[16];
+function row(table: const byte[8], column: word): byte { return table[column & 7]; }
+function main(): void {
+  for (let i: word = 0; i < 16; i += 1) { out[i] = row(rows, word(seed) + i); }
+}
+`;
+      const artifacts = await buildProfileSource(looped, target, mode);
+      const decisions =
+        (artifacts.costs as { decisions?: { selectedCandidateId: string }[] }).decisions ?? [];
+      expect(decisions.map(({ selectedCandidateId }) => selectedCandidateId.split(":")[4])).toEqual(
+        ["compact-looped"],
+      );
+      expect(artifacts.prg.length).toBe(183);
+      expect(routineBody(artifacts.assembly, "row")).toContain("lda b65_Game_rows_,y");
+    },
+    180_000,
+  );
+
   it("keeps the unoptimized reference's pointer form", async () => {
     const body = await routine("result = data[seed & 7];", "none");
     expect(body).not.toContain("tay");
