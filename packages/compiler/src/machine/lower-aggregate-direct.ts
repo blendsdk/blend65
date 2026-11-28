@@ -116,6 +116,24 @@ export function observeTypedAccess(
   return Object.freeze({ ...instruction, observerOrigins: Object.freeze([Object.freeze(origin)]) });
 }
 
+/**
+ * The unsigned byte an index value already holds in A, or nothing.
+ *
+ * A zero-extended word qualifies through its low byte: its high byte is zero
+ * by construction, so the low byte alone is the whole ordinal.
+ */
+function byteInA(
+  value: LoweredValue | undefined,
+): Extract<LoweredValue, { readonly kind: "register" }> | null {
+  const byte = value?.kind === "zero-extended" && value.signed !== true ? value.low : value;
+  return byte?.kind === "register" &&
+    byte.registers === "a" &&
+    byte.bytes === 1 &&
+    byte.signed !== true
+    ? byte
+    : null;
+}
+
 /** Retain a relocation or certified home while adding a compile-time packed offset. */
 export function directOperand(access: DirectAggregateAccess, byteOffset = 0): MachineOperand {
   const offset = access.offset + (access.kind === "fixed" ? byteOffset : 0);
@@ -145,6 +163,7 @@ export function directAggregateAccess(
   type: SemanticType,
   state: FunctionLoweringState,
   source: SourceSpan,
+  indexInA = false,
 ): DirectAggregateAccess | null {
   if (
     place.rootType === undefined ||
@@ -288,6 +307,42 @@ export function directAggregateAccess(
       : boundedWord && (borrowedGlobal || ordinaryByteElement)
         ? Object.freeze({ ...retained, bytes: 1 })
         : retained;
+  const inA = indexInA ? byteInA(index) : null;
+  /**
+   * An index moved from A is taken only when it is proved inside the array.
+   * The element is then inside the object, which layout confines to memory
+   * whose page-crossing discarded read stays in ordinary RAM; an unproved
+   * byte could carry the access past the object, toward device space, where
+   * the pointer form's bus traffic is the established one.
+   */
+  if (
+    inA !== null &&
+    ordinalMaximum !== undefined &&
+    ordinalMaximum >= 0n &&
+    ordinalMaximum < BigInt(term.extent) &&
+    term.stride === 1 &&
+    typeBytes(type) === 1 &&
+    (borrowedGlobal ||
+      ordinaryByteElement ||
+      // A computed ordinal, such as a mask, is no variable a loop construction
+      // could narrow. It still waits for the construction that narrows
+      // nothing when the function has a counter that could be narrowed, and
+      // stands down wherever a stable byte's complement could be cached, for
+      // the reason the plain construction does.
+      (indexRoot === undefined &&
+        narrowable !== undefined &&
+        (ownerFacts?.complements?.replacements.size ?? 0) === 0 &&
+        (narrowable.size === 0 || plainConstruction))) &&
+    state.input.observerEvidence === true &&
+    state.input.metadataOnly !== true
+  )
+    return Object.freeze({
+      kind: "indexed",
+      root,
+      index: inA,
+      offset: plan.staticOffset,
+      stride: 1,
+    });
   if (index?.kind !== "storage" || index.bytes !== 1 || index.signed === true) {
     return null;
   }
@@ -312,6 +367,8 @@ export function directIndexInstructions(
 ): readonly MachineInstruction[] {
   const cpu = state.input.profile.cpu;
   if (access.register !== undefined) return Object.freeze([]);
+  if (access.stride === 1 && access.index.kind === "register")
+    return Object.freeze([machineInstruction(cpu, "tay", "implied", null, [], source)]);
   if (access.stride === 1) {
     return Object.freeze([
       machineInstruction(

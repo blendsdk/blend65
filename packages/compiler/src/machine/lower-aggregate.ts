@@ -65,7 +65,15 @@ export function lowerAggregateLoad(
   state: FunctionLoweringState,
 ): { readonly instructions: readonly MachineInstruction[]; readonly result: LoweredValue } {
   const bytes = typeBytes(operation.type);
-  const direct = directAggregateAccess(operation.place, operation.type, state, operation.span);
+  // A load leaves nothing else in A, so an index already there can move
+  // straight to Y; a store may need A for the value it writes.
+  const direct = directAggregateAccess(
+    operation.place,
+    operation.type,
+    state,
+    operation.span,
+    true,
+  );
   if (direct !== null) {
     const instructions: MachineInstruction[] = [];
     if (direct.kind === "indexed")
@@ -194,13 +202,31 @@ export function lowerAggregateLoad(
   return Object.freeze({ instructions: Object.freeze(instructions), result });
 }
 
+/** Value forms whose load into A reads no register, so an index in A may move to Y first. */
+const LOADS_WITHOUT_REGISTERS: ReadonlySet<LoweredValue["kind"]> = new Set([
+  "constant",
+  "storage",
+  "label",
+  "symbol-address",
+]);
+
 /** Store one complete value through a packed aggregate address. */
 export function lowerAggregateStore(
   operation: Extract<SemanticOperation, { readonly kind: "store" }>,
   valueInput: LoweredValue,
   state: FunctionLoweringState,
 ): readonly MachineInstruction[] {
-  const direct = directAggregateAccess(operation.place, operation.type, state, operation.span);
+  // An index already in A can move to Y first only when loading the stored
+  // value afterwards reads neither A nor Y: an immediate, an address, or a
+  // plain home. Anything held in a register, on the stack or behind an index
+  // keeps the existing path.
+  const direct = directAggregateAccess(
+    operation.place,
+    operation.type,
+    state,
+    operation.span,
+    LOADS_WITHOUT_REGISTERS.has(valueInput.kind),
+  );
   if (
     process.env.BLEND65_DEBUG_STORE === "1" &&
     operation.span.start > 14600 &&

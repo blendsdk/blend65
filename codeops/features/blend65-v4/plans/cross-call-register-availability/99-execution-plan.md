@@ -228,3 +228,40 @@ An opaque base keeps the pointer form.
 #104 part 2 (the two-call caller's X staging) is already met on the measured
 tree: `main` is 22 B against the issue's 39 B candidate. Closing #104 is the
 maintainer's decision once B1 lands; B2 stays open as #240.
+
+### B1 delivered
+
+| Seam | Change |
+| --- | --- |
+| `machine/lower-aggregate-direct.ts` | A one-byte, unit-stride element of a known array (label root) whose unsigned byte index is already in A, and whose proved maximum is below the array's extent, is addressed as `label,y` after `tay` in an optimizing build. A root-less ordinal (a mask) takes it only where no fixed-loop counter could be narrowed (or in the construction that narrows nothing) and no stable-byte complement could be cached, for the same reason as the plain-variable view |
+| `machine/lower-aggregate.ts` | A load takes it always; a store only when its value loads without reading a register (constant, home, label, symbol address), otherwise the index is staged as before |
+
+Measured (PAL/6581, bounds off unless stated): borrowed-base leaf `row` 23 B ->
+`lda col / and #7 / tay / lda rows,y / rts` (10 B) where the program is
+admitted; `data[seed & 7] = 42` 149 -> 120 B; a two-access program 183 -> 154 B;
+the word-loop witness with bounds on 1,109 -> 1,100 B. `none` and the nine
+canonical identities are unchanged.
+
+Oracle: `test/rd08/known-array-register-index.spec.test.ts` (21) and
+`-vice.spec.test.ts` (12), implementation-blind. One correction round: my
+requirement 9 said `none` keeps a pointer form for writes too, but a write at
+`none` already uses `sta data,y` with the index reloaded by `ldy`; the two
+write/copy controls failed on the unchanged tree and were corrected to that
+measured form. Both files then changed only formatting under Prettier
+(confirmed by the reviewer against the author's copies). RED on the part A
+code: 8 / 21, all delivery; 21 / 21 after.
+
+Verification: affected emulator files (the B1 oracle, the construction pins,
+the bounds files) 11 files, 373 / 373; host checkpoint green (compiler 275 /
+4,664, root 297 / 6,376). Corpus differential against the part A results, all
+6,097 host and emulator-tier projects in both configurations: no change at all
+— no program in the corpus that the optimizer admits indexes a known array by
+a computed byte, so B1's effect is shown by its witnesses and oracle only.
+
+### B1 review dispositions
+
+| ID | Finding | Disposition |
+| --- | --- | --- |
+| Correctness | No findings; store allowlist and root-less stand-down judged conservative | — |
+| Machine code | No findings; `row` meets the expert form (10 B, 18–19 c). Noted Y now ends at the ordinal and C/V differ, which no caller relies on: the ABI gives no register-preservation guarantee across an element access | Possible residual: a value in A stored through a staged index (`sta t / ldy i / lda t / sta a,y`, measured in the two-access program) filed as #243 |
+| Platform (TP) | The new branch did not require an in-bounds index; an unchecked out-of-range index on an object near `$CFFF` could move a page-crossing discarded read into I/O | Fixed: the branch requires a proved maximum below the extent, so every access stays inside a confined object; load-bearing test (`data[seed & 200]`). The same question for the older, canonical absolute-indexed paths (present at `none` since before this row) filed as #242. Follow-up: no findings for the revised B1; banking caveat recorded: an unchecked store can change `$01`, so under BASIC banking a discarded read may reach ROM rather than RAM, still with no read-to-clear effect |
