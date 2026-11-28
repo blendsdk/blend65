@@ -484,9 +484,64 @@ export function ordinalBoundsForFunction(
    * the only fact the shift consumer needs; joins keep their conservative path.
    */
   const straightBounds = new Map<SemanticOperation, ReadonlyMap<string, bigint>>();
+  /**
+   * The bound a private local's binding gives a value read from it, possibly
+   * through conversions, or nothing.
+   *
+   * The binding's maximum describes a nonnegative value. A conversion leaves
+   * such a value unchanged exactly when the maximum fits the conversion's own
+   * range; `word(sword(sbyte(a)))` with `a` up to 511 does not, because the
+   * byte conversion can turn 255 into -1 and the word conversion then into
+   * 65535. Any conversion that might change the value ends the proof.
+   */
+  const throughConversions = (
+    value: string,
+    scope: ReadonlyMap<string, bigint>,
+  ): bigint | undefined => {
+    const conversions: Extract<SemanticOperation, { readonly kind: "convert" }>[] = [];
+    let source = definitions.get(value);
+    while (source?.kind === "convert") {
+      conversions.push(source);
+      source = definitions.get(source.operand);
+    }
+    if (source?.kind !== "load" || source.place.path.length !== 0) return undefined;
+    const fact = scope.get(bindingIdentityKey(source.place.root));
+    if (fact === undefined) return undefined;
+    for (const conversion of conversions) {
+      if (conversion.integer === null) return undefined;
+      const { width, signed } = conversion.integer;
+      if (fact > (1n << BigInt(width - (signed ? 1 : 0))) - 1n) return undefined;
+    }
+    return fact;
+  };
   for (const block of blocks) {
     const bindings = new Map<string, bigint>();
+    /**
+     * The bound a private local carried when it was loaded, by loaded value.
+     * The access re-reads the local's home, so the fact lasts exactly as long
+     * as the binding's would: to the end of the block or the next operation
+     * that may alias locals. Only optimizing builds take it, so the unoptimized
+     * reference keeps its existing selection.
+     */
+    const loaded = new Map<string, bigint>();
     for (const operation of block.operations) {
+      if (input.observerEvidence === true) {
+        // An access's own index was loaded before the access itself, so it
+        // keeps the fact from before the access's own alias.
+        const indexed = new Map<string, bigint>();
+        for (const { place } of placeUses(operation))
+          for (const component of place.path) {
+            if (component.kind !== "index") continue;
+            const fact = loaded.get(component.value);
+            if (fact !== undefined) indexed.set(component.value, fact);
+          }
+        if (indexed.size > 0) straightBounds.set(operation, indexed);
+        if (mayAliasLocals(operation)) loaded.clear();
+        if (operation.kind === "load" && operation.place.path.length === 0) {
+          const fact = bindings.get(bindingIdentityKey(operation.place.root));
+          if (fact !== undefined) loaded.set(operation.result, fact);
+        }
+      }
       // The write's own address/index is evaluated before the write, so its
       // bound survives even though the write itself may alias locals.
       const beforeAlias = operation.kind === "memory-write" ? new Map(bindings) : null;
@@ -497,20 +552,12 @@ export function ordinalBoundsForFunction(
         const root = bindingIdentityKey(operation.place.root);
         bindings.delete(root);
         if (!unstableRoots.has(root)) {
-          let value = definitions.get(operation.value);
-          while (value?.kind === "convert") value = definitions.get(value.operand);
-          let fact = bound(operation.value);
-          if (fact === undefined && value?.kind === "load" && value.place.path.length === 0)
-            fact = bindings.get(bindingIdentityKey(value.place.root));
+          const fact = bound(operation.value) ?? throughConversions(operation.value, bindings);
           if (fact !== undefined) bindings.set(root, fact);
         }
       }
       if (isByteShift(operation)) {
-        let fact = bound(operation.right);
-        let source = definitions.get(operation.right);
-        while (source?.kind === "convert") source = definitions.get(source.operand);
-        if (fact === undefined && source?.kind === "load" && source.place.path.length === 0)
-          fact = bindings.get(bindingIdentityKey(source.place.root));
+        const fact = bound(operation.right) ?? throughConversions(operation.right, bindings);
         if (fact !== undefined) straightBounds.set(operation, new Map([[operation.right, fact]]));
       }
       if (operation.kind === "memory-read" || operation.kind === "memory-write") {
@@ -521,13 +568,9 @@ export function ordinalBoundsForFunction(
           [address.right, address.left],
         ] as const) {
           if (literal(baseValue) === undefined) continue;
-          let fact = bound(indexValue);
-          let source = definitions.get(indexValue);
+          const source = definitions.get(indexValue);
           const converted = source?.kind === "convert" ? source.operand : indexValue;
-          while (source?.kind === "convert") source = definitions.get(source.operand);
-          const scope = beforeAlias ?? bindings;
-          if (fact === undefined && source?.kind === "load" && source.place.path.length === 0)
-            fact = scope.get(bindingIdentityKey(source.place.root));
+          const fact = bound(indexValue) ?? throughConversions(indexValue, beforeAlias ?? bindings);
           if (fact !== undefined)
             straightBounds.set(
               operation,
@@ -625,6 +668,32 @@ interface BoundsIndex {
   readonly countHome?: string;
 }
 
+/**
+ * Whether the index already has a proved maximum below a fixed extent here.
+ *
+ * The maximum is the same use-site fact address selection and shift lowering
+ * already rely on: a dominating guard, a mask, a conversion or a loop bound
+ * that no intervening write or impure call could have invalidated. Such an
+ * index cannot reach the failure path, so its check would only cost bytes and
+ * cycles. A signed index keeps its check, because a maximum alone says nothing
+ * about the value being negative.
+ *
+ * The unoptimized reference keeps every check, and so does the metadata-only
+ * copy that unoptimized builds compare a candidate against, so `none` output
+ * is unchanged.
+ */
+function provedInBounds(
+  state: FunctionLoweringState,
+  value: string,
+  signed: boolean,
+  extent: number,
+): boolean {
+  if (state.input.observerEvidence !== true || state.input.metadataOnly === true) return false;
+  if (signed) return false;
+  const maximum = state.ordinalBounds?.get(value);
+  return maximum !== undefined && maximum < BigInt(extent);
+}
+
 /** Walk the declared type so each nested subscript is checked against its own extent. */
 function dynamicIndices(
   place: SemanticPlace,
@@ -658,7 +727,11 @@ function dynamicIndices(
     }
     if (outer && countHome !== null) {
       indices.push({ value: component.value, extent: current.length, countHome });
-    } else if (value.kind !== "constant" && !state.fixedLoops?.indexViews.has(component.value)) {
+    } else if (
+      value.kind !== "constant" &&
+      !state.fixedLoops?.indexViews.has(component.value) &&
+      !provedInBounds(state, component.value, value.signed === true, current.length)
+    ) {
       indices.push({ value: component.value, extent: current.length });
     }
     outer = false;

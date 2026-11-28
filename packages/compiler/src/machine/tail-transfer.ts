@@ -31,8 +31,14 @@ export function bodiesByLabel(
 /** Instructions whose label operand names code that control can enter. */
 const CONTROL_TRANSFERS = new Set(["jsr", "jmp"]);
 
-/** Labels of code a body can pass control to: calls, jumps, branches and dispatch targets. */
-function controlTargets(body: MachineFunction): readonly string[] {
+/**
+ * Labels of code a body can pass control to: calls, jumps, branches and dispatch targets.
+ * @param body The body to read.
+ * @returns Every label a control edge out of one of its blocks names.
+ * @example
+ * controlTargets(touch); // ["fn.touch.block_1", ...]
+ */
+export function controlTargets(body: MachineFunction): readonly string[] {
   return body.blocks.flatMap((block) => [
     ...block.instructions.flatMap(({ opcode, operand }) =>
       CONTROL_TRANSFERS.has(opcode) && operand?.kind === "label" ? [operand.label] : [],

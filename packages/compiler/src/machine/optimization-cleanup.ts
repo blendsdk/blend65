@@ -1,6 +1,7 @@
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import type { SourceSpan } from "../project/types.js";
 import type { SemanticFunction } from "../semantic/operations.js";
+import { callRegisterRetention } from "./call-register-retention.js";
 import { calleeRewritesFlags, directCallSites } from "./call-site-facts.js";
 import { machineInstruction } from "./lower-control.js";
 import type { MachineFunction, MachineInstruction, MachineProgram } from "./machine-types.js";
@@ -854,7 +855,7 @@ function deadInstruction(
  * @returns Read request identities, never a claim about their values.
  * @example const reads = readHomes(program.functions);
  */
-function readHomes(functions: readonly MachineFunction[]): ReadonlySet<string> {
+export function readHomes(functions: readonly MachineFunction[]): ReadonlySet<string> {
   const reads = new Set<string>();
   for (const fn of functions)
     for (const block of fn.blocks)
@@ -1092,7 +1093,19 @@ export function applyFoundationCleanup(
     mainline,
     semanticFor,
   );
-  const selected = new Map(tails.functions.map((fn) => [fn.id, fn] as const));
+  const tailed = new Map(tails.functions.map((fn) => [fn.id, fn] as const));
+  // Registers are kept across calls last, on the bodies as they will be
+  // emitted: every earlier rule can still rewrite a callee, and a callee's
+  // register footprint is only final once they have all run.
+  const retained = callRegisterRetention(
+    program,
+    facts.profile.cpu,
+    [program.startup, ...program.functions.map((fn) => tailed.get(fn.id) ?? fn)],
+    tails.functions,
+    mainline,
+    semanticFor,
+  );
+  const selected = new Map(retained.functions.map((fn) => [fn.id, fn] as const));
   return Object.freeze({
     functions: Object.freeze(program.functions.map((fn) => selected.get(fn.id) ?? fn)),
     applied: mergeAppliedRules([
@@ -1109,6 +1122,7 @@ export function applyFoundationCleanup(
       ...empty.applied,
       ...continued.applied,
       ...tails.applied,
+      ...retained.applied,
     ]),
   });
 }

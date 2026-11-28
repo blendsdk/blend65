@@ -308,9 +308,11 @@ function main():void{data[peek($C111)&7]=peek($C112);poke($C100,read(data,peek($
       }
     }
     // Startup policy and physical addresses are separate axes; typed object
-    // accesses must not change the source-function instruction shape.
-    expect(codeShape(fixture.reference.shared.layout.program)).toEqual(
-      codeShape(effectFixture(source, "none").reference.shared.layout.program),
+    // accesses must not change the source-function instruction shape. Bounds
+    // checks stay off for this comparison: an optimizing build drops the checks
+    // its masks prove, which the unoptimized reference keeps.
+    expect(codeShape(effectFixture(source, "size", false).reference.shared.layout.program)).toEqual(
+      codeShape(effectFixture(source, "none", false).reference.shared.layout.program),
     );
   });
 

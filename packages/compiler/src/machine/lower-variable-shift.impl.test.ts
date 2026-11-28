@@ -421,6 +421,7 @@ ${body}}`;
     uses,
     selected: ordinalBoundsForFunction(blocks, context, facts.loops),
     original: ordinalBoundsForFunction(blocks, context),
+    optimized: ordinalBoundsForFunction(blocks, { ...context, observerEvidence: true }),
   };
 }
 
@@ -442,6 +443,22 @@ describe("joint loop and use-site ordinal bounds", () => {
       }
     },
   );
+
+  it("should carry a local's bound through a conversion only when the conversion keeps the value", () => {
+    // `sbyte(c)` turns 200 into -56 and `word(...)` then into 65480, so the
+    // local's maximum says nothing about the converted index.
+    const changed = countBounds("let c:byte=seed&200;let w:word=word(sbyte(c));answer=data[w];");
+    expect(result(changed)).toBeUndefined();
+    // A widening conversion of an unsigned byte keeps every value.
+    const kept = countBounds("let c:byte=seed&200;let w:word=word(c);answer=data[w];");
+    expect(result(kept)).toBe(200n);
+
+    function result(bounds: ReturnType<typeof countBounds>): bigint | undefined {
+      expect(bounds.uses).toHaveLength(1);
+      const values = [...(bounds.optimized.get(bounds.uses[0]!)?.values() ?? [])];
+      return values.length === 0 ? undefined : values.reduce((a, b) => (a < b ? a : b));
+    }
+  });
 
   it("should keep an ordinary mask bound when no use-site reload fact is needed", () => {
     const result = countBounds("answer=1<<(seed&7);answer=data[seed&7];");
