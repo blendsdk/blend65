@@ -314,9 +314,14 @@ export function directAggregateAccess(
    * non-I/O memory. The read may reach BASIC ROM when it is banked in. An
    * unproved index could carry the access past the object into device space,
    * where the pointer form's bus traffic is the established one.
+   *
+   * Removing the pointer's ADCs also changes the carry and overflow that an
+   * explicit status save could capture, including after a call returns. Keep
+   * the established sequence unless the checked program has no such save.
    */
   if (
     inA !== null &&
+    state.input.optimizationFacts?.hasSourceStatusSave === false &&
     ordinalMaximum !== undefined &&
     ordinalMaximum >= 0n &&
     ordinalMaximum < BigInt(term.extent) &&

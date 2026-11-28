@@ -20,6 +20,11 @@ export interface OptimizationFacts {
   readonly functions: ReadonlyMap<SemanticFunction, OptimizationFunctionFacts>;
   readonly mode: "size" | "balanced" | "speed";
   /**
+   * A reachable source `asm_php()` can expose incidental processor flags through
+   * its stack byte, even when the flags are not part of a function's return ABI.
+   */
+  readonly hasSourceStatusSave: boolean;
+  /**
    * Private temporary homes that the canonical reference never reads after its
    * own forwarding rules run. Every admitted representation uses this same set,
    * so a removed store can never appear in one layout and survive in another.
@@ -79,12 +84,21 @@ export function deriveOptimizationFacts(input: OptimizationFactInput): Optimizat
   const effects = new Map(
     program.effects.map((effect) => [bindingIdentityKey(effect.function), effect]),
   );
+  const reachable = new Set(program.reachableFunctions.map(bindingIdentityKey));
+  let hasSourceStatusSave = false;
   const functions = new Map(
     program.semantic.functions.map((fn) => {
       const blocks = reachableBlocks(fn.entry, fn.blocks);
+      const canObserveStatus = reachable.has(bindingIdentityKey(fn.id));
       const places = new Map<string, readonly SemanticPlace[]>();
       for (const block of blocks)
         for (const [index, operation] of block.operations.entries()) {
+          if (
+            canObserveStatus &&
+            operation.kind === "cpu-control" &&
+            operation.control === "asm_php"
+          )
+            hasSourceStatusSave = true;
           const used = placeUses(operation).map(
             ({ place }: { readonly place: SemanticPlace }) => place,
           );
@@ -117,5 +131,6 @@ export function deriveOptimizationFacts(input: OptimizationFactInput): Optimizat
     profile,
     functions,
     mode: input.mode,
+    hasSourceStatusSave,
   });
 }

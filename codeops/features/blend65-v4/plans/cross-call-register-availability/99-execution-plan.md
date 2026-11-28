@@ -4,7 +4,7 @@
 > [#127](https://github.com/blendsdk/blend65/issues/127),
 > [#128](https://github.com/blendsdk/blend65/issues/128) · **Type**: Task
 > **CodeOps Artifact Schema**: 1
-> **Status**: #127 delivered; #128's reload removed, with the expert window still open. The final B1 audit reopened row 9 for an observable status regression. #104's exact witnesses and the observer follow-up remain open.
+> **Status**: #127 delivered; #128's reload removed, with the expert window still open. The B1 regression at an explicit source status save is repaired and verified in directed VICE tests. #104's exact witnesses and RV-002 remain open.
 > **Progress**: Parts A and B1 committed; remaining issue and review obligations are tracked below
 > **Last Updated**: 2026-11-28
 
@@ -19,7 +19,7 @@
 | A5 | Implement in the existing owners: bounds emission and the cleanup pipeline | Done |
 | A6 | Canonical identities, implementation tests, corpus differential (bounds as configured and forced on) | Done — below |
 | A7 | Behaviour oracle in VICE: stores, early returns, safety stop for out-of-range indices | Done — 46 / 46, and the affected emulator files on the final code |
-| A8 | Independent reviews (correctness, semantics, SFA/ABI, machine code) and dispositions | Open for RV-002 and the B1 status regression; see below |
+| A8 | Independent reviews (correctness, semantics, SFA/ABI, machine code) and dispositions | Open for RV-002. The B1 explicit status-save repair is verified below. |
 | A9 | Complete gate and closeout | Gate ran with one failure; see exact results below |
 
 ## The witnesses, measured
@@ -311,8 +311,18 @@ change to a smaller construction. The leaf-in-loop shape is pinned in
   candidate fails `Composed main remaining code disagrees`; disabling only
   the rule in an isolated compiler moves its rejection to `Typed access is
   not proved contained in its source object`. Both builds ship the same
-  size. This isolates a correspondence mismatch without establishing a
-  recoverable saving for this additional witness.
+  size for that 32-element witness.
+  Widening only `data` to 256 elements isolates the cost: retention on rejects
+  `closed:low-byte:full` for `Composed main remaining code disagrees` and ships
+  1,244 B canonical. Retention off admits that candidate and ships 1,136 B.
+  The same 108 B loss occurs for a typed write, a constant-initialized index,
+  and a plain byte input. The no-call control ships 1,123 B with either setting.
+  This is a reproducible candidate-selection regression, not a build failure.
+  The recommended next fix is exact X/Y retained-store correspondence: pair
+  the same request and byte offset, require the transfer at its defining
+  store, and recheck the call interval and flag proof. A wider span match
+  can associate the transfer with an intervening accumulator clobber.
+  This finding is open and has no deferral ruling.
 - **B1 status regression (major):** In a PAL/6581 build with bounds checks
   off, a real VICE probe saved C/V with an explicit source `asm_php()` after
   `poke($C101, data[seed & 7])`, then read the saved byte through `peek`.
@@ -321,16 +331,43 @@ change to a smaller construction. The leaf-in-loop shape is pinned in
   source saw `$00` for C/V at `none` and `$41` at `size`: B1 removes the
   high-byte `ADC` that cleared those flags. The exact `PHP` and volatile read
   effects are specified in §§2.2 and 3.1 of the intrinsics chapter. Existing
-  frame and array oracles did not cover this observation. The follow-up
-  must keep the pre-B1 address recipe when a reachable source status save
-  can still observe the changed flags; preserve the in-bounds optimization
-  where that observation is excluded.
+  frame and array oracles did not cover this observation.
+
+The independently authored status oracle
+`test/rd08/array-index-status-vice.spec.test.ts` ran before the repair: the
+`none` control passed, and `size` failed at the saved-status assertion
+(`$41` instead of `$00`). The repair adds a source-status observation fact
+to the shared optimizer input. B1 requires the fact to prove there is no
+reachable `asm_php()`; if the fact is missing or a save is reachable, it
+uses the old address recipe. This conservative scope covers a save in a
+caller as well as in the function performing the access, at the cost of
+losing some safe fast paths in programs with unrelated status saves. It
+does not qualify observations of status captured in hardware interrupt
+frames. The independent correctness and design reviews accepted this
+explicit-save boundary. Correctness also found two test fixture typing
+omissions and a brittle checkpoint locator in the new draft; both were
+fixed. Checkpoints now follow decoded instruction boundaries, with assembled
+opcodes verified. The final locator reproduced RED on `27d1e771` (size fails,
+none passes) and GREEN with the repair (2/2). The prior behavior and no-save
+pins passed 78/78 host and 14/14 serialized VICE; the compiler fixture suite
+passed 60/60. No existing specification oracle was edited.
+Public build probes also confirm that a save in a caller restores a
+borrowed leaf's pointer form, while a save in an unreachable function leaves
+the leaf on its fast path.
+The public closeout corrections are recorded on
+[#104](https://github.com/blendsdk/blend65/issues/104#issuecomment-7246786057),
+[#127](https://github.com/blendsdk/blend65/issues/127#issuecomment-7246786318),
+and [#128](https://github.com/blendsdk/blend65/issues/128#issuecomment-7246786516).
+All three issue states remain open.
 
 ## Verification (row)
 
 | Gate | Result |
 | --- | --- |
 | Commits | `14119af0` (part A), `39f4ebe5` (B1) |
+| Row 9 acquisition and saved-query output guards after the status-save repair | 37/37 across `input-acquisition-output`, `input-saved-query-output`, `optimizer-acquisition-output`, and `optimizer-saved-output` |
+| `yarn test:changed --host` on the status-save repair | Passed: 1,360 fast, 1,384 compiler machine, 2 VICE regression, and 6,378 root host tests. |
+| `yarn build`, `yarn typecheck`, `yarn test` on the status-save repair | Passed. Compiler 275 files / 4,664 passed and 2 skipped; CLI, language server and VS Code suites passed; root host 297 files / 6,378 passed. |
 | Complete gate `yarn test:full` on `39f4ebe5` | Exited 1. Install, build and typecheck passed; nine identities unchanged; root host 297 files / 6,376 passed; VICE 2,503 passed, 4 skipped, 1 failed (`vic-collision`, #191); two isolated reruns passed 16 / 16 each |
 | Emulator claims | VICE-verified / hardware-unverified |
 

@@ -516,6 +516,7 @@ describe("repeated named source load eligibility", () => {
         profile: input.profile,
         functions: new Map(),
         mode: "size" as const,
+        hasSourceStatusSave: false,
       },
     };
   }
@@ -653,6 +654,7 @@ describe("repeated private home load eligibility", () => {
         profile: input.profile,
         functions: new Map(),
         mode: "size" as const,
+        hasSourceStatusSave: false,
       },
       storageInterference: interference.map(({ left, right }) =>
         Object.freeze({ left, right, reason: "lifetime" as const }),
