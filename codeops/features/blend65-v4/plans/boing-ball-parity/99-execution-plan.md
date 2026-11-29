@@ -186,3 +186,56 @@ immediate, unchanged A/N/Z, and the exact same four ordered bus writes. Do not
 broaden the first unit to computed-value reuse, bank-affecting stores, or
 startup snapshot ownership. Retain the `none` comparison, and qualify emitted
 bytes and VICE write order independently before claiming a saving.
+
+### Row 10 constant-color unit
+
+The 2026-11-29 continuation selects the bounded optimization above after
+the verified #241 checkpoint. Compare `LDA #v; STA color1; LDA #v; STA color2`
+with the expert's `LDA #v; STA color1; STA color2`. A fixed byte store to a
+VIC sprite-color register changes neither A nor N/Z, and the repeated load
+would only restate them. Keep all stores distinct and in source order.
+
+Use the existing optimized raw-memory lowering. Fixed raw operations own
+their instructions' observer positions, including the leading load, so a
+late dead-instruction deletion would leave a stale origin. Instead use
+the last emitted direct `STA` and its exact constant-byte raw-write
+origin when building the next raw operation. Both writes must target the
+selected profile's sprite-color range in the same emitted block; a
+changed literal, unrelated instruction, other address or unresolved
+store keeps the load. The observer receives the actual shorter sequence
+through its existing producer. No cross-block propagation or new pass.
+
+- [x] Independently author the output/cost oracle and run it RED. On `e87dfb15`, four assertions failed on the extra immediate loads and all three controls passed.
+- [x] Remove only the repeated loads; verify the public witness and barriers. All seven cases passed, including changed color, intervening border write, and `none` controls.
+- [x] Remeasure the example, verify the ordered VIC writes in VICE, and obtain independent correctness and machine/platform review. Costs and 241 optimized checkpoints verified; all three bounded reviews reported no findings.
+- [x] Run the local checkpoint and update the board with measured costs. Build, typecheck, `test:changed --host` and `test` passed; the three serialized VICE suites passed 5/5.
+
+**Task verify:** build, typecheck, directed output and serialized VICE;
+`yarn test:changed --host` followed by `yarn test` at the local checkpoint.
+
+The unmodified boing-ball source now emits **998 B of code** in both
+optimizing modes, down 18 B from 1,016 B and 556 B above the 442 B twin.
+Initialization and each of the two color branches lose three loads (6 B
+per sequence and six nominal CPU cycles when executed). The 7,167 B
+payload does not shrink; the 18 B becomes padding. Both modes still
+select the canonical construction and produce identical PRGs. There are
+10 B of zero-page storage, 7,247 B of reported resident RAM, a one-byte
+generated stack peak, and no scratch. `none` is byte-identical at 1,100 B.
+ACME places `LDA #$02` followed by `STA $D027/$D028/$D029/$D02A`
+at `$09C9` and `$0B6F`, and the `$01` form at `$0BE2`. Both are 14 B
+and 18 nominal cycles. Public build controls retain a new load after
+`pokew($D027,$0102)` and when `$12` changes to `$82` even though the
+VIC displays the same low nibble.
+
+Using the shared optimized PAL/6581 PRG, VICE observed initialization
+plus 240 completed updates. All 241 checkpoints matched the exact count
+and order of the source's VIC and pointer writes, source-derived colors,
+positions and sprite pointers, and the entry stack depth. This includes
+bounces and both directions of color inversion. The clock table above
+remains the pre-change timing baseline; the window's nominal saving is
+not an updated whole-frame timing or hardware claim.
+
+The local checkpoint includes 276 compiler files with 4,673 passes and two
+existing skips, 299 root host files with 6,391 passes, and the passing editor
+and CLI workspaces. The full serialized VICE gate was not run for this bounded
+unit. #168 remains open for the remaining 556 B optimized gap and parity.

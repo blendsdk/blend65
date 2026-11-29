@@ -988,7 +988,15 @@ export function lowerFunction(
       if (operation.kind !== "platform" || operation.capability !== "c64.video.waitNextFrame") {
         const selected =
           lowerFixedCounterOperation(operation, state, operationIndex) ??
-          lowerOperation(operation, state, undefined, block, byteReturnArms, operationIndex);
+          lowerOperation(
+            operation,
+            state,
+            undefined,
+            block,
+            byteReturnArms,
+            operationIndex,
+            currentInstructions.at(-1),
+          );
         const home =
           "result" in operation && operation.result !== null
             ? state.values.get(operation.result)

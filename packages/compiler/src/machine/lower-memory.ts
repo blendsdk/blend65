@@ -31,6 +31,54 @@ export interface RawMemoryLoweringContext {
   readonly byteRegister?: "a" | "x";
   /** Retain source associations only for the explicit size observer path. */
   readonly observerEvidence?: boolean;
+  /** The preceding instruction in this same block, for optional sprite-color reuse. */
+  readonly precedingColorStore?: {
+    /** Exact last emitted instruction, before selecting the current write. */
+    readonly instruction: MachineInstruction;
+    /** First of the selected VIC's eight consecutive sprite-color registers. */
+    readonly base: number;
+  };
+}
+
+/**
+ * Reuse a constant byte left by the immediately preceding sprite-color write.
+ * STA preserves A and N/Z; the same immediate load would only restate them.
+ * The raw origin identifies the exact preceding value even after several
+ * consecutive writes share a single load.
+ */
+function repeatsSpriteColor(
+  operation: MemoryWriteOperation,
+  address: number,
+  value: LoweredValue,
+  context: RawMemoryLoweringContext,
+): boolean {
+  const previous = context.precedingColorStore;
+  if (operation.width !== 1 || value.kind !== "constant" || previous === undefined) return false;
+  const { instruction, base } = previous;
+  if (
+    address < base ||
+    address >= base + 8 ||
+    instruction.opcode !== "sta" ||
+    instruction.mode !== "absolute" ||
+    instruction.operand?.kind !== "absolute" ||
+    instruction.operand.value < base ||
+    instruction.operand.value >= base + 8
+  )
+    return false;
+  const origin = instruction.observerOrigins?.[0];
+  if (
+    instruction.observerOrigins?.length !== 1 ||
+    origin?.kind !== "raw" ||
+    origin.recipe !== "raw-fixed" ||
+    origin.byte !== 0 ||
+    origin.operation.kind !== "memory-write" ||
+    origin.operation.width !== 1
+  )
+    return false;
+  const previousValue = context.values.get(origin.operation.value);
+  return (
+    previousValue?.kind === "constant" && (previousValue.value & 0xff) === (value.value & 0xff)
+  );
 }
 
 /**
@@ -477,7 +525,7 @@ export function lowerMemoryWrite(
         if (operation.width !== 1 || value.registers !== "a") {
           throw new Error("Raw-memory write has no stable lowered value");
         }
-      } else {
+      } else if (!repeatsSpriteColor(operation, target, value, context)) {
         instructions.push(loadA(value, offset, context.cpu, operation.span));
       }
       instructions.push(

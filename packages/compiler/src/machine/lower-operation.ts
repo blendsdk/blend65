@@ -115,6 +115,7 @@ function adjacentForwardedConsumer(
  * supplied by the function selector, proves immediate branch consumption. Its
  * byte-return-arm proof permits a disposable index only at that terminal consumer.
  * Its loop index proves bounded arithmetic adjacency without rescanning the block.
+ * The preceding emitted instruction, if present, is from the same machine block.
  */
 export function lowerOperation(
   operation: SemanticOperation,
@@ -123,6 +124,7 @@ export function lowerOperation(
   block?: SemanticBlock,
   byteReturnArms = false,
   operationIndex?: number,
+  previous?: MachineInstruction,
 ): readonly MachineInstruction[] {
   if (
     operation.kind === "call" ||
@@ -1067,6 +1069,16 @@ export function lowerOperation(
       cpu: state.input.profile.cpu,
       owner: state.owner,
       values: state.values,
+      ...(previous !== undefined &&
+      state.input.optimizationFacts !== undefined &&
+      state.input.metadataOnly !== true
+        ? {
+            precedingColorStore: {
+              instruction: previous,
+              base: state.input.profile.machine.spriteColorBase,
+            },
+          }
+        : {}),
       pointerRequest: (source) =>
         requestStorage(
           state,
