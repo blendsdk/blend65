@@ -3,7 +3,7 @@ import type { EvidenceRecord } from "../artifacts/evidence-types.js";
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import type { SemanticFunction } from "../semantic/operations.js";
 import type { StorageHome, StorageRequest } from "../storage/storage-types.js";
-import { sameSpan } from "./debug-machine-ranges.js";
+import { machineFunctionSegments, sameSpan } from "./debug-machine-ranges.js";
 
 /** Describe one already-certified private memory home in the existing debug format. */
 export function privateHomeAvailability(home: StorageHome): EvidenceRecord {
@@ -22,6 +22,67 @@ export function privateHomeAvailability(home: StorageHome): EvidenceRecord {
       }),
     ]),
   });
+}
+
+/**
+ * Resolve the exact caller entries represented by an admitted Y-backed local.
+ * Each instruction has its own debug segment, so the value is never published
+ * before the transfer or at the instruction after the consuming store.
+ * @param machine Final ordinary machine function with the retained local witness.
+ * @param source Exact checked source function used to build debug segments.
+ * @returns Instruction-entry PCs for call, immediate load and indexed store, or null.
+ * @example const starts = retainedIndexDebugStarts(finalMain, checkedMain);
+ */
+export function retainedIndexDebugStarts(
+  machine: CompleteC64Layout["program"]["functions"][number],
+  source: SemanticFunction,
+): readonly number[] | null {
+  const proof = machine.retainedIndexLocal;
+  if (proof === undefined || proof.transfer.source === null) return null;
+  const block = machine.blocks.find(({ label }) => label === proof.block);
+  const [transfer, call, load, use] = block?.instructions.slice(-4) ?? [];
+  if (
+    block?.origin === undefined ||
+    transfer?.opcode !== "tay" ||
+    !sameSpan(transfer.source, proof.transfer.source) ||
+    call?.opcode !== "jsr" ||
+    load?.opcode !== "lda" ||
+    use?.opcode !== "sta" ||
+    use.mode !== "absolute-y"
+  )
+    return null;
+  const callPc = block.instructions
+    .slice(0, -3)
+    .reduce((pc, { cost }) => pc + cost.bytes, block.origin);
+  const loadPc = callPc + call.cost.bytes;
+  const usePc = loadPc + load.cost.bytes;
+  const end = usePc + use.cost.bytes;
+  if (
+    machine.blocks.some(
+      (other) =>
+        other !== block &&
+        other.origin !== undefined &&
+        other.origin >= callPc &&
+        other.origin < end,
+    )
+  )
+    return null;
+  const starts = [callPc, loadPc, usePc];
+  const ends = [loadPc, usePc, end];
+  try {
+    const segments = machineFunctionSegments(machine, source);
+    return starts.every(
+      (start, index) =>
+        segments.filter((segment) => segment.start === start && segment.end === ends[index])
+          .length === 1,
+    )
+      ? starts
+      : null;
+  } catch {
+    // A candidate that cannot map to the existing debug ranges may still use
+    // the original spilled representation.
+    return null;
+  }
 }
 
 /**

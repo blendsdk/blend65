@@ -6,7 +6,11 @@ import {
   singleVisitMachineEntry,
   unusedByteParameterAtEntry,
 } from "./debug-machine-ranges.js";
-import { capturedByteLocations, privateHomeAvailability } from "./debug-storage-locations.js";
+import {
+  capturedByteLocations,
+  privateHomeAvailability,
+  retainedIndexDebugStarts,
+} from "./debug-storage-locations.js";
 import { c64InterruptEntryLabel } from "../machine/lower-c64-interrupt.js";
 import { acmeLabelName, acmeLabelNames } from "../artifacts/acme-labels.js";
 import type { EvidenceRecord } from "../artifacts/evidence-types.js";
@@ -791,6 +795,59 @@ export function deriveDebugRecords(input: DebugDerivationInput): DerivedDebugRec
           });
         }
     }
+  }
+  for (const machine of input.layout.program.functions) {
+    const proof = machine.retainedIndexLocal;
+    if (proof === undefined || machine.sourceFunction === undefined) continue;
+    const original = input.layout.program.storageSelection?.originalInventory.requests.find(
+      ({ id }) => id === proof.requestId,
+    );
+    const functionIndex = functionIndexes.get(bindingIdentityKey(machine.sourceFunction));
+    const sourceContext =
+      functionIndex === undefined ? undefined : executionFunctions[functionIndex];
+    if (
+      functionIndex === undefined ||
+      original?.binding == null ||
+      sourceContext === undefined ||
+      !("parameters" in sourceContext.body)
+    ) {
+      throw new Error("Retained index local has no original declaration and context");
+    }
+    const variantIndex = sourceContext.machineIds.indexOf(machine.id);
+    const starts = retainedIndexDebugStarts(machine, sourceContext.body);
+    if (variantIndex < 0 || starts === null)
+      throw new Error("Retained index local has no admitted machine ranges");
+    const contextIndex = contextOffsets[functionIndex]! + variantIndex;
+    const liveRangeIndexes = functionRangeIndexes.get(functionIndex)?.filter((index) => {
+      const range = rangeDrafts[index]!;
+      return range.contextIndex === contextIndex && starts.includes(range.start);
+    });
+    if (liveRangeIndexes?.length !== starts.length)
+      throw new Error("Retained index local no longer has the exact debug range");
+    const ownerName = String(functions[functionIndex]!.qualifiedName);
+    symbolDrafts.push({
+      name: bindingIdentityKey(original.binding),
+      qualifiedName: `${ownerName}::${original.id}`,
+      kind: "local",
+      type: "byte",
+      byteWidth: 1,
+      shape: Object.freeze([]),
+      scope: ownerName,
+      origin: Object.freeze({
+        kind: "source",
+        span: indexedSpan(original.source ?? original.binding.span, sourceIndexes),
+      }),
+      linkage: "internal",
+      labels: Object.freeze([]),
+      contextIndex,
+      liveRangeIndexes: Object.freeze(liveRangeIndexes),
+      availability: Object.freeze({
+        kind: "available",
+        pieces: Object.freeze([
+          Object.freeze({ kind: "register", register: "Y", valueOffset: 0, byteLength: 1 }),
+        ]),
+      }),
+    });
   }
   /**
    * A narrowed counter keeps its source local symbol even when the selected

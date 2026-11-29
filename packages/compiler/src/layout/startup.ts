@@ -491,7 +491,8 @@ export function createC64Startup(input: C64StartupInput): C64StartupResult {
     }
   }
   const mainEntry = status.beforeMain;
-  if (!looped) entry.push(...mainEntry);
+  // Only a real capture loop has a separate block for the saved-status handoff.
+  if (!loopedCapture) entry.push(...mainEntry);
 
   const restorePrefix: MachineInstruction[] = compact
     ? [machineInstruction(cpu, "sei", "implied", null)]
@@ -514,7 +515,7 @@ export function createC64Startup(input: C64StartupInput): C64StartupResult {
     ...restoreSuffix,
   ];
 
-  if (looped && borrowed.length > 0) {
+  if (loopedCapture) {
     const first = borrowed[0]!;
     if (borrowed.some((address, index) => address !== first + index))
       return Object.freeze({

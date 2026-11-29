@@ -34,6 +34,7 @@ import type { FunctionStorageSelection } from "../storage/selection.js";
 import type { BooleanCallProof } from "./lower-call.js";
 import type { ByteComplementFacts, ByteComplementProof } from "./byte-value-availability.js";
 import type { OptimizationFacts } from "./optimization-facts.js";
+import type { RetainedIndexLocal } from "./retained-index-local.js";
 
 /** One masked-value comparison selected for an inline expert branch. */
 export interface BooleanMaskTest {
@@ -648,6 +649,8 @@ export interface MachineFunction {
   readonly blocks: readonly MachineBlock[];
   /** Conditional byte-retention observers to validate before accepting the complete candidate. */
   readonly byteAvailabilityProofs?: readonly ByteAvailabilityProof[];
+  /** One original byte local whose selected index and debugger range must be validated. */
+  readonly retainedIndexLocal?: RetainedIndexLocal;
   /** Conditional capture/reload coalescing before proved native indexed stores. */
   readonly nativeStoreProofs?: readonly NativeStoreProof[];
   /** Pending old-home/new-read/cache/A/P obligations from selected complement recipes. */

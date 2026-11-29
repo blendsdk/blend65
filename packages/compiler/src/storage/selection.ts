@@ -34,6 +34,7 @@ import type { FixedLoopFacts } from "../semantic/fixed-loop-facts.js";
 import { validFixedLoopFacts } from "../semantic/aggregate-place-proof.js";
 import { machineStorageAccesses, coveredBindingRequests } from "./interference.js";
 import type { MachineFunction, MachineLoweringInput } from "../machine/machine-types.js";
+import { retainedIndexSource } from "../machine/retained-index-local.js";
 
 /** Logical declarations and genuine physical facts are separate lowering inputs. */
 interface LoweringStorageInput {
@@ -569,6 +570,19 @@ export function projectMachineStorage(
   const accesses = machineStorageAccesses([startup, ...functions]);
   const permitted = new Set<string>();
   for (const fn of functions) {
+    const retained = fn.retainedIndexLocal;
+    if (retained !== undefined) {
+      const request = declarations.get(retained.requestId);
+      const source = facts.program.semantic.functions.find(({ id }) => id === fn.sourceFunction);
+      const block = fn.blocks.find(({ label }) => label === retained.block);
+      if (
+        request !== undefined &&
+        source !== undefined &&
+        retainedIndexSource(source, request) !== null &&
+        block?.instructions.filter((instruction) => instruction === retained.transfer).length === 1
+      )
+        permitted.add(request.id);
+    }
     for (const proof of fn.fixedCounterProofs ?? []) {
       const request = declarations.get(proof.originalRequestId);
       const replacement = proof.requestId === null ? undefined : declarations.get(proof.requestId);

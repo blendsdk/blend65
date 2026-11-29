@@ -13,6 +13,8 @@ import {
   storageAccess,
 } from "./optimization-cleanup.js";
 import type { AppliedRule, RuleSite } from "./optimization-rules.js";
+import { retainedIndexSource } from "./retained-index-local.js";
+import type { RetainedIndexLocal } from "./retained-index-local.js";
 import { bodiesByLabel, controlTargets } from "./tail-transfer.js";
 
 /** An index register a stored byte can be kept in instead of being reloaded. */
@@ -257,8 +259,9 @@ export function registerRetentionWindowQuery(
  * another body and never address-taken, so no callee can legitimately change it;
  * static allocation already keeps a callee's storage apart from a home that is
  * live across its call. The store stays, so the variable remains readable where
- * it lives. Only a compiler temporary that nothing reads any more loses its
- * store as well.
+ * it lives. An unread compiler temporary or a declared local with an exact
+ * selected register location can lose its store. The latter remains pending
+ * until the final layout and debugger ranges are proved.
  *
  * N and Z need two checks. The transfer sets them from A, which is harmless when
  * the producer before the store already did, and otherwise must be overwritten
@@ -390,7 +393,11 @@ export function callRegisterRetention(
       readonly blocks: MachineFunction["blocks"];
       readonly transfers: { readonly block: string; readonly instruction: MachineInstruction }[];
       readonly spans: SourceSpan[];
-      readonly stores: { readonly block: string; readonly instruction: MachineInstruction }[];
+      readonly stores: {
+        readonly block: string;
+        readonly instruction: MachineInstruction;
+        readonly transfer: MachineInstruction;
+      }[];
       saved: number;
     }
   >();
@@ -398,7 +405,11 @@ export function callRegisterRetention(
     if (!mainline(fn) || semanticFor(fn) === undefined) continue;
     const transfers: { block: string; instruction: MachineInstruction }[] = [];
     const spans: SourceSpan[] = [];
-    const stores: { block: string; instruction: MachineInstruction }[] = [];
+    const stores: {
+      block: string;
+      instruction: MachineInstruction;
+      transfer: MachineInstruction;
+    }[] = [];
     let saved = 0;
     const blocks = fn.blocks.map((block) => {
       const instructions = [...block.instructions];
@@ -420,7 +431,7 @@ export function callRegisterRetention(
         instructions.splice(found.store + 1, 0, transfer);
         transfers.push({ block: block.label, instruction: transfer });
         for (const span of [store.source, reload.source]) if (span !== null) spans.push(span);
-        stores.push({ block: block.label, instruction: store });
+        stores.push({ block: block.label, instruction: store, transfer });
         saved += reload.cost.bytes - transfer.cost.bytes;
         touched = true;
         at += 1;
@@ -457,6 +468,56 @@ export function callRegisterRetention(
         })
         .map(({ instruction }) => instruction),
     );
+    let retainedIndexLocal: RetainedIndexLocal | undefined;
+    const facts = program.storageSelection?.sourceFacts;
+    const source = semanticFor(fn);
+    // The reference keeps the spill. Only an independently allocated recipe
+    // can use the selected witness to close storage without that declared home.
+    if (
+      facts?.nonLoopBundle === "closed" &&
+      facts.loopPolicy === "original" &&
+      source !== undefined &&
+      source.id === facts.program.semantic.main &&
+      (facts.program.interruptRoutes?.length ?? 0) === 0 &&
+      !facts.program.roots.some(({ kind }) => kind === "interrupt" || kind === "callable")
+    ) {
+      for (const { block, instruction, transfer } of entry.stores) {
+        const access = retentionByteAccess(instruction, "write");
+        const request = access === null ? undefined : requests.get(access.requestId);
+        if (
+          request === undefined ||
+          access?.offset !== 0 ||
+          reads.has(request.id) ||
+          transfer.opcode !== "tay" ||
+          instruction.observerOrigins !== undefined ||
+          instruction.memory.length !== 0
+        )
+          continue;
+        const shape = retainedIndexSource(source, request);
+        const selected = entry.blocks.find(({ label }) => label === block);
+        const at = selected?.instructions.indexOf(transfer) ?? -1;
+        if (
+          shape === null ||
+          shape.store.span !== instruction.source ||
+          at < 1 ||
+          selected?.instructions[at + 1]?.source !== shape.call.span ||
+          selected.instructions[at + 1]?.opcode !== "jsr" ||
+          selected.instructions[at + 2]?.opcode !== "lda" ||
+          selected.instructions[at + 3]?.source !== shape.consumer.span ||
+          selected.instructions[at + 3]?.mode !== "absolute-y" ||
+          selected.instructions[at + 3]?.opcode !== "sta" ||
+          entry.blocks.some((part) =>
+            part.instructions.some(
+              (other) => other !== instruction && homesNamed(other).includes(request.id),
+            ),
+          )
+        )
+          continue;
+        dead.add(instruction);
+        retainedIndexLocal = Object.freeze({ requestId: request.id, block, transfer });
+        break;
+      }
+    }
     const blocks = entry.blocks.map((block) => {
       const kept = block.instructions.filter((instruction) => !dead.has(instruction));
       if (kept.length === block.instructions.length) return block;
@@ -488,7 +549,11 @@ export function callRegisterRetention(
         ]),
       }),
     );
-    return Object.freeze({ ...fn, blocks: Object.freeze(blocks) });
+    return Object.freeze({
+      ...fn,
+      blocks: Object.freeze(blocks),
+      ...(retainedIndexLocal === undefined ? {} : { retainedIndexLocal }),
+    });
   });
   return { functions, applied };
 }

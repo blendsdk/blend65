@@ -4,7 +4,7 @@
 > [#127](https://github.com/blendsdk/blend65/issues/127),
 > [#128](https://github.com/blendsdk/blend65/issues/128) · **Type**: Task
 > **CodeOps Artifact Schema**: 1
-> **Status**: #127 and #240 delivered; #128's reload removed, with its debugger-home store still open. The B1 status-save and #241 retained-store repairs passed verification. #104's exact X-retaining caller and broader #241 acceptance remain open.
+> **Status**: #127, #128/#238 and #240 delivered. The B1 status-save and #241 retained-store repairs passed verification. #104's exact X-retaining caller and broader #241 acceptance remain open.
 > **Progress**: Parts A and B1 committed; remaining issue and review obligations are tracked below
 > **Last Updated**: 2026-11-29
 
@@ -752,9 +752,61 @@ and stack stayed 3 B with no scratch. `none` stayed at 259 B. This scratch
 copy did not publish the required debug location or run the new final
 proof; it is opportunity evidence only.
 
-- [ ] Finish scoped preflight, freeze output/debug and behavior oracles, and establish RED on the current compiler.
-- [ ] Carry one witness through cleanup and storage projection, then independently recheck it with both actual layouts before publishing Y ranges.
-- [ ] Verify `TAY; JSR` fits 4 B / 8 nominal cycles with no memory home; check exact range boundaries, fallback, E2E behavior, canonical identity and all affected gates.
+The integrated implementation passed build, typecheck, 18 output and
+fallback cases, 14 focused implementation cases and 52 serialized VICE
+cases. Independent emitted-code review then found **MC-001**: with no
+borrowed BASIC bytes, `compact-looped` skipped the saved-status reload
+before `main`, leaving I set even when the caller entered with I clear.
+The 211 B artifact is invalid; the existing behavior oracle observed D/I
+only from `main` onward and cannot catch this. Under auto-design, correct
+the shared constructor's no-capture path to emit the existing status
+handoff inline. The scope is the proved defect exposed by this candidate,
+without new startup policy, storage, or oracle edits. Freeze and reproduce
+the incoming I=0/I=1 and D=1 VICE regression first, and remeasure the
+assembled PRG after the repair.
+
+Correctness review found no production defect in the local proof. Its
+minor oracle note is addressed by comparing the complete actual half-open
+Y ranges separately, with the frozen entry-PC assertions intact. SFA/ABI
+review found no issue at the request, machine and debug handoffs.
+
+After repair, the public PAL/6581 builds in all three optimized modes
+emit **219 PRG B** with bounds checks on; the frozen output suite also
+passes with bounds off. The exact call/consumer bytes are
+`A8 20 B6 08 A9 2A 99 DA 08`. The debugger publishes Y over
+`[$0881,$0884)`, `[$0884,$0886)` and `[$0886,$0889)` in the same caller
+context. The 259 B `none` PRG retains its exact hash. Against the prior
+optimized winner, whole-artifact costs are
+231 → 219 PRG B, 249 → 235 resident B, 2 → 1 ZP B, 3 stack B and no
+scratch. The exact `STA zp` deletion accounts for 2 B / 3 cycles;
+the no-borrow startup accounts for the other 10 B.
+
+The final startup tail is `BA E8 BD 00 01 48 28 D8` (8 B / 17 cycles).
+The independent startup oracle exercised both incoming I values with D
+set: `main` sees I preserved and D clear, and the real SYS return restores
+I, D and SP. The repaired artifact passed the original six runtime and
+eight output cases. Eighteen focused implementation cases pass, including
+the companion full-range check, foreign/missing witnesses, a clobber,
+an interior entry that cannot be represented, and a second source use.
+The emitted-code and target-platform fix reviews closed MC-001. The first
+changed/host gate then passed 6,412 of 6,418 root tests. The six failures
+were two implementation cost/selection fixtures that pinned artifacts
+without the required status handoff. Re-assembly verified the same
+closed loop shapes and the eight handoff bytes: the borrowed-index
+fixture is 183 → 191 B with a goal-dependent compact variant; the
+continued callee is still 126 B with identical looped and unrolled
+costs; the entry continuation is 191 → 199 B. Only those implementation
+pins were re-derived. Both host gates passed all 6,418 root cases on
+rerun. `yarn test:changed --host` also passed 1,360 fast, 157 layout,
+1,384 machine, 1,073 services (two existing skips), 113 storage, 25
+directed integration and seven serialized VICE cases. `yarn test`
+passed 4,692 compiler cases (two existing skips), 70 CLI, 21 language
+server and 18 VS Code cases. The three frozen oracle hashes are
+unchanged. #238 is **3/3**, VICE-verified / hardware-unverified.
+
+- [x] Finish scoped preflight, freeze output/debug and behavior oracles, and establish RED on the current compiler. On `ab8fe3b8` all six optimized output cases failed for the expected spill, size and memory location; both `none` controls and all six serialized behavior controls passed. Oracle hashes `5f10d318c745…` and `640ecff3f337…`.
+- [x] Carry one witness through cleanup and storage projection, then independently recheck it with both actual layouts before publishing Y ranges. The frozen startup oracle `f74b56e2e3bf…` reproduced MC-001 at main entry with incoming I=0 and passed after repair and independent review.
+- [x] Verify `TAY; JSR` fits 4 B / 8 nominal cycles with no memory home; check exact range boundaries, fallback, E2E behavior, canonical identity and both host gates.
 
 ### Verification history
 
@@ -773,8 +825,8 @@ proof; it is opportunity evidence only.
 Part A adds a transitive call-crossing fact for Y and X, but the canonical
 two-call caller still has the staging that #104 part 2 owns. B1 uses direct
 indexing when the borrowed base is known; #240 now admits that leaf on the
-exact loop in the optimizing modes. #128's remaining 2 B / 3-cycle
-window gap is tracked in #238. RV-002's reproduced retained-store cases are
+exact loop in the optimizing modes. #238 removed #128's remaining
+2 B / 3-cycle spill. RV-002's reproduced retained-store cases are
 repaired; #241 retains the wider acceptance scope named above. No
 expressiveness-ledger row changed.
 Other residuals: #239, #242, #243.

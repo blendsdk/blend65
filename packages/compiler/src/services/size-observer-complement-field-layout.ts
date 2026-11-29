@@ -327,6 +327,57 @@ export type Body = NonNullable<ReturnType<typeof body>>;
 export type Item = Body["items"][number];
 
 /**
+ * Bind the occurrences of one source block when the observation does not need
+ * to compare other blocks in the function, such as an earlier independent loop.
+ * @param view One complete symbolic/bound layout pair.
+ * @param owner Exact source owner of the ordinary execution variant.
+ * @param label The unique symbolic and physical label of the observed block.
+ * @returns Its only bound instruction sequence, or null when identity is unproved.
+ * @example const window = boundObserverBlock(selectedView, main.id, block.label);
+ */
+export function boundObserverBlock(view: Side, owner: BindingId, label: string) {
+  const matches = view.functions.filter((fn) => fn.sourceFunction === owner);
+  const symbolic = matches[0];
+  const actual = view.shared.layout.program.functions.find((fn) => fn.id === symbolic?.id);
+  if (
+    matches.length !== 1 ||
+    symbolic === undefined ||
+    actual?.sourceFunction !== owner ||
+    [symbolic, actual].some(
+      (fn) =>
+        fn.executionContext?.domain !== "main" ||
+        fn.executionContext.activationRoot !== undefined ||
+        fn.observerBodies !== undefined,
+    )
+  )
+    return null;
+  const originals = symbolic.blocks.filter((block) => block.label === label);
+  const finals = actual.blocks.filter((block) => block.label === label);
+  const original = originals[0];
+  const block = finals[0];
+  if (
+    originals.length !== 1 ||
+    finals.length !== 1 ||
+    original === undefined ||
+    block?.origin === undefined ||
+    block.observerBodies !== undefined ||
+    original.instructions.length !== block.instructions.length ||
+    original.instructions.some(
+      (instruction, index) => !bound(view, instruction, block.instructions[index]!),
+    )
+  )
+    return null;
+  const items = block.instructions.map((instruction, index) => ({
+    block,
+    index,
+    instruction,
+    source: original.instructions[index]!,
+    key: key(actual, block, index),
+  }));
+  return { view, actual, items };
+}
+
+/**
  * Match one actual direct byte read/write without discharging its full bus footprint.
  * @param pair Independently bound function.
  * @param item Exact occurrence, or undefined when a template is incomplete.
@@ -337,7 +388,7 @@ export type Item = Body["items"][number];
  * @example direct(pair, item, "lda", backing.range.start, input)
  */
 export function direct(
-  pair: Body,
+  pair: Pick<Body, "view">,
   item: Item | undefined,
   opcode: string,
   address: number,

@@ -26,6 +26,7 @@ import type { MachineInstruction } from "../machine/machine-types.js";
 import { validateByteWindowObservers } from "./size-observer-byte-windows.js";
 import { validateByteComplementObservers } from "./size-observer-byte-complements.js";
 import { validateResidualEffects } from "./size-observer-effects.js";
+import { retainedIndexLocalsAdmitted } from "./size-observer-retained-index-local.js";
 import type { ResidualEffectsResult } from "./size-observer-effects.js";
 import type { StorageRange } from "../storage/storage-types.js";
 import type {
@@ -690,6 +691,11 @@ export function validateSizeObservers(input: FinalObserverInput): ObserverValida
     if (effects.kind !== "complete") return effects;
     const source = typedSourceFailure(input, effects);
     if (source !== null) return source;
+    if (!retainedIndexLocalsAdmitted(input))
+      return observerFailure(
+        "rejected",
+        "Register-backed local has no exact final value and debug proof",
+      );
     const after = typedFootprintFailure(
       input.candidate.shared,
       input.checked,

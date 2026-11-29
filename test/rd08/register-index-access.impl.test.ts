@@ -115,10 +115,15 @@ function main(): void {
       const artifacts = await buildProfileSource(looped, target, mode);
       const decisions =
         (artifacts.costs as { decisions?: { selectedCandidateId: string }[] }).decisions ?? [];
-      expect(decisions.map(({ selectedCandidateId }) => selectedCandidateId.split(":")[4])).toEqual(
-        ["compact-looped"],
-      );
-      expect(artifacts.prg.length).toBe(183);
+      // Both compact variants now include the caller's status handoff. The
+      // goals select different startup shapes at the same PRG size.
+      const startup = mode === "balanced" ? "compact-looped" : "compact-unrolled";
+      expect(
+        decisions.map(({ selectedCandidateId }) =>
+          selectedCandidateId.split(":").slice(2).join(":"),
+        ),
+      ).toEqual([`closed:original:${startup}`]);
+      expect(artifacts.prg.length).toBe(191);
       expect(routineBody(artifacts.assembly, "row")).toContain("lda b65_Game_rows_,y");
     },
     180_000,
