@@ -4,9 +4,9 @@
 > [#127](https://github.com/blendsdk/blend65/issues/127),
 > [#128](https://github.com/blendsdk/blend65/issues/128) · **Type**: Task
 > **CodeOps Artifact Schema**: 1
-> **Status**: #127 delivered; #128's reload removed, with the expert window still open. The B1 explicit status-save repair and the retained-store part of RV-002 passed verification. #104's exact witnesses and broader #241 acceptance remain open.
+> **Status**: #127 and #240 delivered; #128's reload removed, with its debugger-home store still open. The B1 status-save and #241 retained-store repairs passed verification. #104's exact X-retaining caller and broader #241 acceptance remain open.
 > **Progress**: Parts A and B1 committed; remaining issue and review obligations are tracked below
-> **Last Updated**: 2026-11-28
+> **Last Updated**: 2026-11-29
 
 ## Tasks (part A)
 
@@ -478,6 +478,17 @@ that the new assembly oracle alone does not establish the store's debug-home
 identity. The independent assembled-byte check above establishes that
 identity on both witnesses and keeps the frozen assertions intact.
 
+For the shifted adjacent case, use only occurrence cuts already proved by
+the existing comparison. Locate the store in the ordered streams after
+those cuts, then check the original uncut `STA; LDY/LDX` and selected
+uncut `STA; TAY/TAX` at their real positions. The final comparison must
+still pair the two exact stores. Do not match repeated stores by the
+source span alone or by scanning past an unexplained difference.
+Deletion of the stage store itself is separate: its original request
+must be an actual private temporary, every selected access must be gone,
+and the transfer must still take the same reaching A value. Use the
+existing dead-stage accounting only after those premises close.
+
 **Task verify:** build, typecheck, new output oracle, affected compiler
 observer and machine tests, serialized loop/retention VICE, and
 `yarn test:changed --host` followed by `yarn test`.
@@ -544,10 +555,10 @@ layout faults that structured source cannot express must challenge each layout
 in turn, including a moved/duplicated raw byte or call and a false back edge.
 Where canonical fallback is expected, compare its actual bytes as well.
 
-- [ ] Preflight this bounded unit and freeze separate behavior and code budget tests.
-- [ ] Qualify the disjoint raw-read cycle with final operand, order and back-edge evidence.
-- [ ] Qualify the exact fixed-object read and verify the exact optimized borrowed leaf without changing the `none` oracle.
-- [ ] Run boundary controls, VICE, independent review and both host gates before a local checkpoint. Each selected optimized witness must read `$3200` then `$3201` exactly once per iteration across changing inputs; the low-bit lookup result alone cannot observe a missing high-byte read.
+- [x] Preflight this bounded unit and freeze separate behavior and code budget tests.
+- [x] Qualify the disjoint raw-read cycle with final operand, order and back-edge evidence.
+- [x] Qualify the exact fixed-object read and verify the exact optimized borrowed leaf without changing the `none` oracle.
+- [x] Run boundary controls, VICE, independent review and both host gates before a local checkpoint. Each selected optimized witness reads `$3200` then `$3201` once per iteration across changing inputs.
 
 The two implementation-blind drafts were run against the existing compiler in
 an isolated test directory before any implementation edit. The four output
@@ -560,6 +571,11 @@ canonical baseline evidence; optimized candidate verification is pending.
 Before freeze the authors corrected the report locator to the requested
 goal's `${mode}.whole-program` and kept runtime checks independent of the
 selection assertion.
+
+Repository RED on `7838a787`: integration 8 failed / 5 passed, VICE four
+selection failures with all canonical behavior assertions passing. Frozen
+SHA-256 prefixes: output `40f2a9b8d98f`, fallback `850141c18589`, runtime
+`cea297dbb35b`.
 
 An instrumented copy of the existing compiler recorded both final layouts
 without changing selection. Both have two empty aliases at the body entry,
@@ -584,6 +600,39 @@ uses the measured pre-change hash as its byte oracle. This copy has not been
 integrated; the synthetic layout tests, independent reviews and host gates
 are still required before claiming delivery.
 
+The integrated compiler emitted **683 PRG B**, down from 716 B, for both
+source forms in `balanced` and `size`. Each selected `closed:original:full`.
+The leaf is **10 B / 18 nominal cycles**, down from 23 B / 37 cycles; its
+`LDA $30FC,Y` adds one cycle on crossing. Zero page drops from 2 B to 0,
+resident RAM from 783/785 B to 745/747 B (unplaced/placed input), and stack
+stays 2 B with no scratch. Fresh `none` hashes match the earlier pair
+(`b0ea40997453…` / `8b7a2442b18c…`).
+
+Build, typecheck, 13 integration cases and the 4 new PAL VICE cases passed.
+The existing canonical masked-borrow suite passed 8/8 across the four
+profiles with no oracle changes. The synthetic negatives independently
+rejected a duplicate raw read, reordered call and wrong back edge in each
+layout; the six cases and 23 neighboring service checks passed. Independent
+reviews and both host gates remain pending.
+
+First review found three necessary proof corrections under auto-design:
+RV-001 limits the index/pointer domain to the exact physical leaf
+occurrence; RV-002/SF-002 excludes inline transfers from the executing
+startup block and verifies its selected entry address; SF-001/MC-001 checks
+direct argument and pointer operands and excludes any intervening physical
+write to each delivered address byte up to the call. These strengthen the
+existing proof without widening source admission or changing any oracle.
+The four new controls failed before the repair and passed after it. Current
+build, typecheck, 33 service cases, 13 integration cases and 12 directed
+VICE cases are green. Correctness, SFA/ABI and machine-code follow-ups
+closed all three findings. The target-platform review found no issue in
+the admitted RAM/interrupt boundary. `yarn test:changed --host` passed
+1,360 fast cases, 1,065 compiler service cases (two existing skips),
+13 integration cases, four serialized VICE cases and 6,410 root host
+cases. `yarn test` passed 4,684 compiler cases (two existing skips),
+70 CLI, 21 language-server, 18 VS Code and all 6,410 root host cases.
+The raw-read unit is **4/4**, VICE-verified / hardware-unverified.
+
 ### #104 caller: assembled X-retaining budget
 
 ACME assembled the exact PAL/6581 `none` main instructions as emitted, then
@@ -601,6 +650,15 @@ The replaced caller's two unused bytes remained as padding. The compiler
 still emits 41 B / 55 cycles at `none` and a different 22 B / 32-cycle
 construction when optimizing. This bounded confirmation does not provide a
 general clobber proof or a shipped code win.
+
+A fresh checked build on all four cooperative profiles emitted identical
+920 B `none` PRGs with the 41 B caller, and identical 793 B `balanced`
+and `size` PRGs selecting `closed:original:full` with the 22 B caller.
+`none` / optimized resources are 6 / 4 ZP bytes, 997 / 866 B resident,
+2 / 2 stack and 0 / 0 scratch. Assembled optimized caller bytes verify its
+two `JSR`s, fixed output stores and restore jump. This is a cheaper
+whole-source representation; the precise same-home X-retaining path
+above remains a distinct scratch candidate.
 
 The exact #128 fixture still emits 231 PRG bytes in all four PAL/6581
 `balanced`/`size` and bounds combinations. The assembly confirmed
@@ -638,6 +696,66 @@ goals and bounds settings and compare `none` unchanged. This slice still
 needs preflight, independent tests and executable proof; no reduction beyond
 231 PRG bytes is claimed.
 
+The minimum unit is one selected mainline local with one definition, one
+read, and one same-block call and indexed-write continuation. Start from the
+exact retained-store proof, and omit the selected store only on an
+allocation-independent recipe. The witness names the original request and
+source definition, the transfer, the direct call and the indexed consumer.
+Storage projection removes only an original request with no remaining
+symbolic operand, address or memory-effect use anywhere. Final admission
+checks the reference store and the exact selected transfer-to-use region,
+including the bound callee and matched index/value/store. A distinct read
+or write of the local, callable/interrupt ownership, a live status observer
+or a proved-to-clobber Y call leaves the existing route. Start with Y and a
+typed byte store; the issue's X extension can reuse the representation only
+once a witness exists.
+
+Preflight found two missing handoffs. The existing retained-store comparer
+requires stores and homes on both sides; its composed runtime-store guard
+cannot cover this home-free, original-loop construction. Require the
+home-free witness directly in `validateSizeObservers` before the tuple can
+win. Reuse bound occurrence and register-window checks. Resolve the actual
+reference home and encoding independently of the current published
+optimized construction, match the reaching accumulator definition and
+typed source use, and require the selected request and home to be absent.
+
+Do not leave range representability to post-selection packaging. Use the
+existing `machineFunctionSegments` mapping on the same final ordinary
+function before admission. Require one exact segment for each instruction
+entry from after `TAY` through the indexed store, all in the same source
+context and without bypass entries. Resolve the original symbol from the
+existing original inventory. The debug publisher uses those same
+coordinates and the existing register location format. Missing or
+unrepresentable evidence rejects the candidate while the reference can
+still serve as fallback. These checks need no new debug schema, pass, or
+post-selection retry.
+
+The rebuilt `size` reference really uses `STA column; JSR; LDY column`,
+while the currently winning `closed:original:compact-unrolled` uses
+`STA column; TAY; JSR`. Both reach the call from the same direct load and
+three accumulator shifts, and both immediately deliver literal 42 through
+the same typed Y-indexed `STA`. This distinguishes the reference
+comparison from a diff against the current winning construction.
+
+The implementation-blind output draft reproduced **six expected failures**
+in a scratch suite: all three optimizing goals at both bounds settings
+emitted 231 B, retained the direct `STA` before `TAY`, and placed `column`
+in memory. Both canonical `none` hash controls passed. This proof does not
+yet include the serialized runtime draft or production regression run.
+
+An isolated build that removed only the known store and request measured
+**211 PRG B** in all three optimized goals, with `closed:original:compact-looped`
+winning over the previous compact-unrolled construction. The one-byte
+zero-page reduction (2 B to 1 B) changed the startup choice; do not credit
+the whole 20 B to the two-byte store. Resident RAM measured 249 B to 227 B,
+and stack stayed 3 B with no scratch. `none` stayed at 259 B. This scratch
+copy did not publish the required debug location or run the new final
+proof; it is opportunity evidence only.
+
+- [ ] Finish scoped preflight, freeze output/debug and behavior oracles, and establish RED on the current compiler.
+- [ ] Carry one witness through cleanup and storage projection, then independently recheck it with both actual layouts before publishing Y ranges.
+- [ ] Verify `TAY; JSR` fits 4 B / 8 nominal cycles with no memory home; check exact range boundaries, fallback, E2E behavior, canonical identity and all affected gates.
+
 ### Verification history
 
 | Gate | Result |
@@ -654,8 +772,8 @@ needs preflight, independent tests and executable proof; no reduction beyond
 
 Part A adds a transitive call-crossing fact for Y and X, but the canonical
 two-call caller still has the staging that #104 part 2 owns. B1 uses direct
-indexing when the borrowed base is known; the exact #104 part 1 witness is
-still refused, with admission tracked by #240. #128's remaining 2 B / 3-cycle
+indexing when the borrowed base is known; #240 now admits that leaf on the
+exact loop in the optimizing modes. #128's remaining 2 B / 3-cycle
 window gap is tracked in #238. RV-002's reproduced retained-store cases are
 repaired; #241 retains the wider acceptance scope named above. No
 expressiveness-ledger row changed.

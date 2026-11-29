@@ -37,6 +37,11 @@ import { validateOriginalCallSites } from "./size-observer-original-call-sites.j
 import { originalCallGuardBounds } from "./size-observer-original-call-guards.js";
 import { isOriginalByteShiftCycle } from "./size-observer-original-shifts.js";
 import { isOriginalSharedByteReturn } from "./size-observer-original-returns.js";
+import {
+  rawReadCycle,
+  rawReadCycleOwnedWord,
+  validateRawReadCycleLayout,
+} from "./size-observer-raw-read-cycle.js";
 
 export type { ResidualEffectsResult } from "./size-observer-raw-layout.js";
 
@@ -964,6 +969,7 @@ export function validateResidualEffects(input: FinalObserverInput): ResidualEffe
       "rejected",
       "Raw observation of unavailable original homes still needs an envelope proof",
     );
+  const cycle = rawReadCycle(input, borrows, raw);
   // Every reachable body contributes its raw envelope, so an ordinary direct
   // caller cannot hide a callee's observations. Existing final storage closure
   // covers argument/result lifetimes, and the atomic consumer checks internal
@@ -1002,6 +1008,7 @@ export function validateResidualEffects(input: FinalObserverInput): ResidualEffe
       (body) =>
         (!bounds.has(body.id) &&
           !admittedByteLoops.has(body.id) &&
+          cycle?.main !== body &&
           body.blocks.some((block) =>
             block.operations.some(
               (operation) => operation.kind === "memory-read" || operation.kind === "memory-write",
@@ -1103,12 +1110,19 @@ export function validateResidualEffects(input: FinalObserverInput): ResidualEffe
           operations.add(operation);
       }
   }
+  const candidateWord = cycle && rawReadCycleOwnedWord(input, cycle, input.candidate.shared);
+  const originalWord = cycle && rawReadCycleOwnedWord(input, cycle, input.reference.shared);
+  const ownedWord =
+    cycle && candidateWord && candidateWord === originalWord
+      ? { operation: cycle.operation, id: candidateWord }
+      : undefined;
   const after = checkLayout(
     input,
     input.candidate.shared,
     input.candidate.lowered.program,
     sites,
     covered,
+    ownedWord,
   );
   if (after !== null) return after;
   const before = checkLayout(
@@ -1117,18 +1131,33 @@ export function validateResidualEffects(input: FinalObserverInput): ResidualEffe
     input.reference.checked.lowered.program,
     sites,
     covered,
+    ownedWord,
   );
-  return (
-    before ??
-    Object.freeze({
-      kind: "complete",
-      operations,
-      instructions: covered,
-      loops,
-      bounds,
-      originalCallGuards,
-      originalAccessGuards,
-      ...(composition === null ? {} : { lowByteComposition: composition }),
-    })
-  );
+  if (before !== null) return before;
+  if (cycle !== null) {
+    const checkedCycle =
+      validateRawReadCycleLayout(
+        input,
+        cycle,
+        input.reference.shared,
+        input.reference.checked.lowered.program,
+      ) ??
+      validateRawReadCycleLayout(
+        input,
+        cycle,
+        input.candidate.shared,
+        input.candidate.lowered.program,
+      );
+    if (checkedCycle !== null) return checkedCycle;
+  }
+  return Object.freeze({
+    kind: "complete",
+    operations,
+    instructions: covered,
+    loops,
+    bounds,
+    originalCallGuards,
+    originalAccessGuards,
+    ...(composition === null ? {} : { lowByteComposition: composition }),
+  });
 }

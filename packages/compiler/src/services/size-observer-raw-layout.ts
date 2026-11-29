@@ -354,6 +354,7 @@ function layoutLabels(
  * @param symbolic Actual unbound machine output which owns each pointer template.
  * @param sites Source-associated raw operations with complete conditional address envelopes.
  * @param covered Receives only actual instruction identities whose complete footprints close.
+ * @param ownedWord Exact two-byte BSS ownership already checked in both layouts for this operation.
  * @returns Unsupported or inconsistent evidence, or null when these raw obligations close.
  */
 export function checkLayout(
@@ -362,6 +363,7 @@ export function checkLayout(
   symbolic: MachineProgram,
   sites: readonly RawSite[],
   covered: Set<MachineInstruction>,
+  ownedWord?: { readonly operation: RawOperation; readonly id: string },
 ): ResidualFailure | null {
   const program = shared.layout.program;
   const labels = layoutLabels(program, shared.layout.intervals);
@@ -445,7 +447,13 @@ export function checkLayout(
     expected.set(key, entries);
     for (let byte = 0; byte < site.operation.width; byte += 1) {
       const range = byteRanges(site, byte).find((range) => owned.intersects(range));
-      if (range !== undefined)
+      if (
+        range !== undefined &&
+        (ownedWord?.operation !== site.operation ||
+          !shared.layout.intervals.some(
+            ({ id, start, end }) => id === ownedWord.id && start <= range.start && end >= range.end,
+          ))
+      )
         return failure(
           "rejected",
           "Raw observation overlaps an actual original or selected object",
