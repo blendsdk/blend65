@@ -239,3 +239,46 @@ The local checkpoint includes 276 compiler files with 4,673 passes and two
 existing skips, 299 root host files with 6,391 passes, and the passing editor
 and CLI workspaces. The full serialized VICE gate was not run for this bounded
 unit. #168 remains open for the remaining 556 B optimized gap and parity.
+
+### Row 10 timing after color reuse
+
+On 2026-11-29 the three distinct PRGs were replayed serially in VICE 3.10
+with pinned PAL/6581 ROM and chip settings. VICE injected the PRG (`-autostartprgmode 1`)
+and ran the BASIC stub; the measurements exclude loading and end at the same
+boundaries as the earlier stopwatch trace. `balanced` and `size` have the same
+SHA-256 (`1466955712fdafa80fe2cc80333be189846cbfa8f405fa5757c10cc24fa57f43`).
+Actual PRG opcodes locate the seven-byte poll and its back edge. Tracepoints
+recorded 251 poll exits, 250 pre-back-edge samples, KERNAL IRQ entry and exit,
+and stock NMI entry. All 250 poll deltas per image also matched their VIC raster
+coordinates modulo 19,656 clocks.
+
+| Artifact | Active endpoints | Active clocks (mean; range) | Jump + wait range | Poll-exit cadence range | Missed windows |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `none` | `$0A71` / `$0B5A` | 340.9; 248–671 | 18,987–39,046 | 19,648–39,311 | 3 |
+| `balanced` / `size` | `$0A6D` / `$0B34` | 291.6; 217–571 | 19,086–39,091 | 19,443–39,312 | 1 |
+| Twin | `$088C` / `$095D` | 243.2; 184–525 | 19,131–39,127 | 19,440–39,313 | 2 |
+
+Updates without IRQ service in the active interval took 248–267 / 399–457
+clocks (`none`), 217–234 / 334–381 (optimized), and 184–198 / 287–316 (twin)
+on non-rotation / rotation updates. In this replay, stock IRQ service spans the
+entire waiting line on five of six observed misses, including every optimized
+and twin miss. The remaining `none` miss did not have a full-line IRQ overlap;
+its cause is not established. No stock NMI entry was observed in the sampled
+windows. This is VICE-verified / hardware-unverified. The cadence distribution
+does not prove that one implementation misses less often.
+
+| Optimized region | Actual bytes | Twin bytes | Gap |
+| --- | ---: | ---: | ---: |
+| Cooperative entry | 371 | 36 | 335 |
+| Application setup | 230 | 84 | 146 |
+| Raster poll | 7 | 7 | 0 |
+| Frame and shared helpers | 390 | 315 | 75 |
+| **Total** | **998** | **442** | **556** |
+
+The largest code opportunity is cooperative entry. The frozen startup
+contract still requires the port readbacks and ordered mapping writes, binary
+mode, live device setup, and stock interrupt behavior. A smaller startup must
+distinguish those duties, needed on every path, from saving state only for a
+normal return. The earlier dead-restoration unit preserved all entry captures
+and its canonical public snapshot oracle. The 335 B gap is a measurement, not
+a safe-removal estimate.
