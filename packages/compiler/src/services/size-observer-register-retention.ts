@@ -19,6 +19,8 @@ export interface FoldProof {
 
 /** Correspondence between one physical reload and the earlier transfer replacing it. */
 export interface RetainedRegisterFold {
+  /** The corresponding store in the layout that reloads the byte. */
+  readonly originalStore: Item;
   /** The store of the private byte in the layout with the transfer. */
   readonly store: Item;
   /** The exact held-register definition immediately after the store. */
@@ -153,11 +155,27 @@ function matchDirection(
         transfer.source.observerOrigins !== undefined ||
         transfers.has(transfer.key) ||
         store.source.opcode !== "sta" ||
-        store.source.source === null ||
         written === null
       )
         continue;
-      const stores = original.filter((item) => sameInstruction(item, store));
+      // An adjacent substitution fills the register at the old load's exact
+      // slot. A store can repeat in the block (for example, two increments);
+      // match this slot and let the full comparison confirm the paired stores.
+      const { requestId, offset } = written;
+      const adjacentLoad = original[at];
+      const adjacentRead =
+        adjacentLoad?.source.opcode === `ld${register}`
+          ? retentionByteAccess(adjacentLoad.source, "read")
+          : null;
+      const adjacent =
+        adjacentRead?.requestId === requestId &&
+        adjacentRead.offset === offset &&
+        sameInstruction(original[at - 1], store);
+      const stores = adjacent
+        ? [original[at - 1]]
+        : store.source.source === null
+          ? []
+          : original.filter((item) => sameInstruction(item, store));
       const originalStore = stores[0];
       if (
         stores.length !== 1 ||
@@ -165,7 +183,6 @@ function matchDirection(
         retentionByteAccess(originalStore.source, "write") === null
       )
         continue;
-      const { requestId, offset } = written;
       const start = originalStore.index;
       const end = original.findIndex(({ index, source }) => {
         if (index <= start || source.opcode !== `ld${register}`) return false;
@@ -186,7 +203,7 @@ function matchDirection(
       const heldAfter = at + 1 + between.length;
       if (
         !between.every((item, index) => sameInstruction(item, items[at + 1 + index])) ||
-        !sameInstruction(original[end + 1], items[heldAfter])
+        (between.length !== 0 && !sameInstruction(original[end + 1], items[heldAfter]))
       )
         continue;
       plainWindow ??= registerRetentionWindowQuery([
@@ -232,7 +249,7 @@ function matchDirection(
         ) === null
       )
         continue;
-      const fold = { store, transfer, continuationIndex: heldAfter };
+      const fold = { originalStore, store, transfer, continuationIndex: heldAfter };
       reloads.set(reload.key, fold);
       transfers.set(transfer.key, fold);
     }

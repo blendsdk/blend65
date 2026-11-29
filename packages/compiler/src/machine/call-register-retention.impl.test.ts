@@ -268,15 +268,14 @@ describe("keeping a stored byte in an index register across a call", () => {
     expect(result.applied[0]!.changed).toEqual([{ block: "fn.caller.0", index: 1 }]);
   });
 
-  it("folds a pair with no call between it only for a compiler temporary", () => {
-    // A declared local's adjacent store and reload are left to the size
-    // observers' own reload folds; a temporary's are folded and its store goes.
-    const adjacent = (stored: string) =>
+  it("folds an adjacent pair without a call but retains the declared local's store", () => {
+    const pair = (stored: string, between: readonly MachineInstruction[] = []) =>
       body(
         "fn.caller",
         [
           data("lda", "g.seed"),
           home("sta", stored),
+          ...between,
           home("ldy", stored),
           immediate("lda", 42),
           data("sta", "g.data", "absolute-y"),
@@ -284,7 +283,15 @@ describe("keeping a stored byte in an index register across a call", () => {
         RETURN,
         { sourceFunction: SOURCE.id },
       );
-    expect(opcodes(run([adjacent(HOME)]))).toEqual(["lda", "sta", "ldy", "lda", "sta"]);
-    expect(opcodes(run([adjacent(TEMP)]))).toEqual(["lda", "tay", "lda", "sta"]);
+    expect(opcodes(run([pair(HOME)]))).toEqual(["lda", "sta", "tay", "lda", "sta"]);
+    expect(opcodes(run([pair(TEMP)]))).toEqual(["lda", "tay", "lda", "sta"]);
+    expect(opcodes(run([pair(HOME, [immediate("lda", 1)])]))).toEqual([
+      "lda",
+      "sta",
+      "lda",
+      "ldy",
+      "lda",
+      "sta",
+    ]);
   });
 });

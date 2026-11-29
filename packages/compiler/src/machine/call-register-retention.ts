@@ -375,13 +375,11 @@ export function callRegisterRetention(
       written.requestId,
     );
     if (crossesCall === null) return undefined;
-    // Without a call between them, a declared local's store and reload are
-    // compared by the size observers instruction for instruction between the
-    // reference and each construction, and a layout that keeps them adjacent
-    // where another does not would differ only by this fold; the observers
-    // would refuse that construction. A compiler temporary carries no such
-    // correspondence, so it is folded either way.
-    if (!crossesCall && !privateMainTemporary(program, written.requestId)) return undefined;
+    // An adjacent reload can be replaced at its own position, even when another
+    // construction narrows the following instruction. A wider no-call window
+    // for a declared local still needs a separate layout correspondence.
+    if (!crossesCall && load !== at + 1 && !privateMainTemporary(program, written.requestId))
+      return undefined;
     return Object.freeze({ store: at, load, register });
   };
 

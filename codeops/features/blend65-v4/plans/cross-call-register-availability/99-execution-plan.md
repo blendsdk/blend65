@@ -410,6 +410,234 @@ declared-local no-call fold, or establish corpus-wide selection identity.
 tests, then `yarn test:changed --host` and `yarn test` at the local checkpoint.
 The complete VICE gate remains required at phase closeout.
 
+### RV-002 continuation: no-call selection and temporary stores
+
+Baseline: `e91a3dd4`, strict scope. The previous correspondence only pairs
+retained stores. A throwaway build with just the no-call restriction removed
+still changes the published counted-loop witness from 1,084 B on
+`closed:low-byte:full` to 1,192 B canonical. Adding a tail indexed read or
+write also loses the closed low-byte construction (1,114 → 1,222 B and
+1,113 → 1,221 B). Do not ship the restriction removal by itself.
+
+The smallest unit is to identify the unpaired occurrences, distinguish the
+declared-local store (still debugger-visible) from an anonymous dead stage,
+and extend only the existing exact-byte correspondence if the bound
+instructions and closed storage prove the change. A home or register use,
+unproved alias, flag observation or unmatched effect is a rejection.
+No new analysis pass, public API or change to an existing oracle is in scope.
+
+- [x] Independently author the output oracle for a no-call declared local and record RED. Two transfer assertions failed on `LDY $07`; both closed-low-byte and both `none` controls passed. The author repaired the locator before freeze; no expected values were changed.
+- [x] Explain the regression's exact unmatched occurrences and repair their comparison. The old comparison rejected a repeated retained store followed by `LDY`/`TAY` and a counter load whose home changes. The adjacent pair now requires the same retained store pair in the full comparison; tests check both layout directions and reject deletion of that store.
+- [x] Re-enable the adjacent declared-local fold and compare selected constructions against the restricted rule on the three PAL/6581 witnesses. Non-adjacent no-call intervals and deleted temporary stores still need separate proof.
+- [x] Run directed and host gates, obtain independent reviews, and record the local checkpoint.
+
+The first changed/host gate passed 6,396 of 6,397 root host tests. Its sole
+failure was the exact implementation cost pin (`expected 1083 to be 1084`)
+after the low-byte construction assertion had already passed. Update only
+that measured byte pin in `test/rd08/call-register-retention-selection.impl.test.ts`.
+No existing specification oracle changes; both host commands are required
+again before committing this slice.
+
+The corrected directed gate passed 13/13, and both `yarn test:changed --host`
+and `yarn test` passed all 6,397 root host tests (300 files). The changed gate
+passed the selected machine and service areas (2,439 passed, two existing
+skips). The full host run passed 4,674 compiler tests (two existing skips),
+70 CLI, 21 language-server and 18 VS Code tests. The adjacent slice is 4/4;
+this is not a full serialized VICE closeout.
+
+Build and typecheck passed; the two public composition suites passed 12/12
+and the directed optimizer and matcher suites passed 20/20. For the new
+PAL/6581 optimized fixtures, the debug evidence locates the declared index
+at `$07`. Actual ACME bytes at `$0AA4` are `85 07 A8 B9 61 0C` (read)
+and `85 07 A8 A9 2A 99 60 0C` (write). They store to the declared home,
+transfer A to Y and use Y for the intended distinct array address. Both
+select `closed:low-byte:full`: 1,121 / 1,120 PRG bytes and 1,107 / 1,106
+code bytes, with 6 B zero page, 2 B stack peak and no scratch. The new
+oracle's only post-freeze change wrapped one line; its formatted SHA-256 is
+`fa63b1badf24efc41cb5fd9ef840905059f187c04b4d51217c177010dbed5fdb`.
+
+The exact counted-loop pin is **1,084 → 1,083 B**. The adjacent read is
+1,123 → 1,121 B and the write 1,122 → 1,120 B. All 18 paired PAL/6581
+builds (three witnesses by three goals and both bounds settings) matched
+their previous selected construction. Twelve were smaller, none larger,
+and the six `none` PRGs were byte-identical. The wider replay did not
+finish within its 600-second limit; these counts are the directed matrix
+only. Directed VICE passed 98/98. On the actual new `size` PRGs, eight
+additional PAL runs with inputs 0, 8, 128, and 255 verified A before the
+transfer, exactly one data access, Y and the stored debugger home, the
+complete arrays and unchanged SP at restoration entry.
+
+Independent correctness and SFA/ABI reviews found no production defects
+within the adjacent slice. The machine review found a remaining comparison
+limit: removing an earlier unrelated instruction can shift a repeated store
+off its matching slot. The proof then refuses the whole construction rather
+than choosing an ambiguous store. This was shown with a synthetic matcher
+case; a public-source consequence has not yet been established. This remains
+within broader #241 qualification. The correctness review also identified
+that the new assembly oracle alone does not establish the store's debug-home
+identity. The independent assembled-byte check above establishes that
+identity on both witnesses and keeps the frozen assertions intact.
+
+**Task verify:** build, typecheck, new output oracle, affected compiler
+observer and machine tests, serialized loop/retention VICE, and
+`yarn test:changed --host` followed by `yarn test`.
+
+### #240 and #104: raw reads in the exact unconditional caller loop
+
+The actual #104 source lowers to an empty entry, a literal-true condition with
+an unconditional edge, one body, and a dead while-exit. In a scratch build,
+loosening the shape guard and allowing fixed-placed reads produced a 683 B
+`closed:original:full` PRG and the five-instruction `LDA; AND; TAY; LDA label,Y;
+RTS` leaf, both with and without the `input` declaration. The scratch guard
+proves neither execution count nor overlap ownership and is not an
+implementation candidate. It establishes the reachable win after both
+rejections are addressed. The canonical 716 B PRG still uses the generic leaf.
+
+**Auto-design decision:** Prove the single-entry, unconditional raw-read cycle
+in each final layout using the existing checked source/block associations and
+bound effects. The independent challenge ruled out replacing the shape guard
+with static operation counts: one attributed operation can still execute
+different numbers of times on different paths. The narrower useful proof
+follows the entry and back edge, requires physical fallthrough adjacency,
+rejects bypasses, side entries and repeated occurrences, and checks direct
+calls and raw bytes in actual instruction order. It needs no general CFG
+equivalence pass. This path covers exact fixed reads in CPU-visible ordinary
+RAM only. For #240 both bytes must be disjoint from every interval in both
+layouts. For the exact #104 overlap, separately require one identical explicitly
+placed uninitialized word and its exact BSS interval and rule out any competing
+access or bank-changing route. Raw writes, device reads, dynamic addresses and
+unproved routes keep the previous rejection and canonical fallback. Raw reads
+remain volatile. Confidence: high for the design within this shape; reopen if
+either layout cannot prove the actual trace. In each construction, compare one
+source-bound occurrence sequence: low read, high read, `row` call, direct
+result store, `observed` call and back edge. Separate raw and call lists do not
+establish their relative order. Require plain `JSR` to each selected body
+and independently prove normal `RTS` to that call's following PC; a tail
+continuation or unknown return cannot discharge this proof. The fixed-word
+exception is keyed to the entire checked raw read and the same explicitly
+placed mutable `word` binding with `entry === null`. A matched interval start
+or an initialized global represented as BSS cannot admit either byte. Check
+the actual accesses from startup, the loop and each selected callee; any
+unmatched volatile or CPU-control effect keeps the fallback. For both
+strands, also exclude extra effective and discarded CPU bus accesses to
+either byte. In particular a page-fix read can touch `$3200` with
+`rows` at `$32FC` even though the two source objects are disjoint.
+Keep the cooperative map and the stock handlers; application bank
+or vector changes and unknown external entries cannot use the new path.
+
+The positive public acceptance runs on PAL/6581 with bounds off in both
+`balanced` and `size`, at most 683 PRG bytes including the load word and at
+most 10 bytes / 18 nominal cycles in the selected leaf including `RTS`
+(one extra cycle when the indexed read crosses the page). Verify the selected
+construction separately from the ACME operands and serialized PRG budget.
+Seed RAM after startup and observe full iterations between assembled loop-head
+PCs. Use independent `rows[column & 7]` results across page crossing, and
+assert no input write. The existing `none` tests stay frozen and its PRG
+stays byte-identical.
+
+Denial controls must still build the legal program and show the specific
+candidate rejection, not infer which guard ran from a canonical output.
+Include a high-byte-only overlap, a bypass and nonreturning or tail-call
+route, a competing discarded read, an initialized `word` also placed as
+BSS, and raw write, dynamic-address and device cases. Synthetic final
+layout faults that structured source cannot express must challenge each layout
+in turn, including a moved/duplicated raw byte or call and a false back edge.
+Where canonical fallback is expected, compare its actual bytes as well.
+
+- [ ] Preflight this bounded unit and freeze separate behavior and code budget tests.
+- [ ] Qualify the disjoint raw-read cycle with final operand, order and back-edge evidence.
+- [ ] Qualify the exact fixed-object read and verify the exact optimized borrowed leaf without changing the `none` oracle.
+- [ ] Run boundary controls, VICE, independent review and both host gates before a local checkpoint. Each selected optimized witness must read `$3200` then `$3201` exactly once per iteration across changing inputs; the low-bit lookup result alone cannot observe a missing high-byte read.
+
+The two implementation-blind drafts were run against the existing compiler in
+an isolated test directory before any implementation edit. The four output
+cases failed on canonical selection, **716 B** versus 683 B, and **23 B**
+versus 10 B in the leaf. The two partial-overlap cases built but reported
+the prior control-flow rejection. All four runtime cases failed only on the
+selection assertion: their VICE checks completed four laps apiece with the
+ordered low/high reads, result, returning calls and balanced stack. This is
+canonical baseline evidence; optimized candidate verification is pending.
+Before freeze the authors corrected the report locator to the requested
+goal's `${mode}.whole-program` and kept runtime checks independent of the
+selection assertion.
+
+An instrumented copy of the existing compiler recorded both final layouts
+without changing selection. Both have two empty aliases at the body entry,
+ordinary `JSR` sites and the recurring body `JMP`; the dead source exit
+retains a separate restoration jump. The reference leaf computes the
+borrowed effective pointer and reads with Y zero. The selected leaf uses a
+direct indexed read; its potentially discarded page-fix address therefore
+differs from the reference's. Compare their bus footprints with precise
+separate input domains, not an aggregate-wide indirect envelope. Assembled
+before-change `size` and `none` PRGs are byte-identical for the disjoint,
+placed, partial, discarded-read, initialized, device, raw-write, bypass
+and nonreturning witnesses.
+
+In an isolated compiler copy, a narrow proof matched the source trace and each
+bound caller and callee, decoded effective and discarded accesses, and allowed
+the same exact whole-word BSS backing only when both layouts proved it. All
+17 output, fallback and VICE cases passed. The generated PRGs satisfy the
+683 B / 10 B / 18-cycle budgets and the four native cases observe four full
+laps each. The dynamic-address control legitimately has different canonical
+bytes in `none` and optimized modes at the baseline, so its optimized artifact
+uses the measured pre-change hash as its byte oracle. This copy has not been
+integrated; the synthetic layout tests, independent reviews and host gates
+are still required before claiming delivery.
+
+### #104 caller: assembled X-retaining budget
+
+ACME assembled the exact PAL/6581 `none` main instructions as emitted, then
+an isolated candidate at the same origin with the genuine `sample`, `query`,
+and restore destinations. The original sequence decodes to 41 B / 55 nominal
+cycles. The candidate replaces `LDA #$0B; STA $07` with `LDX #$0B; STX $07`
+and `LDA #$0B; STA $0BD9` with `STX $0BD9`, decoding to 39 B / 53 nominal
+cycles. The two `JSR`s, quality output store, remaining argument stores,
+result store and terminal jump are unchanged. This evidence assembles the
+instruction candidate only. Two PAL/6581 VICE runs, one with the actual
+compiler image and one with only that caller replaced in place, verified
+the exact snapshot and borrow homes, ordered `$AC`/`$13` output stores, X
+across both calls in the candidate, and unchanged D/I/SP at restore entry.
+The replaced caller's two unused bytes remained as padding. The compiler
+still emits 41 B / 55 cycles at `none` and a different 22 B / 32-cycle
+construction when optimizing. This bounded confirmation does not provide a
+general clobber proof or a shipped code win.
+
+The exact #128 fixture still emits 231 PRG bytes in all four PAL/6581
+`balanced`/`size` and bounds combinations. The assembly confirmed
+`STA $03; TAY; JSR touch` before `LDA #$2A; STA data,Y`, and `.debug.json`
+identifies `$03` as `column`'s home. #238 must replace that debug location
+with a proved register range before removing the remaining 2 B / 3-cycle
+store or updating SFA.
+
+### #238 candidate-only register location
+
+The independent design challenge identified an existing path through storage
+projection and published register locations. Use the existing retention rule
+and bind an exact candidate witness to the original local request, selected
+transfer, preserving call interval and final indexed use. Keep the spill in
+the optimized canonical reference. The candidate can omit it only when no
+other access needs the home anywhere in the program; a surviving bounds
+check, other read, escaped address or unproved call keeps the spill. The
+same candidate proof must inform SFA projection, the observer and debug
+publication. Do not infer the declaration from the physical address, and do
+not create a dummy selected home for the store-guard observer.
+
+The existing register availability format can describe `column` in Y. Its
+range starts after `TAY`, includes the `JSR` and the indexed `STA` at
+instruction entry, and ends at the last proven live use or an earlier
+clobber. It does not describe callee or interrupt PCs or bypass paths.
+Recheck final instruction occurrences before publishing or admitting any such
+candidate. The reason to carry a small explicit witness is that `TAY`
+has no storage operand and a source span alone can match multiple machine
+occurrences. No new public format or general availability pass is proposed.
+
+First qualification probe: separately verify the selected `size`, bounds-on
+PAL/6581 build at 4 B / 8 nominal cycles for `TAY; JSR touch`, the real
+`column`-in-Y ranges, and the absent home. Then verify both optimized
+goals and bounds settings and compare `none` unchanged. This slice still
+needs preflight, independent tests and executable proof; no reduction beyond
+231 PRG bytes is claimed.
+
 ### Verification history
 
 | Gate | Result |

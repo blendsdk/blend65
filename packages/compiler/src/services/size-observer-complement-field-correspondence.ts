@@ -779,6 +779,7 @@ export function unchanged(
   copyProof?: ParameterCopyProof,
   foldProof?: FoldProof,
 ): boolean {
+  const retainedStores = new Map<string, string>();
   if (foldProof !== undefined) {
     // A fold is a paired substitution. Reusing one endpoint as a different
     // replacement could discharge state on only one side of the comparison.
@@ -791,6 +792,21 @@ export function unchanged(
       )
         return false;
     for (const key of replacements.values()) if (foldProof.selected.has(key)) return false;
+    for (const [key, fold] of foldProof.reference) {
+      const [left, right] =
+        key === fold.transfer.key
+          ? [fold.store, fold.originalStore]
+          : [fold.originalStore, fold.store];
+      if (
+        removed.has(left.key) ||
+        replacements.has(left.key) ||
+        forwarded?.has(left.key) ||
+        copyProof?.copies.has(left.key) ||
+        (retainedStores.has(left.key) && retainedStores.get(left.key) !== right.key)
+      )
+        return false;
+      retainedStores.set(left.key, right.key);
+    }
   }
   if (before.mapping.size !== after.mapping.size) return false;
   for (const [source] of before.mapping) if (!after.mapping.has(source)) return false;
@@ -895,6 +911,8 @@ export function unchanged(
     if (
       left.length !== right.length ||
       left.some((item, index) => {
+        const retainedStore = retainedStores.get(item.key);
+        if (retainedStore !== undefined && retainedStore !== right[index]!.key) return true;
         if (replacements.has(item.key)) return replacements.get(item.key) !== right[index]!.key;
         const operand = item.source.operand,
           redirected =

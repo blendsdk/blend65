@@ -49,6 +49,6 @@ describe("register retention keeps the selected construction", () => {
   it("keeps the low-byte construction for adjacent declared-local reloads in size mode", async () => {
     const artifacts = await buildProfileSource(source, target, "size");
     expect(selected(artifacts.costs)).toEqual(["closed:low-byte:full"]);
-    expect(artifacts.prg.length).toBe(1084);
+    expect(artifacts.prg.length).toBe(1083);
   }, 180_000);
 });

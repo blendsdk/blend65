@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { effectFixture } from "../../test-support/size-observer-effects-fixture.js";
 import { machineInstruction } from "../machine/lower-control.js";
+import { unchanged } from "./size-observer-complement-field-correspondence.js";
 import { body, key, side } from "./size-observer-complement-field-layout.js";
 import type { Body, Item } from "./size-observer-complement-field-layout.js";
 import { foldedRegisterReloads } from "./size-observer-register-retention.js";
@@ -34,7 +35,8 @@ function views(
     | "indexed-store"
     | "indexed-reload"
     | "callee-alias"
-    | "common-clobber",
+    | "common-clobber"
+    | "adjacent-repeated-store",
 ) {
   const input = effectFixture(
     variant === "common-clobber"
@@ -66,7 +68,11 @@ function views(
     throw new Error("Expected direct store and call operands");
   const destination = call.source.operand.label;
   const cpu = checked.profile.cpu;
-  const tay = machineInstruction(cpu, "tay", "implied", null, [], store.source.source);
+  const adjacent = variant === "adjacent-repeated-store";
+  const sourceStore: Item = adjacent
+    ? { ...store, source: { ...store.source, source: null } }
+    : store;
+  const tay = machineInstruction(cpu, "tay", "implied", null, [], sourceStore.source.source);
   const lda = machineInstruction(cpu, "lda", "immediate", { kind: "immediate", value: 7 }, []);
   const php = machineInstruction(cpu, "php", "implied", null, []);
   const clobber = machineInstruction(cpu, "ldy", "immediate", { kind: "immediate", value: 7 }, []);
@@ -80,7 +86,7 @@ function views(
     source: { ...store.source, mode: "absolute-y" },
     instruction: { ...store.instruction, mode: "absolute-y" },
   };
-  const retainedStore = variant === "indexed-store" ? indexedStore : store;
+  const retainedStore = variant === "indexed-store" ? indexedStore : sourceStore;
   const suffix = [
     successor,
     ...(variant === "common-clobber" ? [reload, { ...reload, source: iny, instruction: iny }] : []),
@@ -89,14 +95,15 @@ function views(
   const positions = (list: readonly Item[]) =>
     list.map((item, index) => ({ ...item, index, key: key(before.actual, call.block, index) }));
   const otherBlocks = before.items.filter((item) => item.block !== call.block);
+  const prefix = [...items.slice(0, store.index), ...(adjacent ? [retainedStore] : [])];
   const afterItems = positions([
-    ...items.slice(0, store.index),
+    ...prefix,
     retainedStore,
     ...(variant === "late-transfer" ? [intervening] : []),
     transfer,
-    call,
+    ...(adjacent ? [] : [call]),
     ...(variant === "live-flags" ? [flagObserver] : []),
-    ...suffix,
+    ...(adjacent ? [intervening, ...suffix.slice(1)] : suffix),
   ]);
   const { shared } = before.view;
   const physical = shared.layout.program;
@@ -143,7 +150,7 @@ function views(
   };
   const operand = store.source.operand;
   const plainItems = positions(
-    [...items.slice(0, reload.index + 1), ...suffix].map((item) => {
+    [...prefix, store, ...(adjacent ? [] : [call]), reload, ...suffix].map((item) => {
       if (item === store) return retainedStore;
       if (variant === "wrong-byte" && item === reload)
         return { ...item, source: { ...item.source, operand: { ...operand, offset: 1 } } };
@@ -177,6 +184,60 @@ describe("retained-register observer correspondence", () => {
       const fold = foldedRegisterReloads(left, right, cpu);
       expect([...fold.reference.keys()]).toEqual([leftKey]);
       expect([...fold.selected.keys()]).toEqual([rightKey]);
+    }
+  });
+
+  it("pairs the adjacent reload with the second identical store even if the successor differs", () => {
+    const { before, after, reload, transfer, cpu } = views("adjacent-repeated-store");
+    for (const [left, right, leftKey, rightKey] of [
+      [before, after, reload, transfer],
+      [after, before, transfer, reload],
+    ] as const) {
+      const fold = foldedRegisterReloads(left, right, cpu);
+      expect([...fold.reference.keys()]).toEqual([leftKey]);
+      expect([...fold.selected.keys()]).toEqual([rightKey]);
+      const proof = fold.reference.get(leftKey);
+      if (proof === undefined) throw new Error("Expected the adjacent fold");
+      expect(proof.store.index).toBe(proof.transfer.index - 1);
+      expect(proof.originalStore.index).toBe(proof.store.index);
+      const leftStore = leftKey === proof.transfer.key ? proof.store : proof.originalStore;
+      const rightStore = leftKey === proof.transfer.key ? proof.originalStore : proof.store;
+      const leftNext = left.items.find(
+        (item) => item.block === leftStore.block && item.index === leftStore.index + 2,
+      )!;
+      const rightNext = right.items.find(
+        (item) => item.block === rightStore.block && item.index === rightStore.index + 2,
+      )!;
+      const replacements = new Map([[leftNext.key, rightNext.key]]);
+      expect(
+        unchanged(
+          left,
+          right,
+          new Set(),
+          replacements,
+          false,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          fold,
+        ),
+      ).toBe(true);
+      // A second proof cannot delete the store whose value the transfer uses.
+      expect(
+        unchanged(
+          left,
+          right,
+          new Set([leftStore.key]),
+          replacements,
+          false,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          fold,
+        ),
+      ).toBe(false);
     }
   });
 
