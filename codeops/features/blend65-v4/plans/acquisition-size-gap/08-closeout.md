@@ -1,10 +1,10 @@
 # Acquisition size gap — measured non-win
 
 > **Issue**: [#145](https://github.com/blendsdk/blend65/issues/145)
-> **Status**: Documented non-win; the issue remains the tracked size-floor debt
-> **Recorded**: 2026-11-15
+> **Status**: Row 11 re-measurement complete; #145 remains the tracked size-floor debt
+> **Measured**: 2026-11-29 at `1576c6a7`
 
-## Measurement
+## Original measurement (2026-11-15)
 
 | Form | Payload | General | Combined | ZP | Stack | Normal cycles |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -14,11 +14,11 @@
 
 The safe baseline is pinned at 943 (`f258bc76…`). The observed 934 artifact came from the
 fresh-zero shift order, which the complete checkpoint found runtime-invalid; it is not a win until
-#131's fold proof is corrected. and bounded by the 963-byte acquisition gate in
+#131's fold proof is corrected. The unchanged acquisition gate is 963 bytes in
 `test/rd05/input-acquisition-output.spec.test.ts`. The `size` mode orders bytes before cycles, so
 the slower 877-byte expert is the correct byte minimum for this objective.
 
-## Missing transform
+## Original diagnosis (superseded)
 
 The 149-byte looped acquisition form is not admitted to the `size` frontier. The required
 composition is:
@@ -30,7 +30,7 @@ composition is:
 The saved 701/725 and acquisition 935/963 gates remain green. No runtime, source restriction or
 oracle was weakened; the current output remains the `size` winner among the admitted candidates.
 
-## Acceptance disposition
+## Original acceptance disposition
 
 | Acceptance | State |
 | --- | --- |
@@ -39,8 +39,68 @@ oracle was weakened; the current output remains the `size` winner among the admi
 | 877-byte payload winner or a measured non-win | **Measured non-win**: 935 vs 877, delta 58. |
 | C64 profile/VICE preservation | No code change; the four-profile acquisition oracle and the existing VICE journeys are unchanged and green in the latest host checkpoint. |
 
-## Next unit
+## Current complete artifact
 
-A size-frontier recipe for the looped acquisition form, owned by #145. The smallest proof is the
-complete looped artifact at 877/898/912/14/5 with the same behavioral oracle; the transform must not
-weaken the saved or acquisition gates.
+| Form | Payload / PRG bytes | General / ZP / combined resident bytes | Generated stack | Scratch |
+| --- | --- | --- | --- | --- |
+| Current `size` acquisition | 935 / 937 | 969 / 14 / 983 | 6 | 0 |
+| Equal-contract expert small artifact | 877 / 879 | 898 / 14 / 912 | 5 base, 10 with one scoped callback component | 0 |
+| Current minus expert | **58 / 58** | **71 / 0 / 71** | **1** at the base endpoint | **0** |
+
+The unchanged [ordinary caller](../../../../../test/rd05/fixtures/input-caller.blend)
+was built through the public API with ACME 0.97 for PAL and NTSC, each with the
+6581 and 8580 profiles. All four `size` PRGs were identical (`761eb2bb4e87fed8…`),
+as were PAL/6581 `balanced` and `speed`. All four `none` PRGs were identical
+(`f1a80e5f9254604d…`, 2,386 payload bytes). The earlier 968 general / 982
+combined count is superseded by the current resource report. The generated
+six-byte count does not bound unrestricted external NMI stack use.
+
+The [expert artifact qualification](../rd-05-keyboard-input/00-ambiguity-register.md#applied-qualification--2250-cest)
+records nine paths for the small form, including 876 nominal cycles for the
+complete all-high path. The historical 321/513 nominal acquisition-routine
+counts were not refreshed and are not a current whole-program comparison.
+
+## Where the bytes remain
+
+The winning `closed:mixed:compact-looped` recipe **already rolls the eight
+keyboard-row samples in X**. The emitted acquisition body is 243 bytes. Its
+initialization still materializes the fixed snapshot address in a zero-page
+pair and emits eight `LDA #0; LDY #offset; STA (ptr),Y` groups before the
+joystick and quality fields.
+
+| PAL/6581 probe | Payload | What it shows |
+| --- | --- | --- |
+| Existing Closed X/Y and flat-eight siblings | 995 each | Scratch assembly of the observer's input layout. The observer rejects the synchronous scalar-source mismatch. They would still lose by 60 bytes. |
+| Existing Closed low-byte sibling | 1,015 | Scratch assembly of the observer's input layout. The observer rejects ambiguous counter-read correspondence. It would still lose by 80 bytes. |
+| Aggregate fill in a scratch library copy (`rows: [; 0]`) | 898 | The existing Y fill loop moves the row-clear window from 56 to 19 bytes and the acquisition body from 243 to 206 bytes. General / ZP / combined becomes 932 / 14 / 946; stack 6, scratch 0. |
+| Direct selected-result home probe with unchanged source | 935 | A scratch compiler change at the direct-home admission did not move the selected output. |
+
+The 898-byte build is **21 payload bytes and one base stack byte above the
+expert**. As assembled, the fill's terminal `CPY #8` sets carry before the
+source `PHP`, where the literal stores preserve an incoming clear carry.
+The later `LDA #2` does not repair carry. The clear window costs 117 instead
+of 90 nominal cycles, before the CIA reads. The scratch build does not prove
+an equal-status rewrite.
+
+## Current disposition
+
+**Verified partial — measured non-win.** Four existing output/identity test
+files passed 23 cases. The existing saved-output and acquisition-effects
+selection passed 33 cases, including 16 acquisition VICE cases across four
+profiles and the saved-output VICE journey. The VICE result applies to the
+unchanged compiler: **VICE-verified / hardware-unverified**. There was no
+compiler, source-library or oracle edit.
+
+#145 owns the remaining 58 payload and 71 resident bytes. The next useful
+compiler proof is compact construction of a fresh nested constant into the
+already-proved fixed result destination. It must preserve the explicit status
+save, ordered device effects, the retained NMI route and caller return, and
+compete as a complete artifact. The separate
+[#230 staging debt](../call-return-linkage/99-execution-plan.md#residuals)
+still accounts for six code bytes that cannot yet be removed.
+
+Lineage: Specification 4.0, expert skill `2.0.4` /
+`0e2a6280ddf77e42252b7a50b85cf9ea3d732b15`;
+[equivalent-work accounting](../../../../../.agents/skills/blend65-domain-expert/references/evidence-parity-and-recovery.md#equivalent-work-accounting)
+and the [cooperative NMI route](../../../../../.agents/skills/blend65-domain-expert/references/c64-memory-and-runtime.md#revision-pinned-nmi-contracts-and-costs).
+Primary source keys: `MOS-PGM-1976`, `MOS-6526-1981`, `CBM-C64-KERNAL-03`.

@@ -299,9 +299,9 @@ Sessions start cold, so each row carries where to begin. No session may edit
 | 8 | Batch C — call and return linkage | #118, #124, #126 | **Delivered: part A (#124, #126) and part B (#118).** One seam, not three: a call in tail position. Measured first, the baselines had moved - #124's byte staging was already gone - so the batch became a tail-transfer rule, a byte-level dead-store rule and their consequences. #118 needs a layout contract placing a body after its sole caller, so it is part B with its oracle frozen beside the record. The oracle came first this time (RED 16/30 before any source change). Reviews found six real defects in the first form, among them two legal programs refused and an unencodable branch from a layout fix that was reverted; the first complete gate found the fourth reference conflict in three rows. Record in `plans/call-return-linkage/99-execution-plan.md`; residuals #222-#237. Part B added the cross-body layout contract and needed three observers taught the continuation; a corpus differential (424 smaller, none larger) caught two observer losses before the gate |
 | 9 | Batch D — cross-call register availability | #104, #127, #128 | **Partial** ([record](../cross-call-register-availability/99-execution-plan.md)). #127, #128/#238 and #240 delivered. PAL/6581 X retention moves the fallback from 916 to 914 PRG B and 40/54 to 38/52 caller bytes/cycles. Bounded #241 shifted-store and adjacent-stage proofs pass the 192-pair replay and full checkpoint. Wider #241 windows and a source-level witness remain open. |
 | 10 | Boing-ball remaining output | T-168 | **Partial** ([branch placement](../boing-ball-parity/99-execution-plan.md#branch-placement-without-changing-the-application-instructions)). PAL/6581 optimized code 998 → 995 B; tick edges 3/5 → 2/4 cycles. Exact PAL replay matched 3,400 ordered stores; active mean 291.568 → 288.816 clocks. Correct resumption verified with one resident NMI per layout. Payload unchanged. Full checkpoint passed; the code gap to the 442 B twin and observer-blocked rewrites remain open. |
-| 11 | Acquisition size gap | T-145 | `../acquisition-size-gap/08-closeout.md`. Re-measure the 58/70-byte gap after the batches, then either admit the 149-byte looped form to the size frontier or close the row on the new measurement |
-| 12 | Composite parity closeout | #95, NMI witness (#70/#83/#96/#97), Input-diagnostic output (#104/#51) | The closeout document linked from each row. These are measured bundles rather than work: they close on the output sessions 4 to 9 produce, which is why they come after them |
-| 13 | Reopen whole-input cost closure | DEF-16, Input recipe mixtures | `../whole-input-cost-closure/00-index.md`, stopped at 29/40 with acquisition 2442 against 963. Run it after the seams land, so it measures the accumulated result instead of the deficits, and it turns the analytical whole-program figures in sessions 4 to 9 into actual ones |
+| 11 | Acquisition size gap | T-145 | **Measured non-win** ([record](../acquisition-size-gap/08-closeout.md)). Four-profile public output is 935 payload B / 983 resident B against 877 / 912. The selected scan already loops in X. Scratch zero-fill reaches 898 payload B but changes carry at the explicit `PHP`. #145 stays open for equal-contract compact snapshot construction. |
+| 12 | Composite parity closeout | #95, NMI witness (#70/#83/#96/#97), Input-diagnostic output (#104/#51) | **Partial** ([recheck](#row-12-composite-parity-recheck)). Joystick and NMI witnesses still miss their output targets. Row 9 qualifies the bounded #104 fallback; broader #104 and #51 layout parity remain open. |
+| 13 | Reopen whole-input cost closure | DEF-16, Input recipe mixtures | **Budget recheck passed; broader proof pending.** Current saved/acquisition are 701/935 against 725/963. The [completed RD-08 plan](../rd-08-optimizer/99-execution-plan.md) already owns those gates and the fixed mixed recipe. Preserve the [stopped checklist](../whole-input-cost-closure/00-index.md) at its historical 29/40. Wider mixtures still need a measured winning candidate or a production requirement; rows 9 and 12 have open proofs. |
 | 14 | Bound precedence qualification | #134 | Already executing within a verified bound; it needs the full phase and frontier that session 13 qualifies |
 | 15 | Partial-initializer inlining | T-155 | `../partial-initializer-inlining/08-closeout.md`. Build the missing unit first - dropping the initializer routine breaks artifact evidence because the initializer source spans no longer map to an emitted machine function - then land the inline selection that was already reached and reverted |
 | 16 | Cross-join NMI consumption | T-152 | `../cross-join-nmi-consumption/99-execution-plan.md`. Needs a per-predecessor consume and an A merge: pop in both arms, insert the else-arm pop, forward the join load from A, drop the wrapper X save |
@@ -329,3 +329,54 @@ roadmap row and its method lives in its own plan folder, most of which already
 exist. Nothing is duplicated across the three, so none of them can disagree with
 another: a session updates its row when it finishes, and this list is edited only
 when the order itself changes.
+
+## Row 12 composite parity recheck
+
+Measured through the public build at `1576c6a7`, with ACME 0.97 and the four
+cooperative PAL/NTSC and 6581/8580 profiles. These are assembled-output and
+nominal 6510 instruction costs.
+
+### Joystick (#95)
+
+The [fixture shapes and expert targets](../rd-05-joystick-library/08-closeout.md#output-costs-and-rd-08-targets)
+were replayed for joystick port 1 and the `joystickUp` predicate. Eight source
+shapes in `none` and `size` give 64 builds. Every profile returned the same
+counts. The table charges the transfer to restoration in `main`, and keeps
+complete loaded payload and resident RAM separate from that function.
+
+| Witness | `none`: main bytes / cycles | `size`: main bytes / cycles | Expert: main bytes / worst cycles | `size`: payload / resident / ZP bytes |
+| --- | --- | --- | --- | --- |
+| Discarded read | 6 / 7 | 6 / 7 | 6 / 7 | 635 / 685 / 0 |
+| Fixed store | 9 / 11 | 9 / 11 | 9 / 11 | 638 / 688 / 0 |
+| Retained sample, two stores | 21 / 27 | 18 / 24 | 12 / 15 | 647 / 698 / 1 |
+| Positive branch, `$2000` / `$20F4` | 21 / 20–25 at both | 19 / 18–23 and 19–23 | 15 / 17 | 6,162 / 6,212 / 1 and 6,406 / 6,456 / 1 |
+| Negated branch, `$2000` / `$20F4` | 35 / 36–41 at both | 27 / 26–31 at both | 15 / 17 | 6,170 / 6,221 / 1 and 6,414 / 6,465 / 1 |
+| Escaping Boolean | 31 / 37 | 23 / 27 | 16 / 19 | 642 / 694 / 1 |
+
+`size` retains one general SFA byte in the negated and escaping cases, and
+zero in the others; stack is two bytes for read/store cases and one for the
+predicate cases; scratch is zero. Fixed-placement payloads include padding.
+The direct reads still meet. Retained A, negation and Boolean materialization
+stay owned by #95.
+
+### NMI and input-diagnostic bundles
+
+The [NMI witnesses](../rd-05-nmi-cia2/08-closeout.md#output-costs-and-optimization-ownership)
+were replayed with the [public address cases](../../../../../test/rd05/nmi-route-output.spec.test.ts),
+[returning-selector control](../../../../../test/rd05/nmi-route-retained-indirect.spec.test.ts)
+and [nested initializer](../../../../../test/rd05/nmi-initializer-only-calls.spec.test.ts):
+five source shapes, two modes and four profiles, 40 builds.
+
+| Endpoint | Current result |
+| --- | --- |
+| #70 address flows | Constant copy and global-plus-one still emit 26 B / 36 cycles and 45 B / 62 cycles inside the NMI scope, against expert 5 B / 6 and 21 B / 30. All three fixtures have 871 B payload; resident RAM is 927 / 931 / 933 B for constant, global and combined. ZP 2, reported generated stack 3, scratch 0. `size` keeps the canonical bytes: the raw write has no proved ordinary-RAM envelope. |
+| #70 nested initializer | The current fixture emits 685 payload / 739 resident B in `none` and 690 / 746 in `size`; its outer initializer shrinks from 36 to 33 code B while the whole artifact grows. The transformed candidate needs a stronger physical-observer proof, so `size` publishes its baseline. Stack 4, ZP 0 → 2, scratch 0. |
+| #83 returning selector | The current retained-IRQ control emits a 58 B `Q` and 866 payload / 923 resident B identically in `none` and `size`. The candidate lacks proof for raw indirect calls and asynchronous observations. This is a related control, not a fresh measurement of the historical 89 B callback and its 29 B expert target. |
+| #96/#97 | The [NMI closeout](../rd-05-nmi-cia2/08-closeout.md#output-costs-and-optimization-ownership) remains the evidence for the local entry and terminal-callback meets. No new equal-contract whole-program win established here. |
+| #104/#51 | The [row 9 record](../cross-call-register-availability/99-execution-plan.md) qualifies 914 PRG B / 38 caller B / 52 caller cycles for the selected PAL/6581 fallback, and 920 PRG B / 41 caller B / 55 caller cycles for the original `none` witness. This does not establish #51 predicate-layout parity. |
+
+Overall status: **verified partial**. The unchanged NMI and joystick assembled
+output suites passed 36 and 124 directed cases respectively. These are output
+checks even though the joystick file is assigned to the VICE tier. No new
+emulator or hardware claim follows from the measurements. See the row 11
+record for expert and tool lineage.
