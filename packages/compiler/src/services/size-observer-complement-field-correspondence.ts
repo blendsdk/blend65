@@ -29,6 +29,7 @@ import {
 } from "./size-observer-complement-field-layout.js";
 import type { Body, Item } from "./size-observer-complement-field-layout.js";
 import type { MachineProgram } from "../machine/machine-types.js";
+import type { FoldProof } from "./size-observer-register-retention.js";
 
 /** Invocation-local accounting; no collection grants source or producer authority. */
 type Changes = {
@@ -601,114 +602,6 @@ export function forwardedLocalReloads(before: Body, after: Body): ReadonlySet<st
   return forwarded;
 }
 
-/** Reference `ldx` folds and their selected `tax` replacements. */
-export interface FoldProof {
-  /** Reference reloads the selected folded into the store. */
-  readonly reference: ReadonlySet<string>;
-  /** Selected `tax` instructions the fold inserted. */
-  readonly selected: ReadonlySet<string>;
-}
-
-/**
- * Prove a selected layout folded a later `ldx local` into a `tax` at the store:
- * the store is the nearest prior write to the same local with no X clobber or
- * call between, the load's N/Z are dead because the next instruction defines
- * them, and the selected has the `tax` but not the reload.
- * @param before Independently bound reference instructions.
- * @param after Independently bound selected instructions.
- * @returns Exact reference and selected items the fold replaces.
- * @example foldedRegisterReloads(before, after)
- */
-export function foldedRegisterReloads(before: Body, after: Body): FoldProof {
-  const reference = new Set<string>(),
-    selected = new Set<string>();
-  for (const block of before.actual.blocks) {
-    const items = before.items.filter((item) => item.block === block);
-    for (let index = 0; index < items.length; index += 1) {
-      const load = items[index]!,
-        target = load.source.opcode === "ldx" ? load.source.operand : undefined;
-      if (
-        target?.kind !== "storage" ||
-        (target.offset ?? 0) !== 0 ||
-        load.source.observerOrigins !== undefined
-      )
-        continue;
-      let store: (typeof items)[number] | undefined;
-      for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
-        const item = items[cursor]!;
-        const operand = item.source.operand;
-        if (
-          item.source.opcode === "sta" &&
-          operand?.kind === "storage" &&
-          operand.requestId === target.requestId
-        ) {
-          store = item;
-          break;
-        }
-        if (
-          item.source.opcode === "jsr" ||
-          item.source.defines.registers.includes("x") ||
-          item.source.uses.registers.includes("x")
-        )
-          break;
-      }
-      if (store === undefined) continue;
-      const afterLoad = items[index + 1];
-      const terminatorFlags =
-        load.block.terminator.kind === "branch" || load.block.terminator.kind === "long-branch"
-          ? load.block.terminator.uses.flags
-          : [];
-      if (
-        afterLoad === undefined
-          ? terminatorFlags.some((flag) => flag === "n" || flag === "z")
-          : !(
-              afterLoad.source.defines.flags.includes("n") &&
-              afterLoad.source.defines.flags.includes("z")
-            )
-      )
-        continue;
-      // A reference zero gate (`CPX #0`) after the count load must survive in
-      // the selected artifact. A fresh-zero lowering omits that gate and relies
-      // on the later LDX's Z; folding the LDX to a TAX at the store would let an
-      // intervening value load own Z and test the value instead of the count.
-      const zeroGate = items
-        .slice(index + 1)
-        .find(
-          (item) =>
-            item.source.opcode === "cpx" &&
-            item.source.operand?.kind === "immediate" &&
-            item.source.operand.value === 0,
-        );
-      if (zeroGate !== undefined) {
-        const selectedGate = after.items.some(
-          (item) =>
-            item.source.opcode === "cpx" &&
-            item.source.operand?.kind === "immediate" &&
-            item.source.operand.value === 0 &&
-            item.source.source === zeroGate.source.source,
-        );
-        if (!selectedGate) continue;
-      }
-      const source = store.source.source ?? load.source.source;
-      const tax = after.items.find(
-        (item) => item.source.opcode === "tax" && item.source.source === source,
-      );
-      const stillLoad = after.items.some(
-        (item) =>
-          item.source.opcode === "ldx" &&
-          item.source.source === load.source.source &&
-          item.source.operand?.kind === "storage" &&
-          item.source.operand.requestId === target.requestId,
-      );
-      if (tax !== undefined && !stillLoad) {
-        reference.add(load.key);
-        selected.add(tax.key);
-      }
-    }
-  }
-  return { reference, selected };
-}
-
 /** Reference copy pairs and the local-to-parameter read redirect proved by the copy rule. */
 export interface ParameterCopyProof {
   /** Reference `lda parameter; sta local` occurrences the selected may omit. */
@@ -886,6 +779,19 @@ export function unchanged(
   copyProof?: ParameterCopyProof,
   foldProof?: FoldProof,
 ): boolean {
+  if (foldProof !== undefined) {
+    // A fold is a paired substitution. Reusing one endpoint as a different
+    // replacement could discharge state on only one side of the comparison.
+    for (const key of foldProof.reference.keys())
+      if (
+        removed.has(key) ||
+        replacements.has(key) ||
+        forwarded?.has(key) ||
+        copyProof?.copies.has(key)
+      )
+        return false;
+    for (const key of replacements.values()) if (foldProof.selected.has(key)) return false;
+  }
   if (before.mapping.size !== after.mapping.size) return false;
   for (const [source] of before.mapping) if (!after.mapping.has(source)) return false;
   const used = new Set<string>();

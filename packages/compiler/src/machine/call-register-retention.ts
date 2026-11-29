@@ -76,6 +76,8 @@ interface CalleeFootprint {
   readonly registers: ReadonlySet<string>;
   /** Homes any reachable instruction names. */
   readonly homes: ReadonlySet<string>;
+  /** Walked bodies, for checking actual write addresses when homes have been bound. */
+  readonly bodies: ReadonlySet<MachineFunction>;
 }
 
 /**
@@ -104,17 +106,25 @@ function calleeFootprint(
     for (const block of body.blocks)
       for (const instruction of block.instructions) {
         if (VECTORED.has(instruction.opcode)) return null;
-        if (
-          (instruction.opcode === "jsr" || instruction.opcode === "jmp") &&
-          instruction.operand?.kind !== "label"
-        )
-          return null;
+        if (instruction.opcode === "jsr" && plainEntryLabel(instruction) === undefined) return null;
+        if (instruction.opcode === "jmp") {
+          const operand = instruction.operand;
+          if (
+            instruction.mode !== "absolute" ||
+            operand?.kind !== "label" ||
+            operand.addressByte !== undefined ||
+            operand.transform !== undefined ||
+            operand.addressTransform !== undefined ||
+            (operand.offset ?? 0) !== 0
+          )
+            return null;
+        }
         for (const register of registersTouched(instruction)) registers.add(register);
         for (const home of homesNamed(instruction)) homes.add(home);
       }
     pending.push(...controlTargets(body));
   }
-  return Object.freeze({ registers, homes });
+  return Object.freeze({ registers, homes, bodies: walked });
 }
 
 /** One accepted store, reload and the register that carries the byte between them. */
@@ -122,6 +132,113 @@ interface Retention {
   readonly store: number;
   readonly load: number;
   readonly register: IndexRegister;
+}
+
+/** Resolve an unindexed storage byte; an indexed mode may access a different byte at run time. */
+export function retentionByteAccess(
+  instruction: MachineInstruction,
+  direction: "read" | "write",
+): ReturnType<typeof storageAccess> {
+  return (instruction.mode === "storage" ||
+    instruction.mode === "absolute" ||
+    instruction.mode === "zero-page") &&
+    instruction.operand?.kind === "storage" &&
+    instruction.operand.addressByte === undefined
+    ? storageAccess(instruction, direction)
+    : null;
+}
+
+/**
+ * Check an exact store-to-reload interval against one machine construction.
+ * Returns whether the interval crosses a call, or null if moving the byte
+ * transfer would change a register, home or N/Z observation. The caller
+ * separately proves the store and reload name the same private byte.
+ */
+export function registerRetentionWindowQuery(
+  bodies: readonly MachineFunction[],
+  mayOverwrite?: (instruction: MachineInstruction, requestId: string, offset: number) => boolean,
+) {
+  const owners = bodiesByLabel(bodies);
+  const footprints = new Map<string, CalleeFootprint | null>();
+  const overwrites = new Map<CalleeFootprint, Map<string, boolean>>();
+  /** A bound layout may reuse an address under a different request identity. */
+  const aliases = (footprint: CalleeFootprint, requestId: string, offset: number): boolean => {
+    if (mayOverwrite === undefined) return false;
+    let writes = overwrites.get(footprint);
+    if (writes === undefined) {
+      writes = new Map();
+      overwrites.set(footprint, writes);
+    }
+    const byte = JSON.stringify([requestId, offset]);
+    let overlaps = writes.get(byte);
+    if (overlaps === undefined) {
+      overlaps = [...footprint.bodies].some((body) =>
+        body.blocks.some((block) =>
+          block.instructions.some((instruction) => mayOverwrite(instruction, requestId, offset)),
+        ),
+      );
+      writes.set(byte, overlaps);
+    }
+    return overlaps;
+  };
+  return (
+    producer: MachineInstruction | undefined,
+    intervening: readonly MachineInstruction[],
+    successor: MachineInstruction | undefined,
+    register: IndexRegister,
+    requestId: string,
+    offset = 0,
+  ): boolean | null => {
+    let transferFlagsSettled = provedProducer(producer, "a");
+    let reloadFlagsChanged = false;
+    let crossesCall = false;
+    for (const instruction of intervening) {
+      if (instruction.opcode === "jsr") {
+        const label = plainEntryLabel(instruction);
+        if (label === undefined || instruction.loadUnitRole !== undefined) return null;
+        if (!footprints.has(label)) footprints.set(label, calleeFootprint(owners, label));
+        const footprint = footprints.get(label);
+        if (
+          footprint == null ||
+          footprint.registers.has(register) ||
+          footprint.homes.has(requestId) ||
+          aliases(footprint, requestId, offset) ||
+          (!transferFlagsSettled && !calleeRewritesFlags(owners, instruction))
+        )
+          return null;
+        crossesCall = true;
+        reloadFlagsChanged = true;
+        transferFlagsSettled = true;
+        continue;
+      }
+      if (
+        LEAVES.has(instruction.opcode) ||
+        registersTouched(instruction).has(register) ||
+        mayOverwrite?.(instruction, requestId, offset) === true ||
+        (homesNamed(instruction).includes(requestId) &&
+          (!READS_STORAGE.has(instruction.opcode) || READ_MODIFY_WRITE.has(instruction.opcode)))
+      )
+        return null;
+      const definesN = instruction.defines.flags.includes("n");
+      const definesZ = instruction.defines.flags.includes("z");
+      if (!transferFlagsSettled) {
+        if (instruction.uses.flags.includes("n") || instruction.uses.flags.includes("z"))
+          return null;
+        transferFlagsSettled = definesN && definesZ;
+      }
+      reloadFlagsChanged ||= definesN || definesZ;
+    }
+    if (
+      reloadFlagsChanged &&
+      (successor === undefined ||
+        !successor.defines.flags.includes("n") ||
+        !successor.defines.flags.includes("z") ||
+        successor.uses.flags.includes("n") ||
+        successor.uses.flags.includes("z"))
+    )
+      return null;
+    return crossesCall;
+  };
 }
 
 /**
@@ -175,12 +292,7 @@ export function callRegisterRetention(
   const current = new Map(bodies.map((body) => [body.id, body] as const));
   for (const item of items) current.set(item.id, item);
   const all = [...current.values()];
-  const owners = bodiesByLabel(all);
-  const footprints = new Map<string, CalleeFootprint | null>();
-  const footprintOf = (label: string): CalleeFootprint | null => {
-    if (!footprints.has(label)) footprints.set(label, calleeFootprint(owners, label));
-    return footprints.get(label)!;
-  };
+  const window = registerRetentionWindowQuery(all);
   const namedElsewhere = (requestId: string, owner: MachineFunction): boolean =>
     all.some(
       (body) =>
@@ -224,26 +336,19 @@ export function callRegisterRetention(
     at: number,
   ): Retention | undefined => {
     const store = instructions[at]!;
-    const written = store.opcode === "sta" ? storageAccess(store, "write") : null;
-    if (
-      written === null ||
-      store.operand?.kind !== "storage" ||
-      store.operand.addressByte !== undefined
-    )
-      return undefined;
+    const written = store.opcode === "sta" ? retentionByteAccess(store, "write") : null;
+    if (written === null) return undefined;
     let load = -1;
     let register: IndexRegister | undefined;
     for (let cursor = at + 1; cursor < instructions.length; cursor += 1) {
       const instruction = instructions[cursor]!;
-      const read = storageAccess(instruction, "read");
+      const read = retentionByteAccess(instruction, "read");
       const candidate = (Object.keys(LOAD_FOR) as IndexRegister[]).find(
         (name) => LOAD_FOR[name] === instruction.opcode,
       );
       if (
         candidate !== undefined &&
         read !== null &&
-        instruction.operand?.kind === "storage" &&
-        instruction.operand.addressByte === undefined &&
         read.requestId === written.requestId &&
         read.offset === written.offset
       ) {
@@ -262,28 +367,14 @@ export function callRegisterRetention(
     const reload = instructions[load]!;
     if (reload.noReloadFold === true || reload.observerOrigins !== undefined) return undefined;
     if (!ownHome(fn, written.requestId)) return undefined;
-    let flagsChanged = false;
-    let crossesCall = false;
-    for (let cursor = at + 1; cursor < load; cursor += 1) {
-      const instruction = instructions[cursor]!;
-      if (instruction.opcode === "jsr") {
-        crossesCall = true;
-        const label = plainEntryLabel(instruction);
-        const footprint = label === undefined ? null : footprintOf(label);
-        if (
-          instruction.loadUnitRole !== undefined ||
-          footprint === null ||
-          footprint.registers.has(register) ||
-          footprint.homes.has(written.requestId)
-        )
-          return undefined;
-        flagsChanged = true;
-        continue;
-      }
-      if (registersTouched(instruction).has(register)) return undefined;
-      if (instruction.defines.flags.includes("n") || instruction.defines.flags.includes("z"))
-        flagsChanged = true;
-    }
+    const crossesCall = window(
+      instructions[at - 1],
+      instructions.slice(at + 1, load),
+      instructions[load + 1],
+      register,
+      written.requestId,
+    );
+    if (crossesCall === null) return undefined;
     // Without a call between them, a declared local's store and reload are
     // compared by the size observers instruction for instruction between the
     // reference and each construction, and a layout that keeps them adjacent
@@ -291,41 +382,7 @@ export function callRegisterRetention(
     // would refuse that construction. A compiler temporary carries no such
     // correspondence, so it is folded either way.
     if (!crossesCall && !privateMainTemporary(program, written.requestId)) return undefined;
-    if (!provedProducer(instructions[at - 1], "a") && !transferFlagsDead(instructions, at, load))
-      return undefined;
-    if (flagsChanged) {
-      const after = instructions[load + 1];
-      if (
-        after === undefined ||
-        !after.defines.flags.includes("n") ||
-        !after.defines.flags.includes("z") ||
-        after.uses.flags.includes("n") ||
-        after.uses.flags.includes("z")
-      )
-        return undefined;
-    }
     return Object.freeze({ store: at, load, register });
-  };
-
-  /**
-   * Whether N and Z set by a transfer right after the store are overwritten
-   * before anything reads them. Reaching the reload unchanged is also fine: the
-   * reload set the same two flags from the same byte.
-   */
-  const transferFlagsDead = (
-    instructions: readonly MachineInstruction[],
-    at: number,
-    load: number,
-  ): boolean => {
-    for (let cursor = at + 1; cursor < load; cursor += 1) {
-      const instruction = instructions[cursor]!;
-      if (instruction.opcode === "jsr") return calleeRewritesFlags(owners, instruction);
-      if (instruction.uses.flags.includes("n") || instruction.uses.flags.includes("z"))
-        return false;
-      if (instruction.defines.flags.includes("n") && instruction.defines.flags.includes("z"))
-        return true;
-    }
-    return true;
   };
 
   const changed = new Map<

@@ -1,14 +1,13 @@
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import type { BindingId } from "../frontend/semantic-types.js";
+import { retentionByteAccess } from "../machine/call-register-retention.js";
 import { bindingLabel, machineSuccessors, semanticSuccessors } from "../machine/lower-control.js";
-import {
-  literalResolver,
-  valueDefinitions,
-} from "../semantic/aggregate-place-proof.js";
+import { literalResolver, valueDefinitions } from "../semantic/aggregate-place-proof.js";
 import type { FixedLoopFacts } from "../semantic/fixed-loop-facts.js";
 import type { MachineBlock } from "../machine/machine-types.js";
 import type { SemanticFunction, SemanticOperation } from "../semantic/operations.js";
 import type { Body, Item } from "./size-observer-complement-field-layout.js";
+import type { FoldProof, RetainedRegisterFold } from "./size-observer-register-retention.js";
 import type { FinalObserverInput } from "./size-observers.js";
 
 /** One source store to the accumulator binding. */
@@ -41,21 +40,34 @@ function sameSpan(
 }
 
 /**
- * Read the nearest index-register load before one store in the same actual block.
- * The caller still verifies that the loaded private byte is the semantic index root.
+ * Find the private byte feeding the store's index, including a matched earlier
+ * transfer. Only the proved interval may contain a call; after it, a new
+ * definition or a call invalidates the earlier transfer.
  */
-function indexLoad(pair: Body, sink: Item, opcode: "ldy" | "ldx"): Item | null {
-  return (
-    pair.items
-      .filter((item) => item.block === sink.block && item.index < sink.index)
-      .reverse()
-      .find(
-        (item) =>
-          item.source.opcode === opcode &&
-          item.source.operand?.kind === "storage" &&
-          (item.source.operand.offset ?? 0) === 0,
-      ) ?? null
+function indexHome(
+  pair: Body,
+  sink: Item,
+  opcode: "ldy" | "ldx",
+  folds: ReadonlyMap<string, RetainedRegisterFold> | undefined,
+): Item | null {
+  const prefix = pair.items.filter((item) => item.block === sink.block && item.index < sink.index);
+  const register = opcode === "ldx" ? "x" : "y";
+  const transfer = register === "x" ? "tax" : "tay";
+  const latestFold = prefix.findLast(
+    (item) => item.source.opcode === transfer && folds?.get(item.key)?.transfer === item,
   );
+  const fold = latestFold === undefined ? undefined : folds?.get(latestFold.key);
+  if (fold !== undefined && fold.continuationIndex > sink.index) return null;
+  for (let index = prefix.length - 1; index >= 0; index -= 1) {
+    const item = prefix[index]!;
+    if (fold !== undefined && item.index === fold.continuationIndex - 1) return fold.store;
+    if (["jsr", "jmp", "brk", "rts", "rti"].includes(item.instruction.opcode)) return null;
+    if (item.instruction.defines.registers.includes(register))
+      return item.source.opcode === opcode && retentionByteAccess(item.source, "read") !== null
+        ? item
+        : null;
+  }
+  return null;
 }
 
 /** A guard load/cmp pair must be the final two instructions of the branch block. */
@@ -92,7 +104,11 @@ function stopBlock(pair: Body, label: string, store: string): boolean {
 /** Identify the branch form that sends an out-of-range index to the shared stop block. */
 function guardedEdge(block: MachineBlock, store: string): { readonly stop: string } | null {
   const terminator = block.terminator;
-  if (terminator.kind === "branch" && terminator.opcode === "bcs" && terminator.fallthrough === store)
+  if (
+    terminator.kind === "branch" &&
+    terminator.opcode === "bcs" &&
+    terminator.fallthrough === store
+  )
     return { stop: terminator.target };
   if (
     terminator.kind === "long-branch" &&
@@ -196,15 +212,14 @@ function accumulatorBound(
       candidate?.kind === "load" &&
       candidate.place.path.length === 0 &&
       bindingIdentityKey(candidate.place.root) === key;
-    if (!((self(left) && literal(value.right) === 1n) || (self(right) && literal(value.left) === 1n)))
+    if (
+      !((self(left) && literal(value.right) === 1n) || (self(right) && literal(value.left) === 1n))
+    )
       return null;
   }
   for (const block of fn.blocks)
     for (const operation of block.operations)
-      if (
-        operation.kind === "place-address" &&
-        bindingIdentityKey(operation.place.root) === key
-      )
+      if (operation.kind === "place-address" && bindingIdentityKey(operation.place.root) === key)
         return null;
   if (updates.length === 0) return initial < BigInt(extent) ? initial : null;
   const updateBlocks = new Set(updates.map(({ block }) => block.id));
@@ -256,6 +271,7 @@ function accumulatorBound(
  * @param fn Exact source function whose stores are being observed.
  * @param before Original actual body.
  * @param after Selected actual body.
+ * @param folds Exact retained register definitions already proved in these bodies.
  * @returns Guard maxima per semantic store, or the first inconsistent premise.
  * @example const guards = deriveRuntimeStoreGuards(input, fn, before, after);
  */
@@ -264,6 +280,7 @@ export function deriveRuntimeStoreGuards(
   fn: SemanticFunction,
   before: Body,
   after: Body,
+  folds?: FoldProof,
 ): StoreGuards | string {
   const definitions = valueDefinitions(fn.blocks);
   const globals = new Set(
@@ -282,7 +299,11 @@ export function deriveRuntimeStoreGuards(
       if (!globals.has(bindingIdentityKey(operation.place.root))) continue;
       const definition = definitions.get(path[0].value);
       if (definition?.kind !== "load" || definition.place.path.length !== 0) continue;
-      const witnesses = [before, after].map((pair) => {
+      const layouts = [
+        [before, folds?.reference],
+        [after, folds?.selected],
+      ] as const;
+      const witnesses = layouts.map(([pair, registerFolds]) => {
         const sinks = pair.items.filter(
           (item) =>
             item.source.source === operation.span &&
@@ -300,9 +321,9 @@ export function deriveRuntimeStoreGuards(
           return "Runtime store guard targets another object";
         const opcode = indexOpcode(sink.source.mode);
         if (opcode === null) return "Runtime store guard has no index register";
-        const loaded = indexLoad(pair, sink, opcode);
+        const loaded = indexHome(pair, sink, opcode, registerFolds);
         const operand = loaded?.source.operand;
-        if (loaded === null || operand?.kind !== "storage")
+        if (loaded === null || operand?.kind !== "storage" || (operand.offset ?? 0) !== 0)
           return "Runtime store guard has no index load";
         const request = pair.view.requests.get(operand.requestId);
         if (
@@ -362,13 +383,7 @@ export function deriveRuntimeStoreGuards(
             : definition.type.kind === "enum"
               ? 255n
               : 65535n;
-        const maximum = accumulatorBound(
-          input,
-          fn,
-          definition.place.root,
-          extent,
-          limit,
-        );
+        const maximum = accumulatorBound(input, fn, definition.place.root, extent, limit);
         if (maximum !== null) guards.set(operation, new Map([[path[0].value, maximum]]));
         continue;
       }

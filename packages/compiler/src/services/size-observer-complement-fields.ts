@@ -35,11 +35,11 @@ import {
   unchanged,
   copiedParameterLocals,
   deadStageStores,
-  foldedRegisterReloads,
   forwardedLocalReloads,
   matchFieldCorrespondence,
   matchRecordedFieldCaller,
 } from "./size-observer-complement-field-correspondence.js";
+import { foldedRegisterReloads } from "./size-observer-register-retention.js";
 
 /** Source/borrow/Original induction premises already checked by the atomic owner. */
 type Effects = Extract<ResidualEffectsResult, { readonly kind: "complete" }>;
@@ -434,7 +434,7 @@ export function validateFieldComplements(
         ...deadStageStores(before, input.candidate.lowered.program),
       ]),
       copiedParameterLocals(before, after),
-      foldedRegisterReloads(before, after),
+      foldedRegisterReloads(before, after, input.checked.profile.cpu),
     )
   )
     return "Original unchanged callee code disagrees";
@@ -664,7 +664,7 @@ export function validateFieldComplements(
           ...deadStageStores(oldCaller, input.candidate.lowered.program),
         ]),
         copiedParameterLocals(oldCaller, newCaller),
-        foldedRegisterReloads(oldCaller, newCaller),
+        foldedRegisterReloads(oldCaller, newCaller, input.checked.profile.cpu),
       )
     )
       return "Original caller initialization or remaining argument code disagrees";

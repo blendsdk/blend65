@@ -4,7 +4,7 @@
 > [#127](https://github.com/blendsdk/blend65/issues/127),
 > [#128](https://github.com/blendsdk/blend65/issues/128) · **Type**: Task
 > **CodeOps Artifact Schema**: 1
-> **Status**: #127 delivered; #128's reload removed, with the expert window still open. The B1 regression at an explicit source status save is repaired and verified in directed VICE tests. #104's exact witnesses and RV-002 remain open.
+> **Status**: #127 delivered; #128's reload removed, with the expert window still open. The B1 explicit status-save repair and the retained-store part of RV-002 passed verification. #104's exact witnesses and broader #241 acceptance remain open.
 > **Progress**: Parts A and B1 committed; remaining issue and review obligations are tracked below
 > **Last Updated**: 2026-11-28
 
@@ -19,7 +19,7 @@
 | A5 | Implement in the existing owners: bounds emission and the cleanup pipeline | Done |
 | A6 | Canonical identities, implementation tests, corpus differential (bounds as configured and forced on) | Done — below |
 | A7 | Behaviour oracle in VICE: stores, early returns, safety stop for out-of-range indices | Done — 46 / 46, and the affected emulator files on the final code |
-| A8 | Independent reviews (correctness, semantics, SFA/ABI, machine code) and dispositions | Open for RV-002. The B1 explicit status-save repair is verified below. |
+| A8 | Independent reviews (correctness, semantics, SFA/ABI, machine code) and dispositions | B1 explicit status-save repair and the reproduced RV-002 retained-store case verified below. #241 remains open for cases without a retained store and wider acceptance. |
 | A9 | Complete gate and closeout | Gate ran with one failure; see exact results below |
 
 ## The witnesses, measured
@@ -322,7 +322,7 @@ change to a smaller construction. The leaf-in-loop shape is pinned in
   the same request and byte offset, require the transfer at its defining
   store, and recheck the call interval and flag proof. A wider span match
   can associate the transfer with an intervening accumulator clobber.
-  This finding is open and has no deferral ruling.
+  The subsequent retained-store repair and its remaining scope are recorded below.
 - **B1 status regression (major):** In a PAL/6581 build with bounds checks
   off, a real VICE probe saved C/V with an explicit source `asm_php()` after
   `poke($C101, data[seed & 7])`, then read the saved byte through `peek`.
@@ -362,12 +362,63 @@ All three issue states remain open.
 
 ## Verification (row)
 
+### RV-002 repair (#241)
+
+The user authorized proceeding with the candidate-comparison repair on 2026-11-29.
+The acceptance boundary is a retained `STA home` and an exact X/Y reload or transfer
+in the same independently bound block. Both layout directions must agree on the
+source occurrence, byte of the same private request, and actual instruction interval.
+A direct call must leave the retained register and live home alone; the old and new
+N/Z observations must agree. The store, call, following instruction and bus accesses
+stay in the existing checks. Removed temporary stores and unrelated recipe or
+construction changes require their own proof.
+
+- [x] Independently author and run RED on the public selected-construction witness. Six assertions failed on `be6c9c50` as intended: selection, PRG ceiling and retained Y for both read and write.
+- [x] Replace the loose X-only correspondence with the exact retained-store check. The store-guard observer consumes the same bound transfer proof. The six new assertions passed, as did 14 related selection tests.
+- [x] Run public selection and behavior evidence, adversarial matcher checks and affected existing construction tests; independently review the bounded repair. Targeted checks, both independent fix reviews, both host gates and final VICE replay passed.
+- [x] Record measured costs and synchronize the wave board and roadmaps for the green local checkpoint.
+
+Independent review found three ways to accept unequal machine behavior:
+indexed endpoints that merely share a base, a callee write through an
+overlapping physical home, and a literal reload followed by a later index
+clobber before the store. The repair now requires direct symbolic and bound
+endpoints, checks actual write ranges over the complete intervening call
+graph, and walks backward from a store to its reaching index definition.
+The adversarial matcher tests cover both layout directions. These are
+hardening of the approved exact-byte repair; existing source and bounds
+contracts remain authoritative.
+
+The PAL/6581 `balanced` and `size` witnesses select `closed:low-byte:full`
+at 1,135 B for the read and 1,134 B for the write. Each is 109 B smaller
+than `be6c9c50`, and one byte smaller than its rule-disabled build.
+Both `none` PRGs are byte-identical to the baseline. Boing-ball is
+byte-identical in all three measured modes. The retained zero-page store
+and call cost 6 bytes / 11 nominal cycles with `TAY`, versus 7 bytes / 12
+cycles with `LDY`, excluding the shared continuation and callee. The
+optimized programs use 6 B zero page, 2 B stack peak, no scratch, and
+1,539 B / 1,538 B reported resident RAM. The final VICE replay seeded
+0, 8, 128 and 255 independently for each witness, checked all 80 loop-answer
+bytes and 256 array bytes, the touched global, Y and the unchanged SP at
+the completion point (8/8). The repair passed the public pins and all
+nine matcher tests; those mutations are machine-level controls rather
+than observed source-level miscompilations. The earlier no-call witness
+still selects the original 1,084 B low-byte artifact. #241 remains open:
+this repair does not prove a removed temporary store, re-enable the
+declared-local no-call fold, or establish corpus-wide selection identity.
+
+**Task verify:** build and typecheck, directed host/matcher and serialized VICE
+tests, then `yarn test:changed --host` and `yarn test` at the local checkpoint.
+The complete VICE gate remains required at phase closeout.
+
+### Verification history
+
 | Gate | Result |
 | --- | --- |
 | Commits | `14119af0` (part A), `39f4ebe5` (B1) |
 | Row 9 acquisition and saved-query output guards after the status-save repair | 37/37 across `input-acquisition-output`, `input-saved-query-output`, `optimizer-acquisition-output`, and `optimizer-saved-output` |
 | `yarn test:changed --host` on the status-save repair | Passed: 1,360 fast, 1,384 compiler machine, 2 VICE regression, and 6,378 root host tests. |
 | `yarn build`, `yarn typecheck`, `yarn test` on the status-save repair | Passed. Compiler 275 files / 4,664 passed and 2 skipped; CLI, language server and VS Code suites passed; root host 297 files / 6,378 passed. |
+| Retained-store repair, local checkpoint | Build, typecheck, `yarn test:changed --host`, and `yarn test` passed. Compiler 276 files / 4,673 passed and 2 skipped; root host 298 files / 6,384 passed. Directed VICE suites 31/31, plus 8/8 final read/write probes. Full VICE was not run for this bounded checkpoint. |
 | Complete gate `yarn test:full` on `39f4ebe5` | Exited 1. Install, build and typecheck passed; nine identities unchanged; root host 297 files / 6,376 passed; VICE 2,503 passed, 4 skipped, 1 failed (`vic-collision`, #191); two isolated reruns passed 16 / 16 each |
 | Emulator claims | VICE-verified / hardware-unverified |
 
@@ -377,6 +428,7 @@ Part A adds a transitive call-crossing fact for Y and X, but the canonical
 two-call caller still has the staging that #104 part 2 owns. B1 uses direct
 indexing when the borrowed base is known; the exact #104 part 1 witness is
 still refused, with admission tracked by #240. #128's remaining 2 B / 3-cycle
-window gap is tracked in #238; RV-002 remains open in #241. These are open
-obligations rather than qualified wins. No expressiveness-ledger row changed.
+window gap is tracked in #238. RV-002's reproduced retained-store cases are
+repaired; #241 retains the wider acceptance scope named above. No
+expressiveness-ledger row changed.
 Other residuals: #239, #242, #243.

@@ -17,10 +17,10 @@ import type { Body, Item } from "./size-observer-complement-field-layout.js";
 import {
   copiedParameterLocals,
   deadStageStores,
-  foldedRegisterReloads,
   forwardedLocalReloads,
   unchanged,
 } from "./size-observer-complement-field-correspondence.js";
+import { foldedRegisterReloads } from "./size-observer-register-retention.js";
 import { bitSafe } from "./size-observer-complement-field-state.js";
 import { findNamedObjectBacking } from "./size-observer-backing.js";
 import { matchLowByteReadInputs } from "./size-observer-low-byte-read-inputs.js";
@@ -1095,6 +1095,10 @@ export function matchLowByteOccurrences(
       }
     }
   }
+  const folds =
+    source.id === input.checked.program.semantic.main
+      ? foldedRegisterReloads(before, after, input.checked.profile.cpu)
+      : undefined;
   if (
     source.id === input.checked.program.semantic.main &&
     !unchanged(
@@ -1110,7 +1114,7 @@ export function matchLowByteOccurrences(
         ...deadStageStores(before, input.candidate.lowered.program),
       ]),
       copiedParameterLocals(before, after),
-      foldedRegisterReloads(before, after),
+      folds,
     )
   )
     return "Composed main remaining code disagrees";
@@ -1118,7 +1122,7 @@ export function matchLowByteOccurrences(
   if (typeof readInputs === "string") return readInputs;
   accessesBefore.push(...readInputs.before);
   accessesAfter.push(...readInputs.after);
-  const accessGuards = deriveRuntimeStoreGuards(input, source, before, after);
+  const accessGuards = deriveRuntimeStoreGuards(input, source, before, after, folds);
   if (typeof accessGuards === "string") return accessGuards;
   return {
     source,
