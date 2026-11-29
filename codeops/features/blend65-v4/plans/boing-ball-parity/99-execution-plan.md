@@ -282,3 +282,53 @@ distinguish those duties, needed on every path, from saving state only for a
 normal return. The earlier dead-restoration unit preserved all entry captures
 and its canonical public snapshot oracle. The 335 B gap is a measurement, not
 a safe-removal estimate.
+
+### Candidate: omit snapshots used only on return
+
+A scratch compiler build left the live cooperative setup unchanged and skipped
+return-only saves for the existing call-free, source-and-machine-proved
+nonreturning class. The shipped `none` reference remained byte-identical. Both
+optimizing modes built 679 code bytes, down 319 from 998, with a 52-byte entry
+instead of 371 bytes and the same 7,167-byte payload. The prototype left the
+old snapshot reservation in the memory map; this measurement credits no RAM
+or stack saving. There is no runtime or selection-corpus result for the
+prototype. The independent challenge found it removed one observable write:
+`PHP` writes page one, and the existing nonreturnability proof permits a
+literal source read from that page. The 679 B experiment is therefore not
+the acceptance shape.
+
+Use the existing nonreturnability proof and cooperative constructor. Keep
+both `$0000/$0001` readbacks and the ordered latch/direction writes, CIA2
+direction read/modify/write, VIC initialization, binary arithmetic and the
+incoming interrupt mask. Retain `PHP; PLA` and its one-byte transient stack
+charge. Keep the save reservation for this unit; `restoreRequired: false`
+alone retains its current meaning. Prove the discarded VIC reads are
+non-consuming and that no permitted source, debugger or firmware observer
+needs the removed captures. Retained external NMI firmware and aggregate
+timing remain unproved; this change cannot assume a stock NMINV predecessor
+for a program that never installs one. `none`, returning variants, and
+unproved cases keep the current entry contract. Its preflight, independent
+source and cost tests, and new VICE evidence are outstanding.
+
+A second scratch build kept `PHP; PLA; CLD`, held the two processor-port
+readbacks in the same registers as before, and emitted **55 B of entry
+code**. Both optimizing goals produced identical **682 B** code images
+versus 998 B today; the `none` hash, payload (7,167 B), zero page (10 B),
+resident RAM (7,247 B) and transient stack (1 B) were unchanged. The
+remaining code gap on this experimental image would be 240 B.
+
+In two PAL/6581 VICE runs, a decimal-mode bootstrap entered startup with
+IRQ masked. The shipped optimized image and the stack-preserving candidate
+matched all 14 tracked port, CIA2 and VIC events. Both had the required
+mapping, bank readback, vector state, display setup, D/I and SP on entry to
+the program. Immediately after the candidate's `PHP`, VICE observed the
+exact incoming status byte with the push flags set at the expected page-one
+address. The monitor sample extends one source `LDA #imm` past the entry
+boundary to collect the last startup store; that instruction writes no
+memory. These are bounded startup probes with a test bootstrap, not
+candidate runtime, timing or full-gate qualification of the compiler.
+
+- [ ] Preflight the optimized nonreturning full-entry variant and require independent startup behavior and assembled cost specifications before edits.
+- [ ] Carry only the existing source and machine nonreturnability proof through the full-entry constructor and startup rebinding; preserve the canonical path and snapshot reservation.
+- [ ] Verify the new startup, all returning and observation barriers, actual abbreviated ACME bytes, ordered boing-ball behavior, and complete-frame timing in serialized VICE.
+- [ ] Obtain independent correctness and SFA/platform/machine review, run both host gates, and verify against current rather than scratch costs.
