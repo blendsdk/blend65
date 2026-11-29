@@ -29,6 +29,7 @@ import type {
 import { helperLiveRequestQuery } from "../storage/interference.js";
 import { storageInventoryHash } from "../storage/closure.js";
 import { foldShiftHome } from "./optimization-shift-home.js";
+import { retainFixedHighAddress } from "./fixed-address-retention.js";
 import { hasHandlerSideIrqInstall } from "../storage/inventory.js";
 import { logicalStorageForLowering, projectMachineStorage } from "../storage/selection.js";
 import {
@@ -620,6 +621,14 @@ function lowerMachineProgramBody(input: MachineLoweringInput): MachineLoweringRe
     // relative to the other.
     if (input.observerEvidence === true && input.metadataOnly !== true)
       optimizedFunctions = foldShiftHome(input.profile.cpu, optimizedFunctions);
+    if (input.optimizationFacts?.retainFixedHighAddress === true)
+      optimizedFunctions = retainFixedHighAddress(
+        optimizedFunctions,
+        startup.startup,
+        [...initialInventory.requests, ...requests],
+        input.profile.cpu,
+        bindingIdentityKey(input.program.semantic.main),
+      );
 
     const uniqueRequests = new Map<string, StorageRequest>();
     for (const request of requests) {

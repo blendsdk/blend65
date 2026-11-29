@@ -723,10 +723,15 @@ const STAGE_READS = new Set([
  * already required by the rule that removed it.
  * @param before Independently bound reference instructions.
  * @param program Complete selected machine program.
+ * @param folds Exact adjacent stage substitutions, which own both their endpoints.
  * @returns Exact reference store items the selected may omit.
  * @example deadStageStores(before, input.candidate.lowered.program)
  */
-export function deadStageStores(before: Body, program: MachineProgram): ReadonlySet<string> {
+export function deadStageStores(
+  before: Body,
+  program: MachineProgram,
+  folds?: FoldProof,
+): ReadonlySet<string> {
   const reads = new Set<string>();
   for (const fn of [program.startup, ...program.functions])
     for (const block of fn.blocks)
@@ -748,7 +753,8 @@ export function deadStageStores(before: Body, program: MachineProgram): Readonly
       !operand.requestId.includes(":retained-value:")
     )
       continue;
-    if (!reads.has(operand.requestId)) dead.add(item.key);
+    if (!reads.has(operand.requestId) && !folds?.deletedStages.some(({ store }) => store === item))
+      dead.add(item.key);
   }
   return dead;
 }
@@ -764,6 +770,7 @@ export function deadStageStores(before: Body, program: MachineProgram): Readonly
  *   held-counter control and bounds premises before this comparison runs.
  * @param redirected Proved forward-edge changes: reference block label to the
  *   selected target. A bottom-tested loop preheader enters its body directly.
+ * @param matched Optional occurrence pairs for a caller that must prove the real suffix.
  * @returns Whether source mappings, edges and every remaining instruction correspond.
  * @example unchanged(before, after, removed, replacements)
  */
@@ -778,9 +785,18 @@ export function unchanged(
   forwarded?: ReadonlySet<string>,
   copyProof?: ParameterCopyProof,
   foldProof?: FoldProof,
+  matched?: Map<Item, Item>,
 ): boolean {
   const retainedStores = new Map<string, string>();
-  if (foldProof !== undefined) {
+  const stageBeforeCuts = new Set<string>();
+  const stageAfterCuts = new Set<string>();
+  const stageReplacements = new Map<string, string>();
+  if (
+    foldProof !== undefined &&
+    (foldProof.reference.size > 0 || foldProof.deletedStages.length > 0)
+  ) {
+    const originalItems = new Map(before.items.map((item) => [item.key, item]));
+    const selectedItems = new Map(after.items.map((item) => [item.key, item]));
     // A fold is a paired substitution. Reusing one endpoint as a different
     // replacement could discharge state on only one side of the comparison.
     for (const key of foldProof.reference.keys())
@@ -793,11 +809,17 @@ export function unchanged(
         return false;
     for (const key of replacements.values()) if (foldProof.selected.has(key)) return false;
     for (const [key, fold] of foldProof.reference) {
-      const [left, right] =
-        key === fold.transfer.key
-          ? [fold.store, fold.originalStore]
-          : [fold.originalStore, fold.store];
+      // Position keys can be equal across layouts. Only the bound occurrence
+      // identifies which side contains the transfer.
+      const original = originalItems.get(key);
+      const [left, right, peer] =
+        original === fold.transfer
+          ? [fold.store, fold.originalStore, fold.reload]
+          : [fold.originalStore, fold.store, fold.transfer];
       if (
+        (original !== fold.transfer && original !== fold.reload) ||
+        selectedItems.get(peer.key) !== peer ||
+        foldProof.selected.get(peer.key) !== fold ||
         removed.has(left.key) ||
         replacements.has(left.key) ||
         forwarded?.has(left.key) ||
@@ -806,6 +828,44 @@ export function unchanged(
       )
         return false;
       retainedStores.set(left.key, right.key);
+    }
+    const selectedReplacements = new Set(replacements.values());
+    const usedBefore = new Set<string>();
+    const usedAfter = new Set<string>();
+    for (const stage of foldProof.deletedStages) {
+      const forward = originalItems.get(stage.store.key) === stage.store;
+      const plainItems = forward ? originalItems : selectedItems;
+      const heldItems = forward ? selectedItems : originalItems;
+      const plain = [stage.originalProducer, stage.store, stage.reload];
+      const held = [stage.selectedProducer, stage.transfer];
+      const left = forward ? plain : held;
+      const right = forward ? held : plain;
+      if (
+        plain.some((item) => plainItems.get(item.key) !== item) ||
+        held.some((item) => heldItems.get(item.key) !== item) ||
+        left.some(
+          ({ key }) =>
+            usedBefore.has(key) ||
+            removed.has(key) ||
+            replacements.has(key) ||
+            forwarded?.has(key) ||
+            copyProof?.copies.has(key) ||
+            foldProof.reference.has(key) ||
+            retainedStores.has(key),
+        ) ||
+        right.some(
+          ({ key }) =>
+            usedAfter.has(key) || selectedReplacements.has(key) || foldProof.selected.has(key),
+        )
+      )
+        return false;
+      for (const item of left) usedBefore.add(item.key);
+      for (const item of right) usedAfter.add(item.key);
+      // Keep the actual reaching producer in the ordinary operand comparison,
+      // but require it to pair with the producer used by the proof.
+      retainedStores.set(left[0]!.key, right[0]!.key);
+      stageReplacements.set(left[1]!.key, right[1]!.key);
+      (forward ? stageBeforeCuts : stageAfterCuts).add(stage.reload.key);
     }
   }
   if (before.mapping.size !== after.mapping.size) return false;
@@ -903,16 +963,20 @@ export function unchanged(
         !removed.has(item.key) &&
         !forwarded?.has(item.key) &&
         !copyProof?.copies.has(item.key) &&
+        !stageBeforeCuts.has(item.key) &&
         !foldProof?.reference.has(item.key),
     );
     const right = after.items.filter(
-      (item) => item.block === other && !foldProof?.selected.has(item.key),
+      (item) =>
+        item.block === other && !stageAfterCuts.has(item.key) && !foldProof?.selected.has(item.key),
     );
     if (
       left.length !== right.length ||
       left.some((item, index) => {
         const retainedStore = retainedStores.get(item.key);
         if (retainedStore !== undefined && retainedStore !== right[index]!.key) return true;
+        if (stageReplacements.has(item.key))
+          return stageReplacements.get(item.key) !== right[index]!.key;
         if (replacements.has(item.key)) return replacements.get(item.key) !== right[index]!.key;
         const operand = item.source.operand,
           redirected =
@@ -932,6 +996,8 @@ export function unchanged(
       })
     )
       return false;
+    if (matched !== undefined)
+      for (const [index, item] of left.entries()) matched.set(item, right[index]!);
   }
   return after.symbolic.blocks.every((block) => used.has(block.label));
 }

@@ -4,7 +4,7 @@
 > [#127](https://github.com/blendsdk/blend65/issues/127),
 > [#128](https://github.com/blendsdk/blend65/issues/128) · **Type**: Task
 > **CodeOps Artifact Schema**: 1
-> **Status**: #127, #128/#238 and #240 delivered. The B1 status-save and #241 retained-store repairs passed verification. #104's exact X-retaining caller and broader #241 acceptance remain open.
+> **Status**: #127, #128/#238 and #240 delivered. The bounded optimizing X caller and #241 shifted-store and adjacent-stage proofs pass the complete checkpoint. Broader #241 acceptance remains open.
 > **Progress**: Parts A and B1 committed; remaining issue and review obligations are tracked below
 > **Last Updated**: 2026-11-29
 
@@ -478,6 +478,13 @@ that the new assembly oracle alone does not establish the store's debug-home
 identity. The independent assembled-byte check above establishes that
 identity on both witnesses and keeps the frozen assertions intact.
 
+A completed profile replay used the same restricted-rule counterfactual
+for read, write and read-after-write controls across PAL/NTSC and both SID
+profiles, all three tested modes and both bounds settings. Of 72 paired
+builds, 48 were smaller, none grew, and all selected construction IDs
+matched. The 24 `none` PRGs were byte-identical. This qualifies that
+bounded matrix; it is not a replacement for broader source replay.
+
 For the shifted adjacent case, use only occurrence cuts already proved by
 the existing comparison. Locate the store in the ordered streams after
 those cuts, then check the original uncut `STA; LDY/LDX` and selected
@@ -488,6 +495,20 @@ Deletion of the stage store itself is separate: its original request
 must be an actual private temporary, every selected access must be gone,
 and the transfer must still take the same reaching A value. Use the
 existing dead-stage accounting only after those premises close.
+
+- [x] Match shifted adjacent repeated stores using already-proved original cuts and the uncut windows in all three consumers. Baseline 2 RED and ten passing matcher controls at `da0d0156`. RV-001 reproduced one additional rejection failure: equal position keys could invert the exact store pair. The bound-item fix, both independent re-reviews, 192-pair replay and complete checkpoint passed.
+- [x] Admit adjacent deleted-stage correspondence only for an independently bound literal in A and a genuine private temporary. The positive synthetic case went RED before implementation; all 20 final matcher cases and the complete checkpoint passed. A public-source selection witness and wider stage shapes remain open.
+
+**Auto-design — deleted temporary stage.** The independent challenge found
+that symbolic operand spelling cannot prove the same accumulator value:
+a relocatable address-byte immediate can bind differently. Admit only
+equal bound literal loads immediately before the `STA; LDX/LDY` in one
+layout and the `TAX/TAY` in the other. The reference byte must have no
+other symbolic or physical user, and the temporary must match its original
+request and private home. The exact producer and substitute still pair
+in `unchanged`. A stage cannot also be removed by another proof or supply
+the source-bound home for an indexed-write guard. Wider windows are not
+admitted by this proof.
 
 **Task verify:** build, typecheck, new output oracle, affected compiler
 observer and machine tests, serialized loop/retention VICE, and
@@ -660,6 +681,119 @@ two `JSR`s, fixed output stores and restore jump. This is a cheaper
 whole-source representation; the precise same-home X-retaining path
 above remains a distinct scratch candidate.
 
+A separate checked-source witness keeps address delivery in the selected
+optimizing fallback without modifying `none`: declare an uninitialized
+byte at `$3302` and make `main` begin with `poke($3303, peek($3302))`.
+The fixed raw observation deliberately overlaps that placed object, so the
+closed allocation is rejected. `size` selects canonical at 916 PRG B:
+the prefix is a direct `LDA $3302; STA $3303`. The distinct fixture with
+declared output bytes then has a 40 B / 54-cycle two-call window, ending
+at the restoration jump. The 41 B / 55-cycle pin belongs to the original
+exact `none` witness. Unlike a dynamically resolved raw write, this fixture
+does not give unproved instructions a way to rewrite code or arguments.
+This gives the exact X-delivery continuation a public optimized witness.
+Keep the cheaper 22 B construction on the original source where it wins.
+
+The separate output oracle has SHA-256
+`7275a90f760f4acb5ab95404e0cf0e12ec03900dc34c5056b1cd6291a13e7f8a`.
+Before any production edit, all three optimized cases failed at 916 rather
+than 914 PRG B, and at 40 B / 54 cycles rather than 38 B / 52 cycles.
+The exact generated operands use two high-byte loads in A. The `none`
+control passed, and the original input-call oracle is unchanged. The new
+oracle checks both call destinations and the actual snapshot and parameter
+home addresses separately from the nominal cost.
+
+**Auto-design — retained high address.** The independent challenge
+confirmed that the existing call footprint can prove X untouched, but
+the existing spill/reload rule cannot prove symbolic address retention.
+Use one optional sibling only after the transformed frontier is empty.
+The reference remains independently closed; the alternative must match
+the exact symbolic rewrite, preserve the complete storage demand, and
+pass the normal final handoffs. The only admitted raw read in this
+PAL/6581 unit must resolve to the same explicitly placed uninitialized
+byte in both layouts. This avoids relaxing the general overlap check.
+The second delivery keeps its two original stores and the first callee
+must kill the changed A before observing it. Before query, the next byte
+load kills the changed A/N/Z; neither callee may touch X and restoration
+must replace it before use. Other transformed recipes keep their priority.
+
+- [x] Freeze the separate optimizing-fallback oracle and establish three expected RED cases with `none` green.
+- [x] Prove both address deliveries and close the alternative independently in the existing fallback. The frozen four-case output suite, six public selection controls and three directed PAL VICE probes pass. The SFA/ABI fix review cleared SF-001.
+
+**SF-001 — fixed.** The independent reviewer found that unchecked
+typed indexing could observe a changed opcode or corrupt another home.
+A placed `byte[1]` indexed by a runtime `word` reproduced alternate
+selection before the fix. The sibling now requires containment of every
+typed place access, including initializers and hidden aggregate destinations,
+using the existing ordinal bounds and place checks. The legal unchecked
+read and write retain the original canonical build; a contained typed
+access still qualifies. Additional public controls decline a second raw
+read, an initialized raw home and the non-PAL profile.
+
+The three optimizing goals emit **914 PRG B** (was 916) and the exact
+**38 B / 52-cycle** caller window (was 40 B / 54 cycles). Each PAL/6581
+VICE run verified the 11 source-derived snapshot bytes at `$0BC7`,
+both delivered pointers (hidden `$06–$07`; borrowed `$0BD2–$0BD3`),
+and X holding `$0B` before each actual call. The fixed raw marker read
+and the three output stores occurred once in order. Quality was `$AC`,
+query was `$13`, and the monitor observed the actual SYS return `$E147`
+with SP and D/I restored. The frozen `none` artifact and the cheaper
+construction for the original input witness remain separate.
+The sibling reports 997 → 995 resident bytes, 6 B zero page, 2 B
+hardware stack and no scratch. Artifact SHA-256
+`599000ab76a07dc2f5606e1dc64f855746d865c21a039adeb04fa94cf0067219`
+matched the exact image after the later proof fixes.
+The independent emitted-code review confirmed the 38 B / 52-cycle
+window from the actual bytes: both `JSR`s and the restoration `JMP`
+are charged, but the called bodies and restoration body are outside
+the window. The first X delivery costs the same as the A delivery;
+the whole saving comes from the second immediate load. Lineage:
+qualified expert `2.0.4`, `0e2a6280ddf77e42252b7a50b85cf9ea3d732b15`,
+`mos-6502-family.md#official-nmos-instruction-and-addressing-grid`,
+`MOS-PGM-1976` Appendices B–C. Whole-entry-to-return cycle cost
+remains unknown.
+
+On the combined directed run, 29 compiler tests, 20 public integration
+tests and 53 serialized VICE tests passed. The 53 include the original
+caller oracle on all four profiles. VICE-verified / hardware-unverified;
+the complete gate and broader fixture replay are separate.
+
+Correctness found two further issues. **RV-001**: the recorded-call
+suffix used the old numeric rank, which can point to an unrelated store
+when the selected stream contains the extra stage reload. The caller
+now requires the exact matched call and starts checking after its
+matched prefix, including any selected-only instructions. The synthetic
+reversed-X delivery control distinguishes the old rank from the actual
+call occurrence. **RV-002**: ordinary proof rejection and resource
+limits keep canonical output; terminal storage, layout and observer
+errors must propagate. Test-only forced outcomes through the public
+build returned 916 B for a capacity rejection and the original
+diagnostic for storage and layout invariant failures, without an artifact.
+Both fixes cleared the workspace-only re-review.
+After the fixes, build and typecheck passed and so did all 43 focused
+compiler tests. The public frozen and refusal cases passed 14/14 in the
+combined run. Two composition setup hooks timed out with concurrent
+host and corpus runs; the same six tests passed in isolation with one
+worker. An overlapping host run also loaded the new matcher assertion
+before its paired implementation; that result does not qualify either
+tree. On stable sources, `yarn install --frozen-lockfile`, `yarn build`,
+`yarn typecheck`, `yarn test:changed --host` and `yarn test:full` all passed.
+Both host runs passed 6,432 tests in 306 files, the full run passed all
+279 compiler test files and the CLI, language-server and VS Code suites,
+and the serialized VICE tier passed 2,517 tests with four skips.
+The earlier #191 failure did not recur in this checkpoint.
+
+**Bounded source replay:** Rebuilt 48 distinct standalone RD-05/RD-08
+fixtures against `da0d0156` and the final source tree, including the
+caller-suffix and error-propagation fixes. On PAL/6581, `none` and `size`
+with bounds on and off made 192 paired builds. Eight declined on both
+compilers with the same diagnostic codes; 182 PRGs were byte-identical,
+including all 92 successful `none` builds. Only the two `size`
+configurations of the new #104 fixture changed selection and shrank
+(916 → 914 B); nothing grew and no build outcome changed. The replay
+matched the earlier post-SF-001 result. Neither replay establishes a
+public #241 case.
+
 The exact #128 fixture still emits 231 PRG bytes in all four PAL/6581
 `balanced`/`size` and bounds combinations. The assembly confirmed
 `STA $03; TAY; JSR touch` before `LDA #$2A; STA data,Y`, and `.debug.json`
@@ -822,8 +956,9 @@ unchanged. #238 is **3/3**, VICE-verified / hardware-unverified.
 
 ## Deferral expiry
 
-Part A adds a transitive call-crossing fact for Y and X, but the canonical
-two-call caller still has the staging that #104 part 2 owns. B1 uses direct
+Part A adds a transitive call-crossing fact for Y and X. The PAL/6581
+optimizing fallback now reuses the high address in X; the original
+canonical `none` caller still has its original staging. B1 uses direct
 indexing when the borrowed base is known; #240 now admits that leaf on the
 exact loop in the optimizing modes. #238 removed #128's remaining
 2 B / 3-cycle spill. RV-002's reproduced retained-store cases are

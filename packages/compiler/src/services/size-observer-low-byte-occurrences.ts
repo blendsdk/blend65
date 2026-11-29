@@ -1097,7 +1097,7 @@ export function matchLowByteOccurrences(
   }
   const folds =
     source.id === input.checked.program.semantic.main
-      ? foldedRegisterReloads(before, after, input.checked.profile.cpu)
+      ? foldedRegisterReloads(before, after, input.checked.profile.cpu, removed)
       : undefined;
   if (
     source.id === input.checked.program.semantic.main &&
@@ -1111,7 +1111,7 @@ export function matchLowByteOccurrences(
       swappedTests,
       new Set([
         ...forwardedLocalReloads(before, after),
-        ...deadStageStores(before, input.candidate.lowered.program),
+        ...deadStageStores(before, input.candidate.lowered.program, folds),
       ]),
       copiedParameterLocals(before, after),
       folds,

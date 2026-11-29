@@ -420,6 +420,7 @@ export function validateFieldComplements(
         redirected.set(view.proof.loop.preheader.id, view.proof.loop.body.id);
         swappedTests.add(view.proof.loop.header.id);
       }
+  const folds = foldedRegisterReloads(before, after, input.checked.profile.cpu, removed);
   if (
     !unchanged(
       before,
@@ -431,10 +432,10 @@ export function validateFieldComplements(
       swappedTests,
       new Set([
         ...forwardedLocalReloads(before, after),
-        ...deadStageStores(before, input.candidate.lowered.program),
+        ...deadStageStores(before, input.candidate.lowered.program, folds),
       ]),
       copiedParameterLocals(before, after),
-      foldedRegisterReloads(before, after, input.checked.profile.cpu),
+      folds,
     )
   )
     return "Original unchanged callee code disagrees";
@@ -650,6 +651,13 @@ export function validateFieldComplements(
         callerRedirected.set(view.proof.loop.preheader.id, view.proof.loop.body.id);
         callerSwaps.add(view.proof.loop.header.id);
       }
+    const callerFolds = foldedRegisterReloads(
+      oldCaller,
+      newCaller,
+      input.checked.profile.cpu,
+      callerRemoved,
+    );
+    const matched = new Map<Item, Item>();
     if (
       !unchanged(
         oldCaller,
@@ -661,24 +669,28 @@ export function validateFieldComplements(
         callerSwaps,
         new Set([
           ...forwardedLocalReloads(oldCaller, newCaller),
-          ...deadStageStores(oldCaller, input.candidate.lowered.program),
+          ...deadStageStores(oldCaller, input.candidate.lowered.program, callerFolds),
         ]),
         copiedParameterLocals(oldCaller, newCaller),
-        foldedRegisterReloads(oldCaller, newCaller, input.checked.profile.cpu),
+        callerFolds,
+        matched,
       )
     )
       return "Original caller initialization or remaining argument code disagrees";
     for (const boundary of boundaries) {
-      const retained: readonly Item[] = oldCaller.items.filter(
-        (item) => item.block === boundary.old.block && !callerRemoved.has(item.key),
+      const prefix = oldCaller.items.findLast(
+        (item) =>
+          item.block === boundary.old.block && item.index < boundary.end && matched.has(item),
       );
-      const suffix = retained.findIndex((item) => item.index >= boundary.end);
-      const selected = newCaller.items.filter((item) => item.block === boundary.current.block);
+      const selectedPrefix = prefix === undefined ? undefined : matched.get(prefix);
+      // Include selected-only transfers or reloads after the matched prefix.
       if (
-        suffix < 0 ||
-        selected[suffix] === undefined ||
+        matched.get(boundary.old) !== boundary.current ||
+        (selectedPrefix !== undefined &&
+          (selectedPrefix.block !== boundary.current.block ||
+            selectedPrefix.index >= boundary.current.index)) ||
         !entrySafe(oldCaller, boundary.end, boundary.old, before) ||
-        !entrySafe(newCaller, selected[suffix]!.index, boundary.current, after)
+        !entrySafe(newCaller, (selectedPrefix?.index ?? -1) + 1, boundary.current, after)
       )
         return "Original matched call-entry state disagrees";
     }

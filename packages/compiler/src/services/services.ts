@@ -29,6 +29,7 @@ import { validateFinalCallableProof } from "./final-callable-proof.js";
 import { buildD64Image, encodeD64Name } from "../packaging/d64/index.js";
 import type { D64Image } from "../packaging/d64/index.js";
 import { validateSizeObservers } from "./size-observers.js";
+import { tryRetainedAddressFallback } from "./size-fallback-address.js";
 import type {
   SizeCostSourceSite,
   SizeCostVector,
@@ -518,6 +519,25 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
         cost,
       });
       evidenceCandidates.push({ id, feasibility: { kind: "feasible", vector: cost } });
+      const retained = tryRetainedAddressFallback(source.value, reference, baseFacts);
+      if (retained?.kind === "failure") return retained;
+      if (retained !== null) {
+        const retainedId = `${id}:retained-high-address`;
+        const retainedCost = sizeCostVector(
+          retained.shared.layout,
+          retained.shared.certificate.certificate,
+        );
+        feasible.set(retainedId, {
+          pipeline: retained.checked,
+          shared: retained.shared,
+          diagnostics: retained.diagnostics,
+          cost: retainedCost,
+        });
+        evidenceCandidates.push({
+          id: retainedId,
+          feasibility: { kind: "feasible", vector: retainedCost },
+        });
+      }
     }
     if (feasible.size === 0) {
       if (reference.kind === "resource-rejected")

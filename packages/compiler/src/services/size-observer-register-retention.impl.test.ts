@@ -272,4 +272,258 @@ describe("retained-register observer correspondence", () => {
       "Runtime store guard has no index load",
     );
   });
+
+  it.each([false, true])(
+    "pairs a shifted repeated store only after a proved earlier cut (reversed %s)",
+    (reversed) => {
+      const { before, after, cpu } = views("adjacent-repeated-store");
+      const block = before.items.find(({ source }) => source.opcode === "ldy")!.block;
+      const original = reversed ? after : before;
+      const other = reversed ? before : after;
+      const first = original.items.find((item) => item.block === block)!;
+      const nop = machineInstruction(cpu, "nop", "implied", null);
+      const removed = first.key;
+      const shifted = {
+        ...original,
+        items: [
+          ...original.items.filter((item) => item.block !== block),
+          { ...first, instruction: nop, source: nop },
+          ...original.items
+            .filter((item) => item.block === block)
+            .map((item) => ({
+              ...item,
+              index: item.index + 1,
+              key: key(original.actual, block, item.index + 1),
+            })),
+        ],
+      };
+      expect(foldedRegisterReloads(shifted, other, cpu).reference.size).toBe(0);
+      const folds = foldedRegisterReloads(shifted, other, cpu, new Set([removed]));
+      expect(folds.reference.size).toBe(1);
+      const [fold] = folds.reference.values();
+      if (fold === undefined) throw new Error("Expected the shifted pair");
+      expect(fold.originalStore.index - fold.store.index).toBe(reversed ? -1 : 1);
+      const [leftStore, rightStore] = reversed
+        ? [fold.store, fold.originalStore]
+        : [fold.originalStore, fold.store];
+      const leftUse = shifted.items.find(
+        (item) => item.block === block && item.index === leftStore.index + 2,
+      )!;
+      const rightUse = other.items.find(
+        (item) => item.block === block && item.index === rightStore.index + 2,
+      )!;
+      const replacements = new Map([[leftUse.key, rightUse.key]]);
+      expect(
+        unchanged(
+          shifted,
+          other,
+          new Set([removed]),
+          replacements,
+          false,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          folds,
+        ),
+      ).toBe(true);
+      expect(
+        unchanged(
+          shifted,
+          other,
+          new Set([removed, leftStore.key]),
+          replacements,
+          false,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          folds,
+        ),
+      ).toBe(false);
+    },
+  );
+
+  it("rejects an equal reload and transfer key when the two stores do not pair", () => {
+    const { before, after, cpu } = views("exact");
+    const reload = before.items.find(({ source }) => source.opcode === "ldy")!;
+    const { block } = reload;
+    const store = before.items.find(
+      (item) => item.block === block && item.index === reload.index - 2,
+    )!;
+    const suffix = before.items.find(
+      (item) => item.block === block && item.index === reload.index + 1,
+    )!;
+    const transfer = after.items.find(({ source }) => source.opcode === "tay")!;
+    /** Insert a real instruction form at an independently indexed occurrence. */
+    const immediate = (opcode: "lda" | "cmp", value: number): Item => {
+      const instruction = machineInstruction(cpu, opcode, "immediate", {
+        kind: "immediate",
+        value,
+      });
+      return { ...store, source: instruction, instruction };
+    };
+    const zero = immediate("lda", 0);
+    const one = immediate("lda", 1);
+    const compare = immediate("cmp", 0);
+    const differentStore = { ...store, source: { ...store.source, source: null } };
+    const byOccurrence = (body: Body, window: readonly Item[]): Body => ({
+      ...body,
+      items: [
+        ...body.items.filter((item) => item.block !== block),
+        ...window.map((item, index) => ({ ...item, index, key: key(body.actual, block, index) })),
+      ],
+    });
+    // Both reload/transfer endpoints are at index 4, but the surviving store
+    // at index 2 in the reference corresponds to index 1, not 3, in selection.
+    const original = byOccurrence(before, [
+      zero,
+      differentStore,
+      store,
+      one,
+      reload,
+      compare,
+      differentStore,
+      one,
+      compare,
+      suffix,
+    ]);
+    const candidate = byOccurrence(after, [
+      zero,
+      store,
+      one,
+      store,
+      transfer,
+      one,
+      compare,
+      suffix,
+    ]);
+    const removed = new Set([key(before.actual, block, 1), key(before.actual, block, 5)]);
+    const folds = foldedRegisterReloads(original, candidate, cpu, removed);
+    expect(folds.reference.size).toBe(1);
+    expect(folds.selected.size).toBe(1);
+    expect(
+      unchanged(
+        original,
+        candidate,
+        removed,
+        new Map(),
+        false,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        folds,
+      ),
+    ).toBe(false);
+  });
+
+  it.each([
+    "exact",
+    "reversed-x",
+    "different-a",
+    "declared",
+    "surviving-address",
+    "numeric-alias",
+    "double-credit",
+  ] as const)("checks the private stage which disappears entirely: %s", (variant) => {
+    const { before, after, cpu } = views("exact");
+    const reload = before.items.find(({ source }) => source.opcode === "ldy")!;
+    const { block } = reload;
+    const store = before.items.find(
+      (item) => item.block === block && item.index === reload.index - 2,
+    )!;
+    const transfer = after.items.find(({ source }) => source.opcode === "tay")!;
+    const operand = store.source.operand;
+    if (operand?.kind !== "storage") throw new Error("Expected the stage's symbolic operand");
+    const physical = store.instruction.operand;
+    if (physical?.kind !== "absolute") throw new Error("Expected the stage's physical address");
+    const request = before.view.requests.get(operand.requestId);
+    if (request === undefined) throw new Error("Expected a bound byte demand");
+    const requests = new Map(before.view.requests);
+    if (variant !== "declared")
+      requests.set(request.id, { ...request, storageClass: "temporary", binding: null });
+    const lda = (value: number) =>
+      machineInstruction(cpu, "lda", "immediate", { kind: "immediate", value });
+    const producer = lda(6);
+    const selectedProducer = variant === "different-a" ? lda(7) : producer;
+    const positions = (body: Body, items: readonly Item[]): Body => ({
+      ...body,
+      items: [
+        ...body.items.filter((item) => item.block !== block),
+        ...items.map((item, index) => ({ ...item, index, key: key(body.actual, block, index) })),
+      ],
+    });
+    const nop = machineInstruction(cpu, "nop", "implied", null);
+    const extra =
+      variant === "numeric-alias" ? machineInstruction(cpu, "lda", "absolute", physical) : nop;
+    const cut = { ...store, source: extra, instruction: extra };
+    const stageLoad =
+      variant === "reversed-x"
+        ? {
+            ...reload,
+            source: { ...reload.source, opcode: "ldx" },
+            instruction: { ...reload.instruction, opcode: "ldx" },
+          }
+        : reload;
+    const call = before.items.find(({ source }) => source.opcode === "jsr")!;
+    const globalStore = machineInstruction(cpu, "sta", "absolute", {
+      kind: "absolute",
+      value: 0x3500,
+    });
+    const leadingStore = { ...store, instruction: globalStore, source: globalStore };
+    const reference = positions({ ...before, view: { ...before.view, requests } }, [
+      cut,
+      { ...store, source: producer, instruction: producer },
+      store,
+      stageLoad,
+      ...(variant === "reversed-x" ? [leadingStore, call] : []),
+    ]);
+    const address = {
+      ...transfer,
+      source: { ...producer, operand: { ...operand, addressByte: "high" as const } },
+      instruction: producer,
+    };
+    const tax = machineInstruction(cpu, "tax", "implied", null);
+    const selected = positions(after, [
+      ...(variant === "reversed-x" ? [cut] : []),
+      { ...transfer, source: selectedProducer, instruction: selectedProducer },
+      variant === "reversed-x" ? { ...transfer, source: tax, instruction: tax } : transfer,
+      ...(variant === "reversed-x" ? [leadingStore, cut, cut, call] : []),
+      ...(variant === "surviving-address" ? [address] : []),
+    ]);
+    const reversed = variant === "reversed-x";
+    const removed = new Set(
+      (reversed ? [4, 5] : [0]).map((index) => key(before.actual, block, index)),
+    );
+    if (variant === "double-credit") removed.add(key(before.actual, block, 1));
+    const [left, right] = reversed ? [selected, reference] : [reference, selected];
+    const proof = foldedRegisterReloads(left, right, cpu, removed);
+    const matched = new Map<Item, Item>();
+    expect(
+      unchanged(
+        left,
+        right,
+        removed,
+        new Map(),
+        false,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        proof,
+        matched,
+      ),
+    ).toBe(variant === "exact" || reversed);
+    if (reversed) {
+      // Removing the delivery leaves a call. The selected stream has an
+      // extra stage reload, so plain rank 4 lands on the observable STA.
+      const prefix = left.items.find((item) => item.block === block && item.index === 3)!;
+      const callAfterDelivery = left.items.find(
+        (item) => item.block === block && item.index === 6,
+      )!;
+      expect(matched.get(prefix)?.index).toBe(4);
+      expect(matched.get(callAfterDelivery)?.index).toBe(5);
+    }
+  });
 });

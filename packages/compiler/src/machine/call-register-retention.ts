@@ -129,6 +129,25 @@ function calleeFootprint(
   return Object.freeze({ registers, homes, bodies: walked });
 }
 
+/**
+ * Check that a selected direct callee neither reads nor writes the register.
+ * @param bodies All final symbolic machine bodies, including transfer targets.
+ * @param call Actual plain direct call occurrence.
+ * @param register Register whose incoming value must remain private and available.
+ * @returns False for an unresolved target or any direct or transitive use.
+ * @example const keepsX = untouchedCallRegister(bodies, call, "x");
+ */
+export function untouchedCallRegister(
+  bodies: readonly MachineFunction[],
+  call: MachineInstruction,
+  register: IndexRegister,
+): boolean {
+  const target = plainEntryLabel(call);
+  if (target === undefined || call.loadUnitRole !== undefined) return false;
+  const footprint = calleeFootprint(bodiesByLabel(bodies), target);
+  return footprint !== null && !footprint.registers.has(register);
+}
+
 /** One accepted store, reload and the register that carries the byte between them. */
 interface Retention {
   readonly store: number;

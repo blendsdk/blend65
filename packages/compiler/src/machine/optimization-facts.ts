@@ -24,6 +24,8 @@ export interface OptimizationFacts {
    * its stack byte, even when the flags are not part of a function's return ABI.
    */
   readonly hasSourceStatusSave: boolean;
+  /** Try X retention only for the separately validated canonical fallback candidate. */
+  readonly retainFixedHighAddress?: true;
   /**
    * Private temporary homes that the canonical reference never reads after its
    * own forwarding rules run. Every admitted representation uses this same set,
