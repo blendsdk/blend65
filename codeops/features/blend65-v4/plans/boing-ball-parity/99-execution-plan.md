@@ -328,7 +328,25 @@ boundary to collect the last startup store; that instruction writes no
 memory. These are bounded startup probes with a test bootstrap, not
 candidate runtime, timing or full-gate qualification of the compiler.
 
+A separate unmodified-image stopwatch run with ordinary stock IRQ service
+measured **502 → 77 clocks** from `$080D` to `main` for the baseline and
+scratch image. Over 250 updates each, IRQ-free active intervals were
+identical: **217–234 / 334–381 clocks** on non-rotation / rotation updates.
+The active means were 289.8 and 291.6 clocks, and the images missed two and
+three poll windows respectively in this replay. The prototype therefore
+targets entry cost; it did not reduce the measured frame gap to the twin.
+
 - [ ] Preflight the optimized nonreturning full-entry variant and require independent startup behavior and assembled cost specifications before edits.
 - [ ] Carry only the existing source and machine nonreturnability proof through the full-entry constructor and startup rebinding; preserve the canonical path and snapshot reservation.
 - [ ] Verify the new startup, all returning and observation barriers, actual abbreviated ACME bytes, ordered boing-ball behavior, and complete-frame timing in serialized VICE.
 - [ ] Obtain independent correctness and SFA/platform/machine review, run both host gates, and verify against current rather than scratch costs.
+
+The [scoped capture preflight](00-preflight-report-startup-captures.md) blocks
+implementation of that omission: neither source nonreturnability nor the
+masked VICE probe closes observations by a retained no-hook NMI predecessor.
+The compiler continues to generate the full captures. The correction path
+for code and frame parity stays at the existing effect contract; investigate
+smaller code that preserves the saves or reduces application setup and frame
+costs. A later startup/layout change still needs the complete gate:
+`yarn install --frozen-lockfile`, `yarn build`, `yarn typecheck`, then
+`yarn test:full`.
