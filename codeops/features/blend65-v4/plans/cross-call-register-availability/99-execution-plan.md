@@ -965,3 +965,94 @@ exact loop in the optimizing modes. #238 removed #128's remaining
 repaired; #241 retains the wider acceptance scope named above. No
 expressiveness-ledger row changed.
 Other residuals: #239, #242, #243.
+
+## #241 public proof: pair table and cross-call lookup
+
+**Verified on ordinary source** at `6088b08d`: the retained-store correspondence
+admits a production `size` candidate that is **74 PRG bytes smaller** with bounds
+checks off and **73 bytes smaller** with them on. The earlier composition fixture
+was reduced to one pair-enumeration loop nest and given a lookup table with
+defined entries on both sides of a page boundary.
+
+The exact `src/game.blend` source is:
+
+```blend65
+module Game;
+place(at: $3400) let answers: byte[80] = [; 0];
+let input: byte = 4;
+let stop: byte = 0;
+let result: byte = 0;
+place(at: $35FC) let data: byte[256];
+
+function touch(): void {
+  stop += 1;
+}
+
+function main(): void {
+  data[0] = 11; data[1] = 23; data[16] = 89; data[31] = 199;
+  let output: byte = 10;
+  for (let column: word = 0; column < 8; column += 1) {
+    for (let other: word = column + 1; other < 8; other += 1) {
+      answers[output] = byte(column);
+      output += 1;
+      answers[output] = byte(other);
+      output += 1;
+    }
+  }
+  answers[66] = output;
+  let index: byte = input >> 3;
+  touch();
+  result = data[index];
+}
+```
+
+Public `buildProject` used entry `Game`, target `c64-pal-prg-kernal-6581`,
+ACME 0.97, and identical source and options in paired builds. The only
+counterfactual was in a disposable copy of the compiler: remove the reference
+and selected map entries for the single proved `STA`–`JSR`–`LDY` occurrence in
+`foldedRegisterReloads`. The test asserted that at most one fold in each
+comparison crossed a `JSR`; it left lowering, the other proofs, and candidate
+ranking intact. With that one correspondence removed, the `low-byte` and
+`mixed` constructions report `Composed main remaining code disagrees`; the
+public build succeeds with the canonical fallback.
+
+| Mode | Bounds checks | Without that correspondence | Production | Resident RAM |
+| --- | --- | --- | --- | --- |
+| `size` | Off | 1,102 B, canonical | **1,028 B**, `closed:low-byte:full` | 1,504 → 1,421 B |
+| `size` | On | 1,118 B, canonical | **1,045 B**, `closed:low-byte:full` | 1,520 → 1,438 B |
+| `none` | Off | 1,120 B | Byte-identical | 1,521 B |
+| `none` | On | 1,138 B | Byte-identical | 1,539 B |
+
+Lengths include the two-byte PRG load address. Both `size` layouts use 2 B
+of zero page, a 2 B generated stack component, and no scratch. `none` uses
+no zero page. With bounds off, `main` falls from 208 to 134 code bytes. The
+look-up window is one byte and one nominal cycle shorter on both page paths:
+
+```text
+Fallback:   STA $03;     JSR touch; LDY $03; LDA $35FC,Y
+Production: STA $03; TAY; JSR touch;         LDA $35FC,Y
+```
+
+The other 73 payload bytes come from choosing the smaller loop construction.
+The physical lookup uses `$35FC`, `$35FD`, `$360C`, and `$361B` for the four
+directed indices. VICE 3.10 ran both exact bounds-off artifacts for inputs
+0, 8, 128 and 255. All **8 observations passed**: results 11, 23, 89 and
+199; all 80 answer bytes; 59 ordered traced stores per run (56 pair bytes,
+the final count, `touch`, and the lookup result); balanced SP; and real SYS
+return with the original I/D and CPU-port state. **VICE-verified /
+hardware-unverified.** The existing composition and selection suites passed
+13/13.
+
+Bounds-off PRG SHA-256: fallback
+`04e770e2be4434cd36b95787ef74f0a862ac763351d64f9eac44120645355960`,
+production `7afe684dac07f6ab5bdda0d0bc04cbaa749775698bb9fecb1287c47922d2b56e`,
+and `none` `606661e773abb7b17310662fac3860c2f00a6fa518c46033dc7222f367ff43e2`.
+This witness isolates the retained store across a call. The later shifted
+repeated-store and deleted temporary substitutions have separate proof
+obligations and are not exercised by this win.
+
+Authority: Specification 4.0 and expert skill `2.0.4`, content
+`0e2a6280ddf77e42252b7a50b85cf9ea3d732b15`;
+[behavior and cost oracles](../../../../../.agents/skills/blend65-domain-expert/references/il-and-optimization.md#two-oracle-proof)
+and [6510 status and register effects](../../../../../.agents/skills/blend65-domain-expert/references/mos-6502-family.md#status-flags-as-dataflow),
+`MOS-PGM-1976`.
