@@ -2,6 +2,7 @@ import type { StorageClosureCertificate } from "../storage/storage-types.js";
 import type { TargetProfile } from "../target/profile.js";
 import { selectC64KernalFacts } from "../profile/c64-kernal.js";
 import { repairMachineBranches } from "../machine/block-layout.js";
+import { tryDeferredTargetOrder } from "../machine/branch-order-cost.js";
 import { validateMachineProgram } from "../machine/bind.js";
 import { machineInstruction, machineSuccessors } from "../machine/lower-control.js";
 import type { MachineBlock, MachineFunction, MachineProgram } from "../machine/machine-types.js";
@@ -1053,4 +1054,48 @@ export function layoutC64Program(input: C64LayoutInput): C64LayoutResult {
     }),
     program: compacted,
   });
+}
+
+type CompleteLayout = Extract<C64LayoutResult, { readonly kind: "complete" }>;
+
+/**
+ * Try a shorter branch order inside an already validated cooperative layout.
+ * Smaller code can grow existing padding. Moving the load extent would change
+ * the RAM available for the storage certificate, so that alternative is declined.
+ * @param layout Validated final layout after ordinary branch repair and VIC folding.
+ * @param bound Corresponding pre-placement machine program with certified operands.
+ * @param profile Original profile used for branch fetch and RAM validation.
+ * @returns The alternate layout or the unchanged original result.
+ * @example const finalLayout = reorderC64RasterMain(layout, bound.program, profile);
+ */
+export function reorderC64RasterMain(
+  layout: CompleteLayout,
+  bound: MachineProgram,
+  profile: TargetProfile,
+): CompleteLayout {
+  const original = bound.functions[0];
+  const baseline = layout.program.functions[0];
+  if (
+    profile.id !== "c64-pal-prg-kernal-6581" ||
+    original?.mayReorderRasterMain !== true ||
+    baseline === undefined ||
+    bound.c64Startup?.restoreRequired !== false ||
+    bound.c64Startup.mainLabel !== original.id ||
+    baseline.id !== original.id ||
+    bound.functions.length !== 1 ||
+    layout.program.functions.length !== 1
+  )
+    return layout;
+  const bytes = functionBytes(baseline);
+  if (bytes === null) return layout;
+  const next = tryDeferredTargetOrder(original, baseline, bytes, profile.packager.residentEnd);
+  if (next === baseline) return layout;
+  const program = Object.freeze({ ...layout.program, functions: Object.freeze([next]) });
+  if (!validateMachineProgram(program)) return layout;
+  const intervals = finalizeCompactedIntervals(layout.intervals, program);
+  if (intervals === null) return layout;
+  const loaded = intervals.filter(({ bytes }) => bytes !== null);
+  if (loaded[0]?.start !== layout.loadRange.start || loaded.at(-1)?.end !== layout.loadRange.end)
+    return layout;
+  return Object.freeze({ ...layout, intervals, program });
 }

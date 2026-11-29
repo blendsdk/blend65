@@ -1,4 +1,4 @@
-import { layoutC64Program } from "../layout/c64-layout.js";
+import { layoutC64Program, reorderC64RasterMain } from "../layout/c64-layout.js";
 import type { C64LayoutResult } from "../layout/c64-layout.js";
 import { bindMachineProgram } from "../machine/bind.js";
 import { validLoweringProvenance } from "../machine/lower.js";
@@ -268,7 +268,17 @@ export function closeSharedStorage(
     ]);
   if (shape(draft) !== shape(layout))
     return { kind: "error", reason: "storage-layout-instability", objectId: null };
-  const result: CompleteSharedStorage = { kind: "complete", certificate, machine, layout };
+  // Optional branch ordering cannot change the draft/final comparison or the
+  // storage certificate. Choose it inside the final envelope before attesting it.
+  const finalLayout = loweringValidAtEntry
+    ? reorderC64RasterMain(layout, machine.program, profile)
+    : layout;
+  const result: CompleteSharedStorage = {
+    kind: "complete",
+    certificate,
+    machine,
+    layout: finalLayout,
+  };
   if (
     loweringValidAtEntry &&
     validLoweringProvenance(symbolic, binder, certificate.inventory, profile)

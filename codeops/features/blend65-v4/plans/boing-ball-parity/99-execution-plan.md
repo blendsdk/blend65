@@ -336,7 +336,7 @@ The active means were 289.8 and 291.6 clocks, and the images missed two and
 three poll windows respectively in this replay. The prototype therefore
 targets entry cost; it did not reduce the measured frame gap to the twin.
 
-- [ ] Preflight the optimized nonreturning full-entry variant and require independent startup behavior and assembled cost specifications before edits.
+- [!] Preflight the optimized nonreturning full-entry variant. Blocked: the retained no-hook NMI route can observe omitted snapshots, and the current proof does not cover all startup timing observations.
 - [ ] Carry only the existing source and machine nonreturnability proof through the full-entry constructor and startup rebinding; preserve the canonical path and snapshot reservation.
 - [ ] Verify the new startup, all returning and observation barriers, actual abbreviated ACME bytes, ordered boing-ball behavior, and complete-frame timing in serialized VICE.
 - [ ] Obtain independent correctness and SFA/platform/machine review, run both host gates, and verify against current rather than scratch costs.
@@ -350,3 +350,329 @@ smaller code that preserves the saves or reduces application setup and frame
 costs. A later startup/layout change still needs the complete gate:
 `yarn install --frozen-lockfile`, `yarn build`, `yarn typecheck`, then
 `yarn test:full`.
+
+### Application costs with the existing startup contract
+
+The current optimized ACME output still has the following independent
+opportunities. These are measurements of emitted windows, not proofs for new
+lowerings or an additive estimate of the complete program.
+
+| Location | Current output | Expert comparison and proof needed |
+| --- | --- | --- |
+| `tick = tick + 1` and forward `frame = frame + 1` | Each starts `LDA zp; CLC; ADC #1; STA zp` (7 B / 10 cycles), then reloads the same byte for its comparison. | `INC zp` costs 2 B / 5 cycles. Verify the home is a compiler-private byte, the NMOS old-value write is unobserved, and A/C/V are replaced before each use. Keep the comparison and its flags. |
+| Setup and frame Y pairs | A second load repeats the same private Y before the second adjacent fixed VIC store. The lower pair recomputes `y + 21` twice in each region. | Keep A across the existing ordered stores where all memory, register and status obligations close. This needs paired behavior and assembled budgets; no change to the store sequence. |
+| X positions | Word locals `x` and `xr` occupy `$243A–$243D`. Four absolute loads deliver alternating low bytes to the VIC in both regions. | First check the SFA zero-page choice and the expert's A/X alternating spelling. An optimization must preserve independently observable coordinates and charge all four bytes and any changed storage budget. |
+| `swapped = !swapped` on both wrap branches | `LDA zp; CMP #1; LDA #0; ADC #0; EOR #1; STA zp`. | The direct `EOR #1` depends on a proved 0/1 representation and on the discarded status being dead. A typed name alone cannot discharge a raw or asynchronous overwrite. |
+
+Prioritize an exact private-byte unit step. The current load/add/store
+window is present in both hot paths, and the existing optimizer already
+checks single-home read-modify-write folds for shifts. Compare the two
+updated-byte uses and continuations before widening anything. Recalculate
+the assembled path and serialized VICE clocks after every delivered unit.
+
+A scratch compiler recognized both exact increment windows using the existing
+continuation query for A, carry and overflow. It assembled **988 B** versus
+998 B with the same 7,167 B payload, 7,247 B resident RAM, 10 B zero page
+and one stack byte. Each replaced window saves five nominal cycles every
+time it executes; the comparison reload remains. This confirms the
+opportunity only. The scratch fold did not establish home privacy, the
+extra NMOS write, or the native frame trace. These remain the preflight and
+qualification obligations for the bounded unit.
+
+#### Private byte increment qualification
+
+For the first unit keep the existing cooperative entry and use the existing
+no-return publication certificate only to prove that no source access or
+generated asynchronous path can observe the compiler-private local. Require
+one declared one-byte local request, a nonpersistent mainline lifetime, and
+an exact same-home `LDA; CLC; ADC #1; STA` with no volatile or typed
+observation attached. Compare the real byte and final N/Z. Verify that A, C
+and V are unobserved using the existing continuation query, and that startup
+and the admitted body maintain binary mode. This is a new same-home case at
+the existing optimized shift-fold boundary, before storage projection. It
+adds no storage request or new register assignment. Preserve `none`, all
+snapshot captures and reservations, and observable carry/status paths. Keep
+the distinct two-step and decrement cases outside this first unit.
+
+- [!] Preflight this exact rule. Blocked: the current privacy and synchronous liveness proofs do not close observations by a retained no-hook NMI route.
+- [ ] If that boundary closes, freeze independent assembled and VICE expectations and reproduce RED. Confirm the exact final homes and borrowed-byte set, unchanged startup and `none`, and every optimized goal that runs the fold.
+- [ ] Run the ordered VICE trace and frame timing, independent review, both host gates and the complete phase gate.
+
+The scoped preflight found that the publication proof excludes ordinary
+source access to the private home and generated asynchronous owners, but
+does not exclude a retained NMI handler from observing interrupted status.
+It also does not exclude literal reads of page one. `INC` gives the same
+final byte and N/Z in binary mode; it changes which A/C/V state can be
+observed at an interrupt boundary and adds an NMOS old-value write. Masking
+IRQ or observing only the stock route in VICE does not establish the
+missing fact. Retain both original windows under the existing profile.
+Reopen only when the exact bound byte and interrupted state are proved
+private under the supported entry contract. Do not add an entry
+precondition. The 988 B result remains scratch evidence.
+
+The next smaller candidate is reuse between the adjacent fixed coordinate
+writes, where reloading the exact same private byte after `STA` would
+restate the same A and N/Z and no additional data write is introduced.
+Compare that case separately from `y + 21`, whose repeated arithmetic
+requires its own proof.
+
+#### Adjacent Y-coordinate writes
+
+The two identical top-row windows are `LDA y; STA $D001; LDA y; STA $D003`
+with `y` at `$03`. The second load takes 2 B / 3 cycles. A scratch build
+using the existing preceding-write context emitted **991 B** in all three
+optimized goals versus 998 B in the checked compiler. Four bytes are the
+two removed loads. The other three come from shortening `BCC; JMP` to
+`BCS` at the `tick >= 2` branch. The assembled entry is byte-identical
+at 371 B, and payload, resident RAM, zero page, stack and scratch are
+unchanged in the scratch result.
+
+Check only adjacent direct ordered byte stores to the first two Y registers,
+using the profile's sprite-position base, and the exact same loaded local
+byte. Independently establish that there is no raw or escaped writer to the
+home and that the first store preserves its value and all CPU flags. Both
+stores retain distinct source origins and original absolute operands. This
+removes no source access, adds no read-modify-write, introduces no new
+A/flag state, and does not change the startup captures or entry condition.
+Keep repeated arithmetic for the lower two sprites outside this unit.
+
+- [!] Preflight the same private byte and two-store window. Blocked: the current proof does not establish that the exact bound home stays unchanged across retained NMI.
+- [ ] Recheck emitted size and branch layout, all three optimizing goals, the independent PAL trace and frame clocks, and the unchanged `none` image.
+
+The risk review found a counterexample distinct from `INC`: a retained
+NMINV predecessor could change the memory holding `y` while restoring A.
+The independent ABI challenge excluded a separate suggested counterexample,
+an NMI that returns with the live A clobbered. Even an ABI-correct return
+does not establish that the exact borrowed RAM byte remained unchanged.
+The second `LDA` stays pending that proof. A stock PAL run does not establish
+that fact for arbitrary retained no-hook NMI. The 991 B result is scratch only.
+The branch/layout win can be evaluated independently: look for a tighter
+branch placement that changes no register definition or data access.
+
+#### Branch placement without changing the application instructions
+
+A scratch layout experiment kept both coordinate loads and tried only the
+order of deferred branch targets. Taking the most recently deferred target
+first put the rotation entry within range of `BCS` and assembled **995 B**
+instead of 998 B. A different experiment made rotation the first
+fallthrough and grew to 1,004 B, so changing that single edge is not a
+general win. Both measurements use the `size` public build through
+ACME. Neither experiment changes the shipped compiler.
+
+The bounded next check is one additional ordering for the current
+optimized, call-free, nonreturning cooperative main whose existing
+startup proof already excludes code-address observers. Use the same
+block-order and branch-repair machinery and compete with the current
+ordering only after computing the real branch sizes. Check all successors
+and exact fallthroughs from the final placement, and charge both branch
+paths, page-cross penalties, and any changed bridge. Keep the reference
+ordering when the second ordering does not meet the cost and behavior
+obligations. No instruction may be substituted, no block duplicated, and
+no startup snapshot or source memory event changed.
+
+- [x] Finish technical preflight for the one-ordering alternative. The final FIFO envelope, 63-clock lower bound and exact observer rulings close the three major findings.
+- [x] Transfer the frozen output oracle and reproduce its three optimized RED results and one `none` control in the main tree before production edits. `yarn vitest run --config vitest.integration.config.ts test/rd05/boing-ball-branch-output.spec.test.ts` reproduced all four expected results.
+- [x] Implement the single fixed-envelope trial after validated FIFO closure. Nine compiler controls pass, including the exact raster return boundary and rejected polling and device effects.
+- [x] Verify assembled output and bound edges, replay the exact produced PAL image with independent ordered stores and full-frame active/wait clocks, and run the unchanged VICE controls. Four frozen output cases pass; the production replay and directed results are below.
+- [x] Obtain correctness, machine-code and platform reviews, run both host gates and the complete serialized VICE checkpoint, and update the board and roadmaps. The fix-only reviews cleared both platform findings and the correctness finding; the complete checkpoint passed on the final tree.
+
+Grounding review kept the current ordering. The source proof screens
+direct resident-code reads, but does not screen reads of PC bytes left by
+an interrupt on page one or observations inside a retained NMI handler.
+Exact boing-ball source has no page-one read, which does not establish the
+external case. The review also showed that a new order must start from
+the same pre-repair graph and survive entry sizing, final placement and
+re-repair after VIC operand resolution. If the observer boundary closes,
+compare the actual matched edge costs before choosing the new order, and
+use one optimized-only marker on the already-proved main for both the
+canonical fallback and reconstructed layouts. The 995 B scratch result
+alone cannot prove either publication coherence or frame timing.
+
+After the PC ruling, the ACME probe reached the last placement pass for both
+orders. The actual application had 38 instruction-bearing blocks in both
+layouts; the FIFO body runs from `$0980` to `$0BF3`, and the LIFO body runs
+from `$0980` to `$0BF0`. Resolving free aliases and charging taken-page and
+bridge costs found only one changed edge pair: the `tick >= 2` decision.
+Continue/skipped rotation goes from 3 to 2 nominal cycles. Taken rotation
+goes from 5 to 4 because the short branch still crosses a page. This is
+assembled scratch evidence, with no PAL timing conclusion yet.
+
+**Delegated technical decision (auto-design policy 1, row 10):** Keep FIFO
+through draft/final storage closure and its geometry equality check.
+After normal VIC rebinding, FIFO compaction and that equality check,
+try one LIFO reorder at the same main origin within the final FIFO
+envelope, before minting provenance. Join the exact final instruction
+lists by their original labels to the pre-repair terminators; missing,
+ambiguous, or instruction-bearing new labels decline. A scratch probe
+assembled those two steps to the exact same 995 B variant as the original
+whole-layout experiment, SHA-256 `02dcc5d4…`. No payload or resident RAM
+saving: the 3 B become padding before the same asset. The independent
+challenge found this smaller than adding a second placement transaction,
+which can shift first-fit objects and cannot claim a smaller PRG here.
+Confidence is high on the scratch code/placement result, conditional on
+the paired edge proof and running timing and source-event oracles on the
+actual production build. Reopen if the join, placement or timing changes.
+
+Limit the first candidate to PAL/6581 and an optimized, unplaced main
+already proved call-free and nonreturning by `omitUnreachableRestore`.
+Require the only raw read
+to be the fixed raster wait, with its exact terminal equality and no
+other use or retry-edge effect. The existing sprite proof permits literal
+page-one reads that this variant must decline.
+
+Before choosing LIFO, match each instruction-bearing block by its original
+logical label, including bound modes/operands, and match both effective
+flag outcomes at their final physical PCs. Follow only valid same-PC aliases
+and costed empty bridges. Include the same startup and entry address, then
+every resolved branch, fallthrough and jump; any more expensive edge keeps
+FIFO. Independently validate the reordered machine and rebuild code/fill
+inside the same envelope. Require unchanged load extent and non-code
+reservations; a failed alternate check returns the existing final FIFO
+program and intervals together. A draft and final choice cannot diverge.
+Qualify the baseline hashes, exact store trace, actual branch PCs and
+serialized PAL timing separately from this comparison.
+
+Scratch VICE 3.10, PAL/6581, deterministic autostart: 250 updates per
+artifact. Both validated all 3,400 ordered application stores and values
+against motion and rotation calculated from the source. The eight traced
+startup VIC writes and the startup machine bytes matched. At seeds 6502,
+6510 and 168 the same application entry and first poll clocks were observed.
+FIFO/LIFO active means were 291.568 / 288.816 clocks; IRQ-free ranges were
+217–234 / 216–233 on non-rotation updates and 334–381 / 333–380 on
+rotation updates. FIFO missed frames 9, 74 and 139; LIFO missed 9 and 74.
+The default IRQ spanned the waiting line on both common misses. With
+randomized startup delay each missed three times at different updates.
+No stock NMI entry was observed. These results validate the exact scratch
+image, not IRQ deadlines or physical hardware.
+
+Timing acceptance is an unchanged seven-byte/9-cycle polling retry,
+the physical tick paths at most 2/4 nominal cycles, a source-correct
+ordered update after each accepted PAL poll without twice accepting line 251
+in one frame, and narrower IRQ-free
+active work on both rotation outcomes in the controlled sample. Record
+misses and IRQ overlap separately; the stock-service miss index or
+cadence distribution is not invariant. A lost update, wrong raster
+sample, new application write, or higher IRQ-free cost rejects the
+candidate.
+
+The same-line bound is part of candidate admission. Require the exact
+bound `$D012` byte-sample, compare with 251 and 3-cycle retry in both
+layouts. From the successful edge, inspect all bound paths that could get back to the read
+in fewer than 63 nominal CPU clocks, including paths through empty
+bridges. If any can return that early, retain FIFO. DMA and interrupt
+service may add time; the proof makes no finite upper-bound claim. Raster
+low value 251 occurs once per 312-line PAL frame. The fixed-envelope
+scratch build with these checks still produces the same 995 B image.
+
+The independent artifact oracle froze at `8ec61cf9850d…`. Baseline through
+the public build gave the three expected optimized failures at 998 > 995 B
+and `BCC` instead of the short `BCS`. The exact `none` PRG hash, startup
+hash, poll, payload and resource controls passed. This test was frozen
+before a production edit; the PAL write/timing qualification remains
+separate.
+
+Production review found two necessary containment checks. **TP-001**:
+the old order also needs the exact same-page retry; a synthetic layout
+with that poll at `$20F9` reproduced a false admission before the fix.
+**TP-002 / RV-001**: admit only the declared single-byte sprite and
+display writes, including the pointer table; a VIC interrupt-mask or
+acknowledge write can change a pending event, beyond the timing ruling.
+Both review counterexamples failed the new guards before the fixes.
+Tests distinguish 61- and 63-clock returns, VIC mirrors and multi-byte
+writes. The minor poll-cost oracle note is covered separately by
+decoding the real ACME poll at `$0A66`: the retry from `$0A6D` is on the
+same page. The frozen oracle is preserved byte-for-byte.
+Prettier proposes line wrapping in that oracle; the exact frozen
+bytes were kept. The directed and full suites ran the frozen file.
+
+Production `balanced`, `size` and `speed` built the same ACME image
+(`02dcc5d489f0f4623f63b9886a12f010b63f674fbc85856623546a353ae6860a`).
+Code is **998 → 995 B** and the tick edges are **3/5 → 2/4** nominal
+cycles. The payload remains 7,167 B (7,169 B including the load address),
+reported resident RAM 7,247 B, zero page 10 B, stack 1 B and scratch 0.
+The observer contract remains that of AR-P4/P5/P6. Against a build
+with the trial disabled, nine actual fallback PRGs were byte-identical:
+the three other cooperative profiles, a page-one read, VIC acknowledgement,
+mask, raster retarget, a mirrored register and a word write. The permitted
+PAL control emitted the shorter code.
+All 371 startup bytes (`$080D–$097F`) and 1,024 sprite bytes
+(`$2000–$23FF`) match the original FIFO image exactly. The startup
+SHA-256 is `ee3e3456480b4a844d317e3d6d1792e4800be33f0a740410517bc955fdff2c9d`.
+
+The production PAL/6581 VICE replay checked 3,400 ordered application
+stores against an independent source calculation, including initialization
+and 250 updates. It saw the same first application entry and no duplicate
+accepted raster line within a frame. The active mean was **288.816**
+clocks (FIFO **291.568** under the same seed). Without an overlapping IRQ,
+the ranges were 216–233 and 333–380 clocks (FIFO 217–234 and 334–381).
+There were two missed windows (FIFO three); no NMI occurred in this trace.
+A separate PAL VICE probe installed an existing resident NMINV handler
+in disjoint RAM before SYS. Each image preserved that vector through
+startup, serviced one triggered CIA2 event, and resumed at its own
+stacked PC with A/X/Y, status and SP restored. Both reached the next
+update. The addresses differed as permitted by AR-P4. The same serialized
+run passed 53 unchanged VICE cases across the affected row 9 and row 10
+suites, including startup and the expert-twin comparison. This is
+VICE-verified / hardware-unverified and does not establish a stock-service
+deadline.
+
+The branch slice leaves a **553 B** code difference to the 442 B twin,
+of which the existing cooperative entry accounts for 335 B. The startup
+capture omission, byte increment, and Y-coordinate changes remain
+unproved under the retained observer contract.
+
+Final `yarn install --frozen-lockfile`, `yarn build`, `yarn typecheck`,
+`yarn test:changed --host` and `yarn test:full` passed. Both host checks
+passed 6,432 tests; the complete serialized VICE tier passed 2,517
+with four skips. The branch slice did not remove any reason for the
+remaining deferrals: startup captures, NMOS old-value writes, and
+the Y-coordinate home's availability across resident NMI still need
+their own proofs. #168 remains open.
+
+**AR-P4 (runtime, resolved 2026-11-29): external observation of unplaced interrupted PCs.**
+The independent challenge distinguished ABI correctness from address
+observability. A returning NMI route preserves live A/X/Y, status and
+resumption; an A-clobbering return is not a valid transparent interrupt
+handler. That still leaves a valid handler that records the stacked PC.
+Spec 4.0 does not promise cross-build stability for an unplaced internal PC,
+but it does not explicitly exclude that retained observer. Boing-ball has
+no source read of page one; its raster sample remains subject to actual
+timing. The recommended ruling is to treat an unplaced numeric PC as
+build-specific while preserving correct resumption, explicit placement,
+named service behavior and source-visible effects. This does not add a
+stock-NMINV entry condition or permit dropping startup captures. The user
+selected **Allow internal PCs to move (Recommended)** for branch layout.
+Use the ruling only for unplaced internal numeric PCs. Keep every explicit
+placement, actual resumption, named service, startup capture and
+source-visible effect, and verify real PAL raster behavior. The startup
+capture, increment and coordinate-home findings are independent.
+
+**AR-P5 (runtime, resolved 2026-11-29): retained NMI observing VIC writes at fixed times.**
+The branch-only change advances later instructions by one nominal CPU
+cycle. An ABI-correct resident NMI could read a VIC register at a time
+when one layout has performed its write and the other has not. This
+counterexample requires no stacked-PC read and is outside AR-P4. VICE
+observed no resident-NMI route in the sampled runs; a stock run does not
+disprove the counterexample. The smallest contract needed for the branch
+unit treats the absolute timing of these writes as build-specific,
+while keeping their exact order and values, correct resumption, both
+interrupt routes and all startup captures. The PAL wait remains a real
+hardware-dependent read per evaluation. The comparison must also
+exclude a second accepted line-251 window in the same frame. The user
+selected **Allow write timing to vary (Recommended)** for the optimized
+boing-ball branch change. This leaves startup captures and the current NMI
+entry contract in force. Keep FIFO unless the physical raster bound and
+the fixed-envelope checks pass.
+
+**AR-P6 (runtime, resolved 2026-11-29): timing of the remaining ordered application writes.**
+The rotation path also advances sprite-pointer RAM writes to `$07F8–$07FB`
+and writes to its local state. A resident NMI can read the sprite-pointer
+table directly. The VIC-register ruling did not explicitly include RAM.
+The optimization needs the same build-specific timing rule for application
+execution within this proved PAL sprite-publishing class. Every source
+value, write and read order, placed address, startup capture, interrupt
+entry and correct return remain required. This does not authorize a
+different startup or a new entry condition. The user selected **Allow
+application timing (Recommended)** for this bounded PAL sprite-publishing
+path, including sprite-pointer RAM and local state. The ordered machine
+effects and measured PAL raster acceptance remain independent gates.

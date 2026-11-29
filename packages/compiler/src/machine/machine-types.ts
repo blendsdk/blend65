@@ -651,6 +651,8 @@ export interface MachineFunction {
   readonly byteAvailabilityProofs?: readonly ByteAvailabilityProof[];
   /** One original byte local whose selected index and debugger range must be validated. */
   readonly retainedIndexLocal?: RetainedIndexLocal;
+  /** Optimized ordinary main with a proved nonreturning single PAL raster wait. */
+  readonly mayReorderRasterMain?: true;
   /** Conditional capture/reload coalescing before proved native indexed stores. */
   readonly nativeStoreProofs?: readonly NativeStoreProof[];
   /** Pending old-home/new-read/cache/A/P obligations from selected complement recipes. */

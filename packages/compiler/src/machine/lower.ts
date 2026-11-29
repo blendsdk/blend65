@@ -66,7 +66,11 @@ import { bindFixedLoopContext } from "./fixed-loop-selection.js";
 import { validByteComplementFacts } from "./byte-value-availability.js";
 import { lowerData, lowerConstantInitializer } from "./lower-data.js";
 import { createLoweringProducer } from "./lowering-provenance.js";
-import { hasDisplayIndependentStartup, omitUnreachableRestore } from "./lower-startup.js";
+import {
+  hasDisplayIndependentStartup,
+  hasOnlyPalRasterWait,
+  omitUnreachableRestore,
+} from "./lower-startup.js";
 import { createC64NmiEntries } from "./nmi-entry.js";
 import type { PendingC64NmiEntry } from "./nmi-entry.js";
 export * from "./lower-state.js";
@@ -570,7 +574,15 @@ function lowerMachineProgramBody(input: MachineLoweringInput): MachineLoweringRe
     }
     const mainLabel = bindingLabel("fn", mainFunction.id);
     const withoutRestore = omitUnreachableRestore(input, mainFunction, selectedFunctions);
-    const startupFunctions = withoutRestore ?? selectedFunctions;
+    const mainWithoutRestore = withoutRestore?.[0];
+    const startupFunctions =
+      input.optimizationFacts !== undefined &&
+      input.profile.id === "c64-pal-prg-kernal-6581" &&
+      mainWithoutRestore !== undefined &&
+      mainWithoutRestore.placement === undefined &&
+      hasOnlyPalRasterWait(input, mainFunction)
+        ? [Object.freeze({ ...mainWithoutRestore, mayReorderRasterMain: true as const })]
+        : (withoutRestore ?? selectedFunctions);
     const c64Startup = Object.freeze({
       initializerLabels: Object.freeze([]),
       initializers: Object.freeze(startupInitializers),

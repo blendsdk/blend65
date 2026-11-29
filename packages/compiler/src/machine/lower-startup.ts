@@ -95,6 +95,117 @@ export function omitUnreachableRestore(
 }
 
 /**
+ * Whether a fixed byte write is one of the supported sprite or display effects.
+ * Interrupt control, timer configuration and every other raw write keep their
+ * usual order: moving an acknowledgement across an event could change service.
+ */
+function containedSpriteWrites(
+  blocks: ReturnType<typeof reachableBlocks>,
+  input: MachineLoweringInput,
+  literal: ReturnType<typeof literalResolver>,
+): boolean {
+  const { machine } = input.profile;
+  const control = new Set<number>([
+    machine.spriteEnable,
+    machine.spriteYExpand,
+    machine.spriteMulticolor,
+    machine.spriteXExpand,
+    machine.borderColor,
+    machine.backgroundColor,
+    0xd025,
+    0xd026,
+  ]);
+  return blocks.every((block) =>
+    block.operations.every((operation) => {
+      if (operation.kind !== "memory-write") return true;
+      const address = literal(operation.address);
+      if (operation.width !== 1 || address === undefined) return false;
+      const byte = Number(address);
+      return (
+        control.has(byte) ||
+        (byte >= machine.spritePositionBase && byte <= machine.spriteXHigh) ||
+        (byte >= machine.spriteColorBase && byte < machine.spriteColorBase + 8) ||
+        (byte >= machine.spritePointerBase && byte < machine.spritePointerBase + 8)
+      );
+    }),
+  );
+}
+
+/**
+ * Recognize one pure raster wait and ordinary sprite writes in the proved nonreturning main.
+ * Any other raw read could see private code, stack bytes or a different device
+ * value after reordering. The retry path itself must perform no work.
+ * @param input Closed lowering inputs and selected raster register.
+ * @param source Original checked main whose restoration was proved unnecessary.
+ * @returns Whether the only reachable raw read waits for PAL raster line 251.
+ * @example const canTryShorterBranches = hasOnlyPalRasterWait(input, main);
+ */
+export function hasOnlyPalRasterWait(
+  input: MachineLoweringInput,
+  source: SemanticFunction,
+): boolean {
+  const blocks = reachableBlocks(source.entry, source.blocks);
+  const reads = blocks.flatMap((block) =>
+    block.operations.flatMap((operation) =>
+      operation.kind === "memory-read" ? [{ block, operation }] : [],
+    ),
+  );
+  const [read] = reads;
+  if (
+    reads.length !== 1 ||
+    read === undefined ||
+    !read.operation.volatile ||
+    read.operation.width !== 1
+  )
+    return false;
+  const literal = literalResolver(valueDefinitions(blocks));
+  if (
+    literal(read.operation.address) !== BigInt(input.profile.machine.vicRaster) ||
+    !containedSpriteWrites(blocks, input, literal)
+  )
+    return false;
+  const { block, operation: sample } = read;
+  const comparison = block.operations.at(-1);
+  if (
+    comparison?.kind !== "binary" ||
+    comparison.operator !== "!=" ||
+    comparison.left !== sample.result ||
+    literal(comparison.right) !== 251n ||
+    block.terminator.kind !== "branch" ||
+    block.terminator.condition !== comparison.result ||
+    block.operations.some(
+      (operation) =>
+        operation !== comparison &&
+        operation !== sample &&
+        operation.kind !== "constant" &&
+        operation.kind !== "convert",
+    )
+  )
+    return false;
+  if (
+    blocks.some(
+      (candidate) =>
+        candidate.operations.some(
+          (operation) =>
+            operation !== comparison && operationValueUses(operation).includes(sample.result),
+        ) ||
+        (candidate.terminator.kind === "branch" &&
+          candidate.terminator.condition === sample.result),
+    )
+  )
+    return false;
+  const { whenTrue, whenFalse } = block.terminator;
+  const retry = blocks.find(({ id }) => id === whenTrue);
+  return (
+    whenTrue !== whenFalse &&
+    (whenTrue === block.id ||
+      (retry?.operations.length === 0 &&
+        retry.terminator.kind === "jump" &&
+        retry.terminator.target === block.id))
+  );
+}
+
+/**
  * Make one conservative startup choice using facts already closed for lowering.
  * No new effect solver is introduced: missing call, alias or address facts keep
  * the full startup. Declared handlers count even when no installation is reached.

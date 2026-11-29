@@ -58,7 +58,7 @@ function positions(fn: MachineFunction, origin: number) {
 }
 
 /** Put every declared fallthrough immediately after its source block. */
-function orderBlocks(fn: MachineFunction): MachineFunction | null {
+function orderBlocks(fn: MachineFunction, order: "oldest" | "newest"): MachineFunction | null {
   if (fn.blocks.length === 0) return fn;
   const declared = new Map(fn.blocks.map((block) => [block.label, block] as const));
   if (declared.size !== fn.blocks.length) return null;
@@ -188,6 +188,7 @@ function orderBlocks(fn: MachineFunction): MachineFunction | null {
   }
   const remaining = new Set(byLabel.keys());
   const pending: string[] = [];
+  const nextPending = () => (order === "newest" ? pending.pop() : pending.shift());
   const ordered: MachineBlock[] = [];
   let next: string | undefined = targetOf(fn.blocks[0]!.label);
   let bridge = 0;
@@ -226,7 +227,7 @@ function orderBlocks(fn: MachineFunction): MachineFunction | null {
   };
 
   while (remaining.size > 0) {
-    while (next !== undefined && !remaining.has(next)) next = pending.shift();
+    while (next !== undefined && !remaining.has(next)) next = nextPending();
     if (next === undefined) next = [...byLabel.keys()].find((label) => remaining.has(label));
     if (next === undefined) return null;
     const original = byLabel.get(next);
@@ -320,7 +321,7 @@ function orderBlocks(fn: MachineFunction): MachineFunction | null {
             }),
           }),
         );
-        next = pending.shift();
+        next = nextPending();
         continue;
       }
     } else if (original.terminator.kind === "fallthrough") {
@@ -361,7 +362,7 @@ function orderBlocks(fn: MachineFunction): MachineFunction | null {
     }
 
     appendBlock(block);
-    next = follow ?? pending.shift();
+    next = follow ?? nextPending();
   }
 
   return Object.freeze({
@@ -383,13 +384,18 @@ function orderBlocks(fn: MachineFunction): MachineFunction | null {
  * Keep in-range branches and monotonically replace only out-of-range forms.
  * @param fn Structured function in selected block order.
  * @param origin Final function origin.
+ * @param order Which deferred branch target to place first when no fallthrough constrains it.
  * @returns Repaired function and exact byte length.
  */
-export function repairMachineBranches(fn: MachineFunction, origin: number): BranchRepairResult {
+export function repairMachineBranches(
+  fn: MachineFunction,
+  origin: number,
+  order: "oldest" | "newest" = "oldest",
+): BranchRepairResult {
   if (!Number.isSafeInteger(origin) || origin < 0 || origin > 0xffff) {
     return Object.freeze({ kind: "error", reason: "invalid-size" });
   }
-  const ordered = orderBlocks(fn);
+  const ordered = orderBlocks(fn, order);
   if (ordered === null) return Object.freeze({ kind: "error", reason: "missing-label" });
   let current = ordered;
   for (let round = 0; round <= fn.blocks.length; round += 1) {
