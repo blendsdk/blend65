@@ -676,3 +676,120 @@ different startup or a new entry condition. The user selected **Allow
 application timing (Recommended)** for this bounded PAL sprite-publishing
 path, including sprite-pointer RAM and local state. The ordered machine
 effects and measured PAL raster acceptance remain independent gates.
+
+## Ordered borrowed-byte capture probe
+
+**Checkpoint:** Reproduced the current public `size` build at `65368687`
+with ACME 0.97. On cooperative PAL/6581 it emits **995 code bytes**,
+**371 startup code bytes** at `$080D–$097F`, and a 7,169-byte PRG. The
+startup snapshot is 58 bytes at `$2400`, including nine borrowed BASIC
+bytes from `$03–$0B` stored in ascending order at `$2431–$2439`.
+
+- [x] Reproduce the public baseline and isolate the smallest profitable capture run.
+- [x] Assemble the smaller entry, check all captures and game effects in VICE, and challenge the retained NMI observation boundary.
+- [!] Publish a smaller `size` startup: pending exact authority for the startup observer and frozen assertion (AR-P7).
+- [ ] Independently qualify the authorized production shape, fallback controls and complete checkpoint.
+
+The scratch assembly replaces the existing 45-byte straight-line borrowed
+capture sequence with one 13-byte sequence. It does not omit a capture,
+reorder a capture, change any snapshot address, or use the hardware stack:
+
+```asm
+        LDX #$F7
+again:  LDA $0C,X
+        STA $233A,X
+        INX
+        BNE again
+        LDX $2405
+```
+
+Zero-page wrapping selects `$03–$0B`, and the absolute indexed store selects
+`$2431–$2439`. `INX` and `BNE` preserve carry. The terminal `LDX` restores
+the originally captured DDR for the ordered mapping transaction; the captured
+port still lives in Y. On this exact layout the extra NMOS indexed accesses are
+ordinary RAM at `$0C` and `$2331–$2339`, not device reads. The capture run
+takes 131 versus 63 nominal CPU cycles. A three-byte `JMP` after the
+unchanged startup writes keeps application entry at `$0980`: assembled
+startup is **342 B** and complete code **966 B**. Every byte outside the
+old startup extent, including the raster code and sprite asset, is identical.
+The PRG remains 7,169 B. This is a scratch assembly, without a compiler
+selection, layout certificate, or complete checkpoint.
+
+### Direct VICE evidence
+
+VICE 3.10 used the selected PAL 6510/CIA/VIC machine with KERNAL 901227-03,
+normal `$06` mapping and the stock IRQ service during the application replays.
+Both exact PRGs separately passed a source-derived state and ordered-address
+oracle for initialization and 250 updates: **3,400 application stores each**,
+accepted raster checkpoints on line 251 or immediately after it, and all
+58 startup captures and eight startup VIC writes in sequence. The checkpoint
+for startup is one unchanged register-only instruction into `main`, so it
+does not suppress the last startup write notification.
+
+A separate IRQ-quiet probe retained an ABI-correct test NMINV owner at
+`$C800`, disjoint from the application and startup homes. It armed CIA2 Timer A
+as a one-shot with latch 73 at the common borrowed-capture boundary `$0920`. The source
+byte at `$0B` was `$19`; the initial destination at `$2439` was `$E0`. The
+handler acknowledged CIA2 once and logged a read of the ninth capture into
+its own RAM. It writes no compiler storage. Both layouts serviced
+exactly one genuine NMI and restored A/X/Y, saved status and SP at their own
+stacked PCs. Both then had all 58 correct snapshots and completed the next
+two game updates.
+
+| Same timer and observer | Read by retained handler at `$2439` | Interrupted A/X/Y and pushed P | Stacked resume PC | CIA2 ICR | Value at application entry |
+| --- | --- | --- | --- | --- | --- |
+| Public 995 B image | `$19` — capture already stored | `$FF/$FF/$B7`, `$A0` | `$0959` | `$81` | `$19` |
+| Scratch 966 B image | `$E0` — capture still pending | `$56/$FC/$B7`, `$20` | `$0927` | `$81` | `$19` |
+
+The probe handler is 26 B plus three owned result bytes, with a six-byte
+component including the CPU frame and a 71-cycle nominal acceptance-to-`RTI`
+path including hardware entry and the existing seven-cycle KERNAL stub.
+It is test-only; no generated hook, IRQ owner change, or aggregate interrupt
+stack claim. **VICE-verified / hardware-unverified.**
+
+Production PRG SHA-256:
+`02dcc5d489f0f4623f63b9886a12f010b63f674fbc85856623546a353ae6860a`.
+Scratch PRG SHA-256:
+`f1292bc0d59eae6ed1ea65332013a3a7eff242470130259905232bae70197f18`.
+For the frozen `$080D–$097F` interval, the public and scratch hashes are
+`ee3e3456480b4a844d317e3d6d1792e4800be33f0a740410517bc955fdff2c9d`
+and `ae70701efff244589af3c230ecc977bb1fd8ef14e77e9b7304ad873b76fbb92a`.
+The four unchanged branch/output oracle cases pass on production.
+
+### AR-P7 (runtime, pending): intermediate startup captures and exact oracle
+
+This difference does not depend on a numeric PC. AR-P5 and AR-P6 permit
+application effects to move in time for their bounded branch rewrite; they
+expressly keep startup separate. The prior
+[capture preflight](00-preflight-report-startup-captures.md) treats
+observations of capture homes by retained no-hook NMI as in scope. The
+present observer reads the same address in both builds and records a
+different value even though both arrive at the identical completed
+snapshot. The current byte-exact optimized startup assertion is also
+binding in [boing-ball-branch-output.spec.test.ts](../../../../../test/rd05/boing-ball-branch-output.spec.test.ts#L126).
+
+The independent challenge confirmed both gates, the extra dummy reads, and
+the register visibility. It found no legal NMOS form shorter than the
+existing direct pairs at the same capture times. The subsequent VICE
+replay measured the changed A, X and N at the same timer setting, separately
+from their exact restoration within each image.
+
+**Recommended scope if the user approves it:** admit variation in when
+the nine borrowed BASIC captures complete, and the resulting shift in the
+later startup operations, for this proved PAL/6581 `size` path. This includes
+build-specific observations of in-progress snapshots and interrupted
+temporary A/X/N/Z. Keep every capture read, captured value, destination and
+order, all mapping and device effects, fixed placement and resident NMI
+service/resumption. A production proof must also justify the stability of
+the captured DDR at `$2405` before reloading it, without a new NMINV entry
+condition. Authorize replacing only the `size` case of the optimized startup
+hash assertion with an exact output check for the new entry and an
+independent capture oracle.
+Keep `balanced`, `speed`, and `none` assertions and all application, raster,
+and bounds limits. Production and its tests have not been edited.
+
+Authority: Specification 4.0; expert `2.0.4`,
+`0e2a6280ddf77e42252b7a50b85cf9ea3d732b15`;
+[NMOS bus-visible accesses](../../../../../.agents/skills/blend65-domain-expert/references/mos-6502-family.md#bus-visible-accesses),
+[C64 NMI entry](../../../../../.agents/skills/blend65-domain-expert/references/c64-memory-and-runtime.md#revision-pinned-nmi-contracts-and-costs).
+Primary source keys: `MOS-PGM-1976`, `MOS-HW-1976`, `CBM-C64-KERNAL-03`.
