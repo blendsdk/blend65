@@ -687,7 +687,8 @@ bytes from `$03–$0B` stored in ascending order at `$2431–$2439`.
 
 - [x] Reproduce the public baseline and isolate the smallest profitable capture run.
 - [x] Assemble the smaller entry, check all captures and game effects in VICE, and challenge the retained NMI observation boundary.
-- [!] Publish a smaller `size` startup: pending exact authority for the startup observer and frozen assertion (AR-P7).
+- [x] Record the conditional timing ruling and test captured-value equivalence against a resident NMI that writes caller or device state.
+- [!] Publish a smaller `size` startup. Blocked: the proposed loop changes a completed capture under a retained NMI, outside AR-P7's exact approval.
 - [ ] Independently qualify the authorized production shape, fallback controls and complete checkpoint.
 
 The scratch assembly replaces the existing 45-byte straight-line borrowed
@@ -756,7 +757,7 @@ For the frozen `$080D–$097F` interval, the public and scratch hashes are
 and `ae70701efff244589af3c230ecc977bb1fd8ef14e77e9b7304ad873b76fbb92a`.
 The four unchanged branch/output oracle cases pass on production.
 
-### AR-P7 (runtime, pending): intermediate startup captures and exact oracle
+### AR-P7 (runtime, conditionally approved): intermediate startup captures and exact oracle
 
 This difference does not depend on a numeric PC. AR-P5 and AR-P6 permit
 application effects to move in time for their bounded branch rewrite; they
@@ -774,19 +775,71 @@ existing direct pairs at the same capture times. The subsequent VICE
 replay measured the changed A, X and N at the same timer setting, separately
 from their exact restoration within each image.
 
-**Recommended scope if the user approves it:** admit variation in when
-the nine borrowed BASIC captures complete, and the resulting shift in the
-later startup operations, for this proved PAL/6581 `size` path. This includes
-build-specific observations of in-progress snapshots and interrupted
+**Decision (2026-11-30):** The user replied, “do it, if you think it is not a
+shortcut and it would help the compiler to proceed”. This conditionally admits
+variation in when the nine borrowed BASIC captures complete, and the resulting
+shift in the later startup operations, for the proved PAL/6581 `size` path.
+This includes build-specific observations of in-progress snapshots and interrupted
 temporary A/X/N/Z. Keep every capture read, captured value, destination and
 order, all mapping and device effects, fixed placement and resident NMI
 service/resumption. A production proof must also justify the stability of
 the captured DDR at `$2405` before reloading it, without a new NMINV entry
-condition. Authorize replacing only the `size` case of the optimized startup
-hash assertion with an exact output check for the new entry and an
-independent capture oracle.
+condition, or avoid the reload while preserving the same contract. The goal is
+strictly fewer than 995 executable code bytes in the public bounds-off PAL/6581
+`size` build. Only its case of the optimized startup hash assertion may be
+replaced, with an exact new image check and independent capture and resumption
+coverage. The original test file SHA-256 is
+`8ec61cf9850d390bb16c79d00c577a9efa50fd05f7e5b0b52dcddfb3ef298b4a`.
 Keep `balanced`, `speed`, and `none` assertions and all application, raster,
-and bounds limits. Production and its tests have not been edited.
+and bounds limits.
+
+#### Captured-value proof outcome
+
+The independent challenge found a stronger counterexample than the read-only
+handler above. Before mapping banks BASIC out, the source of the ninth capture
+is caller BASIC workspace (`$0B`, [Appendix C64 §3.1](../../../../../spec/appendix-c64.md#31-available-range)).
+The sprite publication proof describes the program's effects; it cannot prove
+that an existing NMINV owner has no writes to the caller's workspace. A single
+genuine timer NMI can update `$0B` after the straight-line entry reads it and
+before the loop reads it. Restoring interrupted registers and flags does not
+undo an intentional write to the caller's RAM.
+
+Rebuilt the exact public `size` PRG at `a42540ae` and reconstructed the
+byte-identical 966 B scratch PRG identified above. Both were replayed on pinned
+VICE 3.10 PAL/6581. The handler at `$C800` uses `PHA`, reads `$DD0D` once,
+records `$81` and one entry to disjoint test RAM, performs the action below,
+then uses `PLA; RTI`. X and Y are untouched. The probe checks exact interrupted
+A/X/Y, represented P, SP and the stacked resume PC, and checks that NMINV is
+unchanged. CIA2 Timer A is armed at the common `$0920` boundary. All six
+image/action pairs repeat with stock CIA1 service enabled and with CIA1
+interrupts suppressed as a diagnostic control.
+
+| Resident action | Public 995 B | Scratch 966 B |
+| --- | --- | --- |
+| Latch 73: `LDA #$5A; STA $0B`; incoming `$0B=$19` | Resumes at `$0959`; completed `$2439=$19` | Resumes at `$0927`; completed `$2439=$5A` |
+| Latch 42: diagnostic `LDA #$B7; STA $2405`; initially captured DDR `$FF` | Resumes at `$0943`; mapping DDR is `$FF` from X | Resumes at `$0924`; mapping DDR is `$B7` from the overwritten slot |
+| Latch 125: `LDA $DD02; AND #$DF; STA $DD02`; incoming `$DD02=$A7` | Resumes at `$0982`, after the startup sample; completed `$2407=$A7` | Resumes at `$092D`, before the startup sample; completed `$2407=$87` |
+
+The first and third actions do not write compiler-owned storage. The third
+changes only CIA2 direction bit 5, outside the two VIC bank bits; the final
+hardware direction is `$84` in both cases. Separate execute checkpoints
+immediately before the compiler's two `STA $DD02` sites observed A=`$A4` at
+`$0961` and A=`$84` at `$0941`, as required by `captured_dd02 & $FC`. The second
+action deliberately aliases compiler-owned RAM; it isolates the DDR reload's
+extra dependency rather than establishing an allowed writer to that slot.
+
+The original nine pairs have no cycle slack between samples: the prior store
+takes four cycles and the next zero-page load takes three. Indexing and the
+loop back edge add work between samples. A stack save instead of the DDR
+reload would change the NMI frame position and still leave the late-sampling
+counterexamples. No smaller encoding that meets the approved contract was
+established. Keep the public startup and frozen test unchanged; all four
+unchanged branch/output tests pass. The size target remains open. Directed
+VICE evidence only, not a new complete checkpoint or physical-machine claim.
+
+Independent correctness review of the documentation and decision found no
+critical or major issue. Its minor finding was resolved by including the
+temporary A/X/N/Z allowance in the roadmap summary.
 
 Authority: Specification 4.0; expert `2.0.4`,
 `0e2a6280ddf77e42252b7a50b85cf9ea3d732b15`;
