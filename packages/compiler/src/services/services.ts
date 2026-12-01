@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { serializeAcme } from "../artifacts/acme-serializer.js";
+import type { AcmeSerializationResult } from "../artifacts/acme-serializer.js";
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import { deriveOptimizationFacts } from "../machine/optimization-facts.js";
 import {
@@ -29,6 +30,7 @@ import { validateFinalCallableProof } from "./final-callable-proof.js";
 import { buildD64Image, encodeD64Name } from "../packaging/d64/index.js";
 import type { D64Image } from "../packaging/d64/index.js";
 import { validateSizeObservers } from "./size-observers.js";
+import { tryShorterRasterDispatch } from "./shared-storage.js";
 import { tryRetainedAddressFallback } from "./size-fallback-address.js";
 import type {
   SizeCostSourceSite,
@@ -334,6 +336,38 @@ function referenceRejection(
   });
 }
 
+/**
+ * Validate and serialize the optional layout without replacing the accepted
+ * canonical build until every candidate-only check has passed.
+ */
+function tryRasterDispatchPublication(
+  checked: CheckedSourceInput,
+  reference: Extract<CanonicalReferenceOutcome, { readonly kind: "feasible" }>,
+  serialization: Extract<AcmeSerializationResult, { readonly kind: "complete" }>,
+) {
+  const { profile, lowered, program } = reference.checked;
+  const original = reference.shared;
+  const fallback = { layout: original.layout, serialization };
+  const alternate = tryShorterRasterDispatch(original, lowered.program, lowered.binder, profile);
+  if (alternate === original) return fallback;
+  const { layout, certificate } = alternate;
+  // The three bytes become padding. The chosen recipe and its cost record
+  // are still the same, including any unknown entry-to-return measurement.
+  if (
+    JSON.stringify(sizeCostVector(layout, certificate.certificate)) !==
+      JSON.stringify(sizeCostVector(original.layout, original.certificate.certificate)) ||
+    validateSizeObservers({
+      checked,
+      reference: { ...reference, shared: alternate },
+      candidate: { lowered, shared: alternate },
+    }).kind !== "complete" ||
+    validateFinalCallableProof(program, profile, layout, certificate).kind !== "valid"
+  )
+    return fallback;
+  const encoded = serializeAcme({ layout, certificate: certificate.certificate, profile });
+  return encoded.kind === "complete" ? { layout, serialization: encoded } : fallback;
+}
+
 /** Compile, assemble, reconcile and publish one fresh generation. */
 async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<PreparedBuildResult> {
   const source = await checkSource(options);
@@ -634,14 +668,14 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
     return { kind: "failure", failure: incompleteStage("size cost selection") };
   const { snapshot, profile } = selectedPipeline;
   if (isCancelled(options.signal)) return { kind: "failure", failure: cancelled() };
-  const { layout, certificate } = selectedShared;
+  const { layout: baselineLayout, certificate } = selectedShared;
   const diagnostics = selectedDiagnostics;
   // Selection may have chosen a different representation than the one the
   // reference proved, so the exact published pair is checked once more here.
   const publishedProof = validateFinalCallableProof(
     selectedPipeline.program,
     profile,
-    layout,
+    baselineLayout,
     certificate,
   );
   if (publishedProof.kind !== "valid") {
@@ -653,19 +687,27 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
           : failure("compiler", [serviceDiagnostic("COMPILER_LAYOUT", publishedProof.reason)]),
     };
   }
-  const serialization = serializeAcme({
-    layout,
+  const baselineSerialization = serializeAcme({
+    layout: baselineLayout,
     certificate: certificate.certificate,
     profile,
   });
-  if (serialization.kind === "error") {
+  if (baselineSerialization.kind === "error") {
     return {
       kind: "failure",
       failure: failure("compiler", [
-        serviceDiagnostic("COMPILER_SERIALIZATION", serialization.diagnostic),
+        serviceDiagnostic("COMPILER_SERIALIZATION", baselineSerialization.diagnostic),
       ]),
     };
   }
+  const { layout, serialization } =
+    mode === "size" &&
+    !snapshot.manifest.boundsCheck &&
+    reference.kind === "feasible" &&
+    selectedPipeline === reference.checked &&
+    selectedShared === reference.shared
+      ? tryRasterDispatchPublication(source.value, reference, baselineSerialization)
+      : { layout: baselineLayout, serialization: baselineSerialization };
   const discovered = await discoverAcme({
     ...(options.acmePath === undefined ? {} : { explicitPath: options.acmePath }),
     ...(options.cwd === undefined ? {} : { cwd: options.cwd }),

@@ -2,7 +2,10 @@ import type { StorageClosureCertificate } from "../storage/storage-types.js";
 import type { TargetProfile } from "../target/profile.js";
 import { selectC64KernalFacts } from "../profile/c64-kernal.js";
 import { repairMachineBranches } from "../machine/block-layout.js";
-import { tryDeferredTargetOrder } from "../machine/branch-order-cost.js";
+import {
+  tryDeferredTargetOrder,
+  tryRasterDispatchFallthrough,
+} from "../machine/branch-order-cost.js";
 import { validateMachineProgram } from "../machine/bind.js";
 import { machineInstruction, machineSuccessors } from "../machine/lower-control.js";
 import type { MachineBlock, MachineFunction, MachineProgram } from "../machine/machine-types.js";
@@ -1058,6 +1061,41 @@ export function layoutC64Program(input: C64LayoutInput): C64LayoutResult {
 
 type CompleteLayout = Extract<C64LayoutResult, { readonly kind: "complete" }>;
 
+/** Recover the sole admitted raster body from the corresponding closed layouts. */
+function rasterMain(layout: CompleteLayout, bound: MachineProgram, profile: TargetProfile) {
+  const original = bound.functions[0];
+  const baseline = layout.program.functions[0];
+  if (
+    profile.id !== "c64-pal-prg-kernal-6581" ||
+    original?.mayReorderRasterMain !== true ||
+    baseline === undefined ||
+    bound.c64Startup?.restoreRequired !== false ||
+    bound.c64Startup.mainLabel !== original.id ||
+    baseline.id !== original.id ||
+    bound.functions.length !== 1 ||
+    layout.program.functions.length !== 1
+  )
+    return null;
+  return { original, baseline };
+}
+
+/** Rebuild code and fill for a validated order while retaining every other reservation. */
+function publishRasterOrder(
+  layout: CompleteLayout,
+  baseline: MachineFunction,
+  next: MachineFunction,
+): CompleteLayout {
+  if (next === baseline) return layout;
+  const program = Object.freeze({ ...layout.program, functions: Object.freeze([next]) });
+  if (!validateMachineProgram(program)) return layout;
+  const intervals = finalizeCompactedIntervals(layout.intervals, program);
+  if (intervals === null) return layout;
+  const loaded = intervals.filter(({ bytes }) => bytes !== null);
+  if (loaded[0]?.start !== layout.loadRange.start || loaded.at(-1)?.end !== layout.loadRange.end)
+    return layout;
+  return Object.freeze({ ...layout, intervals, program });
+}
+
 /**
  * Try a shorter branch order inside an already validated cooperative layout.
  * Smaller code can grow existing padding. Moving the load extent would change
@@ -1073,29 +1111,53 @@ export function reorderC64RasterMain(
   bound: MachineProgram,
   profile: TargetProfile,
 ): CompleteLayout {
-  const original = bound.functions[0];
-  const baseline = layout.program.functions[0];
-  if (
-    profile.id !== "c64-pal-prg-kernal-6581" ||
-    original?.mayReorderRasterMain !== true ||
-    baseline === undefined ||
-    bound.c64Startup?.restoreRequired !== false ||
-    bound.c64Startup.mainLabel !== original.id ||
-    baseline.id !== original.id ||
-    bound.functions.length !== 1 ||
-    layout.program.functions.length !== 1
-  )
-    return layout;
+  const admitted = rasterMain(layout, bound, profile);
+  if (admitted === null) return layout;
+  const { original, baseline } = admitted;
   const bytes = functionBytes(baseline);
   if (bytes === null) return layout;
   const next = tryDeferredTargetOrder(original, baseline, bytes, profile.packager.residentEnd);
-  if (next === baseline) return layout;
-  const program = Object.freeze({ ...layout.program, functions: Object.freeze([next]) });
-  if (!validateMachineProgram(program)) return layout;
-  const intervals = finalizeCompactedIntervals(layout.intervals, program);
-  if (intervals === null) return layout;
-  const loaded = intervals.filter(({ bytes }) => bytes !== null);
-  if (loaded[0]?.start !== layout.loadRange.start || loaded.at(-1)?.end !== layout.loadRange.end)
+  return publishRasterOrder(layout, baseline, next);
+}
+
+/**
+ * Try the single raster-dispatch fallthrough on an already accepted final layout.
+ * The existing branch order and storage certificate remain the fallback.
+ * @param layout Selected final layout after the usual branch-order decision.
+ * @param bound Corresponding bound program with the lowering admission.
+ * @param profile Selected target, including the ordinary-RAM branch fetch bound.
+ * @returns The local alternate or the same accepted input layout.
+ */
+export function shortenC64RasterDispatch(
+  layout: CompleteLayout,
+  bound: MachineProgram,
+  profile: TargetProfile,
+): CompleteLayout {
+  const admitted = rasterMain(layout, bound, profile);
+  if (admitted === null) return layout;
+  const { baseline } = admitted;
+  const internalLabels = new Set(baseline.blocks.map(({ label }) => label));
+  const { startup } = layout.program;
+  // An unchanged instruction can still emit different data if its operand
+  // names any rebased block. Startup may enter the function, not an internal label.
+  if (
+    startup.blocks.some((block) =>
+      machineSuccessors(block).some((label) => internalLabels.has(label)),
+    ) ||
+    [...startup.blocks, ...baseline.blocks].some(({ instructions }) =>
+      instructions.some(
+        ({ operand, memory }) =>
+          (operand?.kind === "label" && internalLabels.has(operand.label)) ||
+          memory.some(
+            ({ address }) => address.kind === "symbolic" && internalLabels.has(address.label),
+          ),
+      ),
+    )
+  )
     return layout;
-  return Object.freeze({ ...layout, intervals, program });
+
+  const bytes = functionBytes(baseline);
+  if (bytes === null) return layout;
+  const next = tryRasterDispatchFallthrough(baseline, bytes, profile.packager.residentEnd);
+  return publishRasterOrder(layout, baseline, next);
 }

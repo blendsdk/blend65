@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { effectFixture } from "../../test-support/size-observer-effects-fixture.js";
-import { repairMachineBranches } from "./block-layout.js";
-import { tryDeferredTargetOrder } from "./branch-order-cost.js";
+import { placeMachineBlockOrder, repairMachineBranches } from "./block-layout.js";
+import { tryDeferredTargetOrder, tryRasterDispatchFallthrough } from "./branch-order-cost.js";
 import { machineInstruction } from "./lower-control.js";
 import { hasOnlyPalRasterWait } from "./lower-startup.js";
 import { selectedProfile } from "./lowering-test-support.js";
-import type { MachineFunction, MachineTerminator } from "./machine-types.js";
+import type { MachineBlock, MachineFunction, MachineTerminator } from "./machine-types.js";
 
 const origin = 0x2000;
 const residentEnd = 0x9fff;
@@ -61,7 +61,96 @@ function rasterBody(work: number): MachineFunction {
   };
 }
 
+/** A post-poll long branch with an out-of-line two-block arm and a common join. */
+function dispatchLayout(start: number, separateAlias = false) {
+  const cpu = selectedProfile().cpu;
+  const nop = machineInstruction(cpu, "nop", "implied", null);
+  const [poll] = rasterBody(25).blocks;
+  if (poll?.terminator.kind !== "branch") throw new Error("Missing test raster poll");
+  const jump = (target: string) => ({
+    opcode: "jmp" as const,
+    target,
+    cost: { bytes: 3, minCycles: 3, maxCycles: 3 },
+  });
+  const long = (opcode: "beq" | "bcs", next: string, target: string): MachineTerminator => ({
+    kind: "long-branch",
+    opcode,
+    fallthrough: next,
+    jump: jump(target),
+    uses: { registers: [], flags: [opcode === "beq" ? "z" : "c"] },
+    cost: { bytes: 5, minCycles: 3, maxCycles: 5 },
+  });
+  const alias: MachineBlock = {
+    label: "arm-alias",
+    instructions: [],
+    terminator: { kind: "fallthrough", target: "arm" },
+  };
+  const placed = placeMachineBlockOrder({
+    id: "main",
+    origin: start,
+    blocks: [
+      { ...poll, terminator: { ...poll.terminator, fallthrough: "dispatch" } },
+      {
+        label: "dispatch",
+        instructions: [nop],
+        terminator: long("beq", "other", "arm"),
+      },
+      {
+        label: "other",
+        instructions: Array.from({ length: 130 }, () => nop),
+        terminator: { kind: "fallthrough", target: "join" },
+      },
+      { label: "join", instructions: [nop], terminator: { kind: "jump", ...jump("poll") } },
+      ...(separateAlias ? [alias] : []),
+      {
+        label: "arm",
+        instructions: Array.from({ length: 35 }, () => nop),
+        terminator: long("bcs", "increment", "join"),
+      },
+      {
+        label: "increment",
+        instructions: [nop],
+        terminator: { kind: "jump", ...jump("join") },
+      },
+    ],
+  });
+  if (placed.kind !== "complete") throw new Error("Expected a complete placed fixture");
+  return placed;
+}
+
 describe("fixed-envelope raster branches", () => {
+  it("shortens only the post-poll dispatch when the isolated arm fits", () => {
+    const { function: before, byteLength } = dispatchLayout(origin);
+    const after = tryRasterDispatchFallthrough(before, byteLength, residentEnd);
+    expect(after).not.toBe(before);
+    expect(after.blocks.map(({ label }) => label)).toEqual([
+      "poll",
+      "dispatch",
+      "arm",
+      "increment",
+      "other",
+      "join",
+    ]);
+    expect(after.blocks[1]?.terminator).toMatchObject({
+      kind: "branch",
+      opcode: "beq",
+      target: "other",
+      fallthrough: "arm",
+    });
+    expect(after.blocks[2]?.instructions).toBe(before.blocks[4]?.instructions);
+    expect(after.blocks[2]?.terminator).toBe(before.blocks[4]?.terminator);
+  });
+
+  it("keeps the previous body when moving the arm gives the other path a page penalty", () => {
+    const { function: before, byteLength } = dispatchLayout(0x20d0);
+    expect(tryRasterDispatchFallthrough(before, byteLength, residentEnd)).toBe(before);
+  });
+
+  it("keeps the previous body when an alias would be stranded by the move", () => {
+    const { function: before, byteLength } = dispatchLayout(origin, true);
+    expect(tryRasterDispatchFallthrough(before, byteLength, residentEnd)).toBe(before);
+  });
+
   it.each([
     { work: 24, allowed: false },
     { work: 25, allowed: true },

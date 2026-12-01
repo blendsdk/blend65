@@ -57,6 +57,43 @@ function positions(fn: MachineFunction, origin: number) {
   return Object.freeze({ byLabel, byteLength: address - origin });
 }
 
+/** Attach exact origins to an already ordered body without changing any transfer. */
+function withBlockOrigins(
+  fn: MachineFunction,
+  origin: number,
+  placed: NonNullable<ReturnType<typeof positions>>,
+): BranchRepairResult {
+  return Object.freeze({
+    kind: "complete",
+    function: Object.freeze({
+      ...fn,
+      origin,
+      blocks: Object.freeze(
+        fn.blocks.map((block) =>
+          Object.freeze({ ...block, origin: placed.byLabel.get(block.label)! }),
+        ),
+      ),
+    }),
+    byteLength: placed.byteLength,
+  });
+}
+
+/**
+ * Reassign origins after a local move without scheduling or repairing the blocks again.
+ * The caller still needs to check the reach and physical continuation of every transfer.
+ * @param fn Body with its final proposed block order and existing function origin.
+ * @returns The placed body, or an error for invalid sizes or duplicate labels.
+ */
+export function placeMachineBlockOrder(fn: MachineFunction): BranchRepairResult {
+  const { origin } = fn;
+  if (origin === undefined || !Number.isSafeInteger(origin) || origin < 0 || origin > 0xffff)
+    return Object.freeze({ kind: "error", reason: "invalid-size" });
+  const placed = positions(fn, origin);
+  return placed === null
+    ? Object.freeze({ kind: "error", reason: "invalid-size" })
+    : withBlockOrigins(fn, origin, placed);
+}
+
 /** Put every declared fallthrough immediately after its source block. */
 function orderBlocks(fn: MachineFunction, order: "oldest" | "newest"): MachineFunction | null {
   if (fn.blocks.length === 0) return fn;
@@ -439,22 +476,7 @@ export function repairMachineBranches(
       ...current,
       blocks: Object.freeze(blocks.filter((block) => block !== null)),
     });
-    if (!changed) {
-      const final = positions(current, origin)!;
-      return Object.freeze({
-        kind: "complete",
-        function: Object.freeze({
-          ...current,
-          origin,
-          blocks: Object.freeze(
-            current.blocks.map((block) =>
-              Object.freeze({ ...block, origin: final.byLabel.get(block.label)! }),
-            ),
-          ),
-        }),
-        byteLength: final.byteLength,
-      });
-    }
+    if (!changed) return withBlockOrigins(current, origin, placed);
   }
   return Object.freeze({ kind: "error", reason: "invalid-size" });
 }

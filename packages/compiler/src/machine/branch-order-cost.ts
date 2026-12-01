@@ -1,4 +1,6 @@
-import { repairMachineBranches } from "./block-layout.js";
+import { NMOS_6510 } from "../target/nmos6510.js";
+import { placeMachineBlockOrder, repairMachineBranches } from "./block-layout.js";
+import { machineCost, machineSuccessors } from "./lower-control.js";
 import type { MachineBlock, MachineFunction } from "./machine-types.js";
 
 interface EdgeCost {
@@ -140,14 +142,8 @@ function isTighterOrder(before: MachineFunction, after: MachineFunction, ramEnd:
   );
 }
 
-/**
- * Prove a second success cannot occur on the same PAL raster line.
- * From the successful exit, explore only paths that could return to the
- * poll in fewer than one line's clocks. CPU minima are conservative: DMA
- * and interrupt service can only extend a same-execution interval.
- */
-function completesAfterRasterLine(fn: MachineFunction, ramEnd: number): boolean {
-  const blocks = new Map(fn.blocks.map((block) => [block.label, block]));
+/** Identify the single exact PAL line-251 wait, independent of its assigned address. */
+function rasterPoll(fn: MachineFunction): MachineBlock | undefined {
   const polls = fn.blocks.filter((block) => {
     const [read, compare] = block.instructions;
     return (
@@ -164,8 +160,19 @@ function completesAfterRasterLine(fn: MachineFunction, ramEnd: number): boolean 
       block.terminator.opcode === "bne"
     );
   });
-  const [poll] = polls;
-  if (poll === undefined || polls.length !== 1) return false;
+  return polls.length === 1 ? polls[0] : undefined;
+}
+
+/**
+ * Prove a second success cannot occur on the same PAL raster line.
+ * From the successful exit, explore only paths that could return to the
+ * poll in fewer than one line's clocks. CPU minima are conservative: DMA
+ * and interrupt service can only extend a same-execution interval.
+ */
+function completesAfterRasterLine(fn: MachineFunction, ramEnd: number): boolean {
+  const poll = rasterPoll(fn);
+  if (poll === undefined) return false;
+  const blocks = new Map(fn.blocks.map((block) => [block.label, block]));
   const gate = placedEdges(poll, blocks, ramEnd);
   if (
     gate?.flag !== "z" ||
@@ -193,6 +200,102 @@ function completesAfterRasterLine(fn: MachineFunction, ramEnd: number): boolean 
     for (const { label, cycles } of outgoing.edges) pending.push({ label, cycles: code + cycles });
   }
   return true;
+}
+
+/**
+ * Check even unreferenced empty labels: a physical continuation cannot be
+ * separated from its next instruction just because the edge proof skips it.
+ */
+function physicalContinuationsMatch(fn: MachineFunction): boolean {
+  const origins = new Map(fn.blocks.map(({ label, origin }) => [label, origin]));
+  return fn.blocks.every(({ terminator }, index) => {
+    const target =
+      terminator.kind === "fallthrough"
+        ? terminator.target
+        : terminator.kind === "branch" || terminator.kind === "long-branch"
+          ? terminator.fallthrough
+          : undefined;
+    if (target === undefined) return true;
+    const next = fn.blocks[index + 1]?.origin;
+    return next !== undefined && origins.get(target) === next;
+  });
+}
+
+/**
+ * Try a single fallthrough for the long branch immediately after raster success.
+ * The out-of-line two-block arm and both exits retain their existing code;
+ * every edge is repriced after placement before the optional order can win.
+ * @param baseline Current, validated main in its actual placed order.
+ * @param baselineBytes Executable size of that exact body.
+ * @param ramEnd Last ordinary-RAM address for discarded branch reads.
+ * @returns The smaller body, or the exact original on any refusal.
+ */
+export function tryRasterDispatchFallthrough(
+  baseline: MachineFunction,
+  baselineBytes: number,
+  ramEnd: number,
+): MachineFunction {
+  const poll = rasterPoll(baseline);
+  if (poll?.terminator.kind !== "branch") return baseline;
+  const { fallthrough } = poll.terminator;
+  const { blocks } = baseline;
+  const dispatchIndex = blocks.findIndex(({ label }) => label === fallthrough);
+  const dispatch = blocks[dispatchIndex];
+  const branch = dispatch?.terminator;
+  if (dispatch === undefined || branch?.kind !== "long-branch") return baseline;
+
+  const traceIndex = blocks.findIndex(({ label }) => label === branch.jump.target);
+  const head = blocks[traceIndex];
+  const tail = blocks[traceIndex + 1];
+  if (
+    traceIndex <= dispatchIndex + 1 ||
+    blocks[traceIndex - 1]?.terminator.kind !== "jump" ||
+    head?.terminator.kind !== "long-branch" ||
+    tail?.terminator.kind !== "jump" ||
+    head.instructions.length === 0 ||
+    tail.instructions.length === 0 ||
+    head.terminator.fallthrough !== tail.label ||
+    head.terminator.jump.target !== tail.terminator.target ||
+    blocks.some(
+      (block) =>
+        block !== dispatch &&
+        block !== head &&
+        machineSuccessors(block).some((label) => label === head.label || label === tail.label),
+    )
+  )
+    return baseline;
+
+  const shortDispatch: MachineBlock = Object.freeze({
+    ...dispatch,
+    terminator: Object.freeze({
+      kind: "branch",
+      opcode: branch.opcode,
+      target: branch.fallthrough,
+      fallthrough: head.label,
+      uses: branch.uses,
+      cost: machineCost(NMOS_6510, branch.opcode, "relative"),
+    }),
+  });
+  const candidate = placeMachineBlockOrder({
+    ...baseline,
+    blocks: [
+      ...blocks.slice(0, dispatchIndex),
+      shortDispatch,
+      head,
+      tail,
+      ...blocks.slice(dispatchIndex + 1, traceIndex),
+      ...blocks.slice(traceIndex + 2),
+    ],
+  });
+  return candidate.kind === "complete" &&
+    candidate.byteLength === baselineBytes - 3 &&
+    rasterPoll(candidate.function)?.origin === poll.origin &&
+    physicalContinuationsMatch(candidate.function) &&
+    isTighterOrder(baseline, candidate.function, ramEnd) &&
+    completesAfterRasterLine(baseline, ramEnd) &&
+    completesAfterRasterLine(candidate.function, ramEnd)
+    ? candidate.function
+    : baseline;
 }
 
 /**

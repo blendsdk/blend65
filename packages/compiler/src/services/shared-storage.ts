@@ -1,4 +1,8 @@
-import { layoutC64Program, reorderC64RasterMain } from "../layout/c64-layout.js";
+import {
+  layoutC64Program,
+  reorderC64RasterMain,
+  shortenC64RasterDispatch,
+} from "../layout/c64-layout.js";
 import type { C64LayoutResult } from "../layout/c64-layout.js";
 import { bindMachineProgram } from "../machine/bind.js";
 import { validLoweringProvenance } from "../machine/lower.js";
@@ -286,5 +290,35 @@ export function closeSharedStorage(
     const evidence = new SharedEvidence(SHARED_MINT, result, symbolic, binder, profile, storage);
     Object.defineProperty(result, SHARED_EVIDENCE, { value: evidence });
   }
+  return Object.freeze(result);
+}
+
+/**
+ * Attest an optional layout of the same accepted program and storage certificate.
+ * This remains in the closure owner so neither callers nor a copied layout can
+ * mint evidence for a new machine or allocation.
+ * @param original Exact accepted shared output from this producer.
+ * @param symbolic Corresponding lowered program.
+ * @param binder Original storage binding inputs.
+ * @param profile Selected target facts.
+ * @returns The attested alternate, or the unchanged accepted tuple.
+ */
+export function tryShorterRasterDispatch(
+  original: CompleteSharedStorage,
+  symbolic: MachineProgram,
+  binder: StorageBinder,
+  profile: TargetProfile,
+): CompleteSharedStorage {
+  const layout = shortenC64RasterDispatch(original.layout, original.machine.program, profile);
+  const storage = original.machine.program.storageProfile;
+  if (
+    layout === original.layout ||
+    storage === undefined ||
+    !validSharedStorageProvenance(symbolic, binder, original, profile)
+  )
+    return original;
+  const result = { ...original, layout };
+  const evidence = new SharedEvidence(SHARED_MINT, result, symbolic, binder, profile, storage);
+  Object.defineProperty(result, SHARED_EVIDENCE, { value: evidence });
   return Object.freeze(result);
 }
