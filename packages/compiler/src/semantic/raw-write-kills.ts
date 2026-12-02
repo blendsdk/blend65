@@ -116,6 +116,9 @@ export type Definitions = ReadonlyMap<string, SemanticOperation>;
 /** Proved upper bounds for local places, keyed by root and constant-aware path. */
 export type IndexBounds = ReadonlyMap<string, number>;
 
+/** An exact index captured on one executable path, when the path proves its value. */
+export type EvaluatedIndex = (value: string) => number | undefined;
+
 /** Stable key for one place under a bound analysis. */
 export function placeBoundKey(place: SemanticPlace): string {
   return JSON.stringify([
@@ -159,7 +162,11 @@ export function definitionsOf(blocks: readonly SemanticBlock[]): Definitions {
  * exact offset and returns null; callers keep that case on the deferred
  * runtime-destination boundary or use a possible-range check.
  */
-export function placeByteRange(place: SemanticPlace, definitions: Definitions): KilledRange | null {
+export function placeByteRange(
+  place: SemanticPlace,
+  definitions: Definitions,
+  evaluated?: EvaluatedIndex,
+): KilledRange | null {
   const root = bindingIdentityKey(place.root);
   let type: SemanticType | undefined = place.rootType;
   let start = 0;
@@ -173,7 +180,8 @@ export function placeByteRange(place: SemanticPlace, definitions: Definitions): 
       continue;
     }
     if (type?.kind !== "array") return null;
-    const index = constantValue(definitions.get(step.value), definitions);
+    const index =
+      evaluated?.(step.value) ?? constantValue(definitions.get(step.value), definitions);
     // A runtime index has no exact byte range. The bounded slice leaves it on
     // the deferred #161 path instead of inventing offset zero.
     if (index === null) return null;
@@ -261,18 +269,41 @@ export function indexUpperBound(
         ? 1
         : 0
       : Number(operation.value);
-  if (operation?.kind === "convert") return indexUpperBound(operation.operand, definitions, bounds);
-  if (operation?.kind === "merge")
-    return operation.incoming.reduce<number | null>((maximum, incoming) => {
+  if (operation?.kind === "convert") {
+    if (operation.conversion === "truncate" || operation.conversion === "reinterpret") return null;
+    return indexUpperBound(operation.operand, definitions, bounds);
+  }
+  if (operation?.kind === "merge") {
+    let maximum: number | null = null;
+    for (const incoming of operation.incoming) {
       const bound = indexUpperBound(incoming.value, definitions, bounds);
       if (bound === null) return null;
-      return maximum === null ? bound : Math.max(maximum, bound);
-    }, null);
+      maximum = maximum === null ? bound : Math.max(maximum, bound);
+    }
+    return maximum;
+  }
   if (operation?.kind !== "binary") return null;
   const right = constantValue(definitions.get(operation.right), definitions);
   if (operation.operator === "&" && right !== null) return right;
   if (operation.operator === "%" && right !== null && right > 0) return right - 1;
   return null;
+}
+
+/** Lowest possible signed ordinal; unsigned ordinals always start at zero. */
+export function indexLowerBound(value: string, definitions: Definitions): number {
+  const operation = definitions.get(value);
+  if (operation === undefined || !("integer" in operation) || operation.integer?.signed !== true)
+    return 0;
+  if (
+    operation.kind === "convert" &&
+    (operation.conversion === "identity" || operation.conversion === "sign-extend")
+  )
+    return indexLowerBound(operation.operand, definitions);
+  if (operation.kind === "binary" && operation.operator === "%") {
+    const divisor = constantValue(definitions.get(operation.right), definitions);
+    if (divisor !== null && divisor > 0) return 1 - divisor;
+  }
+  return -(2 ** (operation.integer.width - 1));
 }
 
 /** The conservative kill that invalidates every later callable read. */
@@ -294,8 +325,11 @@ export function hasOpaqueKill(kills: KilledFacts): boolean {
 export function possiblePlaceRanges(
   place: SemanticPlace,
   definitions: Definitions,
+  boundsChecked = true,
+  evaluated?: EvaluatedIndex,
 ): readonly KilledRange[] | null {
   const root = bindingIdentityKey(place.root);
+  const rootBytes = place.rootType === undefined ? 0 : semanticTypeSize(place.rootType);
   const walk = (
     type: SemanticType | undefined,
     start: number,
@@ -303,7 +337,8 @@ export function possiblePlaceRanges(
   ): readonly KilledRange[] | null => {
     if (steps.length === 0) {
       if (type === undefined) return null;
-      return [{ root, start, end: start + semanticTypeSize(type) }];
+      const end = start + semanticTypeSize(type);
+      return boundsChecked || (start >= 0 && end <= rootBytes) ? [{ root, start, end }] : [];
     }
     const [step, ...rest] = steps;
     if (step.kind === "field") {
@@ -314,15 +349,24 @@ export function possiblePlaceRanges(
     }
     if (type?.kind !== "array" || type.length === 0) return null;
     const stride = semanticTypeSize(type.element);
-    const index = constantValue(definitions.get(step.value), definitions);
+    const index =
+      evaluated?.(step.value) ?? constantValue(definitions.get(step.value), definitions);
     if (index !== null) {
-      if (index < 0 || index >= type.length) return null;
+      if (boundsChecked && (index < 0 || index >= type.length)) return null;
       return walk(type.element, start + stride * index, rest);
     }
     const bound = indexUpperBound(step.value, definitions);
-    const count = bound === null ? type.length : Math.min(type.length, bound + 1);
+    // An unchecked, bounded index can cross into a sibling element of the
+    // same enclosing object. Keep those byte offsets without searching
+    // unrelated memory or admitting an unbounded out-of-object alias.
+    const unchecked = !boundsChecked && bound !== null && stride > 0;
+    const first = unchecked
+      ? Math.max(indexLowerBound(step.value, definitions), Math.ceil(-start / stride))
+      : 0;
+    const extent = unchecked ? Math.ceil((rootBytes - start) / stride) : type.length;
+    const end = bound === null ? extent : Math.min(extent, bound + 1);
     const ranges: KilledRange[] = [];
-    for (let element = 0; element < count; element += 1) {
+    for (let element = first; element < end; element += 1) {
       const child = walk(type.element, start + element * stride, rest);
       if (child === null) return null;
       ranges.push(...child);

@@ -1,4 +1,5 @@
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
+import type { BindingId } from "../frontend/semantic-types.js";
 import type {
   SemanticBlock,
   SemanticFunction,
@@ -20,6 +21,8 @@ export interface InterruptArgumentFacts {
   readonly values: ReadonlyMap<string, bigint>;
   /** Mutable scalar parameter homes belonging only to this invocation. */
   readonly parameters: ReadonlyMap<string, bigint>;
+  /** Evaluated function addresses from actual source paths, used in final validation. */
+  readonly callables?: ReadonlyMap<string, BindingId>;
 }
 
 /** Seed scalar by-value parameters, not borrowed aggregates or guessed addresses. */
@@ -42,6 +45,9 @@ export function interruptArgumentFactsKey(facts: InterruptArgumentFacts): string
   return JSON.stringify([
     [...facts.values].map(([id, value]) => [id, value.toString()]).sort(),
     [...facts.parameters].map(([id, value]) => [id, value.toString()]).sort(),
+    ...(facts.callables === undefined
+      ? []
+      : [[...facts.callables].map(([id, value]) => [id, bindingIdentityKey(value)]).sort()]),
   ]);
 }
 
@@ -62,17 +68,49 @@ export function forgetInterruptArgumentHomes(
 }
 
 /**
- * Advance only parameter copies and the existing literal/conversion relationships.
- * No arithmetic evaluator, return-value interpreter or separate CFG solver is used.
- * Taking an address and reading through it do not change a home. The ordered
- * caller invalidates homes on possible writes; assignment can establish a new fact.
+ * Advance copied parameters and literal conversions. Final source validation also
+ * follows exact Boolean comparisons and function addresses on the selected path.
+ * The caller invalidates parameter homes on possible writes, while an assignment
+ * can establish a new fact. Taking an address alone does not change a value.
  */
 export function advanceInterruptArgumentFacts(
   facts: InterruptArgumentFacts,
   literals: ReadonlyMap<string, bigint>,
   operation: SemanticOperation,
   parameterRoots: ReadonlySet<string>,
+  followGuards = false,
 ): InterruptArgumentFacts {
+  if (followGuards && operation.kind === "function-address") {
+    const callables = new Map(facts.callables);
+    callables.set(operation.result, operation.function);
+    return { ...facts, callables };
+  }
+  if (
+    facts.callables !== undefined &&
+    "result" in operation &&
+    operation.result !== null &&
+    operation.kind !== "merge" &&
+    (operation.type.kind === "function" || operation.type.kind === "interrupt-handler")
+  ) {
+    const callables = new Map(facts.callables);
+    callables.delete(operation.result);
+    if (operation.kind === "convert") {
+      const source = facts.callables.get(operation.operand);
+      if (source !== undefined) callables.set(operation.result, source);
+    }
+    return { ...facts, callables };
+  }
+  if (followGuards && operation.kind === "binary" && ["==", "!="].includes(operation.operator)) {
+    const left = interruptArgumentValue(facts, literals, operation.left);
+    const right = interruptArgumentValue(facts, literals, operation.right);
+    const values = new Map(facts.values);
+    values.delete(operation.result);
+    if (left !== undefined && right !== undefined) {
+      const equal = left === right;
+      values.set(operation.result, equal === (operation.operator === "==") ? 1n : 0n);
+    }
+    return { ...facts, values };
+  }
   if (!["load", "convert", "store"].includes(operation.kind)) return facts;
   if (parameterRoots.size === 0 && facts.values.size === 0) return facts;
   const values = new Map(facts.values);
@@ -92,6 +130,13 @@ export function advanceInterruptArgumentFacts(
         operation.result,
         signed ? BigInt.asIntN(width, exact) : BigInt.asUintN(width, exact),
       );
+    } else if (
+      followGuards &&
+      exact !== undefined &&
+      operation.type.kind === "scalar" &&
+      operation.type.name === "boolean"
+    ) {
+      values.set(operation.result, exact);
     }
   } else if (operation.kind === "store") {
     const root = bindingIdentityKey(operation.place.root);
@@ -100,7 +145,7 @@ export function advanceInterruptArgumentFacts(
     if (parameterRoots.has(root) && operation.place.path.length === 0 && exact !== undefined)
       parameters.set(root, exact);
   }
-  return { values, parameters };
+  return { ...facts, values, parameters };
 }
 
 /** Bind each merge from this actual incoming edge, never from an unrelated branch. */
@@ -111,6 +156,7 @@ export function enterInterruptArgumentBlock(
   predecessor: string,
 ): InterruptArgumentFacts {
   const values = new Map(facts.values);
+  const callables = facts.callables === undefined ? undefined : new Map(facts.callables);
   for (const operation of block.operations) {
     if (operation.kind !== "merge") continue;
     const incoming = operation.incoming.find(({ block }) => block === predecessor);
@@ -118,6 +164,11 @@ export function enterInterruptArgumentBlock(
       incoming === undefined ? undefined : interruptArgumentValue(facts, literals, incoming.value);
     values.delete(operation.result);
     if (exact !== undefined) values.set(operation.result, exact);
+    if (callables !== undefined) {
+      const target = incoming === undefined ? undefined : facts.callables?.get(incoming.value);
+      callables.delete(operation.result);
+      if (target !== undefined) callables.set(operation.result, target);
+    }
   }
-  return { ...facts, values };
+  return { ...facts, values, ...(callables === undefined ? {} : { callables }) };
 }

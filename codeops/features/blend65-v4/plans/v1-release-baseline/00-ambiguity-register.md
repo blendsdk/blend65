@@ -28,15 +28,17 @@ limited repair is not authority to mark it resolved.
 
 ## AR-P2 (runtime) — Proved callable overlap in a helper with multiple homes
 
-**Status:** Open for #164. The independently challenged repair needs a bounded
-standalone plan before implementation. This does not block unrelated fixes.
+**Status:** Resolved. The user replied “I approve, proceed” to the bounded
+per-variant constant-overlap repair. The
+[standalone plan](../variant-callable-placement/99-execution-plan.md) owns
+implementation and verification.
 
 The final placement proof can associate only one address with a source binding.
 A helper invoked from both main and IRQ can have different callable homes. Passing
 both addresses into the source-wide analysis would confuse writes, reads, and
 restores from different invocations.
 
-**Recommended scope:** Reuse the final callable proof and its byte-kill transfer
+**Decision:** Reuse the final callable proof and its byte-kill transfer
 with the actual home and control flow of each reachable execution variant. When a
 proved same-body constant write reaches the call target and no typed store restores
 it, reject that representation at the call with E10277. Retain the current

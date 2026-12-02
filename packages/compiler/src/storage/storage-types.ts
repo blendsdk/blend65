@@ -339,6 +339,8 @@ export type StorageClosureResult =
       readonly certificate: StorageClosureCertificate;
       /** Selected IRQ overlap facts used before allocation, when available. */
       readonly irqOverlap?: IrqOverlapFacts;
+      /** Instruction boundaries of this selected representation, used by final source proofs. */
+      readonly instructionSites?: readonly (SemanticOperation | SemanticTerminator)[];
     }
   | {
       readonly kind: "error";

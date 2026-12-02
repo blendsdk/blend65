@@ -36,12 +36,17 @@ export const INITIAL_CIA_STATE: CiaState = Object.freeze({
 });
 
 /** Retain exact literals through source conversions using the resulting integer width. */
-export function literalValues(blocks: readonly SemanticBlock[]): ReadonlyMap<ValueId, bigint> {
+export function literalValues(
+  blocks: readonly SemanticBlock[],
+  includeBoolean = false,
+): ReadonlyMap<ValueId, bigint> {
   const values = new Map<ValueId, bigint>();
   for (const block of blocks) {
     for (const operation of block.operations) {
       if (operation.kind === "constant" && typeof operation.value === "bigint") {
         values.set(operation.result, operation.value);
+      } else if (operation.kind === "constant" && includeBoolean) {
+        values.set(operation.result, operation.value ? 1n : 0n);
       } else if (operation.kind === "convert") {
         const operand = values.get(operation.operand);
         if (operand !== undefined && operation.integer !== null) {

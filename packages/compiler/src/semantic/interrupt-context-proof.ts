@@ -1,5 +1,11 @@
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
-import type { SemanticOperation, SemanticFunction, SemanticGlobal } from "./operations.js";
+import type {
+  MemoryWriteOperation,
+  SemanticOperation,
+  SemanticFunction,
+  SemanticGlobal,
+  SemanticTerminator,
+} from "./operations.js";
 import type { InterruptRoute, WholeProgram } from "./whole-program.js";
 import {
   interruptExecutionContexts,
@@ -39,6 +45,9 @@ import {
   forgetInterruptArgumentHomes,
   combineInterruptHomeWrites,
 } from "./interrupt-argument-facts.js";
+import type { InterruptArgumentFacts } from "./interrupt-argument-facts.js";
+import { checkedCallableAccessStops } from "./variant-callable-kills.js";
+import type { VariantKills, VariantKillTransfer } from "./variant-callable-kills.js";
 import {
   installCia2Lease,
   applyCia2Operation,
@@ -70,6 +79,22 @@ export {
   interruptCaptureFailure,
 } from "./interrupt-context-facts.js";
 
+/** Final diagnostic observation of the ordered vector walk, after addresses are known. */
+export interface CallableExecutionObserver {
+  /** Source boundaries with emitted instructions; empty expressions cannot advance old I. */
+  readonly instructionSites?: ReadonlySet<SemanticOperation | SemanticTerminator>;
+  /** A placed memory write can replace a parameter home but cannot change a captured value. */
+  readonly afterMemoryWrite: (
+    invocation: ContextInvocation,
+    operation: MemoryWriteOperation,
+    address: bigint,
+    value: bigint | undefined,
+    facts: InterruptArgumentFacts,
+  ) => InterruptArgumentFacts;
+  /** Byte transfer for this invocation's selected ABI, if a write can reach it. */
+  readonly transferFor: (invocation: ContextInvocation) => VariantKillTransfer | undefined;
+}
+
 /**
  * Close ordered vector/link relations using the existing context worklist owner.
  * Calls consume only their actual returning alternatives. Equal states close
@@ -78,8 +103,12 @@ export {
 export function analyzeInterruptContexts(
   program: WholeProgram,
   addressSpace?: Pick<TargetProfile["storage"], "ram" | "zeroPage">,
+  callable?: CallableExecutionObserver,
 ): InterruptContextAnalysis {
-  if (program.interruptRoutes?.some(({ sink }) => sink.domain === "nmi") !== true) {
+  if (
+    callable === undefined &&
+    program.interruptRoutes?.some(({ sink }) => sink.domain === "nmi") !== true
+  ) {
     return {
       contexts: interruptExecutionContexts(program),
       bindings: new Map(),
@@ -98,7 +127,7 @@ export function analyzeInterruptContexts(
     routes.set(route.installation, [...(routes.get(route.installation) ?? []), route]);
   }
   const contexts = new Map<string, InterruptExecutionContext[]>();
-  const cia2 = program.interruptRoutes.some(
+  const cia2 = (program.interruptRoutes ?? []).some(
     ({ sink }) => sink.variant === "c64_kernal_nminv_exclusive",
   );
   const invocations = new Map<string, ContextInvocation>();
@@ -130,7 +159,9 @@ export function analyzeInterruptContexts(
     ),
   };
   const addresses = new Map<string, ReadonlyMap<SemanticOperation, InterruptWriteAddress>>();
-  const literals = new Map([...bodies].map(([key, body]) => [key, literalValues(body.blocks)]));
+  const literals = new Map(
+    [...bodies].map(([key, body]) => [key, literalValues(body.blocks, callable !== undefined)]),
+  );
   const bodyAddresses = (body: SemanticFunction | SemanticGlobal) => {
     const key = bindingIdentityKey(body.id);
     if (!addresses.has(key))
@@ -209,8 +240,9 @@ export function analyzeInterruptContexts(
     for (const exit of node.exits.values()) seed(index + 1, exit);
   };
   seed(0, initial);
-  for (const body of independentInterruptCallableBodies(program, bodies, cia2))
-    request(body, initial, { domain: "main", irq: 0, nmi: 0 }, new Map());
+  if (callable === undefined)
+    for (const body of independentInterruptCallableBodies(program, bodies, cia2))
+      request(body, initial, { domain: "main", irq: 0, nmi: 0 }, new Map());
   /** Enter one actual installed/chain target, protecting the executions it suspends. */
   const enter = (
     selected: SelectedEntry,
@@ -287,18 +319,20 @@ export function analyzeInterruptContexts(
     const executionPoints = cia2
       ? node.reached
       : (reached.get(executionKey) ?? new Map<string, Set<number>>());
-    if (!cia2) reached.set(executionKey, executionPoints);
+    if (!cia2 && callable === undefined) reached.set(executionKey, executionPoints);
     bodyAddresses(node.body);
     const bodyLiterals = literals.get(ownerKey)!;
     const parameterRoots = new Set(
       "parameters" in node.body ? node.body.parameters.map(({ id }) => bindingIdentityKey(id)) : [],
     );
+    const callableTransfer = callable?.transferFor(node);
     const points = [
       {
         block: node.body.entry,
         index: 0,
         state: node.input,
         arguments: interruptArgumentInputs(node.body, node.arguments),
+        kills: [] as VariantKills,
       },
     ];
     const seen = new Set<string>();
@@ -323,6 +357,7 @@ export function analyzeInterruptContexts(
           interruptLinkObservers(point.state, node.protectedReaders, node.activeEntry, program),
         ),
         interruptArgumentFactsKey(point.arguments),
+        ...(callableTransfer === undefined ? [] : [point.kills]),
       ]);
       if (seen.has(key)) continue;
       seen.add(key);
@@ -336,7 +371,8 @@ export function analyzeInterruptContexts(
         selected.length > 0 ||
         (operation?.kind === "platform" &&
           (operation.capability === "c64.system.restoreIRQ" ||
-            operation.capability === "c64.system.restoreNMI"));
+            operation.capability === "c64.system.restoreNMI" ||
+            (callable !== undefined && operation.capability === "c64.system.restoreRawIRQ")));
       const returning = operation === undefined && block.terminator.kind === "return";
       // Observe fresh effects even after an earlier write and a new exact assignment.
       const before = cia2 ? { ...point.state, writesHomes: false } : point.state;
@@ -352,6 +388,10 @@ export function analyzeInterruptContexts(
       if (diagnostics.length > 0) break;
       let states = [before];
       const argumentFacts = point.arguments;
+      const evaluatedIndex = (id: string): number | undefined => {
+        const value = interruptArgumentValue(argumentFacts, bodyLiterals, id);
+        return value === undefined ? undefined : Number(value);
+      };
       if (operation === undefined) {
         const terminal = block.terminator;
         if (terminal.kind === "return") {
@@ -371,12 +411,21 @@ export function analyzeInterruptContexts(
                 exit(combineInterruptHomeWrites(returned, point.state));
             }
           } else exit(point.state);
-        } else
-          for (const target of terminal.kind === "jump"
-            ? [terminal.target]
-            : terminal.kind === "branch"
-              ? [terminal.whenTrue, terminal.whenFalse]
-              : []) {
+        } else {
+          const condition =
+            callable !== undefined && terminal.kind === "branch"
+              ? interruptArgumentValue(argumentFacts, bodyLiterals, terminal.condition)
+              : undefined;
+          const successors =
+            terminal.kind === "jump"
+              ? [terminal.target]
+              : terminal.kind === "branch"
+                ? condition === undefined
+                  ? [terminal.whenTrue, terminal.whenFalse]
+                  : [condition === 0n ? terminal.whenFalse : terminal.whenTrue]
+                : [];
+          for (const target of successors) {
+            const successor = blocks.get(target)!;
             points.push({
               block: target,
               index: 0,
@@ -384,13 +433,23 @@ export function analyzeInterruptContexts(
               arguments: enterInterruptArgumentBlock(
                 point.arguments,
                 bodyLiterals,
-                blocks.get(target)!,
+                successor,
                 point.block,
               ),
+              kills:
+                callableTransfer?.edge(point.block, successor, point.kills, evaluatedIndex) ??
+                point.kills,
             });
           }
+        }
         continue;
       }
+      if (
+        callable !== undefined &&
+        program.semantic.boundsChecked !== false &&
+        checkedCallableAccessStops(operation, evaluatedIndex)
+      )
+        continue;
       if (operation.kind === "call" || operation.kind === "indirect-call") {
         const called = requestInterruptCalls(
           operation,
@@ -399,11 +458,14 @@ export function analyzeInterruptContexts(
           program,
           bodies,
           request,
-          cia2
+          cia2 || callable !== undefined
             ? operation.arguments.map((id) =>
                 interruptArgumentValue(point.arguments, bodyLiterals, id),
               )
             : [],
+          operation.kind === "indirect-call"
+            ? argumentFacts.callables?.get(operation.target)
+            : undefined,
         );
         states = called.flatMap(({ exits }) => [...exits.values()]);
       } else if (operation.kind === "cpu-control") {
@@ -513,9 +575,10 @@ export function analyzeInterruptContexts(
           }
         } else if (
           operation.capability === "c64.system.restoreIRQ" ||
-          operation.capability === "c64.system.restoreNMI"
+          operation.capability === "c64.system.restoreNMI" ||
+          (callable !== undefined && operation.capability === "c64.system.restoreRawIRQ")
         ) {
-          const sink = operation.capability === "c64.system.restoreIRQ" ? "irq" : "nmi";
+          const sink = operation.capability === "c64.system.restoreNMI" ? "nmi" : "irq";
           if (sink === "irq" && before.irqTransition !== undefined) {
             diagnostics.push(interruptIrqTransitionFailure(before, operation.span));
             break;
@@ -614,7 +677,7 @@ export function analyzeInterruptContexts(
           node.activeEntry,
           program,
         );
-        for (const sink of ["irq", "nmi"] as const) {
+        for (const sink of callable === undefined ? (["irq", "nmi"] as const) : []) {
           if (!interruptWriteTouches(operation, address, vectorBytes[sink], sink === "nmi"))
             continue;
           if (
@@ -651,25 +714,45 @@ export function analyzeInterruptContexts(
                 }),
           },
         ];
-      } else states = [{ ...before, eligible: before.enabled }];
+      } else if (callable?.instructionSites?.has(operation) !== false)
+        states = [{ ...before, eligible: before.enabled }];
+      let advanced = argumentFacts;
+      if (callable !== undefined && operation.kind === "memory-write") {
+        const address = bodyLiterals.get(operation.address);
+        if (address !== undefined)
+          advanced = callable.afterMemoryWrite(
+            node,
+            operation,
+            address,
+            interruptArgumentValue(argumentFacts, bodyLiterals, operation.value),
+            argumentFacts,
+          );
+      }
+      const kills =
+        callableTransfer?.operation(operation, point.kills, evaluatedIndex) ?? point.kills;
       for (const state of states)
         points.push({
           block: point.block,
           index: point.index + 1,
           state: combineInterruptHomeWrites(state, point.state),
-          arguments: cia2
-            ? advanceInterruptArgumentFacts(
-                state.writesHomes ? forgetInterruptArgumentHomes(argumentFacts) : argumentFacts,
-                bodyLiterals,
-                operation,
-                parameterRoots,
-              )
-            : argumentFacts,
+          kills,
+          arguments:
+            cia2 || callable !== undefined
+              ? advanceInterruptArgumentFacts(
+                  callable === undefined && state.writesHomes
+                    ? forgetInterruptArgumentHomes(advanced)
+                    : advanced,
+                  bodyLiterals,
+                  operation,
+                  parameterRoots,
+                  callable !== undefined,
+                )
+              : argumentFacts,
         });
     }
   }
   const code =
-    !cia2 || diagnostics.length > 0
+    callable !== undefined || !cia2 || diagnostics.length > 0
       ? null
       : closeInterruptCodeVariants([...invocations.values()], program);
   if (code !== null) diagnostics.push(...code.diagnostics);

@@ -5,6 +5,7 @@ import { allocateStorage } from "./allocate.js";
 import { deeperStackRoute, hardwareCallRoutes } from "./call-stack.js";
 import { buildInterference } from "./interference.js";
 import { simultaneousIRQStackPeak } from "./irq-stack.js";
+import { hasRepeatedCallableFrameRequest } from "./callable-frame-requests.js";
 import type {
   FunctionResultLocation,
   HelperCallDemand,
@@ -533,6 +534,10 @@ export function closeStorage(
       inventory,
       placement: allocation.placement,
       ...(selectedPeak?.irqOverlap === undefined ? {} : { irqOverlap: selectedPeak.irqOverlap }),
+      ...(binder.instructionSites === undefined ||
+      !hasRepeatedCallableFrameRequest(inventory.requests)
+        ? {}
+        : { instructionSites: Object.freeze([...binder.instructionSites]) }),
       certificate: certificate(
         inventory,
         allocation.placement,

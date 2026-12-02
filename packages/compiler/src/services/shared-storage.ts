@@ -62,6 +62,7 @@ function sharedContent(result: CompleteSharedStorage, profile: TargetProfile): s
       result.certificate.certificate,
       result.certificate.placement,
       result.certificate.irqOverlap,
+      result.certificate.instructionSites,
       result.layout.intervals,
       result.layout.loadRange,
       profile,

@@ -337,8 +337,29 @@ homes, and the target resolver keys kills and calls by source identity. The
 new check needs the same invocation context that lowering uses for actual
 storage and control flow. It must keep proved kills local to that context and
 join only failed call verdicts. Verify both homes independently, partial hits,
-typed restoration and disjoint controls before claiming the boundary. The
-[scope and collision decisions](00-ambiguity-register.md) remain open.
+typed restoration and disjoint controls before claiming the boundary.
+The [scope decision](00-ambiguity-register.md#ar-p2-runtime--proved-callable-overlap-in-a-helper-with-multiple-homes)
+was then approved and implemented in [T-301](../variant-callable-placement/99-execution-plan.md).
+
+## Split callable frame homes (#164, AR-P2)
+
+The final check uses each reached invocation’s certified frame. A constant
+same-body write that reaches a consumed callable value rejects that
+representation with E10277 at the call. A disjoint write, a captured value
+read before the write, or a complete typed restore preserves the call.
+The nine original invalid-build witnesses now reject across the four
+optimization goals and the unchanged restoration control still builds.
+
+The [review record](../variant-callable-placement/05-findings.md) covers
+nonreturning edges, masked and chained IRQs, mixed IRQ/NMI, exact arguments,
+same-path guards, aggregate and checked/unchecked index transfers, and
+diagnostic attribution. Twelve accepted PRGs match `411f7bc6`. The disjoint
+PAL/6581 VICE control exercised both callable variants and restored CINV.
+
+The [computed-collision decision](00-ambiguity-register.md#ar-p3-runtime--computed-writes-that-hit-compiler-owned-storage)
+still blocks npm v1.0, and interrupt interference remains open. The
+[direct constant-index conversion refusal](../variant-callable-placement/05-findings.md#candidate-findings)
+is a separate lowering case; it is not an E10277 result.
 
 ## Independent ready repair: decimal zero through a helper parameter (#198)
 

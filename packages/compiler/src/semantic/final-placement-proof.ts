@@ -5,7 +5,9 @@ import { resolveTargetSets } from "./function-targets.js";
 import type { IndirectTargetSets } from "./function-targets.js";
 import type {
   IndirectCallOperation,
+  MemoryWriteOperation,
   SemanticBlock,
+  SemanticFunction,
   SemanticProgram,
   ValueId,
 } from "./operations.js";
@@ -18,6 +20,8 @@ import {
 } from "./raw-write-kills.js";
 import type { Definitions, PlacedRange } from "./raw-write-kills.js";
 import { reachableBlocks } from "./value-lifetimes.js";
+import { variantKillTransfer } from "./variant-callable-kills.js";
+import type { VariantKills, VariantKillTransfer } from "./variant-callable-kills.js";
 import { unresolvedCallDiagnostic } from "./whole-program.js";
 import type { UnresolvedCallCause, WholeProgram } from "./whole-program.js";
 
@@ -80,10 +84,14 @@ interface CorruptingWrite {
   readonly root: string;
   /** Source span of the write itself. */
   readonly span: SourceSpan;
+  /** Reached source operation that performed the write. */
+  readonly operation: MemoryWriteOperation;
   /** First callable byte it covers, in the chosen address space. */
   readonly start: number;
   /** Half-open end of those callable bytes. */
   readonly end: number;
+  /** Actual bytes written inside the named callable leaf. */
+  readonly overlap: PlacedRange;
 }
 
 /**
@@ -166,15 +174,30 @@ function corruptingWrites(
       for (const operation of block.operations) {
         if (operation.kind !== "memory-write") continue;
         const definitions = body.definitions();
-        const address = constantValue(
+        const literal = constantValue(
           throughAddressConversions(operation.address, definitions),
           definitions,
         );
-        if (address === null) continue;
+        if (literal === null) continue;
+        const start = literal & 0xffff;
+        const end = start + operation.width;
+        const segments: readonly (readonly [number, number])[] =
+          end <= 0x10000
+            ? [[start, end]]
+            : [
+                [start, 0x10000],
+                [0, end - 0x10000],
+              ];
         for (const [root, leaves] of callableBytes) {
           for (const leaf of leaves) {
-            if (address < leaf.end && leaf.start < address + operation.width)
-              writes.push({ root, span: operation.span, start: leaf.start, end: leaf.end });
+            for (const [first, limit] of segments) {
+              const overlap = {
+                start: Math.max(first, leaf.start),
+                end: Math.min(limit, leaf.end),
+              };
+              if (overlap.start < overlap.end)
+                writes.push({ root, operation, span: operation.span, ...leaf, overlap });
+            }
           }
         }
       }
@@ -208,6 +231,7 @@ function causesFor(
   definitions: Definitions,
   writes: readonly CorruptingWrite[],
   storageDeclarations: ReadonlyMap<string, SourceSpan>,
+  exact = false,
 ): readonly UnresolvedCallCause[] {
   const root = callTargetRoot(call.target, definitions);
   const causes: UnresolvedCallCause[] = [];
@@ -222,18 +246,85 @@ function causesFor(
     });
   }
   const matching = root === null ? writes : writes.filter((write) => write.root === root);
-  const selected = matching.length > 0 ? matching : writes;
+  const selected = !exact && matching.length > 0 ? matching : writes;
   const seen = new Set<string>();
   for (const write of selected) {
-    const key = `${write.span.sourceId}:${write.span.start}:${write.span.end}:${write.start}`;
+    const { start, end } = exact ? write.overlap : write;
+    const key = `${write.span.sourceId}:${write.span.start}:${write.span.end}:${start}`;
     if (seen.has(key)) continue;
     seen.add(key);
     causes.push({
       span: write.span,
-      message: `A raw memory write replaces the callable bytes placed at ${address(write.start)}–${address(write.end - 1)} here`,
+      message: `A raw memory write replaces the callable bytes placed at ${address(start)}–${address(end - 1)} here`,
     });
   }
   return causes;
+}
+
+/** Use the existing finite-target diagnostic for either final storage proof. */
+function placementCallDiagnostic(
+  operation: IndirectCallOperation,
+  causes: readonly UnresolvedCallCause[],
+): ProjectDiagnostic {
+  return unresolvedCallDiagnostic(
+    {
+      callee: Object.freeze({ sourceId: "unresolved-indirect", span: operation.span }),
+      span: operation.span,
+      ...(operation.targetDisplay === undefined ? {} : { targetDisplay: operation.targetDisplay }),
+      ...(operation.calleeDeclaration === undefined
+        ? {}
+        : { calleeDeclaration: operation.calleeDeclaration }),
+      signature: operation.signature,
+    },
+    causes,
+  );
+}
+
+/**
+ * Bind exact byte transfers to one variant's storage. The execution walk decides
+ * when to run a transfer and exports only verdicts across independently reached paths.
+ * @param body Source body owning the placed storage.
+ * @param ranges Actual certified byte intervals in that invocation's frame.
+ * @param descriptors Types and declarations of the bindings in those intervals.
+ * @param boundsChecked Whether an invalid typed index terminates execution at that access.
+ * @param report Receive a finite-target error when the ordered path reads killed bytes.
+ * @returns One variant's transfer, or undefined if no constant write can kill a callable.
+ */
+export function variantPlacementTransfer(
+  body: SemanticFunction,
+  ranges: ReadonlyMap<string, PlacedRange>,
+  descriptors: readonly StorageDescriptor[],
+  boundsChecked: boolean,
+  report: (diagnostic: ProjectDiagnostic) => void,
+): VariantKillTransfer | undefined {
+  let definitions: Definitions | undefined;
+  const writes = corruptingWrites(
+    [{ blocks: body.blocks, definitions: () => (definitions ??= definitionsOf(body.blocks)) }],
+    ranges,
+    descriptors,
+  );
+  if (writes.length === 0) return undefined;
+  const writesByOperation = new Map<MemoryWriteOperation, VariantKills>();
+  for (const [origin, write] of writes.entries()) {
+    const { root, operation, overlap } = write;
+    const base = ranges.get(root)!.start;
+    const killed = { root, start: overlap.start - base, end: overlap.end - base };
+    writesByOperation.set(operation, [
+      ...(writesByOperation.get(operation) ?? []),
+      [origin, [killed]],
+    ]);
+  }
+  const declarations = new Map(descriptors.map(({ root, declaration }) => [root, declaration]));
+  return variantKillTransfer(definitions!, writesByOperation, boundsChecked, (call, origins) => {
+    const causes = causesFor(
+      call,
+      definitions!,
+      origins.map((origin) => writes[origin]!),
+      declarations,
+      true,
+    );
+    report(placementCallDiagnostic(call, causes));
+  });
 }
 
 /**
@@ -324,18 +415,8 @@ export function finalPlacementProof(
           descriptors.map((descriptor) => [descriptor.root, descriptor.declaration]),
         );
         diagnostics.push(
-          unresolvedCallDiagnostic(
-            {
-              callee: Object.freeze({ sourceId: "unresolved-indirect", span: operation.span }),
-              span: operation.span,
-              ...(operation.targetDisplay === undefined
-                ? {}
-                : { targetDisplay: operation.targetDisplay }),
-              ...(operation.calleeDeclaration === undefined
-                ? {}
-                : { calleeDeclaration: operation.calleeDeclaration }),
-              signature: operation.signature,
-            },
+          placementCallDiagnostic(
+            operation,
             causesFor(operation, body.definitions(), writes, storageDeclarations),
           ),
         );

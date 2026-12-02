@@ -1,4 +1,5 @@
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
+import type { BindingId } from "../frontend/semantic-types.js";
 import { projectDiagnostic } from "../project/diagnostics.js";
 import type { ProjectDiagnostic } from "../project/types.js";
 import type { SemanticFunction, SemanticGlobal, SemanticOperation } from "./operations.js";
@@ -132,11 +133,17 @@ export function requestInterruptCalls(
   bodies: ReadonlyMap<string, SemanticFunction | SemanticGlobal>,
   request: InterruptContextRequester,
   arguments_: readonly (bigint | undefined)[],
+  selectedTarget?: BindingId,
 ): readonly InterruptContextInvocation[] {
-  const targets =
+  const closed =
     operation.kind === "call"
       ? [operation.callee]
       : (program.indirectTargets?.get(operation) ?? []);
+  const targets =
+    selectedTarget !== undefined &&
+    closed.some((target) => bindingIdentityKey(target) === bindingIdentityKey(selectedTarget))
+      ? [selectedTarget]
+      : closed;
   const calls: InterruptContextInvocation[] = [];
   for (const target of targets) {
     const body = bodies.get(bindingIdentityKey(target));
