@@ -59,16 +59,19 @@ Run from the repository root:
 - `yarn test:integration` — root tests with real public builds/ACME, no emulator.
 - `yarn test:vice` — every root test that launches or drives a real emulator; serialized.
 - `yarn test:host` — fast + integration root tiers together.
-- `yarn test:changed` — fast tier plus only the changed package areas and changed root test
-  files; add `--host` or `--vice` to include those complete tiers before a checkpoint.
+- `yarn test:changed` — affected package tests and exact root test files. Add
+  `--include test/path.spec.test.ts` for each affected root test outside the diff,
+  `--base <commit>` for committed changes, and `--dry-run` to inspect the commands.
+  `--host`, `--vice`, and `--full` explicitly widen the run.
 - `yarn prettier --check <files>` — targeted touched-file formatting; do not
   reformat unrelated files.
 
-Verification is impact-based. During implementation use the directed tests and `test:fast`;
-before a phase checkpoint run install, build, typecheck and the complete owned tests
-(`yarn test:full`). Emulator tests are the serialized VICE tier, not the inner loop. Markdown/skill-only
-changes validate formatting, links, source keys and the relevant qualification cases, not the
-compiler suite. Local Linux root tests include ACME/VICE journeys; run emulator cases sequentially.
+Verification is impact-based. Use directed tests while editing and one affected
+checkpoint at ordinary commits and phase exits. Build and typecheck for the changed
+code; the selector prepares current build output before public and editor tests.
+Reserve the complete checkpoint for releases and major changes. Markdown/skill-only
+changes validate formatting, links, source keys and relevant qualification cases.
+Local Linux root tests include ACME/VICE journeys; run emulator cases sequentially.
 `BLEND65_FOUNDATION_CI=1` or Windows selects the four foundation/boundary root files in
 `vitest.config.ts`; package suites remain complete.
 There is no `lint` or aggregate `verify` script. Commands above come from manifests/configuration;
@@ -76,32 +79,38 @@ a guidance refresh alone does not establish that build or compiler tests pass.
 
 ### Test execution policy (mandatory)
 
-**Do not run the complete test corpus after every edit.** The full suite is a checkpoint and
-release gate, not the inner loop. Choose the smallest tier that proves the change, then run the
-scheduled checkpoint.
+**Do not repeat full suites during routine work.** Run each selected test once at
+the smallest scope that proves the change. The full suite remains a release gate.
 
 | Moment | Required command |
 | --- | --- |
-| Inner edit loop | `yarn test:fast`, or `yarn test:changed` when files changed |
-| Before a normal commit checkpoint | `yarn test:changed --host`, then `yarn test` |
-| Phase closeout or production release | `yarn test:full` after install, build and typecheck |
-| Any change to SFA/ABI, interrupts, layout, platform profiles, assets or cross-cutting compiler semantics | Run the affected VICE tests, then `yarn test:full` at the checkpoint |
+| Inner edit loop | Directed tests or `yarn test:changed` |
+| Normal commit or phase checkpoint | One affected `yarn test:changed` run or the validated plan-scoped check |
+| Change that can affect generated execution | Include the affected public build and serial VICE cases |
+| Major change, unbounded impact, or production release | `yarn test:full` once after scoped checks, install, build and typecheck |
 
-- `yarn test:changed` is the default per-change command. It always runs the fast tier, then only
-  the changed compiler areas and changed root test files. Add `--host` or `--vice` when the change
-  crosses those boundaries.
+- Do not chain `test:changed --host` and `test` at a normal checkpoint. Explicit
+  wider tiers replace their selected subsets. Unknown compiler impact requires
+  the complete gate.
+- Verify changes limited to local test selection with the selector contract and
+  representative real selected runs. Run those checks directly; do not use the
+  selector to decide how to verify its own changes. If the compiler, test
+  corpus, and complete runner are otherwise unchanged, reuse the existing
+  full-checkpoint evidence.
+- For changes that can affect generated execution, including parser and lexer
+  behavior, select an affected integration test and an affected VICE test in
+  the diff or with `--include`. Record what they exercise and that the VICE
+  case actually ran. Missing or inactive witnesses fail closed; widen
+  explicitly if impact cannot be bounded.
 - A change is not verified by "tests exist"; the impacted tier must actually run and pass.
 - Never delete, skip or weaken a test, oracle or VICE journey to make a tier faster. Tiering changes
   when a test runs, never whether it remains in the complete gate.
-- If the impact map is uncertain or the change is cross-cutting, run `yarn test` (host) before the
-  checkpoint and `yarn test:full` at the checkpoint. Do not guess a narrower tier.
 - The complete VICE tier is serialized and belongs to `test:full`; concurrent `x64sc` instances are
   not permitted.
 - Do not report a task complete while an impacted test is failing, and do not use a passing fast
   tier as a substitute for a required checkpoint tier.
-- `yarn test:full` is a release gate: current local evidence is about 86 minutes (host checkpoint
-  about 17 minutes plus the serialized VICE tier about 69 minutes). Budget it; never run it per
-  edit.
+- Budget the release gate once for the candidate. A recent full checkpoint took
+  about 100 minutes.
 
 ## Project structure
 
