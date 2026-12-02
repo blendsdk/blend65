@@ -26,7 +26,7 @@ import { runAcme } from "../tools/acme.js";
 import { discoverAcme } from "../tools/discovery.js";
 import { artifactEvidenceDiagnostic } from "./artifact-evidence-diagnostic.js";
 import { prepareEvidence, sizeCostVector } from "./evidence.js";
-import { validateFinalCallableProof } from "./final-callable-proof.js";
+import { validateFinalRepresentation } from "./final-representation-proof.js";
 import { buildD64Image, encodeD64Name } from "../packaging/d64/index.js";
 import type { D64Image } from "../packaging/d64/index.js";
 import { validateSizeObservers } from "./size-observers.js";
@@ -362,7 +362,7 @@ function tryRasterDispatchPublication(
       reference: { ...reference, shared: alternate },
       candidate: { lowered, shared: alternate },
     }).kind !== "complete" ||
-    validateFinalCallableProof(program, profile, layout, certificate).kind !== "valid"
+    validateFinalRepresentation(program, profile, layout, certificate).kind !== "valid"
   )
     return fallback;
   const encoded = serializeAcme({ layout, certificate: certificate.certificate, profile });
@@ -673,7 +673,7 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
   const diagnostics = selectedDiagnostics;
   // Selection may have chosen a different representation than the one the
   // reference proved, so the exact published pair is checked once more here.
-  const publishedProof = validateFinalCallableProof(
+  const publishedProof = validateFinalRepresentation(
     selectedPipeline.program,
     profile,
     baselineLayout,
@@ -683,9 +683,9 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
     return {
       kind: "failure",
       failure:
-        publishedProof.kind === "invalid"
-          ? failure("source", publishedProof.diagnostics)
-          : failure("compiler", [serviceDiagnostic("COMPILER_LAYOUT", publishedProof.reason)]),
+        publishedProof.kind === "invariant"
+          ? failure("compiler", [serviceDiagnostic("COMPILER_LAYOUT", publishedProof.reason)])
+          : failure("source", publishedProof.diagnostics),
     };
   }
   const baselineSerialization = serializeAcme({

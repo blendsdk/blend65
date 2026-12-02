@@ -373,6 +373,90 @@ results are candidate evidence only. Independent review and public ACME
 reprobes confirmed two silent placement regressions, and the change was
 withdrawn. See [findings](05-findings.md#decimal-selector-inside-a-helper-198).
 
+For the approved correction, the new, independently authored
+`test/rd04/block-index-decimal-helper-preservation.spec.test.ts` passed the
+plain control and failed exactly the two character-ROM checks after rebuilding
+the withdrawn classifier. Its SHA-256 is
+`82e2674896531226acbe8d3fac4b4d2c202e8d041dae770bd64c94f4a3174d26`.
+The correction leaves the original selector walk in place and drops the
+whole-object fallback only for one direct, proved terminal store.
+
+The separately authored `test/rd04/block-index-decimal-helper-restore.spec.test.ts`
+recovered the actual save-byte address from the disjoint public build. On
+the source-only candidate it failed because the overlapping program still
+built. The disjoint control and address discovery succeeded. Oracle SHA-256:
+`b0438d4e2d0839c2cf3438247fa26f2f683552b18b868f6525b25fb9b89ce57f`.
+
+The final check requires an executable source selector and direct call, and a
+store reachable in that invocation. Source paths after a proved
+nonreturning call stay legal. The independently authored
+`test/rd04/block-index-decimal-helper-nonreturning.spec.test.ts` passed the
+returning-call rejection control and failed the nonreturning case with the
+expected E10273 before that correction. Oracle SHA-256:
+`02942e9861daf7faf16391a4e591d61dba92022fd85196cb4dd8107e57ccf574`.
+
+The final revision also preserves the visibility fallback if a typed read
+could observe the RAM byte at an automatic address. Independent public probes
+covered a dead caller, an assignment on the other branch or before a
+nonreturning call, an overwritten parameter, and a nonreturning initializer.
+All built, while the reachable and returning-initializer controls reported
+E10273 at the exact `$0801` store. The latest host oracles were unchanged
+between RED and GREEN:
+
+| Oracle | Prior failure and passing control | SHA-256 |
+| --- | --- | --- |
+| `test/rd04/block-index-decimal-helper-guard.spec.test.ts` | False literal argument caused E10273; true argument correctly rejects at the full store span. | `9621c2219f472ac925193b19d660e5c9eed013d40f6242ca17e81acbcd9d4963` |
+| `test/rd04/block-index-decimal-helper-typed-read.spec.test.ts` | Both automatic read cases placed at `$1400`; the explicitly pinned disjoint control built. | `80c488944b51c0b2e130f4b655f6bb070431c5288e5ec2cb83001650f3da28b0` |
+| `test/rd04/block-index-decimal-helper-guard-reuse.spec.test.ts` | E10273 on mutually exclusive tests of the same runtime Boolean; the reachable rejection control passed. | `33d62f8b54e3c1576bb3baaaad94ec6b21db42d6e5688b99fdbcaec7759b4501` |
+| `test/rd04/block-index-decimal-helper-fixed-entry.spec.test.ts` | `$080D` incorrectly built when a typed read followed; `$080C` correctly rejected at the full store span. | `90b89a835237c6084dd348608d5a7710e907e1fb537a4213862b53e9f0d1006b` |
+| `test/rd04/block-index-decimal-helper-caller-guard.spec.test.ts` | Both branches incorrectly combined in the caller; the reachable rejection control passed. | `0e912f29e9602561218ffbcc5274ac5189792d5fa91594e5f24671cb587a1f7f` |
+| `test/rd04/block-index-decimal-helper-forwarded-guard.spec.test.ts` | A forwarded `false` incorrectly caused E10273; forwarding `true` kept the exact rejection. | `0c20abf28a59feac8b727579591421abd25ea5e54a9948dc247e5f2b29f12a64` |
+
+An independent follow-up added `if (peek($C002) == 1) { return; }` before
+forwarding the Boolean in `dispatch`. The first revision discarded the known
+`false` on this unrelated branch and failed at the unreachable `$0801` store.
+The unchanged public probe now builds the `false` case and rejects the `true`
+case at the store. A writer with an unproved guard keeps the existing visibility
+fallback. The final check carries one copied Boolean binding per direct call,
+and does not perform general path-sensitive evaluation.
+
+The separate caller-restoration VICE oracle changes the live pointer byte
+to `$6A` after startup capture, then observes the assembled restore store
+put `$35` back. It also checks one `$C000` store and the original caller's
+resume address and stack pointer. Oracle SHA-256:
+`f66060e7b2a354fbb56f156bacd7e3afb2852638c487e2a107a4b796644a5954`.
+The original same-value tracepoint trial was a setup failure; it is not RED
+evidence. The independent host oracle above establishes the overlap RED.
+
+PAL/6581 public artifacts for both accepted helpers match the source-only
+candidate by SHA-256 in all four modes. The overlap rejected in each mode
+at the full raw store span points to `$3751`, discovered from the actual
+sprite-pointer restoration in the matching disjoint artifact.
+
+| Modes | Typed / RAM PRG bytes | Typed / RAM resident bytes | Zero page | Peak hardware stack | Scratch |
+| --- | --- | --- | --- | --- | --- |
+| `none` | 655 / 649 | 12,104 / 12,097 | 0 | 2 | 0 |
+| `balanced`, `speed`, `size` | 646 / 640 | 12,095 / 12,088 | 1 | 2 | 0 |
+
+The exact final revision passed `yarn build`, `yarn typecheck`, and 1,030
+focused tests: 616 compiler semantic/service cases, 370 existing public
+integration cases, all 21 new helper host cases, and all 23 serial VICE cases.
+The host run covered block-index visibility, callable placement, nonreturning
+calls, and stored-status and nonreturning startup. Serial VICE exercised both
+sprite rows, the single ordinary-RAM store, startup restoration of `$35`,
+caller resumption with the original stack pointer, and the 16 existing
+stored-status startup cases. The new oracle hashes matched the reviewed inputs.
+This is a bounded VICE-verified / hardware-unverified checkpoint. The combined
+Boing Ball/M1 checkpoint and the full npm release gate remain pending.
+
+The separate XOR helper recheck used PAL/6581 `none` and the same 2,400-byte
+pad. The 64-byte sheet placed at `$2000` with plain publication, an inline
+matching XOR pair inside the receiving helper, and `flip(flip(b))`. At 9,000
+bytes plain publication still placed the first block at `$2000`; both XOR
+forms failed E10273 because the fallback demanded the entire sheet. These
+are source-refusal residuals. The small probes did not reproduce wrong
+placement.
+
 ## Other public placement rechecks on `aa9358cb`
 
 These are PAL/6581 `none` builds with ACME. They establish acceptance and

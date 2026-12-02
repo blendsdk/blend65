@@ -16,6 +16,7 @@ import type {
   SemanticGlobal,
   SemanticProgram,
   StorageValue,
+  TerminalRamPlacementCheck,
 } from "./operations.js";
 
 /** Complete semantic construction or an unchanged frontend failure state. */
@@ -270,15 +271,20 @@ export function buildSemanticProgram(
   // A block-index expression proves the hardware alignment its storage needs.
   // Apply that demand before layout; explicit, zero-page and runtime-index
   // placements are preserved exactly as written.
+  const terminalRamWrites: TerminalRamPlacementCheck[] = [];
   const alignedGlobals = alignBlockIndexStorage(
     functions,
     constrained.globals,
     mainCandidates[0]!.id,
     options.cpuId,
+    terminalRamWrites,
   );
   const program: SemanticProgram = Object.freeze({
     main: mainCandidates[0]!.id,
     globals: alignedGlobals,
+    ...(terminalRamWrites.length === 0
+      ? {}
+      : { terminalRamWrites: Object.freeze(terminalRamWrites) }),
     functions: Object.freeze(
       functions.map((fn) => sinkTerminalChoice(fn, functions, bindingsByKey)),
     ),

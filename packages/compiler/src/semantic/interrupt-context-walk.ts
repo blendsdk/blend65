@@ -391,9 +391,10 @@ export function projectInterruptBlocks(
  * Independent raw-address retention is deliberately handled separately.
  */
 export function interruptRetainedBlocks(
-  body: SemanticFunction,
+  body: SemanticFunction | SemanticGlobal,
   program: WholeProgram,
 ): readonly SemanticBlock[] {
+  if (body.entry === null) return [];
   const blocks = new Map(body.blocks.map((block) => [block.id, block]));
   const reached = new Map<BlockId, Set<number>>();
   const pending = [body.entry];

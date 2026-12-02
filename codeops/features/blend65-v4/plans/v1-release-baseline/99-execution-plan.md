@@ -109,7 +109,7 @@ profitability and expert-assembly tuning begin after the correctness gate.
 
 - [x] Reconcile the public bug inventory and reproduce the first ready case. The [correctness queue](07-correctness-queue.md) records #195's non-reproduction, #198's confirmed wrong placement and the unaffected controls.
 - [!] Land independently specified and reviewed fixes for reproduced silent wrong code. Blocked: #164 variant-aware proof and computed-collision decisions. Both direct #198 cases and #201's approved one-slot text-mode case passed. The #205 public path did not reproduce. See the [queue](07-correctness-queue.md) and [ambiguity register](00-ambiguity-register.md).
-- [!] Resolve remaining reproduced release-scope compiler crashes and legal-source refusals with their directed checks. Blocked: #198 helper candidate review ruling. Both regressions reproduce; the reviewed production change was withdrawn and the new RED oracles are retained.
+- [~] Resolve remaining reproduced release-scope compiler crashes and legal-source refusals with their directed checks. #198's approved decimal helper and final-layout check passed the [focused checkpoint](07-correctness-queue.md#independent-ready-repair-decimal-zero-through-a-helper-parameter-198). The helper XOR cases still refuse the 9,000-byte sheet. The remaining VIC placement and legal-source cases stay in the queue.
 - [ ] Verify the combined compiler checkpoint and record remaining blockers or the ready handoff to optimizer and expert-assembly work.
 
 **Task verify:** affected host tests, an independent regression, applicable artifacts and

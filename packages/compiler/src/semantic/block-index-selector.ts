@@ -1,4 +1,5 @@
 import { vicConsumerBytes } from "../target/vic-fetch.js";
+import type { SemanticOperation, TerminalRamPlacementCheck } from "./operations.js";
 
 /**
  * Bytes the video chip fetches once it receives a block number from this pass.
@@ -97,10 +98,14 @@ export function displaced(state: SelectorState, blocks: number): SelectorState {
  * demand instead of adding to it.
  */
 export interface SelectorReach {
+  /** Exact source operation that produced the selector being followed. */
+  readonly selector: SemanticOperation;
   /** Block displacements at which the chip provably receives this selector. */
   readonly displacements: Set<number>;
   /** Whether some publication's displacement is only known at run time. */
   runtimeSelected: boolean;
+  /** Provisional raw stores the final layout must confirm do not touch generated storage. */
+  readonly terminalRamWrites: TerminalRamPlacementCheck[];
   /**
    * Whether the selector left along a route this proof does not follow, so no
    * answer about it is complete.

@@ -133,3 +133,51 @@ Both MAJOR findings are confirmed; neither is waived. The candidate production
 diff was withdrawn. The new independently authored RED tests are retained, and
 the [scope decision](00-ambiguity-register.md#ar-p4-runtime--decimal-helper-placement-after-review)
 owns the correction before a green checkpoint.
+
+### Review of the approved terminal-use correction
+
+The terminal-use correction removes the new forward edge. Both preservation
+cases pass. Fix review also found that the existing sprite consumer does not
+give a fixed run to a negated selector. Requiring a positive selector state
+before dropping the fallback cleared that finding. The 64-byte negation
+probe changed from `$1400` to `$2000` with the guard. VICE observed one
+`$80` pointer store to `$07F8` and clear D before restoration. The scoped
+checkpoint passed build, typecheck, 545 semantic cases, 150 integration cases
+and six serial VICE cases. All three new oracle hashes matched RED.
+
+**TP-001 (MAJOR):** The whole-source terminal proof does not see the generated
+restore code. In PAL/6581 `none` the 9,000-byte CPU helper with `poke($C000, …)`
+places startup state at `$3728–$3759`. The actual restore loads `$3751` and
+then stores to `$07F8`. Changing only the literal `$C000` to `$3751` leaves
+the state at the same address and the build succeeds. VICE seeded `$35` at
+`$07F8` before startup; the disjoint case saved and restored `$35`, while the
+overlapping case restored `$50`, the selector byte from the helper. Both
+observations stop just after the emitted restore store. Source-only proof
+cannot justify the CPU-only exception for this representation. The typed
+terminal arm passed its bounded platform review.
+
+The source-only candidate was withheld. The evidence and [scope decision](00-ambiguity-register.md)
+do not authorize changing an existing oracle or weakening caller restoration.
+
+### Final-layout review
+
+The approved check rejects the observed saved-pointer collision with a
+source E10273 at the exact raw store in all four PAL/6581 modes. The
+corresponding disjoint and typed PRGs match their source-only candidate
+hashes. The check adds no emitted code, RAM, zero page, scratch, or stack.
+
+| Finding | Reproduction and correction |
+| --- | --- |
+| RV-001 / SF-001 | An uncalled routine and a local assigned only on another branch can falsely associate a selector with an ordinary helper call. Require the exact direct argument and unchanged parameter. Reuse one consistent Boolean choice in the caller and writer, and forward an unchanged guard with the actual call. An unrelated branch does not discard an established argument value. Other writer guard shapes keep the prior placement fallback. |
+| TP-002 | Identical helpers with either a returning call or an infinite loop before the raw store both reported E10273 against the fixed PRG stub. An infinite loop in a module initializer likewise leaves `main` unexecuted. Reuse the closed nonreturning-call proof and visit only the reachable startup prefix. |
+| RV-002 | The raw destination can overlap the automatically placed `pad[0]`, which the caller reads by name after the helper. The public alias and control both placed the sprite sheet at `$1400`. Retain the prior visibility fallback for typed reads of objects without known disjoint addresses. A pinned disjoint control keeps its CPU-only placement. |
+| RV-003 | The preferred stored-status startup briefly treated malformed startup state as an ordinary candidate rejection. Restore the earlier terminal behavior for that error while allowing the preference to be withdrawn on the new overlap check. |
+| TP-003 | A typed read of `pad[0]` removed the overlap check for a subsequent call that wrote `$080D`, the fixed first machine startup byte. `$080C`, the last BASIC stub byte, still rejected. Neither can hold a module variable; keep the overlap check at both addresses. |
+
+The independent correctness, SFA/ABI, and platform fix reviews cleared these
+bounded findings. The machine-code review found no new cost and retained
+MC-001 as parity debt: the CPU store runs in 12 body bytes and 22 nominal
+cycles; the typed store still takes 18 bytes and 30 cycles. The typed store
+can forward the live byte in A, then drop the private home if storage closure
+proves that no use remains. Correctness verification does not count this as an
+optimization win.

@@ -513,4 +513,22 @@ export interface SemanticProgram {
   readonly initializerOrder: readonly BindingId[];
   /** Whether later compilation inserts bounds guards for dynamic indices. */
   readonly boundsChecked?: boolean;
+  /** Source stores whose CPU-only placement proof still needs the final memory map. */
+  readonly terminalRamWrites?: readonly TerminalRamPlacementCheck[];
+}
+
+/** One otherwise terminal raw byte store with a literal CPU destination. */
+export interface TerminalRamWrite {
+  /** Exact source operation, for reachability and diagnostic attribution. */
+  readonly write: MemoryWriteOperation;
+  /** Unsigned 16-bit CPU destination after source conversions. */
+  readonly address: number;
+}
+
+/** One placement inference that is conditional on a raw destination being disjoint. */
+export interface TerminalRamPlacementCheck extends TerminalRamWrite {
+  /** Source selector that used this exemption; a dead selector needs no check. */
+  readonly selector: SemanticOperation;
+  /** Exact direct call that passed the selector to the writing helper. */
+  readonly call: CallOperation;
 }

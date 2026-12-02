@@ -25,6 +25,7 @@ import type {
   SemanticGlobal,
   SemanticOperation,
   SemanticPlace,
+  TerminalRamPlacementCheck,
   ValueId,
 } from "./operations.js";
 import { collectSelectorReach } from "./block-index-consumers.js";
@@ -310,7 +311,7 @@ function recordFieldDemand(
     addressValue: ValueId,
     align: number,
     reach: SelectorReach,
-    span: SourceSpan,
+    selector: SemanticOperation,
     footprint: number,
     field: VicFieldTransform,
   ) => void,
@@ -319,20 +320,15 @@ function recordFieldDemand(
   const argument = operation.arguments[0];
   if (argument === undefined) return;
   const reach: SelectorReach = {
+    selector: operation,
     displacements: new Set([0]),
     runtimeSelected: false,
     escaped: false,
+    terminalRamWrites: [],
   };
   if (field === "vic-sprite-block" && operation.result !== null)
     collectSelectorReach(operation.result, body, walk, reach);
-  record(
-    argument,
-    vicConsumerAlignment(field),
-    reach,
-    operation.span,
-    vicConsumerBytes(field),
-    field,
-  );
+  record(argument, vicConsumerAlignment(field), reach, operation, vicConsumerBytes(field), field);
 }
 
 /**
@@ -416,6 +412,8 @@ function displacedCharsetDemand(
  *   initializer bodies are scanned alongside the functions.
  * @param entry Selected entry point, when known.
  * @param cpuId Selected CPU, required to use CPU-specific selector identities.
+ * @param terminalRamWrites Collect source routes still requiring final placement proof.
+ *   Without a collector, raw terminal stores keep the conservative visibility demand.
  * @returns The globals with any proved alignment demand applied.
  */
 export function alignBlockIndexStorage(
@@ -423,6 +421,7 @@ export function alignBlockIndexStorage(
   globals: readonly SemanticGlobal[],
   entry?: BindingId,
   cpuId?: CpuFacts["id"],
+  terminalRamWrites?: TerminalRamPlacementCheck[],
 ): readonly SemanticGlobal[] {
   const byKey = new Map(globals.map((global) => [bindingIdentityKey(global.id), global] as const));
   const unreachable = definitelyUnreachable(functions, globals, entry);
@@ -441,7 +440,7 @@ export function alignBlockIndexStorage(
       addressValue: ValueId,
       align: number,
       reach: SelectorReach,
-      span: SourceSpan,
+      selector: SemanticOperation,
       footprint: number = FETCHED_BYTES,
       field?: VicFieldTransform,
     ): void => {
@@ -453,6 +452,21 @@ export function alignBlockIndexStorage(
       const proved = placeAlignment(address.place, align, definitions);
       if (proved === null) return;
       const size = semanticTypeSize(object.type);
+      const region = object.placement?.region ?? null;
+      if (reach.terminalRamWrites.length > 0 && terminalRamWrites === undefined) {
+        reach.escaped = true;
+      }
+      // When another use already keeps the whole-object fallback, or the
+      // declaration ignores inferred visibility, this exception buys nothing.
+      if (
+        !reach.escaped &&
+        !reach.runtimeSelected &&
+        !object.zeropage &&
+        (field !== undefined || object.placement?.at == null) &&
+        (region === null || VIC_REGIONS.has(region))
+      ) {
+        terminalRamWrites?.push(...reach.terminalRamWrites);
+      }
       const published = reach.displacements.size > 0 || reach.runtimeSelected || reach.escaped;
       // An index chooses between the declared elements of its dimension, and a
       // displacement read at run time chooses between every block of the
@@ -491,7 +505,7 @@ export function alignBlockIndexStorage(
         runtimeSelected,
         unfollowed: reach.escaped,
         ...(field === undefined ? {} : { field }),
-        span,
+        span: selector.span,
       });
     };
     for (const block of blocks) {
@@ -524,13 +538,15 @@ export function alignBlockIndexStorage(
         // expression never pays for the search.
         const produced = "result" in operation ? operation.result : null;
         const reach: SelectorReach = {
+          selector: operation,
           displacements: new Set(),
           runtimeSelected: false,
           escaped: false,
+          terminalRamWrites: [],
         };
         if (produced !== null && produced !== undefined)
           collectSelectorReach(produced, body, walk, reach);
-        record(demand.address, demand.align, reach, operation.span);
+        record(demand.address, demand.align, reach, operation);
       }
     }
   };

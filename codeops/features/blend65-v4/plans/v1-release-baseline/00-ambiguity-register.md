@@ -69,10 +69,11 @@ the volatile-write rule supplies a defined collision outcome on its own.
 
 ## AR-P4 (runtime) — Decimal helper placement after review
 
-**Status:** Open. The first #198 helper candidate was withdrawn after two
+**Status:** Resolved. The user approved the bounded correction on 2026-12-02.
+The first #198 helper candidate was withdrawn after two
 [confirmed wrong-placement findings](05-findings.md#decimal-selector-inside-a-helper-198).
 
-**Recommended correction:** Keep the existing consumer walk and limit the new
+**Decision:** Keep the existing consumer walk and limit the new
 proof to directly proved terminal uses of a byte restored by the selected 6510.
 Allow the typed sprite store and a demonstrably unobserved ordinary RAM store.
 If the byte is returned, merged, read back, or otherwise can reach an unproved
@@ -80,3 +81,32 @@ consumer, keep the current visibility fallback. Reuse existing raw access and
 place containment queries for the observation check. Add independent controls
 for both regressions without changing the existing new oracles. No new runtime
 code, data-flow solver, or general raw-memory forwarding is needed for this slice.
+
+## AR-P5 (runtime) — A raw terminal write overlaps generated restore state
+
+**Status:** Resolved. The user approved the final-layout scope and overlap
+diagnostic on 2026-12-02. The source-only candidate reproduced TP-001 at the
+generated restore boundary. See [the review evidence](05-findings.md#review-of-the-approved-terminal-use-correction).
+
+The disjoint ordinary RAM helper is legal and must keep building. A literal
+store proved to hit a live generated save byte must not silently change the
+caller state. The semantic placement walk runs before those bytes have
+addresses. The directive to preserve source effects and caller restoration
+still applies; no change to the meaning of raw memory access is authorized.
+
+**Decision:** Make only the raw-RAM exemption provisional. Carry the
+exact byte address and source span into the existing final representation
+validation. Permit the disjoint case and reject a proved overlap with
+compiler-owned storage at the write with E10273. Check the actual layout on every path
+that publishes a representation. No relocation, retry, runtime check, new
+public API or change to a frozen oracle is included.
+
+The independent challenger found this one private handoff justified. The
+literal is already known, but startup save offsets depend on the selected
+construction and the base address is only known after layout. The existing
+final validation boundary in
+`packages/compiler/src/services/size-selection.ts` checks the selected
+representation; before this repair it checked callable placement only. A source
+address cutoff has no guarantee that it misses the save area, and a
+reservation or retry changes layout policy. Removing the raw exemption
+would lose the already verified disjoint RAM case.

@@ -44,7 +44,7 @@ import {
 } from "./resource-diagnostics.js";
 import { sizeCostVector, type SizeCostVector } from "./evidence.js";
 import { machineBindingDiagnostic, projectInputSpan } from "./machine-binding-diagnostic.js";
-import { validateFinalCallableProof } from "./final-callable-proof.js";
+import { validateFinalRepresentation } from "./final-representation-proof.js";
 import { startupVisibilityFailure, validateSizeObservers } from "./size-observers.js";
 import type { ObserverValidation } from "./size-observers.js";
 import { closeSharedStorage } from "./shared-storage.js";
@@ -548,12 +548,13 @@ export function closeCanonicalStorage(
  * Only named capacity/placement failures are nonterminal reference rejections;
  * malformed machine state, certificate failures and nonconvergence remain terminal.
  * @param checked Direct storage closure, completed before the driver's cancellation checkpoint.
- * @param candidate Treat a malformed selected startup recipe as a tuple rejection.
+ * @param candidate A replacement tuple may lose placement proof; only an
+ *   optimization candidate may also discard a malformed startup recipe.
  * @returns A real physical reference or its exact failure and available partial facts.
  */
 export function closeCanonicalReference(
   checked: CanonicalPipeline,
-  candidate = false,
+  candidate: boolean | "startup-preference" = false,
 ): CanonicalReferenceOutcome {
   const { profile, resourceSpans, lowered } = checked;
   const stackCapacity =
@@ -577,15 +578,10 @@ export function closeCanonicalReference(
       stored.value.certificate.certificate.hardwareStackPeak <
         checked.certificate.certificate.hardwareStackPeak
     ) {
-      const reference = closeCanonicalReference(stored.value);
-      // This alternative is only a preference. Where its own addresses put
-      // callable storage under a raw write, the construction about to be
-      // published may still be sound, so that outcome drops the preference
-      // instead of failing the build.
-      const lostCallableProof =
-        reference.kind === "failure" &&
-        reference.failure.diagnostics.some(({ code }) => code === "E10277");
-      if (reference.kind !== "resource-rejected" && !lostCallableProof) return reference;
+      // This is a preference, so a placement-dependent source refusal drops
+      // the alternate construction and the original is assessed on its own.
+      const reference = closeCanonicalReference(stored.value, "startup-preference");
+      if (reference.kind !== "resource-rejected") return reference;
     }
   }
   const facts = {
@@ -634,24 +630,32 @@ export function closeCanonicalReference(
       shared.reason === "vic-visibility" ||
       shared.reason === "character-rom" ||
       (shared.reason === "code-conflict" && shared.objectId === "startup.restore") ||
-      (candidate && shared.reason === "invalid-data" && shared.objectId === C64_STARTUP_STATE_ID)
+      (candidate === true &&
+        shared.reason === "invalid-data" &&
+        shared.objectId === C64_STARTUP_STATE_ID)
       ? rejected("layout", failed.failure, { ...facts, objectId: shared.objectId })
       : failed;
   }
   // Addresses exist only now, so this is the first point where a constant write
-  // can be compared with the callable storage it may cover. An optional
+  // can be compared with the actual storage it may cover. An optional
   // representation that fails here is withdrawn and the canonical one still
   // decides the build; the canonical representation itself cannot publish.
-  const callableProof = validateFinalCallableProof(
+  const proof = validateFinalRepresentation(
     checked.program,
     profile,
     shared.layout,
     shared.certificate,
   );
-  if (callableProof.kind === "invariant")
-    return terminal("compiler", [projectDiagnostic("COMPILER_LAYOUT", callableProof.reason, null)]);
-  if (callableProof.kind === "invalid") {
-    const failed = terminal("source", callableProof.diagnostics);
+  if (proof.kind === "invariant")
+    return terminal("compiler", [projectDiagnostic("COMPILER_LAYOUT", proof.reason, null)]);
+  if (proof.kind === "terminal-ram-overlap") {
+    const failed = terminal("source", proof.diagnostics);
+    return candidate
+      ? rejected("layout", failed.failure, { ...facts, objectId: proof.objectId })
+      : failed;
+  }
+  if (proof.kind === "invalid") {
+    const failed = terminal("source", proof.diagnostics);
     return candidate ? rejected("semantics", failed.failure, facts) : failed;
   }
   if (checked.requestedStartupPolicy !== undefined) {

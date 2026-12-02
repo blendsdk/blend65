@@ -92,6 +92,8 @@ export interface ProgramWalk {
   readonly bodiesByOwner: ReadonlyMap<string, ScannedBody>;
   /** Module objects, whose storage any other body or an interrupt may read. */
   readonly moduleObjects: ReadonlySet<string>;
+  /** Module objects that may occupy automatic resident RAM rather than a fixed address or zero page. */
+  readonly automaticRamObjects: ReadonlySet<string>;
   /**
    * Objects the author pinned to an address, with the bytes each one covers.
    *
@@ -293,6 +295,11 @@ export function scanProgram(
     callSites,
     bodiesByOwner,
     moduleObjects: new Set(globals.map((global) => bindingIdentityKey(global.id))),
+    automaticRamObjects: new Set(
+      globals
+        .filter((global) => !global.zeropage && typeof global.placement?.at !== "number")
+        .map((global) => bindingIdentityKey(global.id)),
+    ),
     placedObjects: Object.freeze(
       globals.flatMap((global) =>
         typeof global.placement?.at === "number"

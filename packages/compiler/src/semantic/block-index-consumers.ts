@@ -1,6 +1,12 @@
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import { semanticTypeSize } from "../frontend/semantic-type-relations.js";
-import type { SemanticBlock, SemanticOperation, SemanticPlace, ValueId } from "./operations.js";
+import type {
+  CallOperation,
+  SemanticBlock,
+  SemanticOperation,
+  SemanticPlace,
+  ValueId,
+} from "./operations.js";
 import {
   constantValue,
   restoredSpriteSelectorOperand,
@@ -9,6 +15,12 @@ import {
 import { couldBeSpritePointer } from "../target/vic-fetch.js";
 import { operationValueUses } from "./lower-control.js";
 import type { ProgramWalk, ScannedBody } from "./block-index-program.js";
+import {
+  SPRITE_POINTER_CAPABILITY,
+  terminalBooleanArguments,
+  terminalRamBranches,
+  terminalSelectorUse,
+} from "./block-index-terminal.js";
 import {
   SELECTOR_PRESERVING_UNARY,
   UNSHIFTED,
@@ -36,7 +48,7 @@ import type { SelectorReach, SelectorState } from "./block-index-selector.js";
  * their argument is an address, so even where such arithmetic appears inside one
  * it denotes some other address rather than this object's block.
  */
-const VIC_FETCH_ARGUMENTS: ReadonlyMap<string, number> = new Map([["c64.vic.setSpritePointer", 1]]);
+const VIC_FETCH_ARGUMENTS: ReadonlyMap<string, number> = new Map([[SPRITE_POINTER_CAPABILITY, 1]]);
 
 /**
  * Values the walk has already followed, kept per body.
@@ -114,6 +126,15 @@ interface Crossing {
    * exactly as they were.
    */
   readonly crossed: boolean;
+  /** Direct selector argument and untouched byte parameter that received it. */
+  readonly terminalRamArgument?: {
+    /** Direct call that supplies the value. */
+    readonly call: CallOperation;
+    /** Body holding the actual argument expressions. */
+    readonly caller: ScannedBody;
+    /** Binding key of the copied byte parameter. */
+    readonly parameter: string;
+  };
 }
 
 /** The walk starting where the arithmetic was recognized, having crossed nothing. */
@@ -137,7 +158,10 @@ function walkedIn(walked: WalkedValues, body: ScannedBody): Set<string> {
  * one may designate this object's second block and another nothing at all.
  */
 function walkStep(value: ValueId, state: SelectorState, crossing: Crossing): string {
-  return `${value}:${state.sign}:${state.offset}:${crossing.returnPath?.key ?? ""}`;
+  const call = crossing.terminalRamArgument?.call;
+  const direct =
+    call === undefined ? "" : `${call.span.sourceId}:${call.span.start}:${call.span.end}`;
+  return `${value}:${state.sign}:${state.offset}:${crossing.returnPath?.key ?? ""}:${direct}`;
 }
 
 /**
@@ -250,7 +274,7 @@ export function collectSelectorReach(
             enterParameter(
               bindingIdentityKey(operation.callee),
               position,
-              { body, result: operation.result },
+              { body, call: operation },
               walk,
               reach,
               state,
@@ -361,16 +385,52 @@ function classifyRemainingUse(
       if (operation.type.kind === "scalar" && operation.type.name === "boolean") return;
       assumedEnd(crossing, reach);
       return;
-    case "bcd":
-      assumedEnd(crossing, reach);
+    case "bcd": {
+      if (!crossing.crossed) return;
+      // The decimal identity still executes. The typed store must match
+      // the fixed-run check above; an unobserved RAM store needs no fetch.
+      // Only the latter needs a separate check of the final memory map.
+      if (
+        state.sign !== 1 ||
+        restoredSpriteSelectorOperand(operation, body.definitions, walk.cpuId) !== value
+      ) {
+        reach.escaped = true;
+        return;
+      }
+      const terminal = terminalSelectorUse(operation.result, body, walk);
+      if (terminal === "sprite") return;
+      const argument = crossing.terminalRamArgument;
+      const load = body.definitions.get(value);
+      if (
+        terminal === undefined ||
+        argument === undefined ||
+        load?.kind !== "load" ||
+        load.place.path.length !== 0 ||
+        bindingIdentityKey(load.place.root) !== argument.parameter
+      ) {
+        reach.escaped = true;
+        return;
+      }
+      const { call, caller } = argument;
+      const { complete } = terminalRamBranches(
+        body.blocks,
+        body.definitions,
+        body.parameters.map(({ key }) => key),
+        terminalBooleanArguments(call, caller.definitions),
+      );
+      if (!complete) reach.escaped = true;
+      else
+        reach.terminalRamWrites.push(
+          Object.freeze({ ...terminal, selector: reach.selector, call }),
+        );
       return;
+    }
     // The number is used as an address, as an element index, or in arithmetic
     // whose result designates no block of this object.
     case "constant":
     case "place-address":
     case "load":
     case "memory-read":
-    case "bcd":
     case "cpu-control":
     case "function-address":
     case "embedded-address":
@@ -507,6 +567,32 @@ function assumedEnd(crossing: Crossing, reach: SelectorReach): void {
 }
 
 /**
+ * Require direct value provenance for a RAM exemption. The ordinary visibility
+ * walk may conservatively follow a local write to unrelated branch loads; that
+ * is not evidence that the actual call receives the selector.
+ */
+function isDirectSelectorArgument(
+  value: ValueId,
+  selector: SemanticOperation,
+  definitions: ScannedBody["definitions"],
+): boolean {
+  const seen = new Set<ValueId>();
+  while (!seen.has(value)) {
+    const operation = definitions.get(value);
+    if (operation === selector) return true;
+    if (
+      operation?.kind !== "convert" &&
+      !(operation?.kind === "unary" && SELECTOR_PRESERVING_UNARY.has(operation.operator))
+    ) {
+      return false;
+    }
+    seen.add(value);
+    value = operation.operand;
+  }
+  return false;
+}
+
+/**
  * Continue the walk inside a called function, at the parameter the argument was
  * passed to.
  *
@@ -524,7 +610,7 @@ function assumedEnd(crossing: Crossing, reach: SelectorReach): void {
 function enterParameter(
   callee: string,
   position: number,
-  site: { readonly body: ScannedBody; readonly result: ValueId | null },
+  site: { readonly body: ScannedBody; readonly call: CallOperation },
   walk: ProgramWalk,
   reach: SelectorReach,
   state: SelectorState,
@@ -538,7 +624,7 @@ function enterParameter(
     return;
   }
   if (walk.addressTaken.has(parameter.key)) reach.escaped = true;
-  const result = site.result;
+  const result = site.call.result;
   const siteKey = `${callee}:${position}:${result ?? "void"}`;
   // Revisiting a site means the chain would grow without ever matching the
   // memo. A source call graph cannot contain one, so reaching this is a defect
@@ -567,16 +653,22 @@ function enterParameter(
               crossed: true,
             }),
   };
-  followReads(
-    body.blocks.flatMap((block) => block.operations),
-    parameter.key,
-    body,
-    walk,
-    reach,
-    state,
-    walked,
-    { returnPath: path, crossed: true },
-  );
+  const operations = body.blocks.flatMap((block) => block.operations);
+  const argument = site.call.arguments[position]!;
+  const direct =
+    !crossing.crossed &&
+    isDirectSelectorArgument(argument, reach.selector, site.body.definitions) &&
+    !operations.some(
+      (operation) =>
+        operation.kind === "store" && bindingIdentityKey(operation.place.root) === parameter.key,
+    );
+  followReads(operations, parameter.key, body, walk, reach, state, walked, {
+    returnPath: path,
+    crossed: true,
+    ...(direct
+      ? { terminalRamArgument: { call: site.call, caller: site.body, parameter: parameter.key } }
+      : {}),
+  });
 }
 
 /** Continue the walk at every load of one object among the given operations. */
