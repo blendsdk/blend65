@@ -314,3 +314,19 @@ correctness and platform reviews cleared the new proof boundaries.
 The final checkpoint passed build, typecheck, 545 compiler semantic tests,
 21 existing VIC-field tests, all 14 affected artifact tests and both actual
 serial VICE cases. All five oracle hashes matched their frozen inputs.
+
+## Follow-up observations on `126d2142`
+
+| Case | Exact result | Disposition |
+| --- | --- | --- |
+| [#205](https://github.com/blendsdk/blend65/issues/205): field used as a numeric address | PAL/6581 `none` read `$4A` from `$0008`, then wrote `$5A` back through the `word` converted field; the source charset byte at `$2000` stayed `$37`. VICE observed the three expected stores in order. The earlier public artifacts agree in all four modes. | No reproduced public wrong code in the tested path. The transform-label branch of `staticAddressForm` is unreachable from the two current raw-memory call sites, which require a `static-address` or `symbol-address`. The internal validator still admits a label in memory modes, so the structural guard remains separate. |
+| [#164](https://github.com/blendsdk/blend65/issues/164): runtime write over a private callable | The same artifact on PAL/6581 VICE 3.10 returned `37` with disjoint `$C100` and left the selected `$09AF` in home `$0B09–$0B0A`. With the supplied input naming that home, the monitor observed two additional stores and `$0000` at the emitted `JMP ($0B09)` boundary. The corrupted jump was not executed. | The unsupported target proof is real. A blanket runtime-address refusal would also reject the disjoint run. Keep both inputs as evidence for the policy and lowering decision; do not extend the earlier bounded risk acceptance to npm v1.0. |
+| [#164](https://github.com/blendsdk/blend65/issues/164): constant overlap in a helper used by main and IRQ | With disjoint `$C100`, PAL/6581 `none` emits main-context dispatch through `$0B65–$0B66` and an IRQ variant comparing callable bytes at `$0B67–$0B68`. Changing only the literal to `$0B65` still builds. In the main variant the two zero stores hit `$0B65–$0B66` immediately before the same indirect dispatch. | This is an exact placed overlap without a runtime-address guess. It is the next tractable callable repair. The artifact result does not qualify IRQ timing or a fix. |
+
+The independent #164 design check found no prior release ruling for the
+opaque private-local case. Keeping the typed branch choice in control flow is
+an option only if the selected representation proves the write cannot change
+the branch or its machine state. Moving a pointer to another writable home
+does not prove this. A truly unrestricted address can also name code or stack
+bytes; resolving that wider contract is distinct from the known-overlap
+repair.

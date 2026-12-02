@@ -108,7 +108,7 @@ issue closure. A confirmed release-scope defect remains a blocker until fixed. O
 profitability and expert-assembly tuning begin after the correctness gate.
 
 - [x] Reconcile the public bug inventory and reproduce the first ready case. The [correctness queue](07-correctness-queue.md) records #195's non-reproduction, #198's confirmed wrong placement and the unaffected controls.
-- [~] Land independently specified and reviewed fixes for reproduced silent wrong code. Both direct #198 cases and #201's approved one-slot text-mode case passed their focused checkpoints and independent reviews. Continue the [queue](07-correctness-queue.md): #201 stock-mode and forward scope, #205 classification and #164 residuals remain.
+- [~] Land independently specified and reviewed fixes for reproduced silent wrong code. Both direct #198 cases and #201's approved one-slot text-mode case passed. The #205 public path did not reproduce. The [queue](07-correctness-queue.md) records #164's observed runtime collision and exact constant overlap; address the proved overlap while keeping the wider runtime contract open.
 - [ ] Resolve remaining reproduced release-scope compiler crashes and legal-source refusals with their directed checks.
 - [ ] Verify the combined compiler checkpoint and record remaining blockers or the ready handoff to optimizer and expert-assembly work.
 
