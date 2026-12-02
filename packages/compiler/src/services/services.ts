@@ -198,6 +198,7 @@ async function checkSource(options: BuildOptions): Promise<CheckedSourceResult> 
   if (isCancelled(options.signal)) return { kind: "failure", failure: cancelled() };
   const semantic = buildSemanticProgram(analyzed, {
     boundsCheck: selectedSnapshot.manifest.boundsCheck,
+    cpuId: selected.profile.cpu.id,
   });
   if (semantic.kind === "error") {
     return { kind: "failure", failure: failure("source", semantic.diagnostics) };

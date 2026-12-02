@@ -115,3 +115,106 @@ helper publication builds and places the buffer at `$0A80`. These are open
 cases with their own contracts. The decimal case must respect Specification
 4.0's exact selected-CPU rule for invalid runtime BCD digits, rather than
 assuming valid decimal inputs.
+
+On `5e98f87b`, one separate PAL/6581 VICE 3.10 probe executed
+`bcd_sub(value, byte(0))` on all 256 runtime byte patterns. Its assembled
+sequence included `SED`, owned `SEC`, `SBC` and `CLD`; the monitor observed
+256 stores and every result matched its input, including invalid decimal
+nibbles. That proves the selected emulator behavior. Before using it for
+placement, establish how the proof is tied to the selected CPU and keep the
+arithmetic and processor effects in the generated program.
+
+## Second bounded repair: byte decimal subtraction by zero
+
+The independent design review found that the existing typed sprite-pointer
+consumer can recognize this direct byte operation. Pass the CPU identity
+already selected by the build service into the placement walk. For `nmos6510`,
+a one-byte decimal subtraction whose right operand is the constant zero
+publishes its left byte: with carry set on entry, neither digit subtraction
+borrows, so neither needs a decimal correction. The all-byte VICE probe also
+checks the invalid runtime digit cases. With no selected CPU identity, this
+proof is unavailable.
+
+This is a placement inference for argument 1 of `c64.vic.setSpritePointer`.
+Keep the generated `SED`, owned `SEC`, `SBC`, `CLD` and the existing pointer
+write. [Specification 4.0 §12.2.5](../../../../../spec/12-intrinsics.md#25-packed-bcd-arithmetic)
+requires the selected core's byte behavior and does not permit general decimal
+algebra on unproved digits. Keep word arithmetic, addition, nonzero subtraction,
+wrappers after the subtraction, ordinary RAM, and crossed-path fallback outside
+the new inference.
+
+The independently authored artifact and serial VICE tests derive from the
+language, 6510 and VIC contracts. Run them on `5e98f87b` before implementation,
+then verify the same bytes with the closest existing visibility cases.
+Expert authority: `2.0.4` at `0e2a6280ddf77e42252b7a50b85cf9ea3d732b15`,
+`mos-6502-family.md#decimal-behavior` (`MOS-PGM-1976`, `WDC-65C02S-2022`) and
+`c64-memory-and-runtime.md#vic-view-and-placement` (`CBM-C64-PRG-1982`,
+`VIC-BAUER-2024`).
+
+The exact final oracles were authored independently without implementation
+access. On `5e98f87b`, the artifact test passed both the plain-pointer and
+ordinary-RAM controls. Decimal code retained its owned instructions but failed
+the character-ROM exclusion check at `$1400`. In serial VICE 3.10, the plain
+sprite displayed both expected rows; the decimal sprite failed both pixel
+checks (rows 4 and 11) after passing the pointer, write-order and D-clear
+checks. An earlier VICE trial sampled one line below the patterns and did not
+count as RED. The fixture corrected that coordinate before production edits.
+
+The final oracle SHA-256 values are
+`a67c0d7be62f5c94b32307cae82f0bc9c37784e32f26acaf966655a615fb96b7` (artifact)
+and `7b3cc42a8accb76539c30f735791da3e476960118c9a50ab655dc41b0b66bda0`
+(VICE). Both directed runs used `yarn vitest run --reporter=verbose` with
+their respective integration and VICE configurations.
+
+The final minimal PAL/6581 image places the buffer at `$2000` in every mode
+(`none`, `balanced`, `speed`, `size`). All four generated the same 645-byte
+PRG, SHA-256 `fcee582ecaf7ec9ef6f0ae220d2a3b7510f73ed24871be5606d6ddd6336eaabb`.
+The minimal plain and nonzero-subtraction controls are byte-identical to their
+baseline artifacts. The decimal repair changes the immediate selector from
+`$50` to `$80` and leaves `SED; SEC; SBC #$00; CLD`, the store/reload and the
+typed pointer store in place. The repaired and broken decimal artifacts have
+the same 24-byte `main`, 643 executable CPU-view bytes, 645 PRG bytes, and
+3,157 resident bytes; zero-page 0, generated stack 1 and scratch 0.
+Separate `none`-mode builds on the four cooperative PAL/NTSC and 6581/8580
+profiles also placed the buffer at `$2000` and retained the decimal sequence.
+The exact assembled publication at `$0958` is
+`a9 80 f8 38 e9 00 d8 8d e4 13 ad e4 13 8d f8 07`.
+The repaired and baseline routines each take 31 nominal CPU cycles through
+the terminal `JMP`. Expert publication retaining the same owned decimal region
+can skip the private store/reload, saving six routine bytes, eight nominal
+cycles and one byte of value storage. The placement fix does not claim parity.
+
+The affected `yarn test:changed` run passed build, 1,629 semantic/service cases
+(two skipped), 223 integration cases and all four selected serial VICE cases.
+Both decimal cases and both XOR cases ran without skips. The decimal sprite
+rendered the two expected rows, published the assembled pointer once between
+the two enable-register writes, and had D clear before `startup.restore`.
+`yarn typecheck` passed and both new oracle hashes matched RED.
+The bounded result is VICE-verified / hardware-unverified.
+
+## Following cases checked on `5e98f87b`
+
+| Case | Current evidence |
+| --- | --- |
+| [#201](https://github.com/blendsdk/blend65/issues/201), charset displacement | With `let charset: byte[2][2048]`, `vicCharsetSelect(&charset[1]) - 2` selects the intended first slot at `$1800`, where the VIC sees character ROM. The directly addressed `vicCharsetSelect(&charset[0])` selects visible RAM at `$2000`. In a separate PAL/6581 VICE 3.10 probe, both programs wrote `$A9` into all eight rows of the first custom glyph and then published the field once to `$D018` with screen bits `$10`. The direct case rendered `10101001` on both checked rows; the displaced case rendered `00111100` and `00000000`. This confirms wrong display for a displaced run within the same object. |
+| [#205](https://github.com/blendsdk/blend65/issues/205), field used as a numeric address | In all four modes, public `peek(word(c64.vic.vicCharsetSelect(&charset)))` and the matching `poke` stage the encoded field `$08` with high byte `$00` and use the resulting address `$0008`. They do not address the charset at `$2000`. This is a bounded artifact control, not a proof that every transform-label route is unreachable. |
+| [#164](https://github.com/blendsdk/blend65/issues/164), private local callable and computed write | A public two-candidate local function-pointer program accepts both a disjoint constant `pokew` and `pokew(peekw($C010), 0)`. In the latter artifact the callable lives at `$0B09–$0B0A`, the write uses the address loaded from `$C010–$C011`, and dispatch is still `jmp ($0B09)`. This shows a surviving path where the runtime write can cover the callable. It does not settle the runtime-address contract or the dual-domain and interrupt cases. |
+
+### Next bounded repair: a displaced charset run
+
+The independent design review narrowed #201 to a constant step that selects a
+complete slot in the same automatically placed module array and reaches a
+known byte write to `$D018`. A constant OR is transparent only if it leaves
+charset bits 1–3 alone. Retain the original validated run as well as the
+selected run. The existing layout already takes more than one run: a public
+control naming both slots puts the array at `$2000` and still emits charset
+field `$08` for the displaced first slot.
+
+The [C64 field encoding](../../../../../spec/appendix-c64.md#72-charpad-ctm)
+derives an ordinary byte from an aligned, visible address. Preserve that byte
+arithmetic and MMIO order; for example, adding two to `$0E` also affects the
+screen bits, so a general addition cannot be treated as an address adjustment.
+The single-slot issue forms select data outside that object; screen, bitmap,
+fixed-address arithmetic, and indirect consumers have distinct contracts.
+Avoid a whole-object visibility demand, which would reject legal unused
+storage. The bounded proof can use the existing placement path.

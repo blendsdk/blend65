@@ -3,6 +3,7 @@ import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import type { BindingId } from "../frontend/semantic-types.js";
 import type { SemanticType } from "../frontend/semantic-types.js";
 import type { SourceSpan } from "../project/types.js";
+import type { CpuFacts } from "../target/nmos6510.js";
 import {
   mergeVicFetchRanges,
   vicConsumerAlignment,
@@ -367,17 +368,20 @@ function recordFieldDemand(
  * @param functions Function bodies to scan, which also supply every call site.
  * @param globals Module objects whose placement may be strengthened, and whose
  *   initializer bodies are scanned alongside the functions.
+ * @param entry Selected entry point, when known.
+ * @param cpuId Selected CPU, required to use CPU-specific selector identities.
  * @returns The globals with any proved alignment demand applied.
  */
 export function alignBlockIndexStorage(
   functions: readonly SemanticFunction[],
   globals: readonly SemanticGlobal[],
   entry?: BindingId,
+  cpuId?: CpuFacts["id"],
 ): readonly SemanticGlobal[] {
   const byKey = new Map(globals.map((global) => [bindingIdentityKey(global.id), global] as const));
   const unreachable = definitelyUnreachable(functions, globals, entry);
   const demands = new Map<string, AlignmentDemand[]>();
-  const walk = scanProgram(functions, globals);
+  const walk = scanProgram(functions, globals, cpuId);
   const scan = (body: ScannedBody): void => {
     const { blocks, definitions } = body;
     const record = (

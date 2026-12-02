@@ -1,7 +1,11 @@
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import { semanticTypeSize } from "../frontend/semantic-type-relations.js";
 import type { SemanticBlock, SemanticOperation, SemanticPlace, ValueId } from "./operations.js";
-import { constantValue, restoredByteXorOperand, staticPlaceOffset } from "./block-index-values.js";
+import {
+  constantValue,
+  restoredSpriteSelectorOperand,
+  staticPlaceOffset,
+} from "./block-index-values.js";
 import { couldBeSpritePointer } from "../target/vic-fetch.js";
 import { operationValueUses } from "./lower-control.js";
 import type { ProgramWalk, ScannedBody } from "./block-index-program.js";
@@ -195,7 +199,11 @@ export function collectSelectorReach(
           argument !== undefined &&
           state.sign === 1 &&
           (argument === value ||
-            restoredByteXorOperand(body.definitions.get(argument), body.definitions) === value)
+            restoredSpriteSelectorOperand(
+              body.definitions.get(argument),
+              body.definitions,
+              walk.cpuId,
+            ) === value)
         ) {
           reach.displacements.add(state.offset);
         }

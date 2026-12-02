@@ -2,6 +2,7 @@ import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import type { EmbeddedValue } from "../assets/asset-types.js";
 import type { SemanticBinding, TypedDeclaration } from "../frontend/semantic-types.js";
 import type { AnalysisResult } from "../frontend/service.js";
+import type { CpuFacts } from "../target/nmos6510.js";
 import { ControlFlowBuilder } from "./cfg.js";
 import { ExpressionLowerer } from "./lower-expressions.js";
 import { initializerBytes } from "./lower-data.js";
@@ -203,10 +204,15 @@ function lowerGlobal(
   });
 }
 
-/** Build the target-neutral semantic program only from a complete frontend result. */
+/**
+ * Build the semantic program from a complete frontend result.
+ *
+ * A selected CPU can refine device placement without changing the operations
+ * in the resulting program.
+ */
 export function buildSemanticProgram(
   analysis: AnalysisResult,
-  options: { readonly boundsCheck?: boolean } = {},
+  options: { readonly boundsCheck?: boolean; readonly cpuId?: CpuFacts["id"] } = {},
 ): SemanticBuildResult {
   if (analysis.kind !== "complete") return analysis;
   const frontend = analysis.program;
@@ -268,6 +274,7 @@ export function buildSemanticProgram(
     functions,
     constrained.globals,
     mainCandidates[0]!.id,
+    options.cpuId,
   );
   const program: SemanticProgram = Object.freeze({
     main: mainCandidates[0]!.id,

@@ -1,5 +1,6 @@
 import { semanticTypeSize } from "../frontend/semantic-type-relations.js";
 import type { SemanticType } from "../frontend/semantic-types.js";
+import type { CpuFacts } from "../target/nmos6510.js";
 import type { SemanticOperation, SemanticPlace, ValueId } from "./operations.js";
 
 /** One value definition retained for static address and index resolution. */
@@ -50,15 +51,28 @@ function constantByteXor(
 }
 
 /**
- * Find the original operand of two consecutive byte XORs by the same mask.
+ * Find the original byte behind an exact identity at the typed sprite-pointer operand.
  *
- * A matching pair restores the original bits exactly. A single XOR, an
- * intervening operation, or different masks do not prove this identity.
+ * A matching XOR pair restores the bits on any CPU. A selected 6510 also
+ * preserves every left byte when subtracting decimal zero with its own
+ * no-borrow carry. Neither digit borrows, even with an invalid BCD nibble.
+ * This proves which byte is published; the decimal instructions still execute.
  */
-export function restoredByteXorOperand(
+export function restoredSpriteSelectorOperand(
   operation: SemanticOperation | undefined,
   definitions: Definitions,
+  cpuId: CpuFacts["id"] | undefined,
 ): ValueId | null {
+  if (
+    cpuId === "nmos6510" &&
+    operation?.kind === "bcd" &&
+    operation.operator === "sub" &&
+    operation.width === 1 &&
+    constantValue(definitions.get(operation.right), definitions) === 0
+  ) {
+    return operation.left;
+  }
+
   const outer = constantByteXor(operation, definitions);
   if (outer === null) return null;
   const inner = constantByteXor(definitions.get(outer.input), definitions);

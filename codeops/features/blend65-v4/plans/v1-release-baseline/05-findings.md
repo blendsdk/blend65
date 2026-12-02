@@ -59,3 +59,15 @@ review found no correctness issue in the final narrowed repair. MC-001 (minor)
 records eight extra executable bytes, ten nominal cycles and eleven resident
 bytes compared with equivalent plain publication. It belongs to the optimizer
 handoff after correctness and is not qualified as parity.
+
+## Decimal sprite selector (#198)
+
+The independent correctness, semantics and target reviews cleared the inline
+selected-6510 proof. It retains the original byte operation and its processor
+effects and adds a placement demand only at the typed pointer.
+
+| Finding | Disposition |
+| --- | --- |
+| TP-001: crossed decimal selectors demand the entire object | Inherited and outside the inline fix. The 9,000-byte sheet builds when published inline or passed to a plain publishing helper. Passing the selector to a helper that applies decimal subtraction by zero still fails E10273, including when that helper only writes to ordinary RAM. Keep this with the existing helper-path correctness work. |
+| Duplicate BCD case in use classification | Inherited dead label. The active crossed-path fallback and the unreachable label are both byte-identical to `5e98f87b`; no behavior changed here. |
+| Decimal publication cost | The emitted-code reviewer found no correctness regression or cost growth. With the same decimal region retained, direct accumulator publication would save 6 bytes, 8 nominal cycles and one private value byte in the minimal `main`. Existing byte-result forwarding is the follow-up after the correctness gate. |

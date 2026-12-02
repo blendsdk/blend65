@@ -1,6 +1,7 @@
 import { bindingIdentityKey, semanticTypeKey } from "../frontend/semantic-types.js";
 import type { SemanticType } from "../frontend/semantic-types.js";
 import { semanticTypeSize } from "../frontend/semantic-type-relations.js";
+import type { CpuFacts } from "../target/nmos6510.js";
 import type {
   SemanticBlock,
   SemanticFunction,
@@ -81,6 +82,8 @@ interface CallSite {
  * body's definitions.
  */
 export interface ProgramWalk {
+  /** Selected CPU for placement proofs that depend on exact instruction results. */
+  readonly cpuId: CpuFacts["id"] | undefined;
   /** Function and initializer bodies in declaration order. */
   readonly bodies: readonly ScannedBody[];
   /** Call sites that keep a result, by callee identity. */
@@ -251,6 +254,7 @@ function scannedBody(
 export function scanProgram(
   functions: readonly SemanticFunction[],
   globals: readonly SemanticGlobal[],
+  cpuId?: CpuFacts["id"],
 ): ProgramWalk {
   const scanned = [
     ...functions.map((fn) =>
@@ -284,6 +288,7 @@ export function scanProgram(
     }
   }
   return Object.freeze({
+    cpuId,
     bodies: Object.freeze(scanned.map(({ body }) => body)),
     callSites,
     bodiesByOwner,
