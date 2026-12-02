@@ -73,7 +73,10 @@ import {
   lowerLargeCapturedAggregatePlace,
 } from "./lower-aggregate-build.js";
 import { lowerAggregatePlaceCopyLoop } from "./lower-aggregate-copy.js";
-import { appendConstantConstruction } from "./lower-aggregate-members.js";
+import {
+  appendConstantConstruction,
+  tryAppendFixedResultByteArray,
+} from "./lower-aggregate-members.js";
 import { canUseByteFillLoop, lowerAggregateByteFillLoop } from "./lower-aggregate-fill.js";
 import type {
   MachineBlock,
@@ -1002,12 +1005,20 @@ export function lowerFunction(
             ? state.values.get(operation.result)
             : undefined;
         if (constantConstruction && home?.kind === "storage") {
-          constructionLiteral = appendConstantConstruction(
+          constructionLiteral = tryAppendFixedResultByteArray(
             currentInstructions,
             selected,
-            constructionLiteral,
+            operation,
             home.requestId,
-          );
+            state,
+          )
+            ? null
+            : appendConstantConstruction(
+                currentInstructions,
+                selected,
+                constructionLiteral,
+                home.requestId,
+              );
         } else {
           if (
             operation.kind === "binary" &&

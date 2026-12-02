@@ -52,9 +52,9 @@ describe("measured optimizer output identity", () => {
   it("pins the acquisition size artifact byte-for-byte", async () => {
     const source = await fixture("input-caller.blend");
     const size = await buildProfileSource(source, PROFILE, "size");
-    expect(size.prg.length - 2, "acquisition size payload").toBe(935);
+    expect(size.prg.length - 2, "acquisition size payload").toBe(914);
     expect(digest(size.prg), "acquisition size PRG").toBe(
-      "761eb2bb4e87fed84d336d3f57a5218e5dbd07797e09f81e5846dcd2bcf5eefc",
+      "8e9746e9c8c450cc53719d439d25c40b02b11bea119fa3f188b8ee8b6dca6e9b",
     );
   }, 180_000);
 });

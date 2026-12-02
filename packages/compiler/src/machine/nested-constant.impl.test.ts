@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { effectFixture } from "../../test-support/size-observer-effects-fixture.js";
 import type { SemanticType } from "../frontend/semantic-types.js";
 import type { SemanticOperation } from "../semantic/operations.js";
+import { closeSizeCandidate, sizeSelectionPlans } from "../services/size-selection.js";
 import { appendConstantConstruction } from "./lower-aggregate-members.js";
-import { machineInstruction } from "./lower-control.js";
+import { bindingLabel, machineInstruction } from "./lower-control.js";
 import type { MachineInstruction } from "./machine-types.js";
 import {
   BYTE,
@@ -170,4 +172,45 @@ describe("constant construction machine internals", () => {
       expect(target.filter(({ opcode }) => opcode === "lda")).toHaveLength(3);
     }
   });
+
+  it.each([
+    { type: "byte", value: "0", increments: 7 },
+    { type: "boolean", value: "false", increments: 0 },
+  ])(
+    "should restrict fixed-result construction reuse to byte arrays ($type)",
+    ({ type, value, increments }) => {
+      const literal = Array.from({ length: 8 }, () => value).join(",");
+      const { checked, reference } = effectFixture(
+        `module Game;
+struct Packet { values:${type}[8]; tag:byte; }
+let saved:Packet;
+function sample():Packet { let result:Packet={values:[${literal}],tag:2}; return result; }
+function main():void { saved=sample(); poke($C100,saved.tag); }`,
+        "size",
+        false,
+      );
+      const fn = checked.program.semantic.functions.find(({ name }) => name === "Game.sample")!;
+      const plan = Array.from(sizeSelectionPlans({ checked })).find(
+        ({ nonLoopBundle, startupPolicy }) =>
+          nonLoopBundle === "closed" && startupPolicy === "full",
+      )!;
+      const selected = plan.sourceFacts.functions.get(fn)?.storage;
+      expect(selected?.result).toBeTruthy();
+      expect(selected?.resultLocal).toBeTruthy();
+      const closed = closeSizeCandidate({ checked, reference, plan });
+      if (closed.kind !== "complete") {
+        throw new Error(closed.kind === "failure" ? JSON.stringify(closed.failure) : closed.reason);
+      }
+      const body = closed.value.pipeline.lowered.program.functions.find(
+        ({ id }) => id === bindingLabel("fn", fn.id),
+      )!;
+      const instructions = body.blocks.flatMap(({ instructions }) => instructions);
+      expect(
+        instructions.filter(
+          ({ opcode, mode }) => opcode === "sta" && mode === "indirect-indexed-y",
+        ),
+      ).toHaveLength(8);
+      expect(instructions.filter(({ opcode }) => opcode === "iny")).toHaveLength(increments);
+    },
+  );
 });

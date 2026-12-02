@@ -222,13 +222,80 @@ export function remainingMemberWrites(
 }
 
 /**
+ * Keep A and Y local to one complete byte-array child of a selected returned object.
+ * The existing object recipe proves its destination. Here we also check the emitted
+ * suffix: one equal immediate value and one ascending index for each store through
+ * the same pointer. Keep address setup and the store instructions themselves intact.
+ * @returns Whether this appended the complete construction; no edits on refusal.
+ */
+export function tryAppendFixedResultByteArray(
+  target: MachineInstruction[],
+  selected: readonly MachineInstruction[],
+  operation: Extract<SemanticOperation, { readonly kind: "aggregate" }>,
+  requestId: string,
+  state: FunctionLoweringState,
+): boolean {
+  const { destination, type, elements, fill } = operation;
+  const storage = state.sourceFacts?.storage;
+  if (
+    state.input.optimizationFacts?.mode !== "size" ||
+    state.input.sourceFacts?.nonLoopBundle !== "closed" ||
+    storage?.result == null ||
+    storage.resultLocal === null ||
+    destination?.kind !== "place" ||
+    destination.freshConstant !== true ||
+    destination.place.path.length === 0 ||
+    bindingIdentityKey(destination.place.root) !== bindingIdentityKey(storage.resultLocal) ||
+    type.kind !== "array" ||
+    type.element.kind !== "scalar" ||
+    type.element.name !== "byte" ||
+    type.length < 2 ||
+    type.length > 256 ||
+    elements.length !== type.length ||
+    fill !== null
+  )
+    return false;
+
+  const start = selected.length - type.length * 3;
+  const first = selected[start]?.operand;
+  if (first?.kind !== "immediate") return false;
+  for (let offset = 0; offset < type.length; offset += 1) {
+    const position = start + offset * 3;
+    const load = selected[position];
+    const index = selected[position + 1];
+    const store = selected[position + 2];
+    if (
+      load?.opcode !== "lda" ||
+      load.mode !== "immediate" ||
+      load.memory.length !== 0 ||
+      load.operand?.kind !== "immediate" ||
+      load.operand.value !== first.value ||
+      index?.opcode !== "ldy" ||
+      index.mode !== "immediate" ||
+      index.memory.length !== 0 ||
+      index.operand?.kind !== "immediate" ||
+      index.operand.value !== offset ||
+      store?.opcode !== "sta" ||
+      store.mode !== "indirect-indexed-y" ||
+      store.operand?.kind !== "indirect-y" ||
+      store.operand.requestId !== requestId ||
+      store.operand.offset !== 0 ||
+      store.memory.some(({ volatile }) => volatile)
+    )
+      return false;
+  }
+  target.push(...selected.slice(0, start));
+  appendConstantConstruction(target, selected.slice(start), null, requestId, true);
+  return true;
+}
+
+/**
  * Append one proved private construction without reloading known constant bytes.
- * Private direct stores leave A unchanged. Only construction through the existing
- * hidden aggregate-result pointer also retains A across immediate Y offsets and
- * matching pointer stores and private high-byte pointer steps. Consecutive known
- * Y offsets within this selection use INY: it saves one operand byte while
- * preserving the exact Y/N/Z result, carry and two-cycle cost of LDY immediate.
- * Other targets keep the older conservative barrier. Y never escapes this call.
+ * Private direct stores leave A unchanged. The hidden return pointer and a
+ * separately proved fixed-result array may also retain A across Y offsets and
+ * matching pointer stores. Consecutive Y offsets use INY, preserving the Y/N/Z
+ * result, carry and two-cycle cost of LDY immediate. Only the hidden return
+ * construction may retain A across a private high-byte pointer step.
  * The retained A fact describes its value, not status flags. The caller clears
  * it at unrelated source operations and split control flow; no general register
  * optimization or control-flow inference is performed here.
@@ -238,8 +305,10 @@ export function appendConstantConstruction(
   selected: readonly MachineInstruction[],
   literalInA: number | null,
   requestId: string,
+  fixedResultArray = false,
 ): number | null {
   const returnedTarget = requestId.endsWith(":pointer:aggregate-return-destination");
+  const indexedStores = returnedTarget || fixedResultArray;
   let offsetInY: number | null = null;
   for (const instruction of selected) {
     const operand = instruction.operand;
@@ -253,7 +322,7 @@ export function appendConstantConstruction(
       if (literalInA === operand.value) continue;
       literalInA = operand.value;
     } else if (
-      returnedTarget &&
+      indexedStores &&
       instruction.opcode === "ldy" &&
       instruction.mode === "immediate" &&
       operand?.kind === "immediate" &&
@@ -284,7 +353,7 @@ export function appendConstantConstruction(
           instruction.memory.every(({ volatile }) => !volatile)) ||
         (instruction.opcode === "sta" &&
           ((instruction.mode === "storage" && operand?.kind === "storage") ||
-            (returnedTarget &&
+            (indexedStores &&
               instruction.mode === "indirect-indexed-y" &&
               operand?.kind === "indirect-y")) &&
           operand.requestId === requestId &&

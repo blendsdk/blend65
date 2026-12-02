@@ -62,9 +62,10 @@ type Scenario = (typeof scenarios)[number];
 type Artifacts = Awaited<ReturnType<typeof readProfileArtifacts>>;
 
 /**
- * Create real display events, then wait a complete disabled frame before consuming either latch.
- * The bounded polling reports exhaustion in ordinary RAM. Raster 180 is beyond the sprites'
- * unexpanded Y=80..100 display and is below 256 on both selected video standards.
+ * Create real display events, then cross the next sprite sweep with sprites disabled
+ * before consuming either latch. The unoptimized poll can miss a single raster line,
+ * so wait for the window from 180 to 255. From its end to its next start, the
+ * raster crosses the sprites' Y=80..100 display. Report exhaustion in ordinary RAM.
  */
 function sourceFor(scenario: Scenario): string {
   const second = scenario.first === "sprite" ? "background" : "sprite";
@@ -76,8 +77,8 @@ function firstPoint(): void { asm_nop(); }
 function donePoint(): void { asm_nop(); }
 function waitFrame(): void {
   let attempts: word = 20000;
-  while ((peek($d012) == 180) && (attempts != 0)) { attempts -= 1; }
-  while ((peek($d012) != 180) && (attempts != 0)) { attempts -= 1; }
+  while ((peek($d012) >= 180) && (attempts != 0)) { attempts -= 1; }
+  while ((peek($d012) < 180) && (attempts != 0)) { attempts -= 1; }
   if (attempts == 0) { poke($0708, 1); }
 }
 function main(): void {
