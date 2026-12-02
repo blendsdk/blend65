@@ -3,7 +3,7 @@
 > **Type**: Task (lightweight) · **Feature**: blend65-v4 · **CodeOps Artifact Schema**: 1
 > **Implements**: blend65-v4/T-300
 > **Baseline**: `92d52603`
-> **Progress**: 3/9 tasks (33%)
+> **Progress**: 5/9 tasks (56%)
 
 ## Objective and scope
 
@@ -72,8 +72,8 @@ their canonical owner. Preserve distinct coverage; any proposed change to an exi
 specification test needs exact approval. Use the existing tests while auditing; do not
 repeat the complete corpus for an inventory-only task.
 
-- [ ] Inventory repeated invocations and the highest-cost repeated fixture groups; compare the lexer/parser assertions with their nearest counterparts.
-- [ ] Record which repeats were removed by selection, what unique coverage remains, and any evidenced consolidation candidates with their original and retained assertions.
+- [x] Inventory repeated invocations and fixture groups; compare lexer/parser assertions with their observable controls.
+- [x] Record removed repetitions, retained coverage and bounded consolidation candidates in the [duplicate audit](06-duplicate-coverage.md). No test or assertion was edited.
 
 **Task verify:** check every candidate against its real assertion and test entry point;
 verify cited paths and format the audit. Measure a directed candidate only if its
