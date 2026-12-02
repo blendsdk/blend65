@@ -1,7 +1,7 @@
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import { semanticTypeSize } from "../frontend/semantic-type-relations.js";
 import type { SemanticBlock, SemanticOperation, SemanticPlace, ValueId } from "./operations.js";
-import { constantValue, staticPlaceOffset } from "./block-index-values.js";
+import { constantValue, restoredByteXorOperand, staticPlaceOffset } from "./block-index-values.js";
 import { couldBeSpritePointer } from "../target/vic-fetch.js";
 import { operationValueUses } from "./lower-control.js";
 import type { ProgramWalk, ScannedBody } from "./block-index-program.js";
@@ -188,8 +188,17 @@ export function collectSelectorReach(
         // anything about where the chip reads. A negated selector rises as the
         // block number falls, so it names no fixed part of this object.
         const fetched = VIC_FETCH_ARGUMENTS.get(operation.capability);
-        if (fetched !== undefined && operation.arguments[fetched] === value && state.sign === 1)
+        const argument = fetched === undefined ? undefined : operation.arguments[fetched];
+        // The restored byte proves a fetch only at this known consumer. It
+        // must not extend placement demands to arithmetic or ordinary RAM.
+        if (
+          argument !== undefined &&
+          state.sign === 1 &&
+          (argument === value ||
+            restoredByteXorOperand(body.definitions.get(argument), body.definitions) === value)
+        ) {
           reach.displacements.add(state.offset);
+        }
       }
       if (operation.kind === "convert" && operation.operand === value)
         follow(operation.result, state);
@@ -336,12 +345,9 @@ function classifyRemainingUse(
     case "indirect-call":
     case "platform":
       return;
-    // Adding and subtracting are followed above, displacement and all. Every
-    // other operator is an end this walk only *assumes* leaves a value that no
-    // longer names a block of this object, and an involution disproves the
-    // assumption outright: two exclusive-ors by the same mask restore the
-    // number exactly. A result the type system calls a boolean is a different
-    // matter and is proved - nothing can publish a boolean as a block.
+    // Adding and subtracting are followed above, displacement and all. Other
+    // operators are assumed ends except where a known consumer receives a
+    // proved restored value. Boolean results cannot be sprite selectors.
     case "binary":
       if (operation.operator === "+" || operation.operator === "-") return;
       if (operation.type.kind === "scalar" && operation.type.name === "boolean") return;

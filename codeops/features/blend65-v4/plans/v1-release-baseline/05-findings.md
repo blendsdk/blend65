@@ -30,3 +30,32 @@ edit selects both its behavior test and Prettier. The re-review also identified
 an out-of-scope test-title change (RV-007). The original title was restored; the
 approved path change and eight new cases remain. Final selector and tier tests
 passed 30/30.
+
+## Restored sprite selector (#198)
+
+The first candidate passes the two new artifact cases and both VICE sprite-pixel
+cases, plus 217 existing visibility cases and 545 semantic tests. Two independent
+reviewers identified the same new false refusal, and the public build reproduced
+it. Tighten this repair before a production checkpoint.
+
+| ID | Severity | Candidate evidence | Recommended correction | Ruling |
+| --- | --- | --- | --- | --- |
+| SM-001 / XOR-RV-001 | Major | A 9,000-byte sheet followed by `poke($C000, ((lo(&sheet / 64) ^ byte(1)) ^ byte(1)) + peek($DC00))` is rejected with E10273. It is an ordinary RAM write. The new general edge reaches the existing runtime-displacement rule, which demands the whole sheet before checking where the value goes. | Recognize the restored pair at the known typed sprite-pointer operand rather than adding a general walk edge. Add a public compile regression for the ordinary-RAM program. | Approved |
+| SM-002 | Major, inherited | A helper that publishes the restored byte rejects the 9,000-byte sheet with E10273; plain helper publication builds. The existing crossed-argument fallback demands all bytes when it sees the intermediate XOR. | Keep this as a separate correctness case in the queue. This repair addresses direct typed publication and preserves fallback when passing or storing the intermediate. | Approved as separate open case |
+
+The independently added ordinary-RAM test failed on the first candidate with
+E10273; the other two artifact cases passed. The narrowed implementation uses
+the restored operand only when looking at the sprite-pointer argument, and
+adds no continuation through the expression graph.
+
+The fix-only correctness and semantics reviews cleared SM-001 / XOR-RV-001.
+Final build and typecheck passed, along with 545 compiler semantic tests, 220
+integration tests and both serialized VICE cases. The new ordinary-RAM program
+builds, and both checked sprite rows match at the existing pointer boundary.
+SM-002 remains an open, inherited helper-path refusal.
+
+The target review cleared the observed VIC fetch boundary and the emitted-code
+review found no correctness issue in the final narrowed repair. MC-001 (minor)
+records eight extra executable bytes, ten nominal cycles and eleven resident
+bytes compared with equivalent plain publication. It belongs to the optimizer
+handoff after correctness and is not qualified as parity.

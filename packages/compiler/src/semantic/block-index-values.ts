@@ -29,6 +29,42 @@ export function constantValue(
   return value & mask;
 }
 
+/** A byte XOR with one resolved mask, in either operand order. */
+function constantByteXor(
+  operation: SemanticOperation | undefined,
+  definitions: Definitions,
+): { readonly input: ValueId; readonly mask: number } | null {
+  if (
+    operation?.kind !== "binary" ||
+    operation.operator !== "^" ||
+    operation.type.kind !== "scalar" ||
+    operation.type.name !== "byte"
+  ) {
+    return null;
+  }
+  // A signed constant reinterpreted as a byte still has the same eight bits.
+  const left = constantValue(definitions.get(operation.left), definitions);
+  if (left !== null) return { input: operation.right, mask: left & 0xff };
+  const right = constantValue(definitions.get(operation.right), definitions);
+  return right === null ? null : { input: operation.left, mask: right & 0xff };
+}
+
+/**
+ * Find the original operand of two consecutive byte XORs by the same mask.
+ *
+ * A matching pair restores the original bits exactly. A single XOR, an
+ * intervening operation, or different masks do not prove this identity.
+ */
+export function restoredByteXorOperand(
+  operation: SemanticOperation | undefined,
+  definitions: Definitions,
+): ValueId | null {
+  const outer = constantByteXor(operation, definitions);
+  if (outer === null) return null;
+  const inner = constantByteXor(definitions.get(outer.input), definitions);
+  return inner?.mask === outer.mask ? inner.input : null;
+}
+
 /**
  * Follow only bit-preserving conversions. A narrowing or value-changing
  * conversion means the value is no longer the object's full address, so the

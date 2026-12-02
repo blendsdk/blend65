@@ -108,7 +108,7 @@ issue closure. A confirmed release-scope defect remains a blocker until fixed. O
 profitability and expert-assembly tuning begin after the correctness gate.
 
 - [x] Reconcile the public bug inventory and reproduce the first ready case. The [correctness queue](07-correctness-queue.md) records #195's non-reproduction, #198's confirmed wrong placement and the unaffected controls.
-- [ ] Land independently specified and reviewed fixes for reproduced silent wrong code.
+- [~] Land independently specified and reviewed fixes for reproduced silent wrong code. The direct #198 double-XOR case passed the focused build, integration and VICE checkpoint; the decimal, helper and other cases remain in the [queue](07-correctness-queue.md).
 - [ ] Resolve remaining reproduced release-scope compiler crashes and legal-source refusals with their directed checks.
 - [ ] Verify the combined compiler checkpoint and record remaining blockers or the ready handoff to optimizer and expert-assembly work.
 
