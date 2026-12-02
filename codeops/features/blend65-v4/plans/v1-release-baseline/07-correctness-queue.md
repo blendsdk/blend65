@@ -218,3 +218,99 @@ The single-slot issue forms select data outside that object; screen, bitmap,
 fixed-address arithmetic, and indirect consumers have distinct contracts.
 Avoid a whole-object visibility demand, which would reject legal unused
 storage. The bounded proof can use the existing placement path.
+
+The independently authored artifact and VICE oracles ran before implementation
+on `9065d86e`. The direct and forward artifact controls passed. The backward
+step failed only the character-ROM exclusion check at `$1800`. The paired
+direct VICE case drew both expected glyph rows. The backward case wrote the
+expected field once, selected the same logical first slot, then failed the
+rendered pixel check. The earlier probe also observed the second wrong row.
+Exact oracle SHA-256:
+`6eb1d9420179dd6b6a8b97a041f9d9db1ae89d67c756f0cfd2ffe4909f3ec27f` (artifact)
+and `635a29970d9acce44bb81bb261325b396f8da9a1c0e3c43797ee15ce2960b789` (VICE).
+
+The bounded candidate places the first and second slots at `$2000` and
+`$2800`. In all four modes the minimal PAL/6581 project emits the same
+634-byte PRG, SHA-256
+`ebd6c4388293c7e9f202820ae66ec6c5816006469c696c481745580222cb3ef2`.
+The original write still evaluates the OR and writes `$D018` once. The
+immediate changes from `$06` to `$08`; the screen part remains `$10`.
+Ordinary `$C000`, an OR that touches the charset field, an outside-object
+selection, a fixed base, and `pokew($D018, ...)` all produce byte-identical
+control artifacts relative to `9065d86e`.
+
+The affected checkpoint passed build, 545 compiler semantic cases, 21
+existing VIC-field cases, 199 integration cases, and both actual serial VICE
+glyph cases. Typecheck passed, and both oracle hashes matched RED. The
+displaced case now renders both expected rows and keeps one `$D018` store
+with screen `$0400` and bank 0 before `startup.restore`.
+
+The initial candidate was blocked despite those passes. Public baseline and candidate
+probes confirmed two field-wrap cases, a bitmap-mode use and a feasible
+forward layout that now fail E10273. See the [findings](05-findings.md#displaced-charset-field-201)
+and the [scope and oracle ruling](00-ambiguity-register.md).
+
+### Approved one-slot text-mode correction
+
+The user approved the narrower backward step and only one line of change to
+the artifact fixture: write standard text mode to `$D011` before publication.
+The amended public inputs on the exact `9065d86e` alignment implementation
+still place the backward witness at `$1800`; the direct and forward controls
+place at `$2000`. The five independent legal controls all build on that
+baseline and fail E10273 on the initial broad candidate.
+
+The local mode proof also needs the selected machine's original I/O mapping
+and bank 0. Three independent mapping controls and one signed-address bitmap
+control all failed E10273 on the first narrow candidate. The final candidate
+requires the known 6510, declines if the program can remap CPU/VIC access or
+enter asynchronous or external code, and uses the unsigned 16-bit effective
+address when checking raw writes. Only the added placement demand is gated;
+the original addressed slot still has its ordinary declared guarantee.
+
+Final oracle SHA-256 values:
+
+| Oracle | SHA-256 |
+| --- | --- |
+| Amended artifact | `9811b32606acf201f3f0d434c6395b633192c5d6ce5644d372ae12d0a871d360` |
+| Legal build controls | `b979d0b3fcb4b6cef648edeb9ad2ff7ec59f8bc1a810f0c30d4f858f76ad2304` |
+| I/O mapping controls | `0e983cb163c503bfb6c385d88114e914aa0d6e38447b9655ed9c77a925925060` |
+| Unchanged VICE | `635a29970d9acce44bb81bb261325b396f8da9a1c0e3c43797ee15ce2960b789` |
+
+With the explicit text-mode write, the minimal PAL/6581 case places slots
+at `$2000` and `$2800` in every mode. All four PRGs are 639 bytes and share
+SHA-256 `d60d26dec2335e881c0a8ce68c189f3ab3dfcc6c0ba1ad5f10b5c2bcb7103fed`.
+The change from `$06` to `$08` keeps the standard text write, OR and exact
+pointer store. The baseline and final backward routines are each 15 bytes
+and take 17 nominal CPU cycles through the jump to restoration; each artifact
+has 634 executable bytes and 4,782 resident bytes (zero-page 0, generated
+stack 1, scratch 0). The equivalent plain-field program has a 13-byte,
+15-cycle routine, 632 executable bytes, 636 packaged bytes and 4,779 resident
+bytes. These costs do not establish expert parity.
+
+The direct, stock-mode-only, driven-bank and signed-address bitmap control
+artifacts are byte-identical to their separate `9065d86e` builds. The
+stock-mode-only backward witness still places at `$1800`; the forward
+placement and layout search case are also open.
+
+The mapping correction's affected run passed build, 545 compiler semantic cases, 21 existing
+VIC-field cases, 208 integration cases and both serial VICE cases. All nine
+legal-source controls built and all four oracle hashes matched their frozen
+inputs. `yarn typecheck` passed. In VICE, the backward and direct forms both
+drew the two specified rows from their own first charset, with one `$D018`
+write and the same screen field. This is VICE-verified / hardware-unverified.
+
+Two later review probes covered unchecked typed stores and exact conversion
+widths. The former can clobber VIC mode; the latter can prove a raw word write
+stays clear of CPU ports. The independently authored
+`test/rd04/vic-charset-memory-effects.spec.test.ts` failed both checks before
+the correction. The code now reuses the existing literal, guarded ordinal
+and place-containment queries for these boundaries.
+
+The exact final routine at `$0953` is
+`a9 1b 8d 11 d0 a9 08 09 10 8d 18 d0 4c 65 09`,
+with the resolved restore label at `$0965`. The four final PRG hashes
+reconcile with the measured text-mode images above. The independent
+correctness and platform reviews cleared the new proof boundaries.
+The final checkpoint passed build, typecheck, 545 compiler semantic tests,
+21 existing VIC-field tests, all 14 affected artifact tests and both actual
+serial VICE cases. All five oracle hashes matched their frozen inputs.

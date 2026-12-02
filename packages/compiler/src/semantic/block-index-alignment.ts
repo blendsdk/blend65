@@ -12,7 +12,13 @@ import {
   vicFieldTransformOf,
 } from "../target/vic-fetch.js";
 import type { VicFetchRange, VicFieldTransform } from "../target/vic-fetch.js";
+import {
+  CHARSET_FIELD,
+  keepsStartupVicAccess,
+  publishedPreviousCharsetAddress,
+} from "./block-index-charset.js";
 import type {
+  MemoryWriteOperation,
   PlatformOperation,
   SemanticBlock,
   SemanticFunction,
@@ -292,9 +298,8 @@ function definitelyUnreachable(
  * ambiguity: naming it is the author asking for a field the chip reads, so the
  * demand is its contract and is stated unconditionally.
  *
- * Only a sprite block is followed further. The other three fields select a
- * region through the chip's own register bits, so adding to one of them names a
- * different register value rather than a different run of bytes.
+ * A sprite block can be followed through the selector walk. A displaced
+ * charset field has its own slot width and is checked at the register write.
  */
 function recordFieldDemand(
   operation: PlatformOperation,
@@ -328,6 +333,47 @@ function recordFieldDemand(
     vicConsumerBytes(field),
     field,
   );
+}
+
+/**
+ * Constrain the extra slot only if it is completely inside the same automatic array.
+ *
+ * The capability still validates its original slot. If both slots fit in the
+ * VIC bank, the proved step cannot wrap the charset bits into the screen bits.
+ */
+function displacedCharsetDemand(
+  write: MemoryWriteOperation,
+  block: SemanticBlock,
+  index: number,
+  definitions: Definitions,
+  objects: ReadonlyMap<string, SemanticGlobal>,
+): { readonly key: string; readonly demand: AlignmentDemand } | null {
+  const selected = publishedPreviousCharsetAddress(write, block, index, definitions);
+  if (selected === null) return null;
+  const address = addressOperation(selected, definitions);
+  if (address === undefined || address.place.asset !== undefined) return null;
+  const key = bindingIdentityKey(address.place.root);
+  const object = objects.get(key);
+  if (object?.type.kind !== "array" || object.placement?.at != null) return null;
+
+  const original = staticPlaceOffset(address.place, definitions);
+  const align = vicConsumerAlignment(CHARSET_FIELD);
+  if (original === null || original >= VIC_BANK_BYTES || original % align !== 0) return null;
+  const offset = original - align;
+  const bytes = vicConsumerBytes(CHARSET_FIELD);
+  if (offset < 0 || offset + bytes > semanticTypeSize(object.type)) return null;
+  return {
+    key,
+    demand: {
+      align,
+      offset,
+      fetched: [{ offset, bytes }],
+      runtimeSelected: false,
+      unfollowed: false,
+      field: CHARSET_FIELD,
+      span: write.span,
+    },
+  };
 }
 
 /**
@@ -381,9 +427,16 @@ export function alignBlockIndexStorage(
   const byKey = new Map(globals.map((global) => [bindingIdentityKey(global.id), global] as const));
   const unreachable = definitelyUnreachable(functions, globals, entry);
   const demands = new Map<string, AlignmentDemand[]>();
+  const addDemand = (key: string, demand: AlignmentDemand): void => {
+    const known = demands.get(key);
+    if (known === undefined) demands.set(key, [demand]);
+    else known.push(demand);
+  };
   const walk = scanProgram(functions, globals, cpuId);
+  let stableVicAccess: boolean | undefined;
   const scan = (body: ScannedBody): void => {
     const { blocks, definitions } = body;
+    const mayExecute = body.owner === null || !unreachable.has(body.owner);
     const record = (
       addressValue: ValueId,
       align: number,
@@ -431,8 +484,7 @@ export function alignBlockIndexStorage(
             fetched.push({ offset, bytes: Math.min(footprint, size - offset) });
           }
       }
-      const known = demands.get(key) ?? [];
-      known.push({
+      addDemand(key, {
         align,
         offset: proved.offset,
         fetched,
@@ -441,19 +493,24 @@ export function alignBlockIndexStorage(
         ...(field === undefined ? {} : { field }),
         span,
       });
-      demands.set(key, known);
     };
     for (const block of blocks) {
-      for (const operation of block.operations) {
+      for (const [index, operation] of block.operations.entries()) {
         const field =
           operation.kind === "platform" ? vicFieldTransformOf(operation.capability) : null;
         if (field !== null && operation.kind === "platform") {
           // A body nothing can enter hands nothing to the chip, so it declares
           // nothing either. Stating a declared demand from one would refuse an
           // explicitly placed object over a field the program never computes.
-          if (body.owner === null || !unreachable.has(body.owner))
-            recordFieldDemand(operation, field, body, walk, record);
+          if (mayExecute) recordFieldDemand(operation, field, body, walk, record);
           continue;
+        }
+        if (mayExecute && cpuId === "nmos6510" && operation.kind === "memory-write") {
+          const extra = displacedCharsetDemand(operation, block, index, definitions, byKey);
+          if (extra !== null) {
+            stableVicAccess ??= keepsStartupVicAccess(functions, globals, walk);
+            if (stableVicAccess) addDemand(extra.key, extra.demand);
+          }
         }
         const complete = completeSelector(operation, definitions);
         const demand =

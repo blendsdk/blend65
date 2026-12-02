@@ -71,3 +71,44 @@ effects and adds a placement demand only at the typed pointer.
 | TP-001: crossed decimal selectors demand the entire object | Inherited and outside the inline fix. The 9,000-byte sheet builds when published inline or passed to a plain publishing helper. Passing the selector to a helper that applies decimal subtraction by zero still fails E10273, including when that helper only writes to ordinary RAM. Keep this with the existing helper-path correctness work. |
 | Duplicate BCD case in use classification | Inherited dead label. The active crossed-path fallback and the unreachable label are both byte-identical to `5e98f87b`; no behavior changed here. |
 | Decimal publication cost | The emitted-code reviewer found no correctness regression or cost growth. With the same decimal region retained, direct accumulator publication would save 6 bytes, 8 nominal cycles and one private value byte in the minimal `main`. Existing byte-result forwarding is the follow-up after the correctness gate. |
+
+## Displaced charset field (#201)
+
+The initial candidate fixes the backward glyph witness and passes the affected
+checkpoint, but four legal-source public builds that passed on `9065d86e` now
+fail E10273. The baseline probes loaded the exact old alignment module with the
+rest of the compiler unchanged. The initial candidate was not committed.
+
+| Finding | Evidence | Disposition |
+| --- | --- | --- |
+| RV-001 / SM-001: field wrap | A seven-slot array's slot 5 at `$3800` produces `$0E`; `+2` writes `$10`, selecting the screen field and a wrapped charset field. The initial candidate incorrectly demands slot 6 from `$4000`. A nine-slot `+14` case asks for object offset `$4000` and also fails. | Major, confirmed. Approved: do not infer forward or wrapped alternatives in this repair. |
+| TP-001: non-text consumer | In a five-slot array, a previous `poke($D011, $20)` makes a `$D018` write computed from slot 4 minus eight a bitmap-mode use. It is overwritten before returning. The candidate adds a charset fetch and refuses a program the baseline builds at `$1000`. | Major, confirmed. Approved: require a local standard-text-mode proof. |
+| Layout search under pressure | A live automatic 10,000-byte pad puts a two-slot charset at `$3800` before the fix. The forward step needs a different home. The candidate refuses; a disjoint witness with the charset at `$2000` and pad at `$4000` builds. | Major, confirmed. Approved: keep the forward case and its allocator gap open. |
+| RV-002: diagnostic origin | The added range records the consuming store's span. Merging uses the first range's span, so a refusal may instead point at the declaration-side capability. | Minor. Recheck the surviving narrowed diagnostic scope. |
+
+The approved one-slot candidate passed all five legal controls, both rendered
+glyph cases and the affected checkpoint. A separate public probe found that
+the local text-mode write is still insufficient if an earlier processor-port
+or CIA2 write changed I/O mapping or the selected bank. A fixed guard at
+`$2800` makes the mistaken demand visible as E10273. The proof must also
+decline programs that can change the known CPU/VIC address spaces.
+
+| Follow-up | Reproduced witness and correction |
+| --- | --- |
+| RV-003 / TP-002: incoming hardware access | Direct and conditional processor-port writes, and CIA2 selection of bank 1, all failed with E10273. Decline the new proof when the program can remap CPU/VIC access or enter uncontrolled asynchronous or external code. |
+| RV-004: signed alias | A named `sword` reinterpreted as the `$D011` address can overwrite text mode with bitmap mode. Resolve the effective unsigned address after the exact source conversions. |
+| RV-005: unchecked indexed store | `guard[peekw($C000)] = $20` can alter `$D011`, so the prior text marker alone did not justify refusing this program. Reuse the existing guarded-ordinal and place-containment proofs and decline where a place can escape its object. |
+| RV-006: conversion widths | `word(byte(n))` with signed `n = -1` yields `$00FF`. A following word write reaches `$00FF–$0100`, not `$FFFF` and the processor port. Reuse the existing exact literal resolver; do not treat a signed intermediate as the final address. |
+
+The independent memory-effect oracle failed both cases on the preceding
+candidate: E10273 for the unchecked store and `$1800` behind character ROM for
+the widening case. Its SHA-256 is
+`bc2ae8386f15a526c2b007e3969ff0abdb6c7bd0fb1a7ac0351864a3f00ff922`.
+The original positive VICE fixture keeps its same bounded glyph loop.
+
+The fix-only correctness and target reviews cleared the two memory-effect
+findings. The emitted-code review found the same device writes and no cost
+regression. Its minor parity finding is the retained immediate OR: an
+equivalent direct literal load saves two instruction bytes and two nominal
+cycles. This stays with the optimizer work after correctness. The diagnostic
+origin remains a separate minor finding.
