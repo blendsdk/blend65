@@ -3,7 +3,7 @@
 > **Type**: Task (lightweight) · **Feature**: blend65-v4 · **CodeOps Artifact Schema**: 1
 > **Implements**: blend65-v4/T-300
 > **Baseline**: `92d52603`
-> **Progress**: 5/9 tasks (56%)
+> **Progress**: 6/9 tasks (67%)
 
 ## Objective and scope
 
@@ -107,7 +107,7 @@ A non-reproduction needs a named baseline, source, and control; it is not an aut
 issue closure. A confirmed release-scope defect remains a blocker until fixed. Optimizer
 profitability and expert-assembly tuning begin after the correctness gate.
 
-- [ ] Reconcile the current release-scope correctness inventory, reproduce the first ready case, and record the ordered queue and blocked cases.
+- [x] Reconcile the public bug inventory and reproduce the first ready case. The [correctness queue](07-correctness-queue.md) records #195's non-reproduction, #198's confirmed wrong placement and the unaffected controls.
 - [ ] Land independently specified and reviewed fixes for reproduced silent wrong code.
 - [ ] Resolve remaining reproduced release-scope compiler crashes and legal-source refusals with their directed checks.
 - [ ] Verify the combined compiler checkpoint and record remaining blockers or the ready handoff to optimizer and expert-assembly work.
