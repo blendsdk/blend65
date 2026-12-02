@@ -112,3 +112,24 @@ regression. Its minor parity finding is the retained immediate OR: an
 equivalent direct literal load saves two instruction bytes and two nominal
 cycles. This stays with the optimizer work after correctness. The diagnostic
 origin remains a separate minor finding.
+
+## Decimal selector inside a helper (#198)
+
+The candidate followed the exact byte identity through subsequent uses after
+the selector crossed a helper parameter. It passed the two independent oracles,
+545 semantic cases, 147 integration cases and all six serial VICE cases in the
+affected check. Those cases did not exercise the two paths below. Both later
+probes built successfully with ACME on PAL/6581 `none`. The baseline probe
+restored the earlier operation classification in memory, leaving the rest of
+the public compiler unchanged.
+
+| Finding | Baseline → candidate | Cause and correction |
+| --- | --- | --- |
+| SM-001: raw RAM read-back | `$2000` → `$1400` | The helper writes `bcd_sub(block, byte(0))` to `$C000` and publishes `peek($C000)` as its pointer. The walk cannot see the value through raw memory, so ending at the write removes the only visibility demand. Keep the fallback unless a proved terminal use cannot be observed by a read that publishes the byte. |
+| RV-001: direct and crossed paths merge | `$2000` → `$1440` | A selector first used directly and conditionally re-assigned from a decimal-zero helper reaches the same load on both paths. The later runtime XOR pair restores the selector. The walk memo merges the direct and crossed visits despite their different fallback behavior. Avoid merging incompatible proof states if following both paths, or keep those return and merge routes on the existing fallback. |
+| MC-001: accumulator forwarding | 18 bytes / 30 nominal cycles in the candidate typed helper; 12 / 22 with the same ABI and decimal effects | The typed store spills and reloads the result; the ordinary raw store already forwards A. This is inherited output debt. Extend the existing forwarding case after correctness and verify that it keeps the decimal region and publication order. |
+
+Both MAJOR findings are confirmed; neither is waived. The candidate production
+diff was withdrawn. The new independently authored RED tests are retained, and
+the [scope decision](00-ambiguity-register.md#ar-p4-runtime--decimal-helper-placement-after-review)
+owns the correction before a green checkpoint.

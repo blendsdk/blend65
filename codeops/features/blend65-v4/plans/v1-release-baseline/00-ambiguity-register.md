@@ -25,3 +25,58 @@ VICE oracle remain unchanged; add separately authored public controls for the
 new refusals. The unqualified text-mode artifact case still matters: the
 baseline displays it incorrectly under the stock PAL/6581 VICE setup. A
 limited repair is not authority to mark it resolved.
+
+## AR-P2 (runtime) — Proved callable overlap in a helper with multiple homes
+
+**Status:** Open for #164. The independently challenged repair needs a bounded
+standalone plan before implementation. This does not block unrelated fixes.
+
+The final placement proof can associate only one address with a source binding.
+A helper invoked from both main and IRQ can have different callable homes. Passing
+both addresses into the source-wide analysis would confuse writes, reads, and
+restores from different invocations.
+
+**Recommended scope:** Reuse the final callable proof and its byte-kill transfer
+with the actual home and control flow of each reachable execution variant. When a
+proved same-body constant write reaches the call target and no typed store restores
+it, reject that representation at the call with E10277. Retain the current
+publication and candidate-selection rules. Do not extend the check to unknown
+addresses, writes in other bodies, or interrupt interference.
+
+The alternative is to reserve the constant destination and re-close storage.
+That better preserves source acceptance when another home is available, but
+requires proving that the new placement meets layout, ABI and resource constraints
+and rechecking it before publication. The release plan has not approved that
+allocation change.
+
+## AR-P3 (runtime) — Computed writes that hit compiler-owned storage
+
+**Status:** Open for #164. The prior temporary risk acceptance does not apply
+to npm v1.0.
+
+Ordinary computed `poke` and `pokew` must remain legal. The VICE result in the
+[correctness queue](07-correctness-queue.md#follow-up-observations-on-126d2142)
+shows the same program works with a disjoint destination and loses its proved
+target when the destination reaches private storage. Rejecting on possible
+overlap would reject both. Moving a home does not protect it from an address
+that can name any byte, including code or stack.
+
+**Recommendation:** Keep this as a release blocker. Preserve the typed dispatch
+without changing the write where there is a bounded proof that the representation
+survives it. If the proof cannot cover unrestricted destinations, the product
+decision is what an actual collision means. Neither the finite-target rule nor
+the volatile-write rule supplies a defined collision outcome on its own.
+
+## AR-P4 (runtime) — Decimal helper placement after review
+
+**Status:** Open. The first #198 helper candidate was withdrawn after two
+[confirmed wrong-placement findings](05-findings.md#decimal-selector-inside-a-helper-198).
+
+**Recommended correction:** Keep the existing consumer walk and limit the new
+proof to directly proved terminal uses of a byte restored by the selected 6510.
+Allow the typed sprite store and a demonstrably unobserved ordinary RAM store.
+If the byte is returned, merged, read back, or otherwise can reach an unproved
+consumer, keep the current visibility fallback. Reuse existing raw access and
+place containment queries for the observation check. Add independent controls
+for both regressions without changing the existing new oracles. No new runtime
+code, data-flow solver, or general raw-memory forwarding is needed for this slice.

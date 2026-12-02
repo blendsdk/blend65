@@ -330,3 +330,58 @@ the branch or its machine state. Moving a pointer to another writable home
 does not prove this. A truly unrestricted address can also name code or stack
 bytes; resolving that wider contract is distinct from the known-overlap
 repair.
+
+The exact-overlap design review found that the final storage certificate has the
+necessary request and home identities. The current projection discards split
+homes, and the target resolver keys kills and calls by source identity. The
+new check needs the same invocation context that lowering uses for actual
+storage and control flow. It must keep proved kills local to that context and
+join only failed call verdicts. Verify both homes independently, partial hits,
+typed restoration and disjoint controls before claiming the boundary. The
+[scope and collision decisions](00-ambiguity-register.md) remain open.
+
+## Independent ready repair: decimal zero through a helper parameter (#198)
+
+The direct publication repair is already verified. Passing `lo(&buffer / 64)`
+to a helper that applies `bcd_sub(block, byte(0))` still rejects the 9,000-byte
+buffer, even when the helper only writes to ordinary RAM. The exact byte identity
+has the same proof at the helper boundary as inline on the selected 6510.
+Moving the operation into an ordinary helper does not change the result.
+
+Verify the typed and RAM-only helpers with independently authored public
+oracles. The typed helper must build with its full object intact and expose
+the first sprite to the VIC. The RAM-only helper must build without a VIC
+placement demand. Preserve the direct path, original operations and effects,
+and the fallback on a value-changing operation. The XOR across separate
+helper invocations stays separate.
+
+On `aa9358cb`, the new host oracle passed the plain control and the VICE
+oracle passed the plain sprite and nonzero decimal controls. Both decimal
+zero paths in each file failed at the public build assertion with E10273.
+The formatted oracle SHA-256 values were:
+
+| Oracle | SHA-256 |
+| --- | --- |
+| `test/rd04/block-index-decimal-helper.spec.test.ts` | `69efc57acf09cd338e3dfc98e9a9bd0cd3f495490d30c990d6965036a8940077` |
+| `test/rd05/block-index-decimal-helper-vice.spec.test.ts` | `0ac52c50ce7749e64bfd1bc008f58e53707edea8d7d6264b208d875bec2fc50e` |
+
+The first candidate cleared build, typecheck and 698 focused tests, including
+six active serial VICE cases. Its PAL/6581 `none` typed case placed at `$2000`;
+the CPU-only case stayed at `$1400` like its plain control. The respective
+PRGs were 655 and 649 bytes and retained `SED; SEC; SBC #$00; CLD`. These
+results are candidate evidence only. Independent review and public ACME
+reprobes confirmed two silent placement regressions, and the change was
+withdrawn. See [findings](05-findings.md#decimal-selector-inside-a-helper-198).
+
+## Other public placement rechecks on `aa9358cb`
+
+These are PAL/6581 `none` builds with ACME. They establish acceptance and
+assembled addresses, not VIC output.
+
+| Issue | Recheck and control | Disposition |
+| --- | --- | --- |
+| [#188](https://github.com/blendsdk/blend65/issues/188) | The reported 64-byte module initializer and cross-function module store both place at `$2000`, as does the direct-helper control. Changing to 9,000 bytes reproduces E10273 for both module routes. | The original small cases no longer place behind character ROM. The whole-object fallback still refuses larger legal objects. |
+| [#193](https://github.com/blendsdk/blend65/issues/193) | Both the reported indirect source and its direct-call control build with the 18,000-byte sheet at `$0AC0`. With an additional 2,400 live bytes ahead of the sheet, the indirect case places it at `$1D80`, while the direct case places it at `$1400`. | The exact refusal did not reproduce. The unrelated same-signature call still changes placement unnecessarily under pressure. |
+| [#194](https://github.com/blendsdk/blend65/issues/194) | The 9,000-byte sheet fails E10273 when its block byte is placed in a one-element array lent to the CPU-only helper. A scalar parameter control builds at `$0A80`. | Reproduced. Following a borrowed object requires a separate alias proof from following scalar values. |
+| [#199](https://github.com/blendsdk/blend65/issues/199) | `$C000 + word(i)` with byte `i` fails E10273; the fixed `$C000` case builds at `$0A80`. `$0700 + word(i)` also fails and can genuinely reach the pointer table at `$07F8–$07FF`. | Reproduced. Reuse the bounded raw-access footprint for the entire write. Missing a pointer slot or an explicitly placed object's extent is insufficient on its own: a later memory read can still publish the value, as the #198 review showed. |
+| [#202](https://github.com/blendsdk/blend65/issues/202) | An ordinary charset builds at `$2000` on its own. A live `place(at: $4100) const tail: byte[1] = [17];` makes the automatic charset fail with a visibility E10273; pinning it at `$2000` also fails, with a placement conflict. The build without the VIC demand places the charset at `$4101`, loads the literal byte at `$4100`, and reports only PRG padding over `$2000–$27FF`. | Reproduced with supported mutable charset storage. The cited ordinary bitmap reaches a separate explicit refusal first. The search must distinguish loader fill from bytes allocated to code or data. |
