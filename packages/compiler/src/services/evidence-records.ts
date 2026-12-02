@@ -9,6 +9,7 @@ import {
 import {
   capturedByteLocations,
   privateHomeAvailability,
+  retainedByteCaptureLocations,
   retainedIndexDebugStarts,
 } from "./debug-storage-locations.js";
 import { c64InterruptEntryLabel } from "../machine/lower-c64-interrupt.js";
@@ -732,6 +733,8 @@ export function deriveDebugRecords(input: DebugDerivationInput): DerivedDebugRec
         liveRangeIndexes.push(functionRanges[0]!);
       }
       const machine = machineFunctions.get(sourceFunction.machineIds[variantIndex]!);
+      const retainedCapture =
+        machine === undefined ? null : retainedByteCaptureLocations(machine, request);
       let entryNotRepresentable = false;
       if (
         liveRangeIndexes.length === 0 &&
@@ -751,7 +754,7 @@ export function deriveDebugRecords(input: DebugDerivationInput): DerivedDebugRec
       }
       // A zero-byte declaration emits no instruction and owns no live bytes.
       // Keep its source/context marker without inventing a machine range.
-      if (home.bytes > 0 && liveRangeIndexes.length === 0) {
+      if (retainedCapture === null && home.bytes > 0 && liveRangeIndexes.length === 0) {
         throw new Error("Storage request lifetime has no final machine range");
       }
       const draft = {
@@ -778,9 +781,10 @@ export function deriveDebugRecords(input: DebugDerivationInput): DerivedDebugRec
               : privateHomeAvailability(home),
       };
       const capture =
-        machine === undefined
+        retainedCapture ??
+        (machine === undefined
           ? null
-          : capturedByteLocations(machine, sourceFunction.body, request, home);
+          : capturedByteLocations(machine, sourceFunction.body, request, home));
       if (capture === null) symbolDrafts.push(draft);
       else
         for (const location of capture) {

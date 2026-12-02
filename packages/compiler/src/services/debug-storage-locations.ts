@@ -24,6 +24,45 @@ export function privateHomeAvailability(home: StorageHome): EvidenceRecord {
   });
 }
 
+/** Locate the two final stores that read the captured local from A, never its reserved home. */
+export function retainedByteCaptureLocations(
+  machine: CompleteC64Layout["program"]["functions"][number],
+  request: StorageRequest,
+): readonly { readonly starts: readonly number[]; readonly availability: EvidenceRecord }[] | null {
+  const proof = machine.retainedByteCapture;
+  if (
+    proof === undefined ||
+    request.storageClass !== "local" ||
+    request.bytes !== 1 ||
+    request.owner !== machine.sourceFunction ||
+    proof.binding !== request.binding
+  )
+    return null;
+  const block = machine.blocks.find(({ label }) => label === proof.block);
+  const [load, first, second] = block?.instructions ?? [];
+  if (
+    block?.origin === undefined ||
+    block.instructions.length !== 3 ||
+    load?.opcode !== "lda" ||
+    first?.opcode !== "sta" ||
+    second?.opcode !== "sta" ||
+    !sameSpan(load.source, proof.spans[0]) ||
+    !sameSpan(first.source, proof.spans[1]) ||
+    !sameSpan(second.source, proof.spans[2])
+  )
+    throw new Error("Retained byte capture has no final instruction ranges");
+  const firstPc = block.origin + load.cost.bytes;
+  return [
+    {
+      starts: [firstPc, firstPc + first.cost.bytes],
+      availability: {
+        kind: "available",
+        pieces: [{ kind: "register", register: "A", valueOffset: 0, byteLength: 1 }],
+      },
+    },
+  ];
+}
+
 /**
  * Resolve the exact caller entries represented by an admitted Y-backed local.
  * Each instruction has its own debug segment, so the value is never published

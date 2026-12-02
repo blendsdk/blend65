@@ -651,6 +651,15 @@ export interface MachineFunction {
   readonly byteAvailabilityProofs?: readonly ByteAvailabilityProof[];
   /** One original byte local whose selected index and debugger range must be validated. */
   readonly retainedIndexLocal?: RetainedIndexLocal;
+  /** One local held in A from the fixed read through two ordered byte writes. */
+  readonly retainedByteCapture?: {
+    /** The original source binding, whose reserved home no longer contains the value. */
+    readonly binding: BindingId;
+    /** The single selected block containing the complete read/write/write sequence. */
+    readonly block: string;
+    /** Original instruction spans, in read/write/write order, for final debug reconciliation. */
+    readonly spans: readonly [SourceSpan, SourceSpan, SourceSpan];
+  };
   /** Optimized ordinary main with a proved nonreturning single PAL raster wait. */
   readonly mayReorderRasterMain?: true;
   /** Conditional capture/reload coalescing before proved native indexed stores. */

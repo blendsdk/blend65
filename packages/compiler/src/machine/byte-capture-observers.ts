@@ -13,6 +13,7 @@ import {
 import type {
   MemoryReadOperation,
   MemoryWriteOperation,
+  PlatformOperation,
   SemanticFunction,
 } from "../semantic/operations.js";
 import type { WholeProgram } from "../semantic/whole-program.js";
@@ -39,7 +40,7 @@ export interface ByteCapturePublicationProof {
  * The complete admitted SFA windows remain valid when final layout moves homes;
  * one provisional address would not establish that property.
  *
- * Only this exclusively-main owner's exact initial read is exempt. It precedes
+ * Only this exclusively-main owner's exact initial raw read is exempt. It precedes
  * the original private store. If its fixed RAM address eventually equals the
  * home, that store merely writes back the same byte. Other raw/indexed observers,
  * asynchronous writes, unknown banking and persistent hardware RAM publication
@@ -47,13 +48,15 @@ export interface ByteCapturePublicationProof {
  * @param input Existing closed program and complete selected-profile storage windows.
  * @param source The actual source owner of the selected main-domain capture.
  * @param capture The unique fresh, fixed-address one-byte read before its save.
+ * A platform read must already lower to one fixed load. For this retained-A
+ * case, also exclude changes to firmware state outside the proved main block.
  * @param publicationProof Optional exact asset-publication proof for an anonymous value only.
  * @returns Whether the existing facts exclude relevant observers, without guessing.
  */
 export function hasUnobservedByteCapture(
   input: MachineLoweringInput,
   source: SemanticFunction,
-  capture: MemoryReadOperation,
+  capture: MemoryReadOperation | PlatformOperation,
   publicationProof?: ByteCapturePublicationProof,
 ): boolean {
   const program = input.program;
@@ -62,7 +65,12 @@ export function hasUnobservedByteCapture(
     program.executionDomains === undefined ||
     program.interruptContextAnalysis === undefined ||
     program.interruptContextAnalysis.diagnostics.length !== 0 ||
-    capture.width !== 1
+    (capture.kind === "memory-read"
+      ? capture.width !== 1
+      : capture.effect !== "volatile-read" ||
+        capture.arguments.length !== 0 ||
+        capture.type.kind !== "scalar" ||
+        capture.type.name !== "byte")
   )
     return false;
   const reached = new Set(program.reachableFunctions.map(bindingIdentityKey));
@@ -75,13 +83,27 @@ export function hasUnobservedByteCapture(
   const ownBlocks = reachableBlocks(source.entry, source.blocks);
   if (ownBlocks.flatMap(({ operations }) => operations).filter((op) => op === capture).length !== 1)
     return false;
-  if (literalResolver(valueDefinitions(ownBlocks))(capture.address) === undefined) return false;
+  if (
+    capture.kind === "memory-read" &&
+    literalResolver(valueDefinitions(ownBlocks))(capture.address) === undefined
+  )
+    return false;
   const functions = program.semantic.functions.filter(({ id }) =>
     reached.has(bindingIdentityKey(id)),
   );
   if (
     functions.length !== reached.size ||
     functions.some(({ id }) => (domains.get(bindingIdentityKey(id))?.length ?? 0) === 0)
+  )
+    return false;
+  const platformCapture = capture.kind === "platform";
+  // The interrupt census cannot see a raw change to a firmware vector or
+  // workspace, including a pointer the stock IRQ will later use to write.
+  // Admit no other executable functions or explicit global placements here.
+  if (
+    platformCapture &&
+    (functions.length !== 1 ||
+      program.semantic.globals.some(({ placement }) => placement !== undefined))
   )
     return false;
   const windows = [...input.profile.storage.ram, ...input.profile.storage.zeroPage];
@@ -97,6 +119,22 @@ export function hasUnobservedByteCapture(
     const bound = ordinalBoundResolver(definitions, literal);
     for (const { operations } of blocks) {
       for (const operation of operations) {
+        if (
+          platformCapture &&
+          body !== source &&
+          operation.kind !== "constant" &&
+          !(
+            operation.kind === "memory-read" &&
+            operation.width === 1 &&
+            literal(operation.address) === BigInt(input.profile.machine.borderColor)
+          ) &&
+          !(
+            operation.kind === "store" &&
+            operation.place.root === body.id &&
+            operation.place.path.length === 0
+          )
+        )
+          return false;
         if (
           placeUses(operation).some(
             (use) =>

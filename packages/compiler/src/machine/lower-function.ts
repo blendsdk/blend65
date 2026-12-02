@@ -63,6 +63,7 @@ import { semanticTypeSize } from "../frontend/semantic-type-relations.js";
 import { lowerVariableShift } from "./lower-variable-shift.js";
 import { selectGuardedShiftCount } from "./lower-guarded-shift.js";
 import { hasByteReturnArms, selectTerminalByteLeaves } from "./lower-terminal-byte.js";
+import { selectRetainedByteCapture } from "./lower-retained-byte.js";
 import { selectSwitchDispatch } from "./switch-dispatch.js";
 import { lowerCheckedDivision } from "./lower-checked-division.js";
 import { lowerBoundsGuards, ordinalBoundsForFunction } from "./lower-bounds.js";
@@ -1294,6 +1295,8 @@ export function lowerFunction(
     returnsToStartup,
     sourceFunction,
   );
+  const retainedCapture = selectRetainedByteCapture(selectedBlocks, state, sourceFunction);
+  if (retainedCapture !== null) selectedBlocks = Object.freeze([retainedCapture.block]);
   // Select the complete EOR/reload replacement before zero-return shaping.
   // An EOR-based omitted LDA #0 is not a valid return contract for preserved A.
   const byteSelection =
@@ -1329,6 +1332,7 @@ export function lowerFunction(
         returnsToStartup,
         sourceFunction,
       ),
+      ...(retainedCapture === null ? {} : { retainedByteCapture: retainedCapture.capture }),
       ...(sourceName === undefined ? {} : { sourceName }),
       ...(stackPlan !== null
         ? { stackBytes: stackPlan.total }
