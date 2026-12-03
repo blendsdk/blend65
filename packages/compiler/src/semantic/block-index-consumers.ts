@@ -17,6 +17,7 @@ import { operationValueUses } from "./lower-control.js";
 import type { ProgramWalk, ScannedBody } from "./block-index-program.js";
 import {
   SPRITE_POINTER_CAPABILITY,
+  restoredXorSpriteUse,
   terminalBooleanArguments,
   terminalRamBranches,
   terminalSelectorUse,
@@ -210,6 +211,18 @@ export function collectSelectorReach(
     collectSelectorReach(next, body, walk, reach, nextState, walked, crossing);
   for (const block of body.blocks) {
     for (const [index, operation] of block.operations.entries()) {
+      if (
+        state.sign === 1 &&
+        ((operation.kind === "binary" && operation.operator === "^") ||
+          (operation.kind === "call" && operation.arguments.includes(value)))
+      ) {
+        const restored = restoredXorSpriteUse(operation, value, body, walk);
+        if (restored !== undefined) {
+          reach.displacements.add(state.offset);
+          if (restored === "possible-ram-publication") reach.escaped = true;
+          if (restored !== "sprite") continue;
+        }
+      }
       if (operation.kind === "platform") {
         // The position matters as much as the capability: the same call takes a
         // sprite's index beside its block number, and only one of the two says

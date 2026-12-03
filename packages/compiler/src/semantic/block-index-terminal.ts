@@ -1,4 +1,5 @@
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
+import type { StorageRange } from "../storage/storage-types.js";
 import { CBM_PRG } from "../target/c64-kernal.js";
 import { couldBeSpritePointer, vicFieldTransformOf } from "../target/vic-fetch.js";
 import {
@@ -9,7 +10,7 @@ import {
   rawMayObserve,
 } from "./aggregate-place-proof.js";
 import type { ProgramWalk, ScannedBody } from "./block-index-program.js";
-import { throughConversions } from "./block-index-values.js";
+import { constantByteXor, throughConversions } from "./block-index-values.js";
 import type { Definitions } from "./block-index-values.js";
 import { operationValueUses } from "./lower-control.js";
 import type {
@@ -28,6 +29,21 @@ const DEFAULT_POINTERS = { start: 0x07f8, end: 0x07ff };
 const VIC_REGISTER_START = 0xd000;
 const VIC_REGISTER_END = 0xd03f;
 const VIC_MEMORY_CONTROL = 0xd018;
+const VIC_BORDER_COLOR = 0xd020;
+const VIC_LAST_SPRITE_COLOR = 0xd02e;
+/** Each 64-byte VIC register mirror contains the same palette registers. */
+const VIC_PALETTE_WINDOWS = Array.from({ length: 16 }, (_, mirror) => ({
+  start: VIC_BORDER_COLOR + mirror * 0x40,
+  end: VIC_LAST_SPRITE_COLOR + mirror * 0x40,
+}));
+/** Function homes and pointer tables, including the screen at address zero. */
+const POSSIBLE_SELECTOR_RAM = [
+  { start: 0x02, end: 0xff },
+  { start: 0x03f8, end: 0x03ff },
+  DEFAULT_POINTERS,
+  { start: CBM_PRG.residentStart, end: CBM_PRG.residentEnd },
+];
+const SELECTOR_READBACK_WINDOWS = [...POSSIBLE_SELECTOR_RAM, ...VIC_PALETTE_WINDOWS];
 
 /** Require one operation consuming the value directly; a return can hide further uses. */
 function onlyUse(value: ValueId, body: ScannedBody): SemanticOperation | undefined {
@@ -47,6 +63,225 @@ function onlyUse(value: ValueId, body: ScannedBody): SemanticOperation | undefin
     }
   }
   return use;
+}
+
+/** Recognize a byte XOR here or a direct call that only returns a byte XOR of its copied argument. */
+function byteXorStep(
+  operation: SemanticOperation | undefined,
+  body: ScannedBody,
+  walk: ProgramWalk,
+): { readonly input: ValueId; readonly mask: number; readonly result: ValueId } | undefined {
+  if (operation?.kind === "binary") {
+    const xor = constantByteXor(operation, body.definitions);
+    return xor === null ? undefined : { ...xor, result: operation.result };
+  }
+  if (
+    operation?.kind !== "call" ||
+    operation.result === null ||
+    operation.arguments.length !== 1 ||
+    operation.type.kind !== "scalar" ||
+    operation.type.name !== "byte"
+  )
+    return undefined;
+  const callee = walk.bodiesByOwner.get(bindingIdentityKey(operation.callee));
+  const block = callee?.blocks[0];
+  const parameter = callee?.parameters[0];
+  if (
+    callee === undefined ||
+    callee.blocks.length !== 1 ||
+    block?.terminator.kind !== "return" ||
+    block.terminator.value === null ||
+    parameter === undefined ||
+    parameter.borrowed
+  )
+    return undefined;
+  const returned = callee.definitions.get(block.terminator.value);
+  const xor = constantByteXor(returned, callee.definitions);
+  if (xor === null) return undefined;
+  const input = callee.definitions.get(xor.input);
+  if (
+    input?.kind !== "load" ||
+    input.place.path.length !== 0 ||
+    bindingIdentityKey(input.place.root) !== parameter.key ||
+    block.operations.some(
+      (item) =>
+        item !== input && item !== returned && item.kind !== "constant" && item.kind !== "convert",
+    )
+  )
+    return undefined;
+  return { input: operation.arguments[0]!, mask: xor.mask, result: operation.result };
+}
+
+/** Value written to a possible pointer slot, or undefined for unrelated effects. */
+function spritePublicationValue(
+  operation: SemanticOperation,
+  literal: ReturnType<typeof literalResolver>,
+): ValueId | undefined {
+  if (operation.kind === "platform" && operation.capability === SPRITE_POINTER_CAPABILITY) {
+    return operation.arguments[1];
+  }
+  if (operation.kind !== "memory-write") return undefined;
+  const address = literal(operation.address);
+  if (address === undefined) return operation.value;
+  const start = Number(BigInt.asUintN(16, address));
+  return couldBeSpritePointer(start) || (operation.width === 2 && couldBeSpritePointer(start + 1))
+    ? operation.value
+    : undefined;
+}
+
+/**
+ * Trace value dependencies without crossing unknown storage or call boundaries.
+ * A pure XOR helper depends only on its argument. Unknown loads, calls and
+ * control-flow choices count as possible routes when checking a pointer value.
+ */
+function spriteReadbackDependency(
+  values: Iterable<ValueId>,
+  body: ScannedBody,
+  walk: ProgramWalk,
+  literal: ReturnType<typeof literalResolver>,
+  windows: readonly StorageRange[],
+  includeOpaque = false,
+): boolean {
+  const inputs = new Set(values);
+  // Set iteration visits new operands once, even through a cyclic merge.
+  for (const input of inputs) {
+    const operation = body.definitions.get(input);
+    if (operation === undefined) {
+      if (includeOpaque) return true;
+      continue;
+    }
+    if (
+      includeOpaque &&
+      (operation.kind === "load" ||
+        operation.kind === "indirect-call" ||
+        operation.kind === "merge")
+    )
+      return true;
+    if (operation.kind === "memory-read") {
+      if (rawMayObserve(literal(operation.address), operation.width, windows)) return true;
+    } else if (operation.kind === "call") {
+      const xor = byteXorStep(operation, body, walk);
+      if (xor !== undefined) inputs.add(xor.input);
+      else if (includeOpaque) return true;
+    } else {
+      for (const operand of operationValueUses(operation)) inputs.add(operand);
+    }
+  }
+  return false;
+}
+
+/**
+ * Find raw reads that feed a publication or leave the directly traceable
+ * expression. A discarded value or a palette write whose value is never read
+ * back cannot republish a sprite pointer. The volatile operations still run.
+ */
+function hasPublishingSelectorRead(
+  body: ScannedBody,
+  walk: ProgramWalk,
+  windows: readonly StorageRange[],
+  paletteCanBeRead = false,
+): boolean {
+  const operations = body.blocks.flatMap(({ operations }) => operations);
+  const literal = literalResolver(body.definitions);
+  if (
+    !operations.some(
+      (operation) =>
+        operation.kind === "memory-read" &&
+        rawMayObserve(literal(operation.address), operation.width, windows),
+    )
+  )
+    return false;
+  const inputs = new Set<ValueId>();
+  for (const operation of operations) {
+    if (operation.kind === "memory-write") {
+      const address = literal(operation.address);
+      const start = address === undefined ? undefined : Number(BigInt.asUintN(16, address));
+      if (
+        paletteCanBeRead ||
+        start === undefined ||
+        start < VIC_BORDER_COLOR ||
+        start + operation.width - 1 > VIC_LAST_SPRITE_COLOR
+      )
+        inputs.add(operation.value);
+    } else if (operation.kind === "platform") {
+      const value = spritePublicationValue(operation, literal);
+      if (value !== undefined) inputs.add(value);
+      if (
+        paletteCanBeRead &&
+        (operation.capability === "c64.vic.setBorderColor" ||
+          operation.capability === "c64.vic.setSpriteColor")
+      )
+        for (const argument of operation.arguments) inputs.add(argument);
+    } else if (
+      operation.kind === "store" ||
+      operation.kind === "aggregate" ||
+      operation.kind === "indirect-call" ||
+      (operation.kind === "call" && byteXorStep(operation, body, walk) === undefined)
+    ) {
+      for (const value of operationValueUses(operation)) inputs.add(value);
+    }
+  }
+  for (const { terminator } of body.blocks) {
+    if (terminator.kind === "branch") inputs.add(terminator.condition);
+    if (terminator.kind === "return" && terminator.value !== null) inputs.add(terminator.value);
+  }
+  return spriteReadbackDependency(inputs, body, walk, literal, windows);
+}
+
+/** Keep the wider demand if a pointer value may recover the selector through RAM. */
+function mayRepublishFromRam(walk: ProgramWalk): boolean {
+  const paletteCanBeRead = walk.bodies.some((body) =>
+    hasPublishingSelectorRead(body, walk, VIC_PALETTE_WINDOWS),
+  );
+  if (
+    !walk.bodies.some((body) =>
+      hasPublishingSelectorRead(body, walk, POSSIBLE_SELECTOR_RAM, paletteCanBeRead),
+    )
+  )
+    return false;
+  const windows = paletteCanBeRead ? SELECTOR_READBACK_WINDOWS : POSSIBLE_SELECTOR_RAM;
+  for (const body of walk.bodies) {
+    const literal = literalResolver(body.definitions);
+    for (const { operations } of body.blocks) {
+      for (const operation of operations) {
+        const value = spritePublicationValue(operation, literal);
+        if (
+          value !== undefined &&
+          spriteReadbackDependency([value], body, walk, literal, windows, true)
+        )
+          return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Prove delivery of the restored byte and separately decide whether this route
+ * may narrow the full-buffer fallback. Other effects can block the latter
+ * without changing the byte that the known sprite store receives.
+ * @returns The proved fetch with its fallback status, or undefined if the pair
+ * cannot be traced to a typed sprite store.
+ */
+export function restoredXorSpriteUse(
+  operation: SemanticOperation,
+  value: ValueId,
+  body: ScannedBody,
+  walk: ProgramWalk,
+): "sprite" | "terminal" | "possible-ram-publication" | undefined {
+  const first = byteXorStep(operation, body, walk);
+  if (first?.input !== value) return undefined;
+  const second = byteXorStep(onlyUse(first.result, body), body, walk);
+  if (second?.input !== first.result || second.mask !== first.mask) return undefined;
+  const store = onlyUse(second.result, body);
+  if (
+    store?.kind !== "platform" ||
+    store.capability !== SPRITE_POINTER_CAPABILITY ||
+    store.arguments[1] !== second.result
+  )
+    return undefined;
+  if (mayRepublishFromRam(walk)) return "possible-ram-publication";
+  return terminalSelectorUse(second.result, body, walk, "xor") === "sprite" ? "terminal" : "sprite";
 }
 
 /**
@@ -195,19 +430,21 @@ export function terminalRamBranches(
 }
 
 /**
- * Allow a crossed decimal identity to end at a directly proved consumer.
+ * Allow a restored selector to end at a directly proved consumer.
  *
  * This is a closed screen/RAM check, not a way to follow a selector through
  * memory. Other effects must leave the default pointer table in place and no
  * raw or escaped place read may recover the stored byte. For ordinary RAM,
  * the program must also have no source path that can publish a sprite pointer.
- * The RAM result still requires a final layout check against generated storage.
+ * The decimal RAM result still requires a final layout check against generated
+ * storage. The XOR sprite proof also checks possible pointer readback separately.
  * An undefined result keeps the existing visibility fallback.
  */
 export function terminalSelectorUse(
   value: ValueId,
   body: ScannedBody,
   walk: ProgramWalk,
+  proof: "decimal" | "xor" = "decimal",
 ): "sprite" | TerminalRamWrite | undefined {
   const use = onlyUse(value, body);
   const sprite =
@@ -254,6 +491,10 @@ export function terminalSelectorUse(
           // Even a pure screen-selector expression can select a different
           // pointer table for the typed store during lowering.
           if (vicFieldTransformOf(operation.capability) === "vic-screen-select") return undefined;
+          // In the XOR sprite proof the typed border store has the same
+          // disjoint effect as the raw VIC register write checked below.
+          if (proof === "xor" && sprite && operation.capability === "c64.vic.setBorderColor")
+            continue;
           if (
             operation.effect !== "pure" &&
             !(sprite && operation.capability === SPRITE_POINTER_CAPABILITY)

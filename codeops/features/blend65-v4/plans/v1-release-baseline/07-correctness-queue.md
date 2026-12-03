@@ -481,6 +481,97 @@ forms failed E10273 because the fallback demanded the entire sheet. These
 are source-refusal residuals. The small probes did not reproduce wrong
 placement.
 
+### Matching XORs through helper calls
+
+The repair follows two matching byte XORs to one proved
+typed sprite-pointer store. A direct, single-block helper can supply a step
+only when its result is the XOR of its copied argument and its body contains
+no other effect. The two results may have no other consumers. Record the known
+fetch separately from the permission to stop following this path. Retain the
+whole-buffer placement demand if an unproved publication can recover the
+selector through RAM. Source arithmetic and call code generation are unchanged.
+Like C `uint8_t` and Rust `u8`, each exact pair restores the original byte for
+every input.
+
+The independent `test/rd04/block-index-xor-helper.spec.test.ts` and
+`test/rd05/block-index-xor-helper-vice.spec.test.ts` each reproduced both
+E10273 refusals with the unfixed selector walk; both plain controls passed.
+The VICE control rendered two sprite rows and showed both rows changing in
+response to changed RAM bytes without another pointer publication.
+
+Correctness RV-001 and emitted-code MC-001 found two more manifestations of
+the same identity in the body that publishes the pointer. The independent
+extensions were red on the first candidate: the direct nested form still
+failed E10273; the mixed inline/helper form built, but its correctly published
+block number fetched character ROM. Both original and replacement VICE rows
+were wrong and unchanged by the RAM edit. The same terminal proof now applies
+before a helper crossing as well. The fix-only reviews cleared both findings
+and RV-002's missing return-value documentation. The final host and VICE
+oracle SHA-256 values are `30576f8058d27b045282fd8e7da67044dcc6b6987a8decc34ac4b3cfa29159eb`
+and `e87a7b43e49b2602009646d1997809bb04fd9d38fd5b94e400aac39b03802ba5`.
+
+The reviews found eleven observer failures across successive drafts:
+a typed border write hid the mixed form or caused the nested form to refuse;
+potential readback through a live parameter home or the default or relocated
+pointer table could escape the first-block demand; and unrelated reads could
+cause an unnecessary whole-buffer refusal. The final proof treats the typed
+border write like its exact raw effect and checks the value entering each
+possible pointer write. That includes reuse of the same store and either byte
+of a word write. Discarded and palette-only reads do not trigger the fallback
+on their own. An opaque route from a potentially observed selector to a pointer
+keeps the existing wide demand.
+
+The independent fourteen-case observer oracle
+`test/rd04/block-index-xor-helper-observers.spec.test.ts` has SHA-256
+`75af66a0b995072d4d44fb21cd552d7372d9596386a7938ea805ccffb8f0cfc6`.
+These host cases establish placement and acceptance/refusal. They do not claim
+that a rejected publication was executed. The baseline ACME output established
+the relocated `$03F8`/`$03F9` route; public debug showed the ordinary RAM
+parameter at `$1417` in the relevant draft. One case distinguishes a real
+palette round trip through VIC mirrors `$D061/$D062` from a discarded mirror
+read. The selected PAL/6510 profile exposes I/O; the source guard recognizes
+the 64-byte register mirrors and the documented low-nibble color values.
+
+The final PAL/6581 four-mode public comparison rebuilt the tracked compiler
+at `e8bb51e3`. Sixteen accepted control pairs match exactly in PRG, ASM,
+`.memory.json` and `.costs.json`. Twelve refused large-buffer builds now
+place at `$2000` and preserve the full buffer. The four mixed forms move
+from `$1400` to `$2000`. Eight nonmatching/effectful-helpers keep E10273.
+
+| 9,000-byte case | `none`: PRG / code / ZP / peak program stack (bytes) | `size`, `balanced`, `speed`: same units |
+| --- | ---: | ---: |
+| Plain typed receiver | 644 / 642 / 0 / 2 | 635 / 633 / 1 / 2 |
+| Two XORs in the receiver | 654 / 652 / 0 / 2 | 645 / 643 / 1 / 2 |
+| Nested XOR calls in the receiver | 668 / 666 / 0 / 4 | 666 / 664 / 2 / 4 |
+| Direct nested XOR calls | 658 / 656 / 0 / 2 | 655 / 653 / 1 / 2 |
+| Direct inline XOR plus helper | 660 / 656 / 0 / 2 | 652 / 648 / 1 / 2 |
+
+The XOR instructions and calls remain in the output. The plain publication
+is the smaller generated comparison; an expert can remove a proved matching
+pair and its pure helper calls. This is placement qualification, with the
+measured output debt retained under #198 for the separate optimizer work.
+
+The final revision passed `yarn build`, `yarn typecheck`, 545 compiler semantic
+cases, 387 public block-index integration cases and 11 serial VICE cases.
+All five new PAL/6581 `none` runtime cases published the exact block once
+between disable and enable; both sampled rows changed after the RAM edit
+without another pointer write. This is VICE-verified / hardware-unverified.
+The branch has pre-existing unrelated workflow changes, so the selector
+reported an unknown path in dry-run. The bounded repair used the execution
+plan's direct affected checks and will enter the full gate with the release
+candidate.
+
+The first host draft also exposed a separate explicit-placement case:
+`place(at: $0FC0) let buffer: byte[128];` with
+`c64.vic.setSpritePointer(0, (b ^ byte(1)) ^ byte(126))` in the receiver of
+`lo(&buffer / 64)`. The program built. The pinned control confirms
+the base is `$0FC0`; the expression changes the recorded block 63 to 64.
+On the normal bank-zero mapping this predicts a character-ROM fetch at
+`$1000–$103F`; the pinned probe was not run in VICE. The current inferred
+visibility rule preserves explicit placement and its existing acceptance
+oracles. This case belongs with the separate explicit-placement diagnostic
+decision (T-159/#158), outside the matching-pair repair.
+
 ## Other public placement rechecks on `aa9358cb`
 
 These are PAL/6581 `none` builds with ACME. They establish acceptance and

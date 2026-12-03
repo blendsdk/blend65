@@ -30,8 +30,12 @@ export function constantValue(
   return value & mask;
 }
 
-/** A byte XOR with one resolved mask, in either operand order. */
-function constantByteXor(
+/**
+ * Recognize a byte XOR with one resolved constant, in either operand order.
+ * @returns The other operand's value ID and the constant's low eight bits, or
+ * null when the operation does not match.
+ */
+export function constantByteXor(
   operation: SemanticOperation | undefined,
   definitions: Definitions,
 ): { readonly input: ValueId; readonly mask: number } | null {
