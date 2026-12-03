@@ -108,15 +108,26 @@ function main(): void { let frames: byte[2]; fill(frames); c64.vic.setSpritePoin
     ).toEqual({ align: 64, fetched: [{ offset: 0, bytes: 9000 }] });
   });
 
-  // Once the holding object's address exists, it can be read through that
-  // address by an operation this walk does not recognize as a read, in a body it
-  // never visits.
-  it("demands the whole object when the number is held in an address-taken object", () => {
+  // A named borrow with a contained typed load keeps the exact block demand.
+  it("follows a selector through a direct borrowed element read", () => {
     expect(
       provedFor(
         `module Game;
 let sheet: byte[9000];
 function publish(frames: byte[]): void { c64.vic.setSpritePointer(0, frames[0]); }
+function main(): void { let frames: byte[2]; frames[0] = lo(&sheet / 64); publish(frames); }`,
+        "sheet",
+      ),
+    ).toEqual({ align: 64, fetched: FIRST_SPRITE_BLOCK });
+  });
+
+  // A raw read through the borrowed address remains outside the typed proof.
+  it("demands the whole object when the borrowed element is read through its raw address", () => {
+    expect(
+      provedFor(
+        `module Game;
+let sheet: byte[9000];
+function publish(frames: byte[]): void { c64.vic.setSpritePointer(0, peek(&frames[0])); }
 function main(): void { let frames: byte[2]; frames[0] = lo(&sheet / 64); publish(frames); }`,
         "sheet",
       ),

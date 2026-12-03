@@ -624,7 +624,7 @@ assembled addresses, not VIC output.
 | --- | --- | --- |
 | [#188](https://github.com/blendsdk/blend65/issues/188) | The reported 64-byte module initializer and cross-function module store both place at `$2000`. Both failed with 9,000 bytes, while direct publication still built. | The [bare module-byte correction](#bounded-module-byte-crossings-188) accepts the large typed publication and CPU-only cases. Unproved alias and readback routes retain the fallback. |
 | [#193](https://github.com/blendsdk/blend65/issues/193) | Both the reported indirect source and its direct-call control build with the 18,000-byte sheet at `$0AC0`. With an additional 2,400 live bytes ahead of the sheet, the indirect case places it at `$1D80`, while the direct case places it at `$1400`. | The exact refusal did not reproduce. The unrelated same-signature call still changes placement unnecessarily under pressure. |
-| [#194](https://github.com/blendsdk/blend65/issues/194) | The 9,000-byte sheet fails E10273 when its block byte is placed in a one-element array lent to the CPU-only helper. A scalar parameter control builds at `$0A80`. | Reproduced. Following a borrowed object requires a separate alias proof from following scalar values. |
+| [#194](https://github.com/blendsdk/blend65/issues/194) | A 9,000-byte sheet failed E10273 when its selector was read through a one-element array lent to a CPU-only or sprite helper. | The [direct borrowed reader](#bounded-byte-array-reader-194) passes both public cases. Writing the byte through a borrowed formal still needs a reverse call-to-caller proof. |
 | [#199](https://github.com/blendsdk/blend65/issues/199) | `$C000 + word(i)` with byte `i` failed E10273; the fixed `$C000` case builds at `$0A80`. `$0700 + word(i)` also fails and can genuinely reach the pointer table at `$07F8–$07FF`. | The [bounded CPU-write repair](#computed-cpu-ram-write-199) accepts the proved ordinary byte and word stores. A possible pointer destination or source relay retains the fallback. |
 | [#202](https://github.com/blendsdk/blend65/issues/202) | An ordinary charset builds at `$2000` on its own. A live `place(at: $4100) const tail: byte[1] = [17];` makes the mutable charset fail with a visibility E10273; pinning it at `$2000` also fails. The non-VIC control places the mutable charset at `$4101`. | The loaded prefix includes the padding before the tail, so this exact mutable case has no legal placement. A separate [feasible BSS order](#feasible-trailing-bss-layout-202) reproduces the allocator defect with the same charset. |
 
@@ -784,3 +784,59 @@ absolute pointer store: six bytes and eight nominal cycles, with no scratch
 for that pair. The known helper call and module byte remain.
 There is no runnable same-form automatic baseline for the newly accepted
 builds, and these sizes do not compare equivalent whole programs.
+
+### Bounded byte array reader (#194)
+
+The original CPU-only and sprite readers both failed `E10273` on `90b4ee25`
+when a caller lent its local byte array holding the block selector. Passing
+a scalar or publishing directly kept the full sheet resident. A borrowed
+array in Blend65 refers to the same storage as in C and a Rust slice; the
+address and the original element count must survive the call either way.
+
+The proof matches the sole whole-array address use to a named call. It
+checks the constant byte index against the fixed count of every call that
+can enter the unsized formal, without assuming the calls lend the same
+object. The callee must read just the matched element as a typed byte, and
+the proof accounts for same-cell readers in the caller. Unknown origins,
+address-taking of the callee and writes through the borrowed formal retain
+the fallback. Raw reads of possible local frame homes, including zero page,
+and of the VIC observers remain guarded. The shared observer proof now
+also checks page one for saved processor status; see
+[the stack readback finding](05-findings.md#borrowed-byte-reader-194).
+
+The independent host oracle initially failed four of ten cases with
+`E10273`; the two borrowed VICE cases failed at compilation and the
+direct VICE control rendered correctly. The expanded candidate passed
+546 semantic, 435 host integration and 11 serial VICE cases. After the
+stack readback guards, build, typecheck, 46 host and seven serial VICE cases
+passed. PAL/6581 VICE observed one ordered pointer publication and two
+sprite rows changing with their backing RAM. Its CPU cases observed the
+exact ordinary RAM byte, preserved neighbours, and read distinct length
+words 1 and 257 for different arrays in call order. The stack readback
+cases are compile-only. Runtime observations end at startup restore
+entry and are VICE-verified / hardware-unverified.
+
+The older implementation test now distinguishes a finite typed borrow,
+which demands 64 bytes, from an opaque raw read through the borrowed
+address, which still demands all 9,000. Existing specification tests
+were reused unchanged. The new host, stack and VICE oracle SHA-256 values
+are `3af10e732cac8554ec23d776bceb16d784b7b3f0f5ebd306e311d56486cb242a`,
+`04f57a920efd1c10ad6df7632c91366a72ef5f93179c400d27b350f415bb4f48`, and
+`24a71a97f4fbfb5b0f0ddb46af7973e7f8adcfa83077478d422735f6ee979e4c`.
+
+The four profiles and four optimization modes accepted 32 borrowed-reader
+builds. The sprite case placed the full sheet at `$2000` and the CPU case
+at `$1440`. The 16 direct controls matched the retained baseline PRG,
+ASM, memory and costs; the 16 pointer readback refusals matched their
+diagnostics. The PAL/6581 PRGs are 691/685 bytes (sprite/CPU) in `none`
+and 693/687 in the other modes. The sprite path still spills and reloads
+the borrowed byte. The equivalent direct accumulator transfer saves six
+instruction bytes and eight nominal cycles after the same borrow load,
+and no longer needs that value home if nothing else reads it. This is
+local lowering debt; the borrow ABI and all pointer effects remain live.
+
+The reverse shape still reproduces: `fill(xs)` stores the selector through
+its borrowed parameter, then the caller reads `xs[0]`. On PAL/6581 and
+NTSC/8580, both CPU and sprite consumers fail `E10273` for 9,000 bytes;
+each 64-byte control builds at `$2000`. This is a separate unresolved
+store-to-caller alias.

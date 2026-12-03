@@ -207,4 +207,26 @@ and pointer store match the local expert sequence. Whole-program parity is
 unproved. If the selected representation proves the helper's final slot
 value, immediate forwarding can save one byte and two cycles. If adjacent
 readers share an unchanged accumulator value, dropping the second load
-saves three bytes and four cycles. Both require effect and interrupt proof.
+saves three bytes and four cycles. [#244](https://github.com/blendsdk/blend65/issues/244)
+tracks the latter witness. Both require effect and interrupt proof.
+
+## Borrowed byte reader (#194)
+
+**SF-001 — stack readback.** A typed pointer store leaves the selector's
+sign bit in processor status. A subsequent `PHP` can expose that bit to
+a raw read from page one. The candidate built the aligned 9,000-byte
+sheet for both borrowed and module-byte routes. All four independent
+host cases failed on that draft. The final shared proof covers every
+page-one byte, including the second byte of a word read crossing from
+zero page. It retains the whole-sheet fallback without assuming a
+specific stack pointer or changing the emitted behavior.
+
+**MC-001 — discarded stack read.** A blanket page-one veto refused four
+legal controls, where the source discards the read and has no status save.
+The final proof still checks all data uses and source status saves. The
+four controls now build, and the four saved-status cases still refuse.
+Across PAL/6581 and NTSC/8580 and all four modes, 16 discarded controls
+retain one `$0100` load directly after pointer publication. The 16
+saved-status builds still report `E10273`. The final host and serial
+VICE checks passed. These guard artifacts do not establish timed stack
+readback.

@@ -15,6 +15,7 @@ import {
 import { couldBeSpritePointer } from "../target/vic-fetch.js";
 import { operationValueUses } from "./lower-control.js";
 import type { ProgramWalk, ScannedBody } from "./block-index-program.js";
+import { terminalBorrowedByteUse } from "./block-index-borrow.js";
 import {
   SPRITE_POINTER_CAPABILITY,
   isBoundedCpuSelectorStore,
@@ -779,7 +780,17 @@ function collectLoadedSelectorReach(
   // Either way the number may reach the chip unseen, so the whole object is the
   // honest demand — while the reads that are visible here still contribute
   // everything they prove.
-  if (walk.addressTaken.has(written)) reach.escaped = true;
+  if (walk.addressTaken.has(written)) {
+    const terminal =
+      !walk.moduleObjects.has(written) && state.sign === 1
+        ? terminalBorrowedByteUse(place, body, walk)
+        : undefined;
+    if (terminal !== undefined) {
+      if (terminal === "sprite") reach.displacements.add(state.offset);
+      return;
+    }
+    reach.escaped = true;
+  }
   if (body.parameters.some((parameter) => parameter.key === written && parameter.borrowed))
     reach.escaped = true;
   // Without the position of the write, nothing can be proved about what

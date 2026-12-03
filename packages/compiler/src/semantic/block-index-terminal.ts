@@ -18,6 +18,7 @@ import type { Definitions } from "./block-index-values.js";
 import { operationValueUses } from "./lower-control.js";
 import type {
   CallOperation,
+  LoadOperation,
   MemoryWriteOperation,
   SemanticBlock,
   SemanticOperation,
@@ -69,6 +70,13 @@ const MODULE_SELECTOR_READBACK_WINDOWS = [
   { start: 0xd800, end: 0xdbff }, // Color RAM drives only the low nibble.
   { start: 0xde00, end: 0xdfff }, // Expansion I/O may drive neither nibble.
 ];
+/** A borrowed local byte can have a frame home in zero page. */
+const LOCAL_SELECTOR_READBACK_WINDOWS = [
+  ...MODULE_SELECTOR_READBACK_WINDOWS,
+  { start: 0x02, end: 0xff },
+];
+/** A saved processor status can expose the selector's sign bit. */
+const STACK_SELECTOR_READBACK_WINDOWS = [{ start: 0x0100, end: 0x01ff }];
 /** Function homes and pointer tables, including the screen at address zero. */
 const POSSIBLE_SELECTOR_RAM = [
   { start: 0x02, end: 0xff },
@@ -93,11 +101,13 @@ function mayTouchSpritePointers({ start, end }: StorageRange): boolean {
  * The raw write itself is still emitted with its original address and width.
  * Final addresses and any compiler-private overlaps remain the responsibility
  * of the selected-layout check.
+ * @param containedBorrowRead An exact borrow load already checked against every caller's count.
  */
 export function isBoundedCpuSelectorStore(
   write: MemoryWriteOperation,
   body: ScannedBody,
   walk: ProgramWalk,
+  containedBorrowRead?: LoadOperation,
 ): boolean {
   if (walk.hasResidentAssets) return false;
   const literal = literalResolver(body.definitions);
@@ -138,7 +148,8 @@ export function isBoundedCpuSelectorStore(
               vicFieldTransformOf(operation.capability) === "vic-screen-select" ||
               (operation.effect !== "pure" &&
                 !FIXED_C64_CAPABILITIES.has(operation.capability)))) ||
-          placeUses(operation).some((use) => placeMayEscapeRoot(use, bound))
+          (operation !== containedBorrowRead &&
+            placeUses(operation).some((use) => placeMayEscapeRoot(use, bound)))
         )
           return false;
         if (operation.kind === "memory-write") {
@@ -163,17 +174,20 @@ export function isBoundedCpuSelectorStore(
   return true;
 }
 
+/** A branch or return consumes its operand without an operation in the block. */
+function terminatorUsesValue({ terminator }: SemanticBlock, value: ValueId): boolean {
+  return (
+    (terminator.kind === "return" && terminator.value === value) ||
+    (terminator.kind === "branch" && terminator.condition === value)
+  );
+}
+
 /** Require one operation consuming the value directly; a return can hide further uses. */
-function onlyUse(value: ValueId, body: ScannedBody): SemanticOperation | undefined {
+export function onlyUse(value: ValueId, body: ScannedBody): SemanticOperation | undefined {
   let use: SemanticOperation | undefined;
-  for (const { operations, terminator } of body.blocks) {
-    if (
-      (terminator.kind === "return" && terminator.value === value) ||
-      (terminator.kind === "branch" && terminator.condition === value)
-    ) {
-      return undefined;
-    }
-    for (const operation of operations) {
+  for (const block of body.blocks) {
+    if (terminatorUsesValue(block, value)) return undefined;
+    for (const operation of block.operations) {
       const count = operationValueUses(operation).filter((operand) => operand === value).length;
       if (count === 0) continue;
       if (count !== 1 || use !== undefined) return undefined;
@@ -181,6 +195,59 @@ function onlyUse(value: ValueId, body: ScannedBody): SemanticOperation | undefin
     }
   }
   return use;
+}
+
+/**
+ * Detect reads that can expose a selector outside the typed byte flow. A
+ * discarded stack read still executes; it cannot relay the byte when no
+ * source operation saves the flags it produces.
+ */
+export function rawSelectorReadMayObserve(
+  operation: SemanticOperation,
+  literal: ReturnType<typeof literalResolver>,
+  localStorage: boolean,
+  body: ScannedBody,
+  walk: ProgramWalk,
+): boolean {
+  if (operation.kind !== "memory-read") return false;
+  const address = literal(operation.address);
+  const windows = localStorage ? LOCAL_SELECTOR_READBACK_WINDOWS : MODULE_SELECTOR_READBACK_WINDOWS;
+  if (rawMayObserve(address, operation.width, windows)) return true;
+  if (!rawMayObserve(address, operation.width, STACK_SELECTOR_READBACK_WINDOWS)) return false;
+  return (
+    body.blocks.some(
+      (block) =>
+        terminatorUsesValue(block, operation.result) ||
+        block.operations.some((use) => operationValueUses(use).includes(operation.result)),
+    ) ||
+    walk.bodies.some((scanned) =>
+      scanned.blocks.some(({ operations }) =>
+        operations.some((op) => op.kind === "cpu-control" && op.control === "asm_php"),
+      ),
+    )
+  );
+}
+
+/**
+ * Classify a typed byte load's sole consumer. An optional borrowed load has
+ * already been proved in bounds for every invocation of its callee.
+ */
+export function terminalSelectorLoad(
+  load: LoadOperation,
+  body: ScannedBody,
+  walk: ProgramWalk,
+  containedBorrowRead?: LoadOperation,
+): "sprite" | "cpu" | undefined {
+  const use = onlyUse(load.result, body);
+  if (
+    use?.kind === "memory-write" &&
+    use.value === load.result &&
+    isBoundedCpuSelectorStore(use, body, walk, containedBorrowRead)
+  )
+    return "cpu";
+  return terminalSelectorUse(load.result, body, walk, "decimal", containedBorrowRead) === "sprite"
+    ? "sprite"
+    : undefined;
 }
 
 /**
@@ -202,29 +269,12 @@ export function moduleByteTerminalUse(
     const literal = literalResolver(body.definitions);
     for (const { operations } of body.blocks) {
       for (const operation of operations) {
-        if (
-          operation.kind === "memory-read" &&
-          rawMayObserve(
-            literal(operation.address),
-            operation.width,
-            MODULE_SELECTOR_READBACK_WINDOWS,
-          )
-        )
-          return undefined;
+        if (rawSelectorReadMayObserve(operation, literal, false, body, walk)) return undefined;
         if (operation.kind !== "load" || bindingIdentityKey(operation.place.root) !== root)
           continue;
-        const use = onlyUse(operation.result, body);
-        if (
-          use?.kind === "memory-write" &&
-          use.value === operation.result &&
-          isBoundedCpuSelectorStore(use, body, walk)
-        ) {
-          destination ??= "cpu";
-        } else if (terminalSelectorUse(operation.result, body, walk) === "sprite") {
-          destination = "sprite";
-        } else {
-          return undefined;
-        }
+        const terminal = terminalSelectorLoad(operation, body, walk);
+        if (terminal === undefined) return undefined;
+        if (terminal === "sprite" || destination === undefined) destination = terminal;
       }
     }
   }
@@ -605,12 +655,14 @@ export function terminalRamBranches(
  * The decimal RAM result still requires a final layout check against generated
  * storage. The XOR sprite proof also checks possible pointer readback separately.
  * An undefined result keeps the existing visibility fallback.
+ * @param containedBorrowRead An exact borrow load already checked against every caller's count.
  */
 export function terminalSelectorUse(
   value: ValueId,
   body: ScannedBody,
   walk: ProgramWalk,
   proof: "decimal" | "xor" = "decimal",
+  containedBorrowRead?: LoadOperation,
 ): "sprite" | TerminalRamWrite | undefined {
   const use = onlyUse(value, body);
   const sprite =
@@ -697,7 +749,11 @@ export function terminalSelectorUse(
             return undefined;
           }
         }
-        if (placeUses(operation).some((use) => placeMayEscapeRoot(use, bound))) return undefined;
+        if (
+          operation !== containedBorrowRead &&
+          placeUses(operation).some((use) => placeMayEscapeRoot(use, bound))
+        )
+          return undefined;
       }
     }
   }
