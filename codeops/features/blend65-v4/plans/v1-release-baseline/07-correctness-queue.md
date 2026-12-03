@@ -356,8 +356,11 @@ same-path guards, aggregate and checked/unchecked index transfers, and
 diagnostic attribution. Twelve accepted PRGs match `411f7bc6`. The disjoint
 PAL/6581 VICE control exercised both callable variants and restored CINV.
 
-The [computed-collision decision](00-ambiguity-register.md#ar-p3-runtime--computed-writes-that-hit-compiler-owned-storage)
-still blocks npm v1.0, and interrupt interference remains open. The
+The [computed-collision policy](00-ambiguity-register.md#ar-p3-runtime--computed-writes-that-hit-compiler-owned-storage)
+now permits unproved writes and requires a host-only warning for proved
+ownership hits. [T-302](../raw-write-ownership-warning/99-execution-plan.md)
+owns delivery once the public warning is authorized. Interrupt interference
+remains open. The
 [direct constant-index conversion refusal](../variant-callable-placement/05-findings.md#candidate-findings)
 is a separate lowering case; it is not an E10277 result.
 

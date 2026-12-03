@@ -53,8 +53,11 @@ allocation change.
 
 ## AR-P3 (runtime) — Computed writes that hit compiler-owned storage
 
-**Status:** Open for #164. The prior temporary risk acceptance does not apply
-to npm v1.0.
+**Status:** Resolved. The user rejected runtime checks and approved the
+compile-time warning and residual-risk rule with “LGTM” on 2026-12-03.
+[T-302](../raw-write-ownership-warning/99-execution-plan.md) owns delivery;
+[AR-P6](#ar-p6-runtime--authority-for-the-new-raw-write-warning) gates the
+new public warning identity.
 
 Ordinary computed `poke` and `pokew` must remain legal. The VICE result in the
 [correctness queue](07-correctness-queue.md#follow-up-observations-on-126d2142)
@@ -63,11 +66,19 @@ target when the destination reaches private storage. Rejecting on possible
 overlap would reject both. Moving a home does not protect it from an address
 that can name any byte, including code or stack.
 
-**Recommendation:** Keep this as a release blocker. Preserve the typed dispatch
-without changing the write where there is a bounded proof that the representation
-survives it. If the proof cannot cover unrestricted destinations, the product
-decision is what an actual collision means. Neither the finite-target rule nor
-the volatile-write rule supplies a defined collision outcome on its own.
+**Decision:** Preserve each raw write and add no runtime instructions. Warn at a
+`poke` or `pokew` when the selected final layout proves that the access will
+overlap compiler-private storage in zero page or ordinary RAM. An exact literal
+or a wholly covered proved range can establish that fact. A possible collision,
+an unproved destination, user-owned storage and ordinary MMIO do not trigger this
+warning. Existing proved-correctness errors, including E10277 and E10273, retain
+their authority.
+
+For npm v1.0, an unproved computed destination remains legal and the raw write
+executes as written. The programmer is responsible for keeping such writes out
+of private storage. The release claim does not promise that execution survives
+an actual collision the compiler could not prove. This is the new release ruling
+for this scope, separate from the earlier temporary risk acceptance.
 
 ## AR-P4 (runtime) — Decimal helper placement after review
 
@@ -112,3 +123,33 @@ representation; before this repair it checked callable placement only. A source
 address cutoff has no guarantee that it misses the save area, and a
 reservation or retry changes layout policy. Removing the raw exemption
 would lose the already verified disjoint RAM case.
+
+## AR-P6 (runtime) — Authority for the new raw-write warning
+
+**Status:** Open. AR-P3 approves the behavior and residual risk. It does not
+amend the frozen diagnostic registry or its protected oracles.
+
+[Chapter 14 §1](../../../../../spec/14-diagnostics.md#1-authority-and-ownership)
+is the sole authority for public diagnostic identities. Its active warning
+registry ends at W10212; no current warning describes a proved raw write to
+private storage. Reusing an unrelated code changes its meaning, and an
+unregistered source warning bypasses the registry. The earlier
+[E10280/E10281 ruling](../rd-04-language-completion/00-ambiguity-register.md#ar-p27--missing-diagnostic-identities-not-missing-language-rules-runtime)
+required an explicit diagnostic-only exception.
+
+**Recommendation:** Authorize W10213, `Raw memory write overlaps compiler-private
+storage at <address_or_ranges>`, at the `poke` or `pokew` expression. Amend only
+`spec/12-intrinsics.md` (the proved trigger and absence of runtime checks),
+`spec/14-diagnostics.md` (the warning entry), and
+`spec/00-normative-inventory.md` (the resulting identity). Permit the matching
+identity in `packages/compiler/src/build-info.ts` and the single added coverage
+row and updated identity in `test/rd04/normative-coverage.json`.
+
+The exact protected-test exception is limited to the public identity and
+two-file normative delta in `test/foundation.spec.test.ts`, and the one-warning
+count and identity in `test/rd04/normative-coverage.spec.test.ts`.
+`test/rd04/normative-coverage.impl.test.ts` needs only the new identity. Preserve
+the previous byte-exact authority assertions as historical checks and keep the
+active qualified expert release unchanged. No existing warning predicate,
+runtime behavior, language feature, or other protected test is part of this
+request.
