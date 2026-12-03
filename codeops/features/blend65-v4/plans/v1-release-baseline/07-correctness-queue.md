@@ -626,4 +626,53 @@ assembled addresses, not VIC output.
 | [#193](https://github.com/blendsdk/blend65/issues/193) | Both the reported indirect source and its direct-call control build with the 18,000-byte sheet at `$0AC0`. With an additional 2,400 live bytes ahead of the sheet, the indirect case places it at `$1D80`, while the direct case places it at `$1400`. | The exact refusal did not reproduce. The unrelated same-signature call still changes placement unnecessarily under pressure. |
 | [#194](https://github.com/blendsdk/blend65/issues/194) | The 9,000-byte sheet fails E10273 when its block byte is placed in a one-element array lent to the CPU-only helper. A scalar parameter control builds at `$0A80`. | Reproduced. Following a borrowed object requires a separate alias proof from following scalar values. |
 | [#199](https://github.com/blendsdk/blend65/issues/199) | `$C000 + word(i)` with byte `i` fails E10273; the fixed `$C000` case builds at `$0A80`. `$0700 + word(i)` also fails and can genuinely reach the pointer table at `$07F8–$07FF`. | Reproduced. Reuse the bounded raw-access footprint for the entire write. Missing a pointer slot or an explicitly placed object's extent is insufficient on its own: a later memory read can still publish the value, as the #198 review showed. |
-| [#202](https://github.com/blendsdk/blend65/issues/202) | An ordinary charset builds at `$2000` on its own. A live `place(at: $4100) const tail: byte[1] = [17];` makes the automatic charset fail with a visibility E10273; pinning it at `$2000` also fails, with a placement conflict. The build without the VIC demand places the charset at `$4101`, loads the literal byte at `$4100`, and reports only PRG padding over `$2000–$27FF`. | Reproduced with supported mutable charset storage. The cited ordinary bitmap reaches a separate explicit refusal first. The search must distinguish loader fill from bytes allocated to code or data. |
+| [#202](https://github.com/blendsdk/blend65/issues/202) | An ordinary charset builds at `$2000` on its own. A live `place(at: $4100) const tail: byte[1] = [17];` makes the mutable charset fail with a visibility E10273; pinning it at `$2000` also fails. The non-VIC control places the mutable charset at `$4101`. | The loaded prefix includes the padding before the tail, so this exact mutable case has no legal placement. A separate [feasible BSS order](#feasible-trailing-bss-layout-202) reproduces the allocator defect with the same charset. |
+
+### Feasible trailing BSS layout (#202)
+
+With no loaded tail, a live 14,500-byte ordinary array declared before a
+2,048-byte charset makes automatic placement fail. A pinned control proves
+that the requested charset fits at `$2000–$27FF` and the ordinary array at
+`$2800–$60A3`, entirely after the PRG payload. An emitted `const` charset
+also already builds at `$2000` with the loaded tail. The tail refusal
+therefore remains only for non-emitted storage: in the frozen flat-image
+contract it must start at `$4101` or above.
+
+The original order runs first. On an automatic VIC visibility refusal after
+ordinary mutable storage, retry once from the same loaded image and occupied
+intervals with fixed and VIC-dependent objects first. Ordinary storage may
+use gaps after the emitted prefix. Only validated fetched runs constrain VIC
+access; explicit regions still constrain the entire object. This matches the
+run-time result an expert linker script in C or ca65 assembly can arrange
+without requiring a manual address in the source.
+
+The storage review found that a final certified function home can make the
+ordinary order fail for a different reason than it did in the draft. The
+final layout now replays the draft's successful order against the certified
+occupied map. It still recomputes all addresses and compares the non-function
+layout and code shape. A targeted implementation test reproduces the failure
+with a `$0901` frame byte and now verifies identical draft and final BSS.
+
+The independently authored host and VICE suites each went red only for the
+automatic charset with the live pad. The pinned and no-pad pixel controls
+passed after calibration by one PAL raster line. The final serial VICE cases
+observe both distinct glyph rows, the end of the live pad, bank zero and one
+main `$D018` publication before restoration. VICE-verified / hardware-unverified.
+
+Four public ACME configurations place the charset at `$2000` and the pad at
+`$2800`. The witness uses 658 PRG bytes in `none` and 652 in the other modes;
+neither object contributes emitted bytes. The exact accepted comparison
+matched 16 PRG, ASM, memory and cost artifact pairs against `e8bb51e3`
+(four controls in four modes). The four impossible loaded-tail diagnostics
+also matched exactly. No optimizer or output selection rule changed.
+In every mode, main emits the expert `LDA #$18; STA $D018` publication:
+5 bytes and 6 nominal CPU cycles. This is a local publication comparison,
+separate from startup, caller restoration and whole-program parity.
+
+The initial affected checkpoint passed 1,241 layout/service cases (two
+existing skips), 411 public integration cases, and 11 serialized VICE cases.
+After the replay correction, build, typecheck, 189 layout/selection cases,
+24 public integration cases including the 992-byte Boing Ball control, and
+11 serialized VICE cases passed. The two new specification-oracle SHA-256
+values are `4e3e1c2e9bcade951e42cd6840f23160fa825d35e8df004ad51288f2a451d609`
+and `e902a4eae6399c35a2fa2abdcf6b82d4df217e812dfd0073af08676510965ad7`.

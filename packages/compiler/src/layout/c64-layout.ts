@@ -13,7 +13,6 @@ import { helpWithContributors, projectDiagnostic } from "../project/diagnostics.
 import type { ProjectDiagnostic } from "../project/types.js";
 import {
   freeSourceStart,
-  nextVicFetchStart,
   overlaps,
   satisfiesSourcePlacement,
   satisfiesVicFetch,
@@ -21,6 +20,7 @@ import {
 } from "./c64-layout-placement.js";
 import { C64_STARTUP_STATE_ID, createC64StartupStateData, bindC64StartupState } from "./startup.js";
 import { continuationTarget, fallIntoNext, restorationVisible } from "./c64-layout-continuation.js";
+import { layoutC64Bss } from "./c64-layout-bss.js";
 
 /** One inclusive placed interval in the selected C64 memory map. */
 export interface C64LayoutInterval {
@@ -50,6 +50,8 @@ export interface C64LayoutInput {
   readonly profile: TargetProfile;
   /** Draft only: leave RAM function homes out while deriving their trailing free ranges. */
   readonly draftFunctionStorage?: boolean;
+  /** Replay the draft's VIC-first BSS order against the final occupied map. */
+  readonly bssOrder?: "vic-first";
 }
 
 /** Conflict-free selected layout or a terminal resource error without partial output. */
@@ -60,6 +62,8 @@ export type C64LayoutResult =
       readonly spriteBlocks: readonly number[];
       readonly loadRange: { readonly start: number; readonly end: number };
       readonly program: MachineProgram;
+      /** Present when the usual BSS order could not satisfy the VIC fetches. */
+      readonly bssOrder?: "vic-first";
     }
   | {
       readonly kind: "error";
@@ -235,7 +239,7 @@ export function layoutC64Program(input: C64LayoutInput): C64LayoutResult {
     return Object.freeze({ kind: "error", reason: "invalid-data", objectId: C64_STARTUP_STATE_ID });
   }
   input = { ...input, program: boundStartup };
-  const intervals: C64LayoutInterval[] = [];
+  let intervals: C64LayoutInterval[] = [];
   const stubBytes = Object.freeze([
     0x0b, 0x08, 0x0a, 0x00, 0x9e, 0x32, 0x30, 0x36, 0x31, 0x00, 0x00, 0x00,
   ]);
@@ -899,99 +903,15 @@ export function layoutC64Program(input: C64LayoutInput): C64LayoutResult {
     nextLoaded = interval.end + 1;
   }
 
-  const uninitialized = laidOutProgram.data
-    .filter(({ kind, zeropage }) => kind === "bss" && !zeropage)
-    .sort((left, right) => {
-      const leftFixed = left.placement?.at !== null && left.placement?.at !== undefined;
-      const rightFixed = right.placement?.at !== null && right.placement?.at !== undefined;
-      return leftFixed === rightFixed ? compareIds(left, right) : leftFixed ? -1 : 1;
-    });
-  let bssCursor = nextLoaded;
-  for (const data of uninitialized) {
-    const bytes = dataBytes(data);
-    if (
-      bytes === null ||
-      bytes.length === 0 ||
-      bytes.some((byte) => byte !== 0) ||
-      !Number.isInteger(data.alignment) ||
-      data.alignment <= 0 ||
-      (data.alignment & (data.alignment - 1)) !== 0
-    ) {
-      return Object.freeze({ kind: "error", reason: "invalid-data", objectId: data.id });
-    }
-    let start = sourceDataStart(bssCursor, bytes.length, data.alignment, data.placement);
-    while (start !== null && data.placement?.at == null) {
-      const end = start + bytes.length - 1;
-      if (
-        data.placement?.region === "c64.vic.bank0-ram" &&
-        start <= input.profile.machine.characterRomEnd &&
-        end >= input.profile.machine.characterRomStart
-      ) {
-        start = sourceDataStart(
-          input.profile.machine.characterRomEnd + 1,
-          bytes.length,
-          data.alignment,
-          data.placement,
-        );
-        continue;
-      }
-      // Zero-initialized objects take this search rather than the one above, so
-      // the inferred fetch rule is consulted here too. Only the fetched runs
-      // move the candidate; the object's own bytes may stay under the window.
-      if (!satisfiesVicFetch(start, data.vicFetch, input.profile)) {
-        const cleared = nextVicFetchStart(start, data.vicFetch, input.profile);
-        if (cleared === null) break;
-        start = sourceDataStart(cleared, bytes.length, data.alignment, data.placement);
-        continue;
-      }
-      const occupied = intervals.find((interval) =>
-        overlaps(start!, end, interval.start, interval.end),
-      );
-      if (occupied === undefined) break;
-      start = sourceDataStart(occupied.end + 1, bytes.length, data.alignment, data.placement);
-    }
-    if (
-      start === null ||
-      !satisfiesSourcePlacement(start, bytes.length, data.placement, input.profile) ||
-      !satisfiesVicFetch(start, data.vicFetch, input.profile)
-    ) {
-      // Storage reserved without bytes takes this search, and the cause has to be
-      // chosen the same way as above: an address the author fixed that the chip
-      // can read completely has failed the resident window or the storage around
-      // it, not the chip's requirement.
-      const fixedAt = data.placement?.at;
-      const fixedSatisfies =
-        fixedAt !== null &&
-        fixedAt !== undefined &&
-        satisfiesVicFetch(fixedAt, data.vicFetch, input.profile);
-      return Object.freeze({
-        kind: "error",
-        reason:
-          data.vicFetch === undefined || fixedSatisfies ? "source-placement" : "vic-visibility",
-        objectId: data.id,
-      });
-    }
-    if (
-      !addInterval(intervals, {
-        id: data.id,
-        kind: "bss",
-        start,
-        end: start + bytes.length - 1,
-        bytes: null,
-        ...(data.vicVisible === true || data.placement?.region === "c64.vic.bank0-ram"
-          ? { vicVisible: true }
-          : {}),
-        requiredAlignment: Math.max(data.alignment, data.placement?.align ?? 1),
-      })
-    ) {
-      return Object.freeze({
-        kind: "error",
-        reason: data.placement ? "source-placement" : "data-conflict",
-        objectId: data.id,
-      });
-    }
-    if (data.placement?.at == null) bssCursor = start + bytes.length;
-  }
+  const bss = layoutC64Bss(
+    laidOutProgram.data,
+    intervals,
+    nextLoaded,
+    input.profile,
+    input.bssOrder,
+  );
+  if (bss.kind === "error") return bss;
+  intervals = bss.intervals;
 
   const ordered = Object.freeze(
     [...intervals].sort((left, right) => left.start - right.start || compareIds(left, right)),
@@ -1056,6 +976,7 @@ export function layoutC64Program(input: C64LayoutInput): C64LayoutResult {
       end: finalLoaded.at(-1)!.end,
     }),
     program: compacted,
+    ...(bss.order === undefined ? {} : { bssOrder: bss.order }),
   });
 }
 

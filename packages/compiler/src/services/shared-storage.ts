@@ -262,6 +262,7 @@ export function closeSharedStorage(
     program: machine.program,
     certificate: certificate.certificate,
     profile,
+    ...(draft.bssOrder === undefined ? {} : { bssOrder: draft.bssOrder }),
   });
   if (layout.kind === "error") return layout;
   const shape = (selected: CompleteLayout): string =>
