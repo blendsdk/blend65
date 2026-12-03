@@ -67,11 +67,20 @@ export function aggregateAddressPlan(
     const stride = typeBytes(current.element);
     const retained = state.values.get(component.value);
     if (retained?.kind === "constant") {
-      if (!Number.isSafeInteger(retained.value) || retained.value < 0) {
+      if (!Number.isSafeInteger(retained.value)) {
         throw loweringFailure("Aggregate index constant is outside the address domain", source);
       }
-      const offset = staticOffset + retained.value * stride;
-      fixedInBounds &&= retained.value < current.length && offset <= 0xffff;
+      // A same-width cast preserves bits and may retain the source's negative
+      // number. An unsigned ordinal reads those bits at the cast's width.
+      const ordinal =
+        retained.signed === false && retained.value < 0
+          ? Number(BigInt.asUintN(retained.bytes * 8, BigInt(retained.value)))
+          : retained.value;
+      if (ordinal < 0) {
+        throw loweringFailure("Aggregate index constant is outside the address domain", source);
+      }
+      const offset = staticOffset + ordinal * stride;
+      fixedInBounds &&= ordinal < current.length && offset <= 0xffff;
       staticOffset = offset & 0xffff;
     } else {
       fixedInBounds = false;

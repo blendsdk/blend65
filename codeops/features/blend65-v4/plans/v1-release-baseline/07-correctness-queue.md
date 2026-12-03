@@ -572,6 +572,49 @@ visibility rule preserves explicit placement and its existing acceptance
 oracles. This case belongs with the separate explicit-placement diagnostic
 decision (T-159/#158), outside the matching-pair repair.
 
+## Constant array index after an explicit cast
+
+With `const NEG: sbyte = -1`, both public routes refused `data[byte(NEG)]`
+for a 256-element array on `345576d0`. The [cast rule](../../../../../spec/02-type-system.md#ts-12--cast-behavior)
+preserves the eight bits and interprets them as unsigned 255. The
+[index rule](../../../../../spec/08-arrays-strings.md) then uses that value.
+C `uint8_t` and Rust `u8` conversions give the same ordinal in this case.
+The host and VICE oracles were each red on that form only; the passing
+literal control also executed on VICE.
+
+The independent host and VICE oracle SHA-256 values are
+`66612e2e05a0b2ccfe41a0d8833919e364a1bedb60bab603d9967dbafee8b45d`
+and `65a6b8f19a60b4db6338ffbce6136b8e8f8411dfe502b8c4bb44cd42c427fd01`.
+
+An initial change to the shared retained constant changed a materialized
+equality after a volatile read from true to false. Both reviewers found the
+problem, and the public ACME output confirmed it. The final change interprets
+the bits only at the fixed aggregate address calculation when the retained
+number is negative and its destination is unsigned. The conversion and
+comparison paths retain their existing representation.
+
+Build and typecheck pass, as do 1,398 machine cases, six public host cases and
+38 serial VICE cases. The new VICE cases verify value 37 at element 255,
+element zero's original sentinel, exactly one `$C000` store, actual return to
+the startup caller, and the restored stack position. VICE-verified /
+hardware-unverified.
+
+In PAL/6581, all four modes with bounds checks enabled or disabled produce
+the same PRG, assembly and memory reports as the unsigned literal. The cost
+reports differ only in candidate identities for the alternate source spelling.
+The literal and volatile comparison controls each match all four artifacts
+on the `e8bb51e3` baseline in all eight configurations. Sixteen invalid
+source/configuration pairs retain `E10240`. A separate public `word(NEG)`
+probe with `NEG: sword = -32768` produces the same 635-byte `none` PRG as the
+literal ordinal 32768; it was not run in VICE.
+
+The byte case emits 635 PRG bytes in `none` and 97 in the other modes. The
+14-byte main path takes 17 nominal cycles through the jump to restoration.
+The cast adds no instruction, scratch byte or stack use. The literal baseline
+already reloads the just-written array byte (3 bytes, 4 nominal cycles); an
+expert can forward A when alias and interrupt proofs exclude a changed value.
+That is optimizer work separate from the correctness repair.
+
 ## Other public placement rechecks on `aa9358cb`
 
 These are PAL/6581 `none` builds with ACME. They establish acceptance and
