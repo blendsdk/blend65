@@ -18,6 +18,7 @@ import type { ProgramWalk, ScannedBody } from "./block-index-program.js";
 import {
   SPRITE_POINTER_CAPABILITY,
   isBoundedCpuSelectorStore,
+  moduleByteTerminalUse,
   restoredXorSpriteUse,
   terminalBooleanArguments,
   terminalRamBranches,
@@ -754,13 +755,23 @@ function collectLoadedSelectorReach(
   crossing: Crossing,
 ): void {
   const written = bindingIdentityKey(place.root);
-  // Module storage can be read by any other body and by an interrupt, so a
-  // number written there is beyond the reads this body can enumerate. The check
-  // belongs here, where every write route arrives, rather than beside one of
-  // them: an aggregate assigned to a module array is the same publication as a
-  // scalar stored in a module byte, and checking only the scalar left the
-  // aggregate silent.
-  if (walk.moduleObjects.has(written)) reach.escaped = true;
+  // A bare module byte with only known terminal readers needs the same
+  // placement as the corresponding direct publication, even across bodies.
+  // Other module storage can still be observed beyond this walk.
+  if (walk.moduleObjects.has(written)) {
+    const terminal =
+      place.path.length === 0 &&
+      place.rootType?.kind === "scalar" &&
+      place.rootType.name === "byte" &&
+      state.sign === 1
+        ? moduleByteTerminalUse(written, walk)
+        : undefined;
+    if (terminal !== undefined) {
+      if (terminal === "sprite") reach.displacements.add(state.offset);
+      return;
+    }
+    reach.escaped = true;
+  }
   // Two further writes land somewhere this walk cannot account for. Once the written
   // object's address exists, a read can be made through it by an operation this
   // walk does not match, in any body. And a write through a borrowed parameter

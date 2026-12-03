@@ -193,3 +193,18 @@ optimization win.
 AR-P3 still governs possible overlap with generated saves or frames; the
 source placement proof does not certify those bytes as disjoint. The exact
 terminal-store check under AR-P5 remains separate.
+
+## Bare module byte crossings (#188)
+
+| Finding | Evidence and correction |
+| --- | --- |
+| TP-001: bus readback | Reads from expansion I/O or the undriven Color RAM high nibble can expose the VIC's bus value. Both compile-only cases failed on PAL/6581 and NTSC/8580 when the draft accepted them. The selected proof keeps the fallback across those complete read footprints. This is placement evidence; the phase-specific hardware path was not executed. |
+| MC-001: readable VIC registers | A split palette relay and a sprite-X relay both accepted a sheet at `$1800`: the displaced block fetched at `$2000`, but the relayed base was behind character ROM. The `$D040` mirror had the same layout. The final proof declines readback across all 16 VIC register mirrors except the low raster counter, which reports the current scan line. The four independent host cases went red before the guard and pass with it. |
+
+Correctness, source semantics, storage, machine and platform reviews cleared
+the bounded proof and its follow-ups. For the live slot, the absolute load
+and pointer store match the local expert sequence. Whole-program parity is
+unproved. If the selected representation proves the helper's final slot
+value, immediate forwarding can save one byte and two cycles. If adjacent
+readers share an unchanged accumulator value, dropping the second load
+saves three bytes and four cycles. Both require effect and interrupt proof.

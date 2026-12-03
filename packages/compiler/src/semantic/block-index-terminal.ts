@@ -32,6 +32,7 @@ export const SPRITE_POINTER_CAPABILITY = "c64.vic.setSpritePointer";
 const DEFAULT_POINTERS = { start: 0x07f8, end: 0x07ff };
 const VIC_REGISTER_START = 0xd000;
 const VIC_REGISTER_END = 0xd03f;
+const VIC_RASTER_LINE = 0xd012;
 const VIC_MEMORY_CONTROL = 0xd018;
 const VIC_BORDER_COLOR = 0xd020;
 const VIC_LAST_SPRITE_COLOR = 0xd02e;
@@ -49,12 +50,31 @@ const VIC_PALETTE_WINDOWS = Array.from({ length: 16 }, (_, mirror) => ({
   start: VIC_BORDER_COLOR + mirror * 0x40,
   end: VIC_LAST_SPRITE_COLOR + mirror * 0x40,
 }));
+/** The ordinary allocator's inclusive CPU window for resident objects. */
+const RESIDENT_RAM = { start: CBM_PRG.residentStart, end: CBM_PRG.residentEnd };
+/**
+ * Reads can recover a selector from RAM, a VIC register, or undriven bus bits.
+ * The low raster counter returns the current scan line rather than the byte
+ * written to the interrupt comparator, so ordinary frame waits are disjoint.
+ */
+const MODULE_SELECTOR_READBACK_WINDOWS = [
+  RESIDENT_RAM,
+  ...Array.from({ length: 16 }, (_, mirror) => {
+    const offset = mirror * 0x40;
+    return [
+      { start: VIC_REGISTER_START + offset, end: VIC_RASTER_LINE + offset - 1 },
+      { start: VIC_RASTER_LINE + offset + 1, end: VIC_REGISTER_END + offset },
+    ];
+  }).flat(),
+  { start: 0xd800, end: 0xdbff }, // Color RAM drives only the low nibble.
+  { start: 0xde00, end: 0xdfff }, // Expansion I/O may drive neither nibble.
+];
 /** Function homes and pointer tables, including the screen at address zero. */
 const POSSIBLE_SELECTOR_RAM = [
   { start: 0x02, end: 0xff },
   { start: 0x03f8, end: 0x03ff },
   DEFAULT_POINTERS,
-  { start: CBM_PRG.residentStart, end: CBM_PRG.residentEnd },
+  RESIDENT_RAM,
 ];
 const SELECTOR_READBACK_WINDOWS = [...POSSIBLE_SELECTOR_RAM, ...VIC_PALETTE_WINDOWS];
 
@@ -161,6 +181,54 @@ function onlyUse(value: ValueId, body: ScannedBody): SemanticOperation | undefin
     }
   }
   return use;
+}
+
+/**
+ * Classify the direct readers of an unaddressed automatic module byte. The
+ * byte can be stored in an initializer or a different function, so inspect
+ * all bodies. A raw read can name the slot before its home is known, or
+ * recover the selector through the VIC. A typed read with an unproved
+ * destination also keeps the fallback.
+ */
+export function moduleByteTerminalUse(
+  root: string,
+  walk: ProgramWalk,
+): "sprite" | "cpu" | undefined {
+  if (walk.hasResidentAssets || !walk.automaticRamObjects.has(root) || walk.addressTaken.has(root))
+    return undefined;
+
+  let destination: "sprite" | "cpu" | undefined;
+  for (const body of walk.bodies) {
+    const literal = literalResolver(body.definitions);
+    for (const { operations } of body.blocks) {
+      for (const operation of operations) {
+        if (
+          operation.kind === "memory-read" &&
+          rawMayObserve(
+            literal(operation.address),
+            operation.width,
+            MODULE_SELECTOR_READBACK_WINDOWS,
+          )
+        )
+          return undefined;
+        if (operation.kind !== "load" || bindingIdentityKey(operation.place.root) !== root)
+          continue;
+        const use = onlyUse(operation.result, body);
+        if (
+          use?.kind === "memory-write" &&
+          use.value === operation.result &&
+          isBoundedCpuSelectorStore(use, body, walk)
+        ) {
+          destination ??= "cpu";
+        } else if (terminalSelectorUse(operation.result, body, walk) === "sprite") {
+          destination = "sprite";
+        } else {
+          return undefined;
+        }
+      }
+    }
+  }
+  return destination;
 }
 
 /** Recognize a byte XOR here or a direct call that only returns a byte XOR of its copied argument. */

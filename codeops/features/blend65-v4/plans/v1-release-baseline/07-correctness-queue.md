@@ -30,7 +30,7 @@ considered verified.
 | 1 | Restore direct selector provenance in [#198](https://github.com/blendsdk/blend65/issues/198). | Double XOR is verified wrong on the baseline. Compare with plain typed and non-consumer controls and observe real VIC sprite fetch. The inherited whole-object refusal through a helper and the reported decimal identity are separate correctness cases, not covered by the direct repair. |
 | 2 | Reproduce potential silent failures in [#201](https://github.com/blendsdk/blend65/issues/201), [#205](https://github.com/blendsdk/blend65/issues/205), and the still-open [#164](https://github.com/blendsdk/blend65/issues/164) routes. | A transformed field choosing a different region, a field being mistaken for an address, and surviving callable-storage overlap are separate contracts. Prior #164 repairs cover the bounded module and local cases; do not repeat or undo them. Start from legal public sources and prioritize any current wrong execution that survives. |
 | 3 | Reproduce legal-source refusals in [#188](https://github.com/blendsdk/blend65/issues/188), [#193](https://github.com/blendsdk/blend65/issues/193), [#194](https://github.com/blendsdk/blend65/issues/194), [#199](https://github.com/blendsdk/blend65/issues/199), and [#202](https://github.com/blendsdk/blend65/issues/202). | Group false demands and layout search only where the repros prove the same cause. Two #188 routes already have qualified fixes. |
-| 4 | Recheck any remaining test-only failures affecting the release gate. | [#169](https://github.com/blendsdk/blend65/issues/169) and [#191](https://github.com/blendsdk/blend65/issues/191) report intermittent VICE fixture behavior. The exact approved #191 fixture correction passed all 16 historical directed cases and the pre-selector full checkpoint. Do not recast these reports as compiler defects without new evidence. |
+| 4 | Recheck any remaining test-only failures affecting the release gate. | [#169](https://github.com/blendsdk/blend65/issues/169) and [#191](https://github.com/blendsdk/blend65/issues/191) report intermittent VICE fixture behavior. The exact approved #191 fixture correction passed the pre-selector full checkpoint. The isolated #169 file passed all 16 cases during the #188 review, including the reported PAL/6581 case. Intermittency in the full tier remains unverified. |
 
 The public `bug` label inventory returned 12 open issues on one page. The queue
 includes all 12 and preserves broader tracked compiler risks, including the
@@ -622,7 +622,7 @@ assembled addresses, not VIC output.
 
 | Issue | Recheck and control | Disposition |
 | --- | --- | --- |
-| [#188](https://github.com/blendsdk/blend65/issues/188) | The reported 64-byte module initializer and cross-function module store both place at `$2000`, as does the direct-helper control. Changing to 9,000 bytes reproduces E10273 for both module routes. | The original small cases no longer place behind character ROM. The whole-object fallback still refuses larger legal objects. |
+| [#188](https://github.com/blendsdk/blend65/issues/188) | The reported 64-byte module initializer and cross-function module store both place at `$2000`. Both failed with 9,000 bytes, while direct publication still built. | The [bare module-byte correction](#bounded-module-byte-crossings-188) accepts the large typed publication and CPU-only cases. Unproved alias and readback routes retain the fallback. |
 | [#193](https://github.com/blendsdk/blend65/issues/193) | Both the reported indirect source and its direct-call control build with the 18,000-byte sheet at `$0AC0`. With an additional 2,400 live bytes ahead of the sheet, the indirect case places it at `$1D80`, while the direct case places it at `$1400`. | The exact refusal did not reproduce. The unrelated same-signature call still changes placement unnecessarily under pressure. |
 | [#194](https://github.com/blendsdk/blend65/issues/194) | The 9,000-byte sheet fails E10273 when its block byte is placed in a one-element array lent to the CPU-only helper. A scalar parameter control builds at `$0A80`. | Reproduced. Following a borrowed object requires a separate alias proof from following scalar values. |
 | [#199](https://github.com/blendsdk/blend65/issues/199) | `$C000 + word(i)` with byte `i` failed E10273; the fixed `$C000` case builds at `$0A80`. `$0700 + word(i)` also fails and can genuinely reach the pointer table at `$07F8–$07FF`. | The [bounded CPU-write repair](#computed-cpu-ram-write-199) accepts the proved ordinary byte and word stores. A possible pointer destination or source relay retains the fallback. |
@@ -734,3 +734,53 @@ pointer scratch. For the word, the expert stores the high byte using
 CPU costs. The measured address-selection gap belongs with
 [#140's ordinal raw-write debt](https://github.com/blendsdk/blend65/issues/140);
 this correctness change adds no runtime work or optimization pass.
+
+### Bounded module byte crossings (#188)
+
+The 9,000-byte sheet with 2,400 live padding bytes failed `E10273` on
+`c9774432` when the selected block number passed through a module initializer
+or a separate function's assignment. The direct typed control built. Both
+large borrowed-array cases of #194 also failed, with a distinct unresolved
+alias between caller and callee storage.
+
+As in C and Rust, a module byte can be stored in one routine and read by
+another without changing its value or moving the addressed object. The
+placement proof now checks all readers of a bare, automatic module byte
+whose address is not taken. A direct typed sprite publication adds the
+same 64-byte fetch as the direct expression. A proved CPU-only write adds
+no VIC demand. The proof still declines resident assets, possible raw
+readback, and any typed load with an unproved destination. It reuses the
+existing checks for screen mapping, pointer readback and escaped place
+accesses. There is no assumption about the last store or which call runs.
+
+The new host oracle started with six `E10273` failures and two passing
+direct controls. The new serial VICE oracle started with two `E10273`
+failures and a passing direct display control. Build, typecheck, 545
+semantic cases, 411 host integration cases and 12 serial VICE cases passed
+before the final readback guards. The final candidate passes build,
+typecheck, 36 host and three serial VICE cases. Its host oracle guards
+address-taking, CPU RAM relay, pointer readback, VIC register relays and
+bus readback through Color RAM or expansion I/O. See
+[the readback findings](05-findings.md#bare-module-byte-crossings-188).
+The oracle SHA-256 values are
+`a91ad1b4dd7de7c740ea89f4b9deb720d6720635be6f2b2616afd643b72bf89e`
+and `99be119979c80b303af02246f8ef91db91efe9da0862b97332bd0668ad61214a`.
+The PAL/6581 VICE cases observe one pointer write
+between disable and enable, the exact buffer address, and both sprite rows
+changing after the backing RAM changes without another publication.
+The last byte of the full sheet stays resident. Runtime evidence ends at
+startup restore entry and is VICE-verified / hardware-unverified.
+
+Public builds on all four cooperative profiles and all four optimization
+modes accept each of the initializer, helper, CPU-only and two-direct-reader
+forms. The sprite forms start at `$2000`, and the CPU-only form starts at
+`$1400`. The 16 direct controls match the retained baseline PRG, ASM,
+memory and cost artifacts exactly; 48 alias refusals and 80 additional
+hardware readback refusals match their diagnostics. The PAL/6581 `none`
+minimal fixtures are 634 PRG bytes for
+the direct control, 644 for each module route with one reader, and 650
+for two readers. The typed store loads the slot directly and uses one
+absolute pointer store: six bytes and eight nominal cycles, with no scratch
+for that pair. The known helper call and module byte remain.
+There is no runnable same-form automatic baseline for the newly accepted
+builds, and these sizes do not compare equivalent whole programs.
