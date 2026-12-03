@@ -22,9 +22,23 @@ import type {
   MemoryWriteOperation,
   SemanticBlock,
   SemanticOperation,
+  StoreOperation,
   TerminalRamWrite,
   ValueId,
 } from "./operations.js";
+
+/** Exact accesses whose extent is known from the local array and its borrow. */
+type ContainedBorrowAccesses = ReadonlySet<LoadOperation | StoreOperation>;
+
+/** Skip only a typed access recorded in the borrow proof. */
+function isContainedBorrowAccess(
+  operation: SemanticOperation,
+  accesses: ContainedBorrowAccesses | undefined,
+): boolean {
+  return (
+    (operation.kind === "load" || operation.kind === "store") && accesses?.has(operation) === true
+  );
+}
 
 /** The capability whose second argument is a byte read by the VIC as a sprite pointer. */
 export const SPRITE_POINTER_CAPABILITY = "c64.vic.setSpritePointer";
@@ -101,13 +115,13 @@ function mayTouchSpritePointers({ start, end }: StorageRange): boolean {
  * The raw write itself is still emitted with its original address and width.
  * Final addresses and any compiler-private overlaps remain the responsibility
  * of the selected-layout check.
- * @param containedBorrowRead An exact borrow load already checked against every caller's count.
+ * @param containedBorrowAccesses Exact borrow accesses with proved extents.
  */
 export function isBoundedCpuSelectorStore(
   write: MemoryWriteOperation,
   body: ScannedBody,
   walk: ProgramWalk,
-  containedBorrowRead?: LoadOperation,
+  containedBorrowAccesses?: ContainedBorrowAccesses,
 ): boolean {
   if (walk.hasResidentAssets) return false;
   const literal = literalResolver(body.definitions);
@@ -148,7 +162,7 @@ export function isBoundedCpuSelectorStore(
               vicFieldTransformOf(operation.capability) === "vic-screen-select" ||
               (operation.effect !== "pure" &&
                 !FIXED_C64_CAPABILITIES.has(operation.capability)))) ||
-          (operation !== containedBorrowRead &&
+          (!isContainedBorrowAccess(operation, containedBorrowAccesses) &&
             placeUses(operation).some((use) => placeMayEscapeRoot(use, bound)))
         )
           return false;
@@ -229,23 +243,24 @@ export function rawSelectorReadMayObserve(
 }
 
 /**
- * Classify a typed byte load's sole consumer. An optional borrowed load has
- * already been proved in bounds for every invocation of its callee.
+ * Classify a typed byte load's sole consumer. Optional borrow accesses have
+ * already been proved in bounds for every invocation.
  */
 export function terminalSelectorLoad(
   load: LoadOperation,
   body: ScannedBody,
   walk: ProgramWalk,
-  containedBorrowRead?: LoadOperation,
+  containedBorrowAccesses?: ContainedBorrowAccesses,
 ): "sprite" | "cpu" | undefined {
   const use = onlyUse(load.result, body);
   if (
     use?.kind === "memory-write" &&
     use.value === load.result &&
-    isBoundedCpuSelectorStore(use, body, walk, containedBorrowRead)
+    isBoundedCpuSelectorStore(use, body, walk, containedBorrowAccesses)
   )
     return "cpu";
-  return terminalSelectorUse(load.result, body, walk, "decimal", containedBorrowRead) === "sprite"
+  return terminalSelectorUse(load.result, body, walk, "decimal", containedBorrowAccesses) ===
+    "sprite"
     ? "sprite"
     : undefined;
 }
@@ -655,14 +670,14 @@ export function terminalRamBranches(
  * The decimal RAM result still requires a final layout check against generated
  * storage. The XOR sprite proof also checks possible pointer readback separately.
  * An undefined result keeps the existing visibility fallback.
- * @param containedBorrowRead An exact borrow load already checked against every caller's count.
+ * @param containedBorrowAccesses Exact borrow accesses with proved extents.
  */
 export function terminalSelectorUse(
   value: ValueId,
   body: ScannedBody,
   walk: ProgramWalk,
   proof: "decimal" | "xor" = "decimal",
-  containedBorrowRead?: LoadOperation,
+  containedBorrowAccesses?: ContainedBorrowAccesses,
 ): "sprite" | TerminalRamWrite | undefined {
   const use = onlyUse(value, body);
   const sprite =
@@ -750,7 +765,7 @@ export function terminalSelectorUse(
           }
         }
         if (
-          operation !== containedBorrowRead &&
+          !isContainedBorrowAccess(operation, containedBorrowAccesses) &&
           placeUses(operation).some((use) => placeMayEscapeRoot(use, bound))
         )
           return undefined;

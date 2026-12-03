@@ -230,3 +230,15 @@ retain one `$0100` load directly after pointer publication. The 16
 saved-status builds still report `E10273`. The final host and serial
 VICE checks passed. These guard artifacts do not establish timed stack
 readback.
+
+The write-through follow-up found one initializer false refusal. The
+declaration's literal is constructed in the fresh local, and the synthetic
+completion store has no separate root type. Two new literal controls failed
+on the draft. The final proof admits only the exact completion store after
+checking its sole use, same whole root and declared type. The original
+multiple-call test now uses a typed second load with an unrestricted
+displacement, so raw address escape cannot independently mask the
+call-site guard. Fix-only reviews and final host/VICE checks cleared both
+boundaries. The caller-side accumulator forwarding witness also belongs
+to [#245](https://github.com/blendsdk/blend65/issues/245); forwarding
+starts at the caller's load after the call.

@@ -153,3 +153,22 @@ the previous byte-exact authority assertions as historical checks and keep the
 active qualified expert release unchanged. No existing warning predicate,
 runtime behavior, language feature, or other protected test is part of this
 request.
+
+## AR-P7 (runtime) — Forward one-slot charset placement
+
+**Status:** Pending. AR-P1 approved the backward case only.
+
+The [current public recheck](07-correctness-queue.md#current-201-residuals-after-trailing-bss-retry)
+on PAL/6581 puts the first slot at `$3800` even after a source write of
+standard text mode. The arithmetic advances the positioned charset field
+from `$0E` to `$10`, selecting the charset at `$0000`. Naming both slots
+instead puts them at `$2000` and `$2800`, with the live pad at `$3000`.
+The trailing BSS retry makes that arrangement feasible without a pin.
+
+**Recommendation:** Authorize a separate bounded forward placement
+attempt for a one-slot step inside the same automatic array after proved
+standard text mode. Use the existing retry to select a valid layout for
+both slots. Preserve the source byte arithmetic and write order. If no
+such layout is feasible, keep the current acceptance behavior; this
+slice does not authorize a new refusal. Wrapped or non-text forms and
+the stock-mode-only witness remain separate. Existing oracles stay frozen.

@@ -623,8 +623,8 @@ assembled addresses, not VIC output.
 | Issue | Recheck and control | Disposition |
 | --- | --- | --- |
 | [#188](https://github.com/blendsdk/blend65/issues/188) | The reported 64-byte module initializer and cross-function module store both place at `$2000`. Both failed with 9,000 bytes, while direct publication still built. | The [bare module-byte correction](#bounded-module-byte-crossings-188) accepts the large typed publication and CPU-only cases. Unproved alias and readback routes retain the fallback. |
-| [#193](https://github.com/blendsdk/blend65/issues/193) | Both the reported indirect source and its direct-call control build with the 18,000-byte sheet at `$0AC0`. With an additional 2,400 live bytes ahead of the sheet, the indirect case places it at `$1D80`, while the direct case places it at `$1400`. | The exact refusal did not reproduce. The unrelated same-signature call still changes placement unnecessarily under pressure. |
-| [#194](https://github.com/blendsdk/blend65/issues/194) | A 9,000-byte sheet failed E10273 when its selector was read through a one-element array lent to a CPU-only or sprite helper. | The [direct borrowed reader](#bounded-byte-array-reader-194) passes both public cases. Writing the byte through a borrowed formal still needs a reverse call-to-caller proof. |
+| [#193](https://github.com/blendsdk/blend65/issues/193) | On `15621239` all four PAL/6581 modes build both the reported indirect source and its direct-call control with the 18,000-byte sheet at `$0AC0`. With 2,400 live bytes ahead of the sheet, the indirect case places it at `$1D80`, and the direct case at `$1400`. | The exact refusal did not reproduce. The unrelated same-signature call still changes placement unnecessarily under pressure. |
+| [#194](https://github.com/blendsdk/blend65/issues/194) | A 9,000-byte sheet failed E10273 both when a callee read its selector through a local array and when a callee wrote the selector for its caller. | The [direct reader](#bounded-byte-array-reader-194) and [write-through](#bounded-write-through-borrow-194) checkpoints pass their public CPU and sprite witnesses. Opaque aliases retain the placement fallback. |
 | [#199](https://github.com/blendsdk/blend65/issues/199) | `$C000 + word(i)` with byte `i` failed E10273; the fixed `$C000` case builds at `$0A80`. `$0700 + word(i)` also fails and can genuinely reach the pointer table at `$07F8–$07FF`. | The [bounded CPU-write repair](#computed-cpu-ram-write-199) accepts the proved ordinary byte and word stores. A possible pointer destination or source relay retains the fallback. |
 | [#202](https://github.com/blendsdk/blend65/issues/202) | An ordinary charset builds at `$2000` on its own. A live `place(at: $4100) const tail: byte[1] = [17];` makes the mutable charset fail with a visibility E10273; pinning it at `$2000` also fails. The non-VIC control places the mutable charset at `$4101`. | The loaded prefix includes the padding before the tail, so this exact mutable case has no legal placement. A separate [feasible BSS order](#feasible-trailing-bss-layout-202) reproduces the allocator defect with the same charset. |
 
@@ -833,10 +833,64 @@ and 693/687 in the other modes. The sprite path still spills and reloads
 the borrowed byte. The equivalent direct accumulator transfer saves six
 instruction bytes and eight nominal cycles after the same borrow load,
 and no longer needs that value home if nothing else reads it. This is
-local lowering debt; the borrow ABI and all pointer effects remain live.
+local lowering debt tracked in [#245](https://github.com/blendsdk/blend65/issues/245);
+the borrow ABI and all pointer effects remain live.
 
 The reverse shape still reproduces: `fill(xs)` stores the selector through
 its borrowed parameter, then the caller reads `xs[0]`. On PAL/6581 and
 NTSC/8580, both CPU and sprite consumers fail `E10273` for 9,000 bytes;
 each 64-byte control builds at `$2000`. This is a separate unresolved
 store-to-caller alias.
+
+### Bounded write-through borrow (#194)
+
+The independently authored host and VICE suites reproduced four host and
+two VICE build refusals on `15621239`. Eight host controls passed, and the
+direct VICE control rendered both expected rows. The new proof binds the
+exact borrowed byte store to its single named call and fixed local actual.
+It accounts for all caller reads of the same cell, including a read before
+the call that can observe a previous iteration. No last-writer or single
+dynamic invocation assumption is needed. A literal array initialization
+still undergoes ordinary bounds checks; only its exact same-root completion
+store uses the declared local extent. Other aliases, additional static call
+sites and raw readback retain the earlier fallback.
+
+The final build and typecheck, 21 focused implementation, 64 directed host
+and 10 serial VICE cases passed. The broader pre-initializer check passed
+547 compiler semantics and 459 host integration cases. The new host and
+VICE oracle SHA-256 values are
+`875c8fc23f43c7e9492302dceb726dc4102475eb687e0c3da61cb9d9d017e4c6` and
+`b8b32c518e9566a467233349051e9a34f2ca3c2f7c67dbd65ae02efd246e3881`.
+PAL/6581 VICE observed one ordered pointer store and both rows changing
+from their backing RAM, and separately one exact `$C000` store with
+unchanged neighbours. The observation ends at startup restore entry.
+VICE-verified / hardware-unverified.
+
+All four cooperative profiles and modes accept 64 write-through artifacts:
+CPU-only, direct sprite, loop with an earlier read, and the same loop with
+literal initialization. The first sprite block starts at `$2000` and the
+CPU-only sheet at `$1440`. The 16 direct controls match the retained
+baseline PRG, ASM, memory and costs; 32 alias refusals match their
+diagnostics. The PAL/6581 `none` sprite/CPU PRGs are 691/685 bytes
+including the load header and the other modes are 700/694. The caller-side
+sprite path retains the same six-byte/eight-cycle temporary spill and
+reload gap as the typed sink tracked in #245. This is placement
+correctness, with unchanged call, array count and volatile operations.
+
+### Current #201 residuals after trailing BSS retry
+
+These public builds use PAL/6581 `none` on `15621239`. They establish
+placement and register interpretation; they are not new glyph observations.
+
+| Case | Selected layout and consequence |
+| --- | --- |
+| Backward step relying on stock startup mode | The first slot still starts at `$1800`, under character ROM. The profile does not make the incoming text mode a general source premise. |
+| Forward step after `poke($D011, $1B)` with live 10,000-byte padding | The array starts at `$3800`. The encoded charset field `$0E + 2` becomes `$10`, selecting the charset at `$0000` rather than the next object slot. |
+| Proved two-slot feasibility control | Naming both slots places the charset at `$2000` and the pad at `$3000` using the #202 retry. No pins are required. |
+
+AR-P1 approved the backward case only and preserves forward, wrapped and
+non-text arithmetic. The now-feasible forward witness supports a separate
+bounded ruling: try both same-object slots for a one-step forward write
+only after proved standard text mode, with no change to the original
+byte arithmetic. An authorization for that slice does not establish a
+stock-mode premise or permit new refusals for wrapped or non-text writes.

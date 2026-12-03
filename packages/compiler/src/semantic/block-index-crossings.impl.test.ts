@@ -93,16 +93,31 @@ function main(): void { let p: fn(byte): void = &publish; p(lo(&sheet / 64)); }`
     ).toEqual({ align: 64, fetched: [{ offset: 0, bytes: 9000 }] });
   });
 
-  // An array parameter is a borrow of the caller's object, so writing the number
-  // through one puts it in storage whose reads are in a caller this walk is not
-  // standing in.
-  it("demands the whole object when the number is written through a borrow", () => {
+  // The exact writer's borrowed byte can be read in its sole caller.
+  it("follows a selector written through a direct borrowed element", () => {
     expect(
       provedFor(
         `module Game;
 let sheet: byte[9000];
 function fill(frames: byte[]): void { frames[0] = lo(&sheet / 64); }
 function main(): void { let frames: byte[2]; fill(frames); c64.vic.setSpritePointer(0, frames[0]); }`,
+        "sheet",
+      ),
+    ).toEqual({ align: 64, fetched: FIRST_SPRITE_BLOCK });
+  });
+
+  // A second actual can have readers beyond this direct write-through proof.
+  it("retains the whole demand when a borrowed writer has multiple static callers", () => {
+    expect(
+      provedFor(
+        `module Game;
+let sheet: byte[9000];
+function fill(frames: byte[]): void { frames[0] = lo(&sheet / 64); }
+function main(): void {
+  let frames: byte[2]; let other: byte[2];
+  fill(frames); c64.vic.setSpritePointer(0, frames[0]);
+  fill(other); c64.vic.setSpritePointer(1, other[0] + peek($0400));
+}`,
         "sheet",
       ),
     ).toEqual({ align: 64, fetched: [{ offset: 0, bytes: 9000 }] });

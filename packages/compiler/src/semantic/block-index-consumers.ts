@@ -15,7 +15,7 @@ import {
 import { couldBeSpritePointer } from "../target/vic-fetch.js";
 import { operationValueUses } from "./lower-control.js";
 import type { ProgramWalk, ScannedBody } from "./block-index-program.js";
-import { terminalBorrowedByteUse } from "./block-index-borrow.js";
+import { terminalBorrowedByteUse, terminalBorrowedByteWrite } from "./block-index-borrow.js";
 import {
   SPRITE_POINTER_CAPABILITY,
   isBoundedCpuSelectorStore,
@@ -791,8 +791,18 @@ function collectLoadedSelectorReach(
     }
     reach.escaped = true;
   }
-  if (body.parameters.some((parameter) => parameter.key === written && parameter.borrowed))
+  if (body.parameters.some((parameter) => parameter.key === written && parameter.borrowed)) {
+    const store = at?.block.operations[at.index];
+    const terminal =
+      store?.kind === "store" && state.sign === 1
+        ? terminalBorrowedByteWrite(store, body, walk)
+        : undefined;
+    if (terminal !== undefined) {
+      if (terminal === "sprite") reach.displacements.add(state.offset);
+      return;
+    }
     reach.escaped = true;
+  }
   // Without the position of the write, nothing can be proved about what
   // replaces it, so every read of the object stays in scope.
   const replaced = at === null ? null : definiteReplacement(place, width, at, body, walk);
