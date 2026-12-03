@@ -625,7 +625,7 @@ assembled addresses, not VIC output.
 | [#188](https://github.com/blendsdk/blend65/issues/188) | The reported 64-byte module initializer and cross-function module store both place at `$2000`, as does the direct-helper control. Changing to 9,000 bytes reproduces E10273 for both module routes. | The original small cases no longer place behind character ROM. The whole-object fallback still refuses larger legal objects. |
 | [#193](https://github.com/blendsdk/blend65/issues/193) | Both the reported indirect source and its direct-call control build with the 18,000-byte sheet at `$0AC0`. With an additional 2,400 live bytes ahead of the sheet, the indirect case places it at `$1D80`, while the direct case places it at `$1400`. | The exact refusal did not reproduce. The unrelated same-signature call still changes placement unnecessarily under pressure. |
 | [#194](https://github.com/blendsdk/blend65/issues/194) | The 9,000-byte sheet fails E10273 when its block byte is placed in a one-element array lent to the CPU-only helper. A scalar parameter control builds at `$0A80`. | Reproduced. Following a borrowed object requires a separate alias proof from following scalar values. |
-| [#199](https://github.com/blendsdk/blend65/issues/199) | `$C000 + word(i)` with byte `i` fails E10273; the fixed `$C000` case builds at `$0A80`. `$0700 + word(i)` also fails and can genuinely reach the pointer table at `$07F8–$07FF`. | Reproduced. Reuse the bounded raw-access footprint for the entire write. Missing a pointer slot or an explicitly placed object's extent is insufficient on its own: a later memory read can still publish the value, as the #198 review showed. |
+| [#199](https://github.com/blendsdk/blend65/issues/199) | `$C000 + word(i)` with byte `i` failed E10273; the fixed `$C000` case builds at `$0A80`. `$0700 + word(i)` also fails and can genuinely reach the pointer table at `$07F8–$07FF`. | The [bounded CPU-write repair](#computed-cpu-ram-write-199) accepts the proved ordinary byte and word stores. A possible pointer destination or source relay retains the fallback. |
 | [#202](https://github.com/blendsdk/blend65/issues/202) | An ordinary charset builds at `$2000` on its own. A live `place(at: $4100) const tail: byte[1] = [17];` makes the mutable charset fail with a visibility E10273; pinning it at `$2000` also fails. The non-VIC control places the mutable charset at `$4101`. | The loaded prefix includes the padding before the tail, so this exact mutable case has no legal placement. A separate [feasible BSS order](#feasible-trailing-bss-layout-202) reproduces the allocator defect with the same charset. |
 
 ### Feasible trailing BSS layout (#202)
@@ -676,3 +676,61 @@ After the replay correction, build, typecheck, 189 layout/selection cases,
 11 serialized VICE cases passed. The two new specification-oracle SHA-256
 values are `4e3e1c2e9bcade951e42cd6840f23160fa825d35e8df004ad51288f2a451d609`
 and `e902a4eae6399c35a2fa2abdcf6b82d4df217e812dfd0073af08676510965ad7`.
+
+### Computed CPU RAM write (#199)
+
+The original byte case and a disjoint word variant failed `E10273` on
+`13ce7631`. A fixed `$C000` store built and executed. A C or Rust raw access
+with an unsigned byte offset also has a finite address range; on the selected
+6510, widening that byte adds no sign bits. Use the existing raw footprint
+query to check each accessed byte after 16-bit wrapping.
+
+The placement exception requires ordinary resident RAM, no possible pointer
+slot or conflicting fixed object, and no known source route to publish the
+stored number. An in-bounds typed write can still publish a pointer when the
+program relocates its screen: the review reproduced an automatic sheet at
+`$1000` and a screen at `$3400` after a relay through element 1016. The final
+proof retains the fallback for that route, its register mirrors, VIC banking
+or CPU I/O mapping changes, unresolved effects and separate resident assets.
+This is a source visibility proof. It makes no claim that a computed write
+misses every generated frame or startup save byte. AR-P3 and the final-layout
+warning remain in force; AR-P5's exact terminal-store check is unchanged.
+
+The two new independent oracles have SHA-256
+`ee9f0d59f1fc9ec1fd762972540c0fa02e90080bd35fdbaa58039ca576b65e26`
+and `3036bc0af710759bd2b828e855ac7896768fdc28fe003071c5749161c433fd59`.
+Build, typecheck, 545 compiler semantic, 397 host integration and 13 serial
+VICE cases pass. The new VICE cases observe one read before the byte store at
+both index endpoints and one read before the two ordered word stores at
+`$C0FF/$C100`. The fixed control performs only its store. Neighbouring RAM
+is unchanged. This is CPU-write evidence, not sprite fetch evidence, and
+is VICE-verified / hardware-unverified.
+
+Across four modes the exact fixed control matches the baseline PRG, ASM,
+memory and costs. Twelve computed builds are accepted. Twenty-eight
+refusals match exactly, including second-byte pointer overlap, address wrap,
+sign extension, typed readback and relocated-screen readback through both
+the normal and mirrored register addresses.
+
+The final-layout warning now shares the unsigned-byte proof. The independent
+compile-only [warning oracle](../../../../../test/rd04/raw-write-ownership-byte-offset.spec.test.ts)
+(`defd152723f564df1cc41af40bd18a0b1e3009eba49449c063f543b905e669ec`)
+was red on both unmasked cases and green on the masked and mixed-overlap
+controls. All four now pass through both `check` and `build`. The full-span
+`W10213` names `$C000–$C0FF` only when every start hits selected private
+storage. The final follow-up passed 45 directed integration cases, including
+the existing `E10277` and `E10273` controls, and repeated the four bounded
+CPU-write cases in serial VICE on the final candidate.
+Across the four modes, twelve warning probes (unmasked, masked and mixed)
+keep their exact PRG, ASM, memory and costs. The four unmasked builds gain
+only the warning; the masked and mixed controls retain their diagnostics.
+
+The byte case emits 672 PRG bytes in `none` and 680 in the other modes; the
+word adds five bytes. The byte main path through the return jump takes
+41 bytes/55 nominal cycles in `none` and 39/53 otherwise. An equivalent
+expert `LDX`/`LDA`/`STA abs,X` path is 11 bytes/14 cycles and needs no
+pointer scratch. For the word, the expert stores the high byte using
+`$C001,X` after the low byte, reaching 16 bytes/21 cycles. These are local
+CPU costs. The measured address-selection gap belongs with
+[#140's ordinal raw-write debt](https://github.com/blendsdk/blend65/issues/140);
+this correctness change adds no runtime work or optimization pass.

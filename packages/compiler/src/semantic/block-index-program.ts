@@ -84,6 +84,8 @@ interface CallSite {
 export interface ProgramWalk {
   /** Selected CPU for placement proofs that depend on exact instruction results. */
   readonly cpuId: CpuFacts["id"] | undefined;
+  /** Resident assets are placed separately and are absent from the source object inventory. */
+  readonly hasResidentAssets: boolean;
   /** Function and initializer bodies in declaration order. */
   readonly bodies: readonly ScannedBody[];
   /** Call sites that keep a result, by callee identity. */
@@ -257,6 +259,7 @@ export function scanProgram(
   functions: readonly SemanticFunction[],
   globals: readonly SemanticGlobal[],
   cpuId?: CpuFacts["id"],
+  hasResidentAssets = true,
 ): ProgramWalk {
   const scanned = [
     ...functions.map((fn) =>
@@ -291,6 +294,7 @@ export function scanProgram(
   }
   return Object.freeze({
     cpuId,
+    hasResidentAssets,
     bodies: Object.freeze(scanned.map(({ body }) => body)),
     callSites,
     bodiesByOwner,

@@ -125,6 +125,29 @@ export function ordinalBoundResolver(
   };
 }
 
+/**
+ * Extend the ordinary ordinal proof for raw addresses. An unsigned byte
+ * contributes at most 255, even if it comes from a runtime load. Widening it
+ * with zero extension preserves that limit; sign extension does not.
+ */
+export function rawAddressBoundResolver(
+  definitions: ReadonlyMap<ValueId, SemanticOperation>,
+  literal: (value: ValueId) => bigint | undefined,
+): (value: ValueId) => bigint | undefined {
+  const ordinalBound = ordinalBoundResolver(definitions, literal);
+  return (value) => {
+    const bounded = ordinalBound(value);
+    if (bounded !== undefined) return bounded;
+    const definition = definitions.get(value);
+    const source =
+      definition?.kind === "convert" && definition.conversion === "zero-extend"
+        ? definitions.get(definition.operand)
+        : definition;
+    const integer = source !== undefined && "integer" in source ? source.integer : null;
+    return integer?.width === 8 && !integer.signed ? 0xffn : undefined;
+  };
+}
+
 /** Test every accessed byte independently, including a word crossing $FFFF to $0000. */
 export function rawMayObserve(
   address: bigint | undefined,
@@ -169,8 +192,8 @@ function wrappedRawRanges(
 
 /**
  * Prove a literal address, an existing unsigned bound, or a literal-plus-bounded ordinal.
- * No mutable load or source array extent supplies a bound by itself. Unknown inputs
- * remain unknown; this query does not change the operation or its volatile effects.
+ * A source array extent does not supply an index bound. Unknown inputs remain
+ * unknown; this query does not change the operation or its volatile effects.
  * @param operation Original raw read/write with modulo-65536 addresses.
  * @param definitions Once-indexed source value definitions for this body.
  * @param literal Existing exact literal/conversion query.

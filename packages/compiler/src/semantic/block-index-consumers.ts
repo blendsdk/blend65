@@ -17,6 +17,7 @@ import { operationValueUses } from "./lower-control.js";
 import type { ProgramWalk, ScannedBody } from "./block-index-program.js";
 import {
   SPRITE_POINTER_CAPABILITY,
+  isBoundedCpuSelectorStore,
   restoredXorSpriteUse,
   terminalBooleanArguments,
   terminalRamBranches,
@@ -530,12 +531,8 @@ function composedIntoAnObject(
  * byte somewhere of its own choosing, and nothing about that makes the video
  * chip fetch this object.
  *
- * Any other address is a route this pass does not follow. It deliberately does
- * not try to resolve the address back to a named place first, because doing so
- * could never answer differently: writing through the address of an object
- * requires taking that address, and an object whose address exists already
- * escapes for that reason alone. A mutation confirmed it — removing the
- * resolution changed no case — so the simpler rule is the honest one.
+ * A computed address keeps the visibility fallback unless the full access
+ * stays in CPU RAM and the program has no other route to sprite publication.
  */
 function writeThroughAddress(
   operation: Extract<SemanticOperation, { readonly kind: "memory-write" }>,
@@ -549,7 +546,7 @@ function writeThroughAddress(
   if (operation.value !== value) return;
   const address = constantValue(body.definitions.get(operation.address), body.definitions);
   if (address === null) {
-    reach.escaped = true;
+    if (!isBoundedCpuSelectorStore(operation, body, walk)) reach.escaped = true;
     return;
   }
   // Two constant addresses are not ordinary processor work. One is a byte the

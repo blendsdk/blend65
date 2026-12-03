@@ -414,6 +414,7 @@ function displacedCharsetDemand(
  * @param cpuId Selected CPU, required to use CPU-specific selector identities.
  * @param terminalRamWrites Collect source routes still requiring final placement proof.
  *   Without a collector, raw terminal stores keep the conservative visibility demand.
+ * @param hasResidentAssets Whether separate asset placement may occupy raw CPU addresses.
  * @returns The globals with any proved alignment demand applied.
  */
 export function alignBlockIndexStorage(
@@ -422,6 +423,7 @@ export function alignBlockIndexStorage(
   entry?: BindingId,
   cpuId?: CpuFacts["id"],
   terminalRamWrites?: TerminalRamPlacementCheck[],
+  hasResidentAssets = true,
 ): readonly SemanticGlobal[] {
   const byKey = new Map(globals.map((global) => [bindingIdentityKey(global.id), global] as const));
   const unreachable = definitelyUnreachable(functions, globals, entry);
@@ -431,7 +433,7 @@ export function alignBlockIndexStorage(
     if (known === undefined) demands.set(key, [demand]);
     else known.push(demand);
   };
-  const walk = scanProgram(functions, globals, cpuId);
+  const walk = scanProgram(functions, globals, cpuId, hasResidentAssets);
   let stableVicAccess: boolean | undefined;
   const scan = (body: ScannedBody): void => {
     const { blocks, definitions } = body;

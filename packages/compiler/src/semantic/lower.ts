@@ -278,6 +278,7 @@ export function buildSemanticProgram(
     mainCandidates[0]!.id,
     options.cpuId,
     terminalRamWrites,
+    frontend.assets.some(({ kind }) => kind === "resident-asset"),
   );
   const program: SemanticProgram = Object.freeze({
     main: mainCandidates[0]!.id,

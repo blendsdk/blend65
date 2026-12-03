@@ -3,10 +3,13 @@ import type { StorageRange } from "../storage/storage-types.js";
 import { CBM_PRG } from "../target/c64-kernal.js";
 import { couldBeSpritePointer, vicFieldTransformOf } from "../target/vic-fetch.js";
 import {
+  FIXED_C64_CAPABILITIES,
   literalResolver,
   ordinalBoundResolver,
   placeMayEscapeRoot,
   placeUses,
+  rawAccessFootprint,
+  rawAddressBoundResolver,
   rawMayObserve,
 } from "./aggregate-place-proof.js";
 import type { ProgramWalk, ScannedBody } from "./block-index-program.js";
@@ -15,6 +18,7 @@ import type { Definitions } from "./block-index-values.js";
 import { operationValueUses } from "./lower-control.js";
 import type {
   CallOperation,
+  MemoryWriteOperation,
   SemanticBlock,
   SemanticOperation,
   TerminalRamWrite,
@@ -31,6 +35,15 @@ const VIC_REGISTER_END = 0xd03f;
 const VIC_MEMORY_CONTROL = 0xd018;
 const VIC_BORDER_COLOR = 0xd020;
 const VIC_LAST_SPRITE_COLOR = 0xd02e;
+/** Writes to these addresses can change which source object contains the pointer table. */
+const VIC_SCREEN_MAPPING_WINDOWS = [
+  { start: 0x00, end: 0x01 },
+  { start: 0xdd00, end: 0xddff },
+  ...Array.from({ length: 16 }, (_, mirror) => ({
+    start: VIC_MEMORY_CONTROL + mirror * 0x40,
+    end: VIC_MEMORY_CONTROL + mirror * 0x40,
+  })),
+];
 /** Each 64-byte VIC register mirror contains the same palette registers. */
 const VIC_PALETTE_WINDOWS = Array.from({ length: 16 }, (_, mirror) => ({
   start: VIC_BORDER_COLOR + mirror * 0x40,
@@ -44,6 +57,91 @@ const POSSIBLE_SELECTOR_RAM = [
   { start: CBM_PRG.residentStart, end: CBM_PRG.residentEnd },
 ];
 const SELECTOR_READBACK_WINDOWS = [...POSSIBLE_SELECTOR_RAM, ...VIC_PALETTE_WINDOWS];
+
+/**
+ * A screen matrix is 1 KiB aligned in any VIC bank. Every possible pointer
+ * byte is among the last eight bytes of one such matrix.
+ */
+function mayTouchSpritePointers({ start, end }: StorageRange): boolean {
+  return end >= (start & 0xfc00) + 0x03f8;
+}
+
+/**
+ * Prove that a computed write of a selector is ordinary CPU work. Its whole
+ * access must stay in resident RAM away from pointer bytes, and source code
+ * must not provide another route for the RAM value to reach a sprite pointer.
+ * The raw write itself is still emitted with its original address and width.
+ * Final addresses and any compiler-private overlaps remain the responsibility
+ * of the selected-layout check.
+ */
+export function isBoundedCpuSelectorStore(
+  write: MemoryWriteOperation,
+  body: ScannedBody,
+  walk: ProgramWalk,
+): boolean {
+  if (walk.hasResidentAssets) return false;
+  const literal = literalResolver(body.definitions);
+  const ranges = rawAccessFootprint(
+    write,
+    body.definitions,
+    literal,
+    rawAddressBoundResolver(body.definitions, literal),
+  );
+  if (
+    ranges === null ||
+    ranges.some(
+      (range) =>
+        range.start < CBM_PRG.residentStart ||
+        range.end > CBM_PRG.residentEnd ||
+        mayTouchSpritePointers(range),
+    ) ||
+    walk.placedObjects.some(({ start, size }) => {
+      const end = start + size - 1;
+      return (
+        mayTouchSpritePointers({ start, end }) ||
+        ranges.some((range) => range.start <= end && range.end >= start)
+      );
+    })
+  )
+    return false;
+
+  for (const scanned of walk.bodies) {
+    const exact = literalResolver(scanned.definitions);
+    const bound = rawAddressBoundResolver(scanned.definitions, exact);
+    for (const { operations } of scanned.blocks) {
+      for (const operation of operations) {
+        if (operation === write) continue;
+        if (
+          operation.kind === "load-unit" ||
+          (operation.kind === "platform" &&
+            (operation.capability === SPRITE_POINTER_CAPABILITY ||
+              vicFieldTransformOf(operation.capability) === "vic-screen-select" ||
+              (operation.effect !== "pure" &&
+                !FIXED_C64_CAPABILITIES.has(operation.capability)))) ||
+          placeUses(operation).some((use) => placeMayEscapeRoot(use, bound))
+        )
+          return false;
+        if (operation.kind === "memory-write") {
+          const other = rawAccessFootprint(operation, scanned.definitions, exact, bound);
+          // A typed write inside a screen object can become a pointer store
+          // when software selects that matrix. Its index is still in bounds.
+          if (
+            other === null ||
+            other.some(
+              (range) =>
+                mayTouchSpritePointers(range) ||
+                VIC_SCREEN_MAPPING_WINDOWS.some(
+                  ({ start, end }) => range.start <= end && range.end >= start,
+                ),
+            )
+          )
+            return false;
+        }
+      }
+    }
+  }
+  return true;
+}
 
 /** Require one operation consuming the value directly; a return can hide further uses. */
 function onlyUse(value: ValueId, body: ScannedBody): SemanticOperation | undefined {

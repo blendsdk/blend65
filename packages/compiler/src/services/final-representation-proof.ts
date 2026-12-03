@@ -6,8 +6,8 @@ import { projectDiagnostic, sortDiagnostics } from "../project/diagnostics.js";
 import type { ProjectDiagnostic } from "../project/types.js";
 import {
   literalResolver,
-  ordinalBoundResolver,
   rawAccessFootprint,
+  rawAddressBoundResolver,
   valueDefinitions,
 } from "../semantic/aggregate-place-proof.js";
 import { terminalBooleanArguments, terminalRamBranches } from "../semantic/block-index-terminal.js";
@@ -334,7 +334,7 @@ export function provedRawWrites(
     );
     if (operations.length === 0) continue;
     const literal = literalResolver(definitions);
-    const bound = ordinalBoundResolver(definitions, literal);
+    const bound = rawAddressBoundResolver(definitions, literal);
     for (const operation of operations) {
       if (seen.has(operation)) continue;
       seen.add(operation);

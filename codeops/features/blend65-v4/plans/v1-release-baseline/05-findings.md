@@ -181,3 +181,15 @@ cycles; the typed store still takes 18 bytes and 30 cycles. The typed store
 can forward the live byte in A, then drop the private home if storage closure
 proves that no use remains. Correctness verification does not count this as an
 optimization win.
+
+## Computed CPU RAM write (#199)
+
+| Finding | Evidence and correction |
+| --- | --- |
+| RV-001 / TP-001: relocated screen relay | The first draft accepted an aligned sheet at `$1000` and a screen at `$3400` even though `screen[1016]` published the RAM readback. The independent host oracle failed on this draft. The final proof retains the placement fallback when source can select another screen or bank, including mirrored register writes and typed screen selection. Separately placed resident assets also retain the fallback. Correctness and target fix reviews cleared this boundary. |
+| SF-001: unsigned offset warning | Placement knew a widened byte's range but the warning required an explicit mask. The independent oracle failed both unmasked cases through both public APIs. Sharing the bound keeps the final-layout ownership and every-start checks intact. Both fix reviews cleared the change; the final host and artifact checks passed. |
+| MC-001: inherited indirect store cost | A bounded CPU-only byte store still builds a full pointer and consumes scratch. The [measured comparison](07-correctness-queue.md#computed-cpu-ram-write-199) records the equivalent indexed byte and ordered word paths. The correction changes placement only; follow the existing [#140](https://github.com/blendsdk/blend65/issues/140) address-selection work for parity. |
+
+AR-P3 still governs possible overlap with generated saves or frames; the
+source placement proof does not certify those bytes as disjoint. The exact
+terminal-store check under AR-P5 remains separate.
