@@ -98,7 +98,7 @@ function booleanLoad(value: ValueId, definitions: Definitions): BooleanLoad | un
  * true, false, or unknown, regardless of the number of callers.
  */
 export function terminalBooleanArguments(
-  call: CallOperation,
+  call: Pick<CallOperation, "arguments">,
   definitions: Definitions,
   known?: ReadonlyMap<string, boolean>,
 ): readonly (boolean | undefined)[] {

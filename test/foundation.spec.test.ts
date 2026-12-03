@@ -96,6 +96,14 @@ const boundIdentity = {
   release: "016ed75458a38c4b588d22766724d1e65c680517d31429b97a5e79637a94d81a",
   state: "active",
 };
+/** Exact frozen release immediately before the diagnostic-only specification successor. */
+const warningBaseline = "95007c3e92a5b1c6f09e1fb2ce0524ce846caceb";
+const warningIdentity = {
+  ...boundIdentity,
+  specification: "4da38941daf25ca292c42b753cac285baac4bc33e5c8dcd16db6b3cedbe08da8",
+  normative: "1cec4a1ac4e90f7c81f892d532035a5b77b9400947cd31c751f01bcd9a3f6160",
+};
+const warningSpecificationId = `BLEND65-SPEC-4-${warningIdentity.normative}`;
 const temporaryRoots: string[] = [];
 
 /** Each negative structural input is an ordinary real directory, not a mock filesystem. */
@@ -267,9 +275,7 @@ afterEach(async () => {
 describe("frozen execution authority and salvage ownership", () => {
   // Public build metadata identifies the exact frozen specification and qualified expert baseline.
   it("should expose the frozen specification and expert identities in public build metadata", () => {
-    expect(BUILD_INFO.specificationId).toBe(
-      "BLEND65-SPEC-4-038b70e906c48ad9649793fce39602886fbbf21e3b0f9bdec3b7faaa63fd538b",
-    );
+    expect(BUILD_INFO.specificationId).toBe(warningSpecificationId);
     expect(BUILD_INFO.expertVersion).toBe("2.0.4");
     expect(BUILD_INFO.expertContentCommit).toBe(maintenanceContentCommit);
   });
@@ -328,6 +334,7 @@ describe("frozen execution authority and salvage ownership", () => {
       activeIdentity,
       maintenanceIdentity,
       boundIdentity,
+      warningIdentity,
     ]) {
       for (const key of Object.keys(identity)) {
         const root = await fixture({
@@ -375,10 +382,23 @@ describe("frozen execution authority and salvage ownership", () => {
     const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: repository }).toString().trim();
     const headSpec = committedAuthorityFiles("spec", head);
     const headExpert = committedAuthorityFiles(skillPath, head);
+    const warningBaselineSpec = committedAuthorityFiles("spec", warningBaseline);
+    const warningBaselineExpert = committedAuthorityFiles(skillPath, warningBaseline);
+    expect(
+      candidateViolations(
+        candidateRecord(
+          warningBaselineSpec,
+          warningBaselineExpert,
+          "2.0.4",
+          maintenanceContentCommit,
+        ),
+        boundIdentity,
+      ),
+    ).toEqual([]);
     expect(
       candidateViolations(
         candidateRecord(headSpec, headExpert, "2.0.4", maintenanceContentCommit),
-        head === maintenanceContentCommit ? maintenanceIdentity : boundIdentity,
+        head === warningBaseline ? boundIdentity : warningIdentity,
       ),
     ).toEqual([]);
     // Only expert maps contain the release entry; every specification member remains byte-exact.
@@ -388,8 +408,7 @@ describe("frozen execution authority and salvage ownership", () => {
       { actual: maintenanceSpec, approved: nextSpec },
       { actual: maintenanceExpert, approved: nextExpert },
       { actual: maintenanceContentSpec, approved: nextSpec },
-      { actual: diskSpec, approved: nextSpec },
-      { actual: headSpec, approved: nextSpec },
+      { actual: warningBaselineSpec, approved: nextSpec },
       { actual: diskExpert, approved: maintenanceContentExpert },
       { actual: headExpert, approved: maintenanceContentExpert },
     ]) {
@@ -400,10 +419,24 @@ describe("frozen execution authority and salvage ownership", () => {
         }
       }
     }
+    // The warning changes exactly two normative chapters plus their non-normative identity.
+    for (const actual of head === warningBaseline ? [diskSpec] : [diskSpec, headSpec]) {
+      expect([...actual.keys()].sort()).toEqual([...warningBaselineSpec.keys()].sort());
+      const changed = [...warningBaselineSpec]
+        .filter(([name, bytes]) => !actual.get(name)?.equals(bytes))
+        .map(([name]) => name)
+        .sort();
+      expect(changed).toEqual([
+        "00-normative-inventory.md",
+        "12-intrinsics.md",
+        "14-diagnostics.md",
+      ]);
+      expect(actual.get("00-normative-inventory.md")?.toString()).toContain(warningSpecificationId);
+    }
     expect(
       candidateViolations(
         candidateRecord(diskSpec, diskExpert, "2.0.4", maintenanceContentCommit),
-        boundIdentity,
+        warningIdentity,
       ),
     ).toEqual([]);
   });

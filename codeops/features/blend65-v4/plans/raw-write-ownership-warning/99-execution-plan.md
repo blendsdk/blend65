@@ -3,7 +3,7 @@
 > **Type**: Task (lightweight) · **Feature**: blend65-v4 · **CodeOps Artifact Schema**: 1
 > **Implements**: blend65-v4/T-302
 > **Baseline**: `1375a00d`
-> **Progress**: 1/5 tasks (20%)
+> **Progress**: 5/5 tasks (100%)
 
 ## Approved behavior
 
@@ -44,10 +44,10 @@ out of candidate selection, allocation and emitted code.
 ## Tasks
 
 - [x] Record the approved diagnostic policy and the accepted release risk.
-- [!] **Blocked on [AR-P6](../v1-release-baseline/00-ambiguity-register.md#ar-p6-runtime--authority-for-the-new-raw-write-warning).** Authorize a narrow Chapter 12/14 diagnostic erratum for W10213, with exact identity and oracle bookkeeping.
-- [ ] Independently author and run a failing public oracle for certain overlaps, including the second byte of `pokew`, zero-page and ordinary RAM homes, and a bounded computed address. Keep disjoint, mixed-range, unknown-address, user-storage and MMIO controls green.
-- [ ] Implement and independently review the final layout warning. Preserve existing errors, candidate selection, raw effects and resource costs.
-- [ ] Run the scoped host and serial VICE checks, record identities and update the release roadmap at a green local commit.
+- [x] Authorize the narrow [AR-P6](../v1-release-baseline/00-ambiguity-register.md#ar-p6-runtime--authority-for-the-new-raw-write-warning) diagnostic erratum for W10213, with exact identity and oracle bookkeeping. User approved on 2026-12-03.
+- [x] Independently author and run a failing [public oracle](../../../../../test/rd04/raw-write-ownership-warning.spec.test.ts). On `95007c3e`, all four overlap cases were red solely for absent W10213 on both public routes; all five controls passed.
+- [x] Implement and independently review the final layout warning. Preserve existing errors, candidate selection, raw effects and resource costs. See the [review dispositions](05-findings.md#review-dispositions).
+- [x] Run the scoped host and serial VICE checks, record identities and update the release roadmap. [Final verification](05-findings.md#physical-placement-and-output): 92 focused tests, including 11 serial VICE-tier cases, and 48 exact four-mode artifact comparisons.
 
 **Task verify:** Build and typecheck; run the independent public warning oracle,
 existing final callable and terminal RAM checks, and directed compiler service

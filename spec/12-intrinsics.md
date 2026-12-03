@@ -182,6 +182,21 @@ the access then occurs exactly once in source order relative to every other vola
 and CPU-control effect. Runtime addresses are ordinary legal `word` expressions. The compiler may
 optimize address calculation and storage allocation when those observable rules remain unchanged.
 
+**Compiler-private storage warning:** W10213 identifies a `poke` or `pokew` whose
+write is guaranteed to overlap at least one byte of compiler-private storage in
+the selected final layout. This applies to zero page and ordinary RAM. For a
+word write, either byte can establish the overlap, including a write that wraps
+at the end of the address space. A proved address range warrants the warning
+only when every possible starting address in the range gives an overlap.
+Source-owned storage and ordinary device registers do not qualify. A numerical
+address that could select either private RAM or a device warrants the warning
+only when the memory mapping proves that the write reaches the private RAM.
+
+The warning adds no runtime check and changes neither the write nor its effects.
+An unproved address remains legal; the program is responsible for keeping raw
+writes out of compiler-private storage. An existing error for an independently
+proved violation, such as a lost callable proof, still applies.
+
 ### 3.2 Byte Extraction
 
 | Function | Signature | Effect | Cost |

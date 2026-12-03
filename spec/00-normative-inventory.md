@@ -2,7 +2,7 @@
 
 > **Version**: 4.0
 > **Role**: Non-normative membership and identity record
-> **Frozen identity**: `BLEND65-SPEC-4-038b70e906c48ad9649793fce39602886fbbf21e3b0f9bdec3b7faaa63fd538b`
+> **Frozen identity**: `BLEND65-SPEC-4-1cec4a1ac4e90f7c81f892d532035a5b77b9400947cd31c751f01bcd9a3f6160`
 
 ## Authority Rule
 
@@ -81,7 +81,7 @@ Sort those records by bytewise relative path under `LC_ALL=C`, concatenate them 
 bytes, and SHA-256 the result. The resulting lowercase digest is:
 
 ```text
-038b70e906c48ad9649793fce39602886fbbf21e3b0f9bdec3b7faaa63fd538b
+1cec4a1ac4e90f7c81f892d532035a5b77b9400947cd31c751f01bcd9a3f6160
 ```
 
 This single central identity names the normative corpus. Normative files do not repeat it. Raw

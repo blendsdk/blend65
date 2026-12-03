@@ -1,5 +1,5 @@
 {
-  "specificationIdentity": "BLEND65-SPEC-4-038b70e906c48ad9649793fce39602886fbbf21e3b0f9bdec3b7faaa63fd538b",
+  "specificationIdentity": "BLEND65-SPEC-4-1cec4a1ac4e90f7c81f892d532035a5b77b9400947cd31c751f01bcd9a3f6160",
   "entries": [
     {
       "key": "conformance:15-platform-profile.md#5.1",
@@ -1763,6 +1763,19 @@
       "source": "14-diagnostics.md",
       "owner": "Phase 8",
       "proof": ["test/rd04/diagnostics-warning-records.spec.test.ts"],
+      "disposition": "implemented"
+    },
+    {
+      "key": "diagnostic:W10213",
+      "kind": "diagnostic",
+      "source": "14-diagnostics.md",
+      "owner": "Raw-write ownership warning",
+      "proof": [
+        "test/rd04/raw-write-ownership-warning.spec.test.ts",
+        "test/rd04/raw-write-ownership-reachability.spec.test.ts",
+        "test/rd04/raw-write-ownership-guard.spec.test.ts",
+        "test/rd04/raw-write-ownership-indirect-guard.spec.test.ts"
+      ],
       "disposition": "implemented"
     },
     {

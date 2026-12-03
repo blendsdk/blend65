@@ -4,7 +4,7 @@ export const BUILD_INFO = Object.freeze({
   version: "0.1.0",
   /** Frozen normative language corpus consumed by this rebuild. */
   specificationId:
-    "BLEND65-SPEC-4-038b70e906c48ad9649793fce39602886fbbf21e3b0f9bdec3b7faaa63fd538b",
+    "BLEND65-SPEC-4-1cec4a1ac4e90f7c81f892d532035a5b77b9400947cd31c751f01bcd9a3f6160",
   /** Sole active qualified expert release. */
   expertVersion: "2.0.4",
   /** Qualified expert content, excluding its later release-record binding. */

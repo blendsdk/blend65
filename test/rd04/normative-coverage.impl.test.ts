@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { coverageViolations, readNormativeSourceKeys } from "./normative-coverage-validator.js";
 
 const repository = fileURLToPath(new URL("../../", import.meta.url));
-const identity = "BLEND65-SPEC-4-038b70e906c48ad9649793fce39602886fbbf21e3b0f9bdec3b7faaa63fd538b";
+const identity = "BLEND65-SPEC-4-1cec4a1ac4e90f7c81f892d532035a5b77b9400947cd31c751f01bcd9a3f6160";
 
 /** Narrow a parsed JSON value before accessing its checked fields. */
 function isRecord(value: unknown): value is Record<string, unknown> {

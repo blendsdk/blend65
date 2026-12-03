@@ -126,8 +126,8 @@ would lose the already verified disjoint RAM case.
 
 ## AR-P6 (runtime) — Authority for the new raw-write warning
 
-**Status:** Open. AR-P3 approves the behavior and residual risk. It does not
-amend the frozen diagnostic registry or its protected oracles.
+**Status:** Resolved. The user explicitly approved this diagnostic-only
+freeze exception on 2026-12-03, after the separate AR-P3 policy approval.
 
 [Chapter 14 §1](../../../../../spec/14-diagnostics.md#1-authority-and-ownership)
 is the sole authority for public diagnostic identities. Its active warning
@@ -137,7 +137,7 @@ unregistered source warning bypasses the registry. The earlier
 [E10280/E10281 ruling](../rd-04-language-completion/00-ambiguity-register.md#ar-p27--missing-diagnostic-identities-not-missing-language-rules-runtime)
 required an explicit diagnostic-only exception.
 
-**Recommendation:** Authorize W10213, `Raw memory write overlaps compiler-private
+**Decision:** Authorize W10213, `Raw memory write overlaps compiler-private
 storage at <address_or_ranges>`, at the `poke` or `pokew` expression. Amend only
 `spec/12-intrinsics.md` (the proved trigger and absence of runtime checks),
 `spec/14-diagnostics.md` (the warning entry), and

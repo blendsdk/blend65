@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 const repository = fileURLToPath(new URL("../../", import.meta.url));
 const specRoot = join(repository, "spec");
 const coveragePath = join(import.meta.dirname, "normative-coverage.json");
-const identity = "BLEND65-SPEC-4-038b70e906c48ad9649793fce39602886fbbf21e3b0f9bdec3b7faaa63fd538b";
+const identity = "BLEND65-SPEC-4-1cec4a1ac4e90f7c81f892d532035a5b77b9400947cd31c751f01bcd9a3f6160";
 
 /** Keep fixture edits separate from the checked-in completion record. */
 async function coverageDocument(): Promise<Record<string, unknown>> {
@@ -40,7 +40,7 @@ describe("frozen language coverage", () => {
     expect(new Set(names).size).toBe(names.length);
     expect(keys.filter(({ kind }) => kind === "grammar")).toHaveLength(106);
     expect(keys.filter(({ kind }) => kind === "semantic-rule")).toHaveLength(102);
-    expect(keys.filter(({ kind }) => kind === "diagnostic")).toHaveLength(184);
+    expect(keys.filter(({ kind }) => kind === "diagnostic")).toHaveLength(185);
     expect(keys.filter(({ kind }) => kind === "conformance")).toHaveLength(5);
     expect(keys).toContainEqual(
       expect.objectContaining({

@@ -299,6 +299,7 @@ mutation, control-flow join, failure edge, or alias fact that prevents definite 
 | W10210 | F021 / Ch 01 | `Numeric literal '<literal>' has leading zeros — it is decimal <value>, not octal` |
 | W10211 | Ch 06 | `Shared '<name>' has an unprotected cross-domain read-modify-write that can lose an update` |
 | W10212 | Ch 06 | `Shared multi-byte '<name>' can tear across '<domain_a>' and '<domain_b>' access` |
+| W10213 | Ch 12 §3.1 | `Raw memory write overlaps compiler-private storage at <address_or_ranges>` |
 
 ---
 

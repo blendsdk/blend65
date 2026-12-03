@@ -26,11 +26,15 @@ import { runAcme } from "../tools/acme.js";
 import { discoverAcme } from "../tools/discovery.js";
 import { artifactEvidenceDiagnostic } from "./artifact-evidence-diagnostic.js";
 import { prepareEvidence, sizeCostVector } from "./evidence.js";
-import { validateFinalRepresentation } from "./final-representation-proof.js";
+import {
+  provedRawWrites,
+  rawWriteOwnershipWarnings,
+  validateFinalRepresentation,
+} from "./final-representation-proof.js";
 import { buildD64Image, encodeD64Name } from "../packaging/d64/index.js";
 import type { D64Image } from "../packaging/d64/index.js";
 import { validateSizeObservers } from "./size-observers.js";
-import { tryShorterRasterDispatch } from "./shared-storage.js";
+import { closeSharedStorage, tryShorterRasterDispatch } from "./shared-storage.js";
 import { tryRetainedAddressFallback } from "./size-fallback-address.js";
 import type {
   SizeCostSourceSite,
@@ -670,7 +674,6 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
   const { snapshot, profile } = selectedPipeline;
   if (isCancelled(options.signal)) return { kind: "failure", failure: cancelled() };
   const { layout: baselineLayout, certificate } = selectedShared;
-  const diagnostics = selectedDiagnostics;
   // Selection may have chosen a different representation than the one the
   // reference proved, so the exact published pair is checked once more here.
   const publishedProof = validateFinalRepresentation(
@@ -709,6 +712,10 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
     selectedShared === reference.shared
       ? tryRasterDispatchPublication(source.value, reference, baselineSerialization)
       : { layout: baselineLayout, serialization: baselineSerialization };
+  const diagnostics = Object.freeze([
+    ...selectedDiagnostics,
+    ...rawWriteOwnershipWarnings(selectedPipeline.program, profile, layout),
+  ]);
   const discovered = await discoverAcme({
     ...(options.acmePath === undefined ? {} : { explicitPath: options.acmePath }),
     ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
@@ -925,11 +932,24 @@ export async function checkProject(options: CheckOptions = {}): Promise<CheckRes
   const started = performance.now();
   const checked = await checkPipeline(options);
   if (checked.kind === "failure") return checked.failure;
+  const { program, profile, lowered, certificate, diagnostics } = checked.value;
+  const writes = provedRawWrites(program, profile);
+  // The direct check has no publication candidate. Close its physical placement only
+  // for an actionable address proof; a layout failure supplies no advisory evidence
+  // and does not change the existing pre-layout check result.
+  const shared =
+    writes.length > 0
+      ? closeSharedStorage(lowered.program, lowered.binder, certificate, profile)
+      : undefined;
+  const warnings =
+    shared?.kind === "complete"
+      ? rawWriteOwnershipWarnings(program, profile, shared.layout, writes)
+      : [];
   return Object.freeze({
     kind: "success",
     snapshotSha256: checked.value.snapshot.inputSha256,
-    profileId: checked.value.profile.id,
-    diagnostics: checked.value.diagnostics,
+    profileId: profile.id,
+    diagnostics: Object.freeze([...diagnostics, ...warnings]),
     measurements: measurements(started),
   });
 }
