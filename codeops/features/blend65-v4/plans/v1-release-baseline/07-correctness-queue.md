@@ -958,3 +958,38 @@ forms in all four modes. Those probes did not run in VICE.
 | #193 | The exact public legal-source refusal remains a bounded non-reproduction. Extra live storage shows unnecessary placement for the indirect control; that observation is not a reproduced refusal. |
 | #205 | The exact public field-to-address route remains a bounded non-reproduction, with the CPU access at `$0008` and the charset byte undisturbed. No change to the internal transform-label boundary. |
 | #198 / #158 explicit placement | The pinned `$0FC0` witness stays in the explicit-placement queue. The address interpretation has artifact evidence only. |
+
+### Landed compiler checkpoint
+
+On `c5f993b1`, the combined Boing Ball and M1 selection passed 19 public
+integration tests and 24 serialized VICE tests. Boing Ball retains the
+992-code-byte PAL/6581 build, matches the independent twin, and passes
+the startup and captured-port checks. M1 completes the fixed win trace.
+The #169 collision file passed 16/16 in the same VICE selection; this
+does not settle its full-tier intermittency.
+
+Separate PAL/6581 VICE 3.10 probes used a two-slot charset filled with
+glyph `$A9`. The program publishes its pointer once and waits three
+frames before restoration.
+
+| Source or incoming state | First slot | `$D018` writable bits | Rows at restore entry |
+| --- | --- | --- | --- |
+| Backward step, stock entry, no `$D011` write | `$1800` | `$16` | `00111100`, `00000000` |
+| Same step with `poke($D011, $1B)` | `$2000` | `$18` | `10101001`, `10101001` |
+| Same stock-only PRG with `$D011=$3B` seeded at startup entry | `$1800` | `$16` | Bitmap mode still set at restore entry; no glyph claim |
+| Directly address the intended first slot, stock entry | `$2000` | `$18` | `10101001`, `10101001` |
+
+The stock-only artifact is 776 bytes with load address `$0801` and
+SHA-256 `a16d6927953d39d3bc5339291e5122f43023ab8e8c040a0e76db09b17f0dad58`.
+ACME emitted `a9 08 8d 16 d0` at `$0969` for the `$D016` write and
+`a9 06 09 10 8d 18 d0` at `$0982` for the `$D018` publication.
+
+The cooperative profile does not set the incoming bitmap bit. The
+stock-only program's `$16` selects bitmap `$0000` if that bit is already
+set; `$18` would select bitmap `$2000`. This is a material hardware
+effect, even though the same move corrects the stock text-mode pixels.
+Below `$2000`, the resident PRG and VIC character ROM prevent a complete
+visible pair. [AR-P9](00-ambiguity-register.md#ar-p9-runtime--stock-mode-only-charset-arithmetic-in-v10)
+records the proposed v1.0 disposition. This choice resembles explicit
+volatile register writes in C: store the requested byte and do not infer
+an undocumented incoming device mode. The VICE result is hardware-unverified.

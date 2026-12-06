@@ -3,7 +3,7 @@
 > **Type**: Task (lightweight) · **Feature**: blend65-v4 · **CodeOps Artifact Schema**: 1
 > **Implements**: blend65-v4/T-300
 > **Baseline**: `92d52603`
-> **Progress**: 7/9 tasks (78%)
+> **Progress**: 8/9 tasks (89%)
 
 ## Objective and scope
 
@@ -108,9 +108,9 @@ issue closure. A confirmed release-scope defect remains a blocker until fixed. O
 profitability and expert-assembly tuning begin after the correctness gate.
 
 - [x] Reconcile the public bug inventory and reproduce the first ready case. The [correctness queue](07-correctness-queue.md) records #195's non-reproduction, #198's confirmed wrong placement and the unaffected controls.
-- [~] Land independently specified and reviewed fixes for reproduced silent wrong code. #164's approved constant-overlap repair passed 1,103 focused cases, including 18 serial VICE, in [T-301](../variant-callable-placement/99-execution-plan.md). [T-302](../raw-write-ownership-warning/99-execution-plan.md) delivers W10213 under AR-P3 and AR-P6: 92 focused tests, including 11 serial VICE-tier cases, and 48 exact artifact comparisons. Both direct #198 cases and #201's approved one-slot text-mode case passed. The #205 public path did not reproduce. See the [queue](07-correctness-queue.md) and [ambiguity register](00-ambiguity-register.md).
+- [!] Land independently specified and reviewed fixes for reproduced silent wrong code. #164's approved constant-overlap repair passed 1,103 focused cases, including 18 serial VICE, in [T-301](../variant-callable-placement/99-execution-plan.md). [T-302](../raw-write-ownership-warning/99-execution-plan.md) delivers W10213 under AR-P3 and AR-P6. Both direct #198 cases and both approved #201 steps in proved text addressing passed. The #205 public path did not reproduce. [AR-P9](00-ambiguity-register.md#ar-p9-runtime--stock-mode-only-charset-arithmetic-in-v10) records the release-scope decision for the reproduced stock-only case.
 - [x] Resolve remaining reproduced release-scope compiler crashes and legal-source refusals with their directed checks. The [#198 helper repairs](07-correctness-queue.md#matching-xors-through-helper-calls), [constant cast index](07-correctness-queue.md#constant-array-index-after-an-explicit-cast), [#202 trailing BSS](07-correctness-queue.md#feasible-trailing-bss-layout-202), [#199 bounded CPU writes](07-correctness-queue.md#computed-cpu-ram-write-199), [#188 bare module byte](07-correctness-queue.md#bounded-module-byte-crossings-188) and both #194 [borrowed reader](07-correctness-queue.md#bounded-byte-array-reader-194) and [write-through](07-correctness-queue.md#bounded-write-through-borrow-194) pass. #193's exact refusal remains a bounded non-reproduction. The [#201 forward placement](07-correctness-queue.md#forward-one-slot-candidate-201) preserves acceptance under AR-P7 and AR-P8 when the preferred layout fails.
-- [~] Verify the combined compiler checkpoint and record remaining blockers or the ready handoff to optimizer and expert-assembly work. The [forward candidate's directed checkpoint](07-correctness-queue.md#forward-one-slot-candidate-201) includes Boing Ball and M1 public and VICE journeys. Recheck the release boundary of the #201 stock-mode-only report and verify the combined checkpoint on the landed compiler before selecting the exact npm candidate.
+- [x] Verify the combined compiler checkpoint and record remaining blockers or the ready handoff to optimizer and expert-assembly work. The [landed-compiler checkpoint](07-correctness-queue.md#landed-compiler-checkpoint) passed 19 public integration and 24 serial VICE tests, including Boing Ball, M1 and #169. The full checkpoint and clean install/build/run wait for the [stock-mode disposition](00-ambiguity-register.md#ar-p9-runtime--stock-mode-only-charset-arithmetic-in-v10) and the [exact 1.0.0 candidate](00-ambiguity-register.md#ar-p10-release--exact-v100-package-identity).
 
 **Task verify:** affected host tests, an independent regression, applicable artifacts and
 serial VICE for each bounded case; broaden only for unbounded or major changes. Use
