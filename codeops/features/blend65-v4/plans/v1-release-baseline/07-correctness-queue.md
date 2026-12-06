@@ -894,3 +894,67 @@ bounded ruling: try both same-object slots for a one-step forward write
 only after proved standard text mode, with no change to the original
 byte arithmetic. An authorization for that slice does not establish a
 stock-mode premise or permit new refusals for wrapped or non-text writes.
+
+### Forward one-slot candidate (#201)
+
+The independently authored [host](../../../../../test/rd04/vic-charset-forward.spec.test.ts)
+and [VICE](../../../../../test/rd05/vic-charset-forward-vice.spec.test.ts)
+oracles have SHA-256 values
+`7b81443afdd9e09df161d4c10884241b74f26e042fa8d8264931fbd38b72ea6b` and
+`5640d998f31a49fa5419fb1ccefbedf66ca748b94775606ab541acbf3aa11605`.
+On `0f05fff4`, four host cases found `$3800/$4000` instead of `$2000/$2800`;
+the four no-fit controls passed. PAL/6581 VICE observed `$1E`, then `$10`
+at `$D018` instead of `$18`, then `$1A`. The directly addressed control
+passed both register and pixel assertions.
+
+In the candidate, the forward source reaches `$2000/$2800`, with the
+live pad at `$3000`. Sixteen builds per operand order cover all four
+cooperative PRG profiles and modes, with no change in PRG length. In the
+PAL/6581 probe the PRG is 656 bytes, including its load header. There
+are 192 exact PRG, assembly, memory-map, cost and diagnostic comparisons
+for direct, no-fit, stock mode, non-text, alternate screen, wrapped,
+fixed and unchecked access controls. PAL/6581 VICE sees `$18`, `$1A`
+in order, draws the two glyphs `$CA` and `$35`, and retains both pad bytes.
+This pixel observation ends at startup restore entry.
+
+The [startup-visibility finding](05-findings.md#forward-charset-placement-201)
+used 10,496 live pad bytes and a 20,480-byte tail. An early preferred
+layout placed the saved startup state at `$A900`, where BASIC ROM can
+hide it during return. The corrected fallback matches all four artifact
+files and keeps the save area at `$9800`. A separate PAL/6581 VICE probe
+returned to the actual caller at `$E147`; SP moved from `$F6` to `$F8`,
+and CPU port `$2F/$37` and CIA2 `$C7/$3F` were restored. Runtime status:
+VICE-verified / hardware-unverified.
+
+Build and typecheck passed. Candidate verification ran 1,848 compiler
+semantic, layout, service and target cases (two existing skips), 55
+integration, nine M1 fast cases and 30 serial VICE cases. After adding
+the startup-visibility veto, the final draft passed the directed 17
+host and four serial VICE cases, including both new glyph cases.
+Boing Ball and M1 passed their scoped public and emulator journeys.
+The [#169](https://github.com/blendsdk/blend65/issues/169) collision
+file passed 16/16 within the serial selection; full-tier intermittency
+remains unverified. These are directed results, not a full release checkpoint.
+
+The mixed-screen review added a separately authored
+[artifact oracle](../../../../../test/rd04/vic-charset-forward-screen.spec.test.ts)
+with SHA-256 `c22b1b2d22c33a3c1e6c5654df8eaea43111044185d667c2b7421810e8aaaec2`.
+On the earlier draft it failed only in the mixed-screen case: `$0400/$0800`
+instead of `$0400/$0C00`. The final preference checks every source
+publication to the mirrored VIC memory-control register. The original
+layout now preserves the mixed writes `$10/$30`; two writes using the
+reserved screen still relocate and publish `$1A/$1A`. Build, typecheck,
+88 compiler, 29 integration and eight serial VICE cases passed after
+the screen guard. An additional 20 PAL/6581 artifact probes confirmed
+the expected layouts for same-screen, literal, mirrored and word-write
+forms in all four modes. Those probes did not run in VICE.
+
+### Remaining placement dispositions
+
+| Case | Release status |
+| --- | --- |
+| #201 incoming horizontal mode | [AR-P8](00-ambiguity-register.md#ar-p8-runtime--incoming-vic-horizontal-mode-in-the-forward-charset-proof) approves the forward proof when `$D011` proves text addressing and incoming `$D016` is unknown. |
+| #201 stock-mode-only, wrapped, bitmap, alternate screen, or explicit placement | Retain existing source behavior and diagnostics. The stock-mode-only backward witness still places its first slot at `$1800`. The wider mode and explicit-placement rules require separate authority; the forward candidate does not qualify them. |
+| #193 | The exact public legal-source refusal remains a bounded non-reproduction. Extra live storage shows unnecessary placement for the indirect control; that observation is not a reproduced refusal. |
+| #205 | The exact public field-to-address route remains a bounded non-reproduction, with the CPU access at `$0008` and the charset byte undisturbed. No change to the internal transform-label boundary. |
+| #198 / #158 explicit placement | The pinned `$0FC0` witness stays in the explicit-placement queue. The address interpretation has artifact evidence only. |

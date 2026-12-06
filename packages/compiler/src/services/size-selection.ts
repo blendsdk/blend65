@@ -595,7 +595,15 @@ export function closeCanonicalReference(
     residentDataOverflow(lowered.program, profile, resourceSpans);
   if (payloadOverflow !== null)
     return rejected("payload", terminal("source", [payloadOverflow]).failure, facts);
-  const shared = closeSharedStorage(lowered.program, lowered.binder, checked.certificate, profile);
+  const shared = closeSharedStorage(
+    lowered.program,
+    lowered.binder,
+    checked.certificate,
+    profile,
+    (preferred) =>
+      validateFinalRepresentation(checked.program, profile, preferred.layout, preferred.certificate)
+        .kind === "valid" && startupVisibilityFailure(preferred, profile) === null,
+  );
   if (shared.kind === "resource-error")
     return rejected(
       "layout",

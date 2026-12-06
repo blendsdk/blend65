@@ -28,10 +28,15 @@ const VIC_MEMORY_CONTROL = 0xd018;
 /** The vertical control register and its standard, enabled text display setting. */
 const VIC_VERTICAL_CONTROL = 0xd011;
 const STANDARD_TEXT_MODE = 0x1bn;
+const VIC_HORIZONTAL_CONTROL = 0xd016;
+const VIC_BITMAP_MODE = 0x20n;
+const VIC_MULTICOLOR_MODE = 0x10n;
 
 /** Charset selection occupies three bits, with each slot starting at bit 1. */
 const CHARSET_FIELD_MASK = 0x0en;
 const CHARSET_FIELD_STEP = 2n;
+const SCREEN_FIELD_MASK = 0xf0n;
+const DEFAULT_SCREEN_FIELD = 0x10n;
 
 /** A raw write uses the unsigned CPU location after all source-width conversions. */
 function effectiveAddress(
@@ -47,6 +52,56 @@ function mayRemapVic(address: number): boolean {
   return address < 2 || (address >= 0xdd00 && address <= 0xddff);
 }
 
+/** Decode CPU I/O aliases for the VIC, including an individual byte of a word write. */
+function mirroredVicRegister(address: number): number | null {
+  return address >= 0xd000 && address <= 0xd3ff ? 0xd000 | (address & 0x3f) : null;
+}
+
+/** Whether a port byte can enable bitmap or multicolor mode. */
+function maySelectOtherDisplay(register: number | null, value: bigint | undefined): boolean {
+  const mask =
+    register === VIC_VERTICAL_CONTROL
+      ? VIC_BITMAP_MODE
+      : register === VIC_HORIZONTAL_CONTROL
+        ? VIC_MULTICOLOR_MODE
+        : 0n;
+  return mask !== 0n && (value === undefined || (value & mask) !== 0n);
+}
+
+/**
+ * Keep the reserved screen at every publication, including writes that do not
+ * themselves request placement. A different screen write can still use the
+ * relocated charset value and observe its changed carry into bit 4.
+ */
+function keepsForwardDisplay(
+  write: MemoryWriteOperation,
+  address: number,
+  definitions: Definitions,
+  literal: ReturnType<typeof literalResolver>,
+): boolean {
+  const first = mirroredVicRegister(address);
+  const second = write.width === 2 ? mirroredVicRegister((address + 1) & 0xffff) : null;
+  if (first === null && second === null) return true;
+  const value = literal(write.value);
+  const high = value === undefined ? undefined : value >> 8n;
+  if (maySelectOtherDisplay(first, value) || maySelectOtherDisplay(second, high)) return false;
+  if (second === VIC_MEMORY_CONTROL) {
+    return high !== undefined && (high & SCREEN_FIELD_MASK) === DEFAULT_SCREEN_FIELD;
+  }
+  if (first !== VIC_MEMORY_CONTROL) return true;
+  if (value !== undefined) return (value & SCREEN_FIELD_MASK) === DEFAULT_SCREEN_FIELD;
+  if (write.width !== 1) return false;
+
+  const selected = charsetWithScreen(write.value, definitions, literal);
+  if (selected === null || selected.screen !== DEFAULT_SCREEN_FIELD) return false;
+  // The direct field cannot set any screen bit. One forward step can set
+  // only bit 4, which is already set by the mask in either layout.
+  return (
+    charsetAddress(selected.operand) !== undefined ||
+    charsetStep(selected.operand, definitions, literal)?.direction === "forward"
+  );
+}
+
 /**
  * Whether the program leaves the startup I/O mapping and VIC bank intact.
  *
@@ -54,11 +109,16 @@ function mayRemapVic(address: number): boolean {
  * previous block, or initializer may have remapped it. Decline this inference
  * when any raw write can do so, or an unchecked place access can escape its
  * storage into I/O. Asynchronous or external code also falls outside the proof.
+ * For the forward placement attempt, a proved in-bounds access also preserves
+ * the local bounds used by later accesses, such as a second glyph store in a loop.
+ * A forward write must also stay a charset use: a later bitmap switch could
+ * reuse its bit 3, and any publication could change the screen page.
  */
 export function keepsStartupVicAccess(
   functions: readonly SemanticFunction[],
   globals: readonly SemanticGlobal[],
   walk: ProgramWalk,
+  forwardCharset = false,
 ): boolean {
   if (functions.some((fn) => fn.entryKind === "interrupt")) return false;
   const entries = new Map([...functions, ...globals].map((body) => [body.blocks, body.entry]));
@@ -87,6 +147,8 @@ export function keepsStartupVicAccess(
         ) {
           return false;
         }
+        if (forwardCharset && !keepsForwardDisplay(operation, address, body.definitions, literal))
+          return false;
       }
     }
     if (indexedPlaces.size === 0) continue;
@@ -100,14 +162,15 @@ export function keepsStartupVicAccess(
       unstableRoots,
       literal,
       ordinalBound,
-      // Check the use before discarding reload facts. A raw write, an
-      // unchecked indexed access, or a call that performs either can touch an
-      // otherwise unexposed local in the selected machine address space.
-      (operation) =>
+      // An unchecked access can touch otherwise unexposed local storage.
+      // A contained access cannot, so it need not invalidate later reloads.
+      (operation, bound) =>
         operation.kind === "memory-write" ||
         operation.kind === "call" ||
         operation.kind === "indirect-call" ||
-        indexedPlaces.has(operation),
+        (forwardCharset
+          ? indexedPlaces.get(operation)?.some((place) => placeMayEscapeRoot(place, bound)) === true
+          : indexedPlaces.has(operation)),
     );
     for (const [operation, places] of indexedPlaces) {
       const bounds = guarded.get(operation);
@@ -146,7 +209,7 @@ function hasStandardTextMode(
     if (operation.kind !== "memory-write") continue;
     const address = effectiveAddress(operation, literal);
     if (address === null || operation.width !== 1) return false;
-    if (address >= 0xd000 && address <= 0xd3ff && (address & 0x3f) === 0x11) {
+    if (mirroredVicRegister(address) === VIC_VERTICAL_CONTROL) {
       return address === VIC_VERTICAL_CONTROL && literal(operation.value) === STANDARD_TEXT_MODE;
     }
   }
@@ -154,49 +217,82 @@ function hasStandardTextMode(
 }
 
 /**
- * Find the original charset operand when a text-mode write selects its predecessor.
- *
- * A constant OR may set screen bits, but it must leave every charset bit
- * untouched. The only step proved here is the exact one-slot subtraction;
- * the caller must still check the object bounds and the startup VIC mapping.
+ * Separate a constant screen OR from its charset expression. A mask that can
+ * change any charset bit tells us nothing about the selected slot.
  */
-export function publishedPreviousCharsetAddress(
+function charsetWithScreen(
+  value: ValueId,
+  definitions: Definitions,
+  literal: ReturnType<typeof literalResolver>,
+): { readonly operand: SemanticOperation | undefined; readonly screen: bigint } | null {
+  const expression = throughConversions(value, definitions);
+  if (expression?.kind !== "binary" || expression.operator !== "|") {
+    return { operand: expression, screen: 0n };
+  }
+  const left = literal(expression.left);
+  const mask = left ?? literal(expression.right);
+  if (mask === undefined || (mask & CHARSET_FIELD_MASK) !== 0n) return null;
+  return {
+    operand: throughConversions(
+      left === undefined ? expression.left : expression.right,
+      definitions,
+    ),
+    screen: mask & SCREEN_FIELD_MASK,
+  };
+}
+
+/** Return the address given to the positioned charset field capability. */
+function charsetAddress(operation: SemanticOperation | undefined): ValueId | undefined {
+  return operation?.kind === "platform" &&
+    vicFieldTransformOf(operation.capability) === CHARSET_FIELD
+    ? operation.arguments[0]
+    : undefined;
+}
+
+/** Recognize exact byte arithmetic for one slot, keeping the original address. */
+function charsetStep(
+  displacement: SemanticOperation | undefined,
+  definitions: Definitions,
+  literal: ReturnType<typeof literalResolver>,
+): { readonly address: ValueId; readonly direction: "backward" | "forward" } | null {
+  if (
+    displacement?.kind !== "binary" ||
+    (displacement.operator !== "-" && displacement.operator !== "+") ||
+    displacement.type.kind !== "scalar" ||
+    displacement.type.name !== "byte"
+  ) {
+    return null;
+  }
+
+  const forward = displacement.operator === "+";
+  const operand =
+    literal(displacement.right) === CHARSET_FIELD_STEP
+      ? displacement.left
+      : forward && literal(displacement.left) === CHARSET_FIELD_STEP
+        ? displacement.right
+        : null;
+  if (operand === null) return null;
+  const address = charsetAddress(throughConversions(operand, definitions));
+  return address === undefined ? null : { address, direction: forward ? "forward" : "backward" };
+}
+
+/**
+ * Find the original charset address and direction of a one-slot text-mode
+ * write. The caller still proves object bounds, mapping and final placement.
+ */
+export function publishedCharsetStep(
   write: MemoryWriteOperation,
   block: SemanticBlock,
   index: number,
   definitions: Definitions,
-): ValueId | null {
+): ReturnType<typeof charsetStep> {
   if (write.width !== 1) return null;
   const literal = literalResolver(definitions);
   if (effectiveAddress(write, literal) !== VIC_MEMORY_CONTROL) return null;
-
-  let displacement = throughConversions(write.value, definitions);
-  if (displacement?.kind === "binary" && displacement.operator === "|") {
-    const left = literal(displacement.left);
-    const mask = left ?? literal(displacement.right);
-    if (mask === undefined || (mask & CHARSET_FIELD_MASK) !== 0n) return null;
-    displacement = throughConversions(
-      left === undefined ? displacement.left : displacement.right,
-      definitions,
-    );
-  }
-  if (
-    displacement?.kind !== "binary" ||
-    displacement.operator !== "-" ||
-    displacement.type.kind !== "scalar" ||
-    displacement.type.name !== "byte" ||
-    literal(displacement.right) !== CHARSET_FIELD_STEP
-  ) {
+  const selected = charsetWithScreen(write.value, definitions, literal);
+  if (selected === null) return null;
+  const step = charsetStep(selected.operand, definitions, literal);
+  if (step === null || (step.direction === "forward" && selected.screen !== DEFAULT_SCREEN_FIELD))
     return null;
-  }
-
-  const field = throughConversions(displacement.left, definitions);
-  if (
-    field?.kind !== "platform" ||
-    vicFieldTransformOf(field.capability) !== CHARSET_FIELD ||
-    !hasStandardTextMode(block, index, literal)
-  ) {
-    return null;
-  }
-  return field.arguments[0] ?? null;
+  return hasStandardTextMode(block, index, literal) ? step : null;
 }

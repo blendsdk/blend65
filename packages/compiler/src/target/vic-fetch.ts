@@ -170,6 +170,8 @@ export interface VicFetchDemand {
    * not excuse another.
    */
   readonly ranges: readonly VicFetchRange[];
+  /** Same-array following charset slots to try while preserving the original layout on failure. */
+  readonly forwardCharsetRanges?: readonly VicFetchRange[];
   /** The block-index expression this demand was inferred from. */
   readonly span: SourceSpan;
   /**

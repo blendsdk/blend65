@@ -9,7 +9,11 @@ import { validLoweringProvenance } from "../machine/lower.js";
 import { machineProgramContent } from "../machine/lowering-provenance.js";
 import type { MachineContentObservation } from "../machine/lowering-provenance.js";
 import { storageInventoryHash } from "../storage/closure.js";
-import type { MachineFunction, MachineProgram } from "../machine/machine-types.js";
+import type {
+  MachineDataObject,
+  MachineFunction,
+  MachineProgram,
+} from "../machine/machine-types.js";
 import { closeStorage } from "../storage/closure.js";
 import type {
   StorageBinder,
@@ -18,6 +22,7 @@ import type {
   StorageProfile,
 } from "../storage/storage-types.js";
 import type { TargetProfile } from "../target/profile.js";
+import { mergeVicFetchRanges } from "../target/vic-fetch.js";
 import type { SourceSpan } from "../project/types.js";
 
 type ClosedStorage = Extract<StorageClosureResult, { readonly kind: "complete" }>;
@@ -201,15 +206,54 @@ function codeShape(fn: MachineFunction): unknown {
 }
 
 /**
- * Derive platform-owned free ranges, then close and bind function storage before final layout.
- * The draft is never serialized. No certified address is moved in place: closure creates a new
- * certificate, and the original symbolic operands are bound again against that certificate.
+ * Try a layout where both the original and following charset slots are visible.
+ * The ordinary layout still decides acceptance if the stronger request cannot
+ * close, or if the caller's final representation checks rule out its moved homes.
+ * @param symbolic Original lowered program with required and preferred placement facts.
+ * @param binder Storage contract for the original symbolic program.
+ * @param provisional Provisional closure before platform-owned RAM is placed.
+ * @param profile Selected target facts.
+ * @param acceptPreferred Optional final checks for the preferred placement only.
+ * @returns A fully closed layout, or the ordinary placement failure.
  */
 export function closeSharedStorage(
   symbolic: MachineProgram,
   binder: StorageBinder,
   provisional: ClosedStorage,
   profile: TargetProfile,
+  acceptPreferred?: (shared: CompleteSharedStorage) => boolean,
+): SharedStorageResult {
+  if (symbolic.data.some(({ vicFetch }) => vicFetch?.forwardCharsetRanges !== undefined)) {
+    const data = Object.freeze(
+      symbolic.data.map((object) => {
+        const demand = object.vicFetch;
+        if (demand?.forwardCharsetRanges === undefined) return object;
+        return Object.freeze({
+          ...object,
+          vicFetch: Object.freeze({
+            ...demand,
+            ranges: mergeVicFetchRanges([...demand.ranges, ...demand.forwardCharsetRanges]),
+          }),
+        });
+      }),
+    );
+    const preferred = closeSharedLayout(symbolic, binder, provisional, profile, data);
+    if (preferred.kind === "complete" && (acceptPreferred?.(preferred) ?? true)) return preferred;
+  }
+  return closeSharedLayout(symbolic, binder, provisional, profile);
+}
+
+/**
+ * Derive platform-owned free ranges, then close and bind function storage before final layout.
+ * The draft is never serialized. Both layout passes use the same platform data and retry order.
+ * The symbolic instructions are bound again against the new storage certificate.
+ */
+function closeSharedLayout(
+  symbolic: MachineProgram,
+  binder: StorageBinder,
+  provisional: ClosedStorage,
+  profile: TargetProfile,
+  layoutData?: readonly MachineDataObject[],
 ): SharedStorageResult {
   // Geometric-only callers remain supported, but later restoration of changed
   // inputs must never turn their output into an authenticated lowering handoff.
@@ -223,7 +267,7 @@ export function closeSharedStorage(
   if (bound.kind === "error")
     return { kind: "error", reason: "machine-storage-binding", objectId: bound.requestId };
   const draft = layoutC64Program({
-    program: bound.program,
+    program: layoutData === undefined ? bound.program : { ...bound.program, data: layoutData },
     certificate: provisional.certificate,
     profile,
     draftFunctionStorage: true,
@@ -259,7 +303,7 @@ export function closeSharedStorage(
   if (machine.kind === "error")
     return { kind: "error", reason: "machine-storage-binding", objectId: machine.requestId };
   const layout = layoutC64Program({
-    program: machine.program,
+    program: layoutData === undefined ? machine.program : { ...machine.program, data: layoutData },
     certificate: certificate.certificate,
     profile,
     ...(draft.bssOrder === undefined ? {} : { bssOrder: draft.bssOrder }),

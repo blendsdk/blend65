@@ -242,3 +242,25 @@ call-site guard. Fix-only reviews and final host/VICE checks cleared both
 boundaries. The caller-side accumulator forwarding witness also belongs
 to [#245](https://github.com/blendsdk/blend65/issues/245); forwarding
 starts at the caller's load after the call.
+
+## Forward charset placement (#201)
+
+The candidate applies [AR-P7](00-ambiguity-register.md#ar-p7-runtime--forward-one-slot-charset-placement)
+using the existing VIC-first trailing BSS attempt. The additional range
+is a preference through final layout and validation. The original ranges
+still decide acceptance if the preferred layout fails.
+
+| Finding | Disposition |
+| --- | --- |
+| TP-001: `$D011` does not prove standard text when incoming `$D016` is unknown. | Both text modes use the same 2 KiB slot. [AR-P8](00-ambiguity-register.md#ar-p8-runtime--incoming-vic-horizontal-mode-in-the-forward-charset-proof) approves the incoming-mode boundary. The proof excludes source writes that can enable multicolor or bitmap mode. |
+| TP-002: `$0E + 2` can carry into the screen nibble, including at a second publication that did not request placement. | Check every source `$D018` publication, including mirrors and either byte of a word write. The reserved `$0400` screen absorbs the carry; an alternate or unproved selection preserves the original layout. In the mixed case, the first draft wrote `$1A/$2A` and selected `$0800` at the second write. The final artifact preserves `$10/$30` and screens `$0400/$0C00`. The two-default-screen control still relocates and writes `$1A` twice. |
+| TP-003: a later bitmap switch can reuse the changed bit 3. | Decline possible source bitmap enables, including mirrored byte writes and the relevant byte of a word write. The late-bitmap and mirror artifacts match the baseline. |
+| Two consecutive indexed glyph writes lost the loop bound after the first store. | For the forward proof only, a store proved contained in its object retains bounds on otherwise unexposed locals. Unchecked writes still abort the preference. The VICE oracle stayed unchanged and now renders both patterns. |
+| SF-001 / RV-001: the preferred layout can hide saved startup state beneath BASIC ROM. | Both build and check now require startup visibility before accepting the preference, including the implicit startup policy. The final PAL fallback matches the original artifact, returns through `$E147`, and restores SP and port state. The separate artifact-only raw-write witness reports the same `W10213` at `$9C00` in both public paths and all four modes. The SFA fix review cleared the finding. |
+| MC-001: the final field OR is still emitted after its inputs are known. | Inherited #201 optimizer debt. Actual baseline stores are `$1E`, then `$10`; the candidate stores `$18`, then `$1A`. Both use 17 code bytes and 20 nominal cycles for `$D011` and the two `$D018` stores. An equivalent immediate `$1A` saves two bytes and two cycles with the same effects. Keep this witness with the backward immediate-OR case for the optimizer checkpoint. |
+
+Review authority: Specification 4.0, C64 appendix §§7.2, 9.3 and
+12.3.1, and expert `2.0.4` / `0e2a6280ddf77e42252b7a50b85cf9ea3d732b15`,
+*VIC-II register contract*, *Display modes*, *VIC view and placement*,
+and *Final Storage Closure* (`CBM-C64-PRG-1982`, `CSG-6567-318014`,
+`VIC-BAUER-2024`).

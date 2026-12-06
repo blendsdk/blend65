@@ -156,7 +156,8 @@ request.
 
 ## AR-P7 (runtime) — Forward one-slot charset placement
 
-**Status:** Pending. AR-P1 approved the backward case only.
+**Status:** Approved by the user on 2026-12-04 (“I approve”). AR-P1
+remains the separate approval for the backward case.
 
 The [current public recheck](07-correctness-queue.md#current-201-residuals-after-trailing-bss-retry)
 on PAL/6581 puts the first slot at `$3800` even after a source write of
@@ -165,10 +166,32 @@ from `$0E` to `$10`, selecting the charset at `$0000`. Naming both slots
 instead puts them at `$2000` and `$2800`, with the live pad at `$3000`.
 The trailing BSS retry makes that arrangement feasible without a pin.
 
-**Recommendation:** Authorize a separate bounded forward placement
-attempt for a one-slot step inside the same automatic array after proved
-standard text mode. Use the existing retry to select a valid layout for
-both slots. Preserve the source byte arithmetic and write order. If no
-such layout is feasible, keep the current acceptance behavior; this
-slice does not authorize a new refusal. Wrapped or non-text forms and
-the stock-mode-only witness remain separate. Existing oracles stay frozen.
+**Decision:** Attempt placement for a one-slot forward step inside the
+same automatic array after proved standard text mode. Use the existing
+retry to select a valid layout for both slots. Preserve the source byte
+arithmetic and write order. If no such layout is feasible, keep the
+current acceptance behavior. Wrapped or non-text forms and the
+stock-mode-only witness remain separate. Existing oracles stay frozen.
+
+## AR-P8 (runtime) — Incoming VIC horizontal mode in the forward charset proof
+
+**Status:** Approved by the user on 2026-12-06 (“I approve”). The AR-P7
+public witness writes `$D011 = $1B` and
+does not write `$D016`. The former selects text addressing with bitmap
+and extended-color modes off; it does not determine the incoming
+multicolor bit in `$D016`. Both ordinary and multicolor text use the same
+positioned charset field and 2 KiB slot. The KERNAL PRG entry contract does
+not promise a reset value for `$D016`.
+
+**Decision:** Apply the approved forward placement to this exact
+source form when text addressing is proved, even if the incoming `$D016`
+multicolor bit is unknown. The attempt must preserve the reserved `$0400`
+screen, decline source writes that can enable multicolor or bitmap mode,
+and keep the original layout if the complete preferred layout cannot be
+used. This does not authorize assuming stock text mode when source omits
+the `$D011` proof, or supplying any extra register writes.
+
+Requiring an explicit `$D016` write instead would narrow the already
+approved public witness. It would also require separate, exact approval
+to add the mode write to the new host oracle. The PAL VICE oracle already
+clears `$D016` before observing both glyphs.

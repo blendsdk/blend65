@@ -15,7 +15,7 @@ import type { VicFetchRange, VicFieldTransform } from "../target/vic-fetch.js";
 import {
   CHARSET_FIELD,
   keepsStartupVicAccess,
-  publishedPreviousCharsetAddress,
+  publishedCharsetStep,
 } from "./block-index-charset.js";
 import type {
   MemoryWriteOperation,
@@ -64,6 +64,8 @@ interface AlignmentDemand {
    * author chose; an inferred one leaves that address exactly as written.
    */
   readonly field?: VicFieldTransform;
+  /** A following charset slot may improve placement, but cannot require a new refusal. */
+  readonly forwardCharset?: true;
   /** The block-index expression this use was recognized from. */
   readonly span: SourceSpan;
 }
@@ -344,9 +346,9 @@ function displacedCharsetDemand(
   definitions: Definitions,
   objects: ReadonlyMap<string, SemanticGlobal>,
 ): { readonly key: string; readonly demand: AlignmentDemand } | null {
-  const selected = publishedPreviousCharsetAddress(write, block, index, definitions);
+  const selected = publishedCharsetStep(write, block, index, definitions);
   if (selected === null) return null;
-  const address = addressOperation(selected, definitions);
+  const address = addressOperation(selected.address, definitions);
   if (address === undefined || address.place.asset !== undefined) return null;
   const key = bindingIdentityKey(address.place.root);
   const object = objects.get(key);
@@ -355,9 +357,11 @@ function displacedCharsetDemand(
   const original = staticPlaceOffset(address.place, definitions);
   const align = vicConsumerAlignment(CHARSET_FIELD);
   if (original === null || original >= VIC_BANK_BYTES || original % align !== 0) return null;
-  const offset = original - align;
+  const forward = selected.direction === "forward";
+  const offset = forward ? original + align : original - align;
   const bytes = vicConsumerBytes(CHARSET_FIELD);
   if (offset < 0 || offset + bytes > semanticTypeSize(object.type)) return null;
+  if (forward && offset + bytes > VIC_BANK_BYTES) return null;
   return {
     key,
     demand: {
@@ -367,6 +371,7 @@ function displacedCharsetDemand(
       runtimeSelected: false,
       unfollowed: false,
       field: CHARSET_FIELD,
+      ...(forward ? { forwardCharset: true as const } : {}),
       span: write.span,
     },
   };
@@ -435,6 +440,7 @@ export function alignBlockIndexStorage(
   };
   const walk = scanProgram(functions, globals, cpuId, hasResidentAssets);
   let stableVicAccess: boolean | undefined;
+  let stableForwardVicAccess: boolean | undefined;
   const scan = (body: ScannedBody): void => {
     const { blocks, definitions } = body;
     const mayExecute = body.owner === null || !unreachable.has(body.owner);
@@ -523,7 +529,10 @@ export function alignBlockIndexStorage(
         }
         if (mayExecute && cpuId === "nmos6510" && operation.kind === "memory-write") {
           const extra = displacedCharsetDemand(operation, block, index, definitions, byKey);
-          if (extra !== null) {
+          if (extra?.demand.forwardCharset === true) {
+            stableForwardVicAccess ??= keepsStartupVicAccess(functions, globals, walk, true);
+            if (stableForwardVicAccess) addDemand(extra.key, extra.demand);
+          } else if (extra !== null) {
             stableVicAccess ??= keepsStartupVicAccess(functions, globals, walk);
             if (stableVicAccess) addDemand(extra.key, extra.demand);
           }
@@ -580,10 +589,17 @@ export function alignBlockIndexStorage(
       const stated = placement?.region ?? null;
       let align = placement?.align ?? 1;
       const fetched: VicFetchRange[] = [];
+      const forwardCharset: VicFetchRange[] = [];
       let origin: SourceSpan | null = null;
       let runtimeSelected = false;
       let unfollowed = false;
       for (const demand of fixedAddress ? declared : required) {
+        if (demand.forwardCharset === true) {
+          // The original field already contributes alignment and its required
+          // slot. Keep this extra run out of the acceptance baseline.
+          forwardCharset.push(...demand.fetched);
+          continue;
+        }
         // Every published use contributes its own runs. Satisfying one says
         // nothing about another, so they accumulate rather than replace: a
         // second sprite published from the same sheet is a second run the chip
@@ -615,6 +631,9 @@ export function alignBlockIndexStorage(
           ? null
           : Object.freeze({
               ranges: mergeVicFetchRanges(fetched),
+              ...(forwardCharset.length === 0
+                ? {}
+                : { forwardCharsetRanges: mergeVicFetchRanges(forwardCharset) }),
               span: origin,
               ...(runtimeSelected ? { runtimeSelected: true as const } : {}),
               ...(unfollowed ? { unfollowed: true as const } : {}),

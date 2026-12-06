@@ -33,7 +33,7 @@ import {
 } from "./final-representation-proof.js";
 import { buildD64Image, encodeD64Name } from "../packaging/d64/index.js";
 import type { D64Image } from "../packaging/d64/index.js";
-import { validateSizeObservers } from "./size-observers.js";
+import { startupVisibilityFailure, validateSizeObservers } from "./size-observers.js";
 import { closeSharedStorage, tryShorterRasterDispatch } from "./shared-storage.js";
 import { tryRetainedAddressFallback } from "./size-fallback-address.js";
 import type {
@@ -939,7 +939,15 @@ export async function checkProject(options: CheckOptions = {}): Promise<CheckRes
   // and does not change the existing pre-layout check result.
   const shared =
     writes.length > 0
-      ? closeSharedStorage(lowered.program, lowered.binder, certificate, profile)
+      ? closeSharedStorage(
+          lowered.program,
+          lowered.binder,
+          certificate,
+          profile,
+          (preferred) =>
+            validateFinalRepresentation(program, profile, preferred.layout, preferred.certificate)
+              .kind === "valid" && startupVisibilityFailure(preferred, profile) === null,
+        )
       : undefined;
   const warnings =
     shared?.kind === "complete"

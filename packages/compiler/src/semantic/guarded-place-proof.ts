@@ -73,7 +73,8 @@ function forgetBinding(facts: GuardFacts, root: string): void {
  * @param unstableRoots Shared or address-exposed bindings, never safe to track by reload.
  * @param literal Existing exact literal resolver; never replaced by a bound.
  * @param baseBound Existing context-independent mask/conversion proof.
- * @param mayAliasLocals Whether an operation can change otherwise unexposed local storage.
+ * @param mayAliasLocals Whether an operation can change unexposed local storage, using the
+ * bounds known before that operation.
  * @returns Sparse per-use maxima for indexes and shift counts, before function storage closes.
  */
 export function guardedOrdinalBounds(
@@ -83,7 +84,10 @@ export function guardedOrdinalBounds(
   unstableRoots: ReadonlySet<string>,
   literal: (value: ValueId) => bigint | undefined,
   baseBound: (value: ValueId) => bigint | undefined,
-  mayAliasLocals: (operation: SemanticOperation) => boolean,
+  mayAliasLocals: (
+    operation: SemanticOperation,
+    bound: (value: ValueId) => bigint | undefined,
+  ) => boolean,
   observe?: (operation: SemanticOperation, bound: (value: ValueId) => bigint | undefined) => void,
   unsignedTypes = false,
 ): ReadonlyMap<SemanticOperation, ReadonlyMap<ValueId, bigint>> {
@@ -162,7 +166,7 @@ export function guardedOrdinalBounds(
             }
         if (ordinals.size > 0) accesses.set(operation, ordinals);
       }
-      if (mayAliasLocals(operation)) {
+      if (mayAliasLocals(operation, (value) => boundOf(value, facts))) {
         facts.bindings.clear();
         facts.loads.clear();
       }
