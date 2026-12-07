@@ -1,8 +1,8 @@
 # Execution Plan: T-304 Ledge Room expert parity
 
 > **Parent**: [Index](00-index.md)
-> **Progress**: 0/37 tasks (0%)
-> **Status**: Planning only; no implementation authorized by this request (AR-6)
+> **Progress**: 3/37 tasks (8%)
+> **Status**: Phase 1 blocked on the physical cadence decision ([AR-7](00-ambiguity-register.md)); compiler edits remain gated.
 > **CodeOps Artifact Schema**: 1
 
 ## Implementation Phases
@@ -49,17 +49,22 @@ gate is not met.
 
 ## Phase 1 — Reference before repair
 
+> **Phase baseline tree**: `afc27faa2ce303f867f1405b0234df3e76628185` (`6cf53dbf`).
+> **Scope**: Strict. Changes are confined to the plan's execution and measurement records, the
+> feature roadmap, the new equal-work assembly and behavior fixture, and the isolated ST-10
+> assertion outside test discovery.
 > **Reasoning**: xhigh — equal effects, measured timing, independent reference and authors
+> **Evidence**: [Baseline, independent candidate and native timing counterexample](08-phase-1-measurements.md).
 
 ### Session 1.1 — Specification evidence
 
-- [ ] 1.1.1 Assign independent behavior and assembly authors and freeze inputs, fixtures and observation contract (ST-01–03; reference design).
-- [ ] 1.1.2 Run baseline public four-mode and historical twin characterization; pin baseline hashes/resources, actual rejections, control results, and auditable negative checks (ST-01–03).
+- [x] 1.1.1 Assign independent behavior and assembly authors and freeze inputs, fixtures and observation contract (ST-01–03; reference design). ✅ (completed: 2026-12-07 16:04; Separate blind assembly and behavior authors assigned; fixture interfaces and observation contract frozen.)
+- [x] 1.1.2 Run baseline public four-mode and historical twin characterization; pin baseline hashes/resources, actual rejections, control results, and auditable negative checks (ST-01–03). ✅ (completed: 2026-12-07 16:17; Four public modes and historical twin replayed (5/5); pinned bytes/resources and native timing, address/value and CIA latch controls in 08-phase-1-measurements.md.)
 
 ### Session 1.2 — Reference fixture
 
-- [ ] 1.2.1 Author `test/measurements/ledge-room-equivalent.asm` from the independent packet; record ACME report, symbols and complete bytes (reference design).
-- [ ] 1.2.2 Measure calibrated unwrapped clocks and independent behavior/ordered-effects runs via `test/measurements/ledge-room-equivalent-vice.spec.test.ts` and bounded native monitor probe (ST-01–03).
+- [x] 1.2.1 Author `test/measurements/ledge-room-equivalent.asm` from the independent packet; record ACME report, symbols and complete bytes (reference design). ✅ (completed: 2026-12-07 16:17; Strict ACME emitted 756 B with pinned hash and labels. Candidate size is not a qualified ceiling.)
+- [!] 1.2.2 Measure calibrated unwrapped clocks and independent behavior/ordered-effects runs via `test/measurements/ledge-room-equivalent-vice.spec.test.ts` and bounded native monitor probe (ST-01–03). 🚫 (Blocked: Native PAL traces show stock IRQ covering line 251 in both artifacts; four polls take five physical frames. Reference startup also differs.; 2026-12-07 16:17)
 
 ### Session 1.3 — Hardening and verification
 
