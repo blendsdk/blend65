@@ -2,8 +2,9 @@
 
 > **Baseline**: `187ffc33`, tree `2f0547a7e60ecb11eccc3c782f637eebe8b58111`.
 > **Reference**: [Qualified 1,106-byte expert PRG](08-phase-1-measurements.md#phase-1-pin).
-> **Status**: The candidate failed matched retained-NMI entry validation. The validated
-> public `size` remains 2,375 B, 1,269 B above the unchanged ceiling.
+> **Status**: The original 2,370 B candidate failed retained-NMI entry validation.
+> The 2,183 B AR-8 production candidate passed the matched entry, affected checks
+> and independent Phase 2 reviews.
 
 ## Baseline and separate proof boundaries
 
@@ -264,3 +265,103 @@ working compiler uses the original committed production code. On that checkout,
 `yarn build` and `yarn typecheck` passed, all four public builds reproduced their
 Phase 1 PRG hashes, and the unchanged Ledge Room VICE suite passed **5/5** serial
 replays, including the historical twin.
+
+## Entry-preserving recovery (AR-8)
+
+The approved recovery checks the earlier aligned placement on the full-entry
+construction. The unpreferred ordinary layout originally places the art at `$2000`;
+the incumbent's existing reservation takes it to `$0F00`. The useful gap is not a
+256-byte hole *before* that reservation. The needed space includes part of the old
+art interval: advancing the existing reservation leaves the restore free to move
+after it. This corrects the earlier inference about the layout retry from the
+already selected placement.
+
+| Sprite start | Complete PRG | Restore start |
+|---|---:|---|
+| `$0F00` (incumbent) | 2,375 B | `$1000` |
+| `$0EC0` (disposable geometry control) | 2,311 B | `$0FC0` |
+| `$0E80` (disposable geometry control) | 2,247 B | `$0F80` |
+| `$0E40` (earliest aligned fit after application code) | 2,183 B | `$0F40` |
+
+The `$0E40` probe has SHA-256
+`69310b35777f03795b8d04ba4cebf7fb2904ad3717c01e669db33257824a3b52`.
+All 410 entry bytes agree except absolute operands naming the same 58 private
+snapshot cells or nine owned global-initializer destinations. The selected values
+and operand widths remain unchanged. The resident save object moves from
+`$114F–$1188` to `$108F–$10C8`. Loaded and resident byte counts each fall by 192;
+the ten ZP bytes, six generated hardware-stack bytes and zero scratch are unchanged.
+Entry-to-return timing remains unknown.
+
+The exact probe, committed incumbent and pinned expert agreed on all 122 startup
+capture/use events under stock and latch-444 retained NMI, including addresses
+(corresponding private save slots), values, registers, flags and elapsed clocks.
+The early layout reads `$A7` at +456 and writes `$A4` at +466 in stock. Under the
+retained NMI it reads `$87` at +505 and writes `$84` at +515; the handler writes
+`$87` at +487. The probe traces have SHA-256
+`0e90c3a49813f73c43076e8db006125f20bd5161283d3230e38a5749e7c9fab4` (stock)
+and `4e3fe27cae12fbf125953eb8587af6d3789c9f291ebcacd9da427fd81c2f5249` (retained NMI).
+This is disposable geometry and native entry evidence; the public selection,
+ordered gameplay, candidate proofs and independent review must still pass.
+
+The independent public prefix-placement test froze at SHA-256
+`7516078d7016ffc84c0309e6a465e3540cd05b9ae8cb8f1d55c1c57ceafb13d1`.
+It failed on the committed compiler only at `expected 3840 to be less than 3840`
+and then passed with the unchanged 30-case ST-06. It requires the separate
+2,373-loaded-byte incumbent, the winning complete PRG, the actual earlier aligned
+frame bytes and retained entry/capture/restore shape.
+
+| Public mode | Complete PRG | Loaded fill | ZP | Resident RAM | Selection |
+|---|---:|---:|---:|---:|---|
+| `none` | 2,335 B | 30 B | 2 B | 2,424 B | Byte-identical Direct control |
+| `size` | 2,183 B | 37 B | 10 B | 2,276 B | `Direct/Original/full:earlier-sprite` |
+| `balanced` | 2,183 B | 37 B | 10 B | 2,276 B | `Direct/Original/full:earlier-sprite` |
+| `speed` | 2,183 B | 37 B | 10 B | 2,276 B | `Direct/Original/full:earlier-sprite` |
+
+Production optimized SHA-256:
+`4de39926a6046390af400a11f35e32b37b323458cd74e4e7965396251a0edf60`.
+This is distinct from the geometry-only probe. The public `size` comparison starts
+from the separately feasible 2,375 B Direct recipe (2,468 resident bytes) and
+selects the earlier reclosure. The Closed recipe's first rejection is the changed
+executed startup. Generated stack remains 6 B, scratch 0 B, and whole-path timing
+unknown in every mode. No cycle win is inferred.
+
+The exact production hash passed the two matched native startup runs:
+all **122** capture/use events, the same full 410-byte sequence modulo 58
+private snapshot and nine owned initializer operands, `$A7 → $A4` at +456/+466
+in stock and `$87 → $84` at +505/+515 under retained NMI. Production trace
+SHA-256: `12c354d62346ca46afaceebc94449e52d4c8e086ddf45fce97c8db1deb0680c2`
+(stock) and `18d84ad8120f8c2251fd613f2e919d40d29a8d0d6764007ab56147de34651e74`
+(retained NMI). This closes the previously distinguishing native capture.
+
+A separate matched neutral run compared all **2,173** traced application effects
+by address, value, PC, order and clock, including the 2,000 independently expected
+screen and Color RAM stores. The first pointer pair changed from `$3C/$3E` to
+`$39/$3B`; all traced pointer stores selected the same frame bytes. Both images
+sampled the joystick eight times after four observed waits, with the matched
+wait, sampler and stock IRQ timeline. This bounded neutral comparison is separate
+from the final multi-path cadence gate. Native trace SHA-256:
+`cc3eefe712544bec3358cf06a973080588e35ca8ddab46bf66babce02c13ad80` (baseline)
+and `59791372dde80df56ac140cc77e8e19a5c646ade2a1e58e608f372b74f618883` (production).
+
+Build and typecheck passed. The affected gate passed 1,636 compiler tests
+(two existing skips), 120 integration tests and six serial VICE cases, including
+the four public modes, historical twin, and the separate sprite-pointer witness.
+The best production byte gap is now **1,077 B**.
+
+The ABI review identified a fallback error: the earlier placement reused
+the full startup but inherited a diagnostic exception for alternate startup
+construction. An injected earlier-only `invalid-data` error on
+`platform.startup-state` reached a successful build before the fix. On the fixed
+path the same input returns the original compiler layout failure, creates no
+new generation, and leaves the previous PRG intact. The four packed-failure and
+ordinary-fallback controls pass, as do the fresh build and typecheck. All four
+public hashes are identical before and after the failure-only correction, so the
+serial production evidence still applies.
+
+The fix-only ABI review cleared the terminal/no-publication path. Correctness,
+machine accounting and platform reviews cleared the bounded earlier placement.
+The platform auditor challenged incoming enabled sprites using unpublished
+RAM bytes; the observation boundary protects defined capture, MMIO, published
+frame and timing effects, without promising an invariant incidental pixel trace
+from unnamed storage or imposing a sprite-disabled entry restriction. Native
+qualification is **VICE-verified / hardware-unverified**.

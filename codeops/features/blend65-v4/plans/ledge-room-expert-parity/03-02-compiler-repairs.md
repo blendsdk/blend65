@@ -90,6 +90,16 @@ historical timing approval beyond its exact scope.
    geometry evidence only. If selection cost scales worse than a bounded candidate attempt, use
    the host-performance review and stop before creating general search infrastructure.
 
+   **AR-8 recovery:** Before Phase 3, the optimized full-entry Direct construction
+   can serve as the incumbent when Closed changes the captured entry. Compare that
+   incumbent with one reclosure of the same symbolic lowering at the first valid
+   alignment in the fill immediately preceding its already packed automatic sheet.
+   The objects must fit below character ROM and the alternative must retain exact
+   executed entry and original application code placement. Recheck actual startup,
+   occupied ranges, observers, and cost independently. This early probe does not
+   deliver the later composed placement phase or use the canonical identity as a
+   competing recipe.
+
 Before any preferred layout is used by this repair, distinguish existing placement/capacity
 rejection and unproved equivalence from an internal failure. The current boolean callbacks and
 incomplete packed fallback erase binding/layout instability, final representation `invariant`,

@@ -47,8 +47,12 @@ import { machineBindingDiagnostic, projectInputSpan } from "./machine-binding-di
 import { validateFinalRepresentation } from "./final-representation-proof.js";
 import { startupVisibilityFailure, validateSizeObservers } from "./size-observers.js";
 import type { ObserverValidation } from "./size-observers.js";
-import { closeSharedStorage } from "./shared-storage.js";
-import type { SharedStorageResult } from "./shared-storage.js";
+import { closeSharedStorage, earlierSpriteReservation } from "./shared-storage.js";
+import type {
+  PackedLayoutVerdict,
+  SharedStorageResult,
+  SpriteReservation,
+} from "./shared-storage.js";
 import type { FailureCategory, ServiceFailure } from "./types.js";
 import { reserveZeroPageGlobals } from "./zero-page-globals.js";
 
@@ -550,13 +554,15 @@ export function closeCanonicalStorage(
  * @param checked Direct storage closure, completed before the driver's cancellation checkpoint.
  * @param candidate A replacement tuple may lose placement proof; only an
  *   optimization candidate may also discard a malformed startup recipe.
- * @param acceptPackedSprite Check additional size observers before choosing a packed sprite layout.
+ * @param acceptPackedSprite Verify candidate-specific observers before accepting the packed result.
+ * @param earlierSprite Optional independently priced reservation of the same lowered sheet.
  * @returns A real physical reference or its exact failure and available partial facts.
  */
 export function closeCanonicalReference(
   checked: CanonicalPipeline,
   candidate: boolean | "startup-preference" = false,
-  acceptPackedSprite?: (shared: ClosedSizeCandidate["shared"]) => boolean,
+  acceptPackedSprite?: (shared: ClosedSizeCandidate["shared"]) => boolean | PackedLayoutVerdict,
+  earlierSprite?: SpriteReservation,
 ): CanonicalReferenceOutcome {
   const { profile, resourceSpans, lowered } = checked;
   const stackCapacity =
@@ -605,8 +611,36 @@ export function closeCanonicalReference(
     (preferred) =>
       validateFinalRepresentation(checked.program, profile, preferred.layout, preferred.certificate)
         .kind === "valid" && startupVisibilityFailure(preferred, profile) === null,
-    acceptPackedSprite,
+    (preferred) => {
+      const proof = validateFinalRepresentation(
+        checked.program,
+        profile,
+        preferred.layout,
+        preferred.certificate,
+      );
+      if (proof.kind === "invariant")
+        return {
+          kind: "terminal",
+          failure: terminal("compiler", [projectDiagnostic("COMPILER_LAYOUT", proof.reason, null)])
+            .failure,
+        };
+      if (proof.kind !== "valid") return { kind: "reject" };
+      const visibility = startupVisibilityFailure(preferred, profile);
+      if (visibility?.kind === "error")
+        return {
+          kind: "terminal",
+          failure: terminal("compiler", [
+            projectDiagnostic("COMPILER_LAYOUT", visibility.reason, visibility.source),
+          ]).failure,
+        };
+      if (visibility !== null) return { kind: "reject" };
+      const observed = acceptPackedSprite?.(preferred) ?? true;
+      return typeof observed === "boolean" ? { kind: observed ? "accept" : "reject" } : observed;
+    },
+    earlierSprite,
   );
+  if (shared.kind === "terminal")
+    return Object.freeze({ kind: "failure", failure: shared.failure });
   if (shared.kind === "resource-error")
     return rejected(
       "layout",
@@ -641,7 +675,10 @@ export function closeCanonicalReference(
       shared.reason === "vic-visibility" ||
       shared.reason === "character-rom" ||
       (shared.reason === "code-conflict" && shared.objectId === "startup.restore") ||
+      // Earlier placement reuses a complete startup construction. Invalid
+      // startup data here is an invariant failure, not another recipe to skip.
       (candidate === true &&
+        earlierSprite === undefined &&
         shared.reason === "invalid-data" &&
         shared.objectId === C64_STARTUP_STATE_ID)
       ? rejected("layout", failed.failure, { ...facts, objectId: shared.objectId })
@@ -1044,19 +1081,91 @@ export function closeSizeCandidate(input: SizeCandidateInput): SizeCandidateResu
     machine,
     input.optimizationFacts?.deadHomes,
   );
-  const checkObservers = (shared: ClosedSizeCandidate["shared"]) =>
-    validateSizeObservers({
-      checked,
-      reference: input.reference,
-      candidate: { lowered: pipeline.lowered, shared },
-    });
   let packedObservers: ClosedSizeCandidate["observers"] | undefined;
   const reference = closeCanonicalReference(pipeline, true, (packed) => {
-    const result = checkObservers(packed);
-    if (result.kind !== "complete") return false;
+    const result = validateSizeObservers({
+      checked,
+      reference: input.reference,
+      candidate: { lowered: pipeline.lowered, shared: packed },
+    });
+    if (result.kind === "error")
+      return {
+        kind: "terminal",
+        failure: terminal("compiler", [
+          projectDiagnostic("COMPILER_INCOMPLETE", result.reason, result.source),
+        ]).failure,
+      };
+    if (result.kind !== "complete") return { kind: "reject" };
     packedObservers = result;
-    return true;
+    return { kind: "accept" };
   });
+  return finishSizeCandidate(input, pipeline, reference, packedObservers);
+}
+
+/**
+ * Close one earlier placement of the already proved Direct/full sprite image.
+ * The incumbent remains a cost entrant. This reuses its lowering and exact
+ * source reference; only the layout and dependent storage evidence are rebuilt.
+ * @param input Exact checked source and canonical comparison for the incumbent.
+ * @param incumbent Completed placement from the original recipe.
+ * @returns One separately identified trial, or null when no earlier placement is proposed.
+ */
+export function tryEarlierSpriteCandidate(
+  input: SizeCandidateInput,
+  incumbent: ClosedSizeCandidate,
+): SizeCandidateResult | null {
+  const { plan, checked } = input;
+  if (
+    plan.nonLoopBundle !== "direct" ||
+    plan.loopPolicy !== "original" ||
+    plan.startupPolicy !== "full" ||
+    !incumbent.observers.originalSpriteLayout
+  )
+    return null;
+  const reservation = earlierSpriteReservation(incumbent.shared.layout, checked.profile);
+  if (reservation === undefined) return null;
+  const alternate = Object.freeze({ ...plan, id: `${plan.id}:earlier-sprite` });
+  const pipeline = incumbent.pipeline;
+  const placed = closeCanonicalReference(pipeline, true, undefined, reservation);
+  if (placed.kind === "feasible") {
+    const original = incumbent.shared.layout.program.functions;
+    const selected = placed.shared.layout.program.functions;
+    // The existing application instructions were qualified at their current
+    // PCs. Moving a block could change branch-page timing even if emitted size
+    // and device accesses still match.
+    if (
+      original.length !== selected.length ||
+      original.some((fn, index) => {
+        const next = selected[index]!;
+        return (
+          fn.id !== next.id ||
+          fn.blocks.length !== next.blocks.length ||
+          fn.blocks.some(
+            (block, i) =>
+              block.label !== next.blocks[i]!.label || block.origin !== next.blocks[i]!.origin,
+          )
+        );
+      })
+    )
+      return candidateRejected(
+        alternate,
+        "layout",
+        "Earlier sprite placement moves application instructions",
+        checked.program.semantic.main.span,
+        reservation.id,
+      );
+  }
+  return finishSizeCandidate({ ...input, plan: alternate }, pipeline, placed);
+}
+
+/** Apply the same diagnostics, final observers and cost closure to either placement. */
+function finishSizeCandidate(
+  input: SizeCandidateInput,
+  pipeline: CanonicalPipeline,
+  reference: CanonicalReferenceOutcome,
+  packedObservers?: ClosedSizeCandidate["observers"],
+): SizeCandidateResult {
+  const { checked, plan } = input;
   if (reference.kind === "failure")
     return Object.freeze({ kind: "failure", plan, failure: reference.failure });
   if (reference.kind === "resource-rejected") {
@@ -1073,7 +1182,13 @@ export function closeSizeCandidate(input: SizeCandidateInput): SizeCandidateResu
     );
   }
   const settledPipeline = Object.freeze({ ...pipeline, diagnostics: reference.diagnostics });
-  const observers = packedObservers ?? checkObservers(reference.shared);
+  const observers =
+    packedObservers ??
+    validateSizeObservers({
+      checked,
+      reference: input.reference,
+      candidate: { lowered: pipeline.lowered, shared: reference.shared },
+    });
   if (observers.kind !== "complete") {
     if (observers.kind === "error")
       return Object.freeze({

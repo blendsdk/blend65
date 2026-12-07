@@ -61,12 +61,14 @@ import {
   closeCanonicalStorage,
   closeSizeCandidate,
   sizeSelectionPlans,
+  tryEarlierSpriteCandidate,
 } from "./size-selection.js";
 import type {
   CanonicalPipeline,
   CanonicalReferenceOutcome,
   CheckedSourceInput,
   ClosedSizeCandidate,
+  SizeCandidateResult,
 } from "./size-selection.js";
 
 interface PreparedBuild {
@@ -480,16 +482,10 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
       ...(referenceUnreadBytes === undefined ? {} : { unreadBytes: referenceUnreadBytes }),
     });
     let baselineRecipe: string | undefined;
-    for (const plan of sizeSelectionPlans({ checked: source.value })) {
-      if (isCancelled(options.signal)) return { kind: "failure", failure: cancelled() };
-      const candidate = closeSizeCandidate({
-        checked: source.value,
-        reference,
-        plan,
-        optimizationFacts: sizeFacts,
-      });
-      if (candidate.kind === "failure") return { kind: "failure", failure: candidate.failure };
+    /** Retain one closed cost or refusal under the exact recipe reported by its owner. */
+    const recordCandidate = (candidate: Exclude<SizeCandidateResult, { kind: "failure" }>) => {
       if (candidate.kind === "complete") {
+        const { plan } = candidate.value;
         evidenceCandidates.push(
           Object.freeze({
             id: plan.id,
@@ -514,7 +510,7 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
       } else {
         evidenceCandidates.push(
           Object.freeze({
-            id: plan.id,
+            id: candidate.plan.id,
             feasibility: Object.freeze({
               kind: "rejected" as const,
               reasons: Object.freeze([
@@ -528,6 +524,22 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
           }),
         );
       }
+    };
+    for (const plan of sizeSelectionPlans({ checked: source.value })) {
+      if (isCancelled(options.signal)) return { kind: "failure", failure: cancelled() };
+      const input = {
+        checked: source.value,
+        reference,
+        plan,
+        optimizationFacts: sizeFacts,
+      };
+      const candidate = closeSizeCandidate(input);
+      if (candidate.kind === "failure") return { kind: "failure", failure: candidate.failure };
+      recordCandidate(candidate);
+      if (candidate.kind !== "complete") continue;
+      const earlier = tryEarlierSpriteCandidate(input, candidate.value);
+      if (earlier?.kind === "failure") return { kind: "failure", failure: earlier.failure };
+      if (earlier !== null) recordCandidate(earlier);
     }
     // An unsupported transformation must not reject otherwise legal source.
     // Reuse the exact canonical objects only after their final observer checks;

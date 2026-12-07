@@ -64,6 +64,8 @@ export type ObserverValidation =
       readonly kind: "complete";
       /** Exact input candidate, not a rebuilt or partially repaired alternative. */
       readonly candidate: ClosedObserverCandidate;
+      /** This tuple proved the original sprite and raw-loop path with the same startup. */
+      readonly originalSpriteLayout?: true;
     }
   | {
       /** Unknown evidence rejects the tuple; inconsistent internal state is terminal. */
@@ -706,7 +708,11 @@ export function validateSizeObservers(input: FinalObserverInput): ObserverValida
       const before = typedFootprintFailure(reference.shared, input.checked, effects.instructions);
       if (before !== null) return before;
     }
-    return Object.freeze({ kind: "complete", candidate: input.candidate });
+    return Object.freeze({
+      kind: "complete",
+      candidate: input.candidate,
+      ...(effects.originalSpriteLayout ? { originalSpriteLayout: true as const } : {}),
+    });
   } catch {
     return observerFailure("error", "Final observer inputs violate an internal invariant");
   }

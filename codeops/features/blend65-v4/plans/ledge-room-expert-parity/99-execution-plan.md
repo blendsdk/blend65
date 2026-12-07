@@ -1,9 +1,9 @@
 # Execution Plan: T-304 Ledge Room expert parity
 
 > **Parent**: [Index](00-index.md)
-> **Progress**: 10/37 tasks (27%)
-> **Status**: Phase 2 blocked by the retained-NMI entry proof. Qualified `size` remains
-> 2,375 B against the pinned 1,106 B ceiling.
+> **Progress**: 12/37 tasks (32%)
+> **Status**: Phase 2 passes. Qualified `size` is 2,183 B against the pinned
+> 1,106 B ceiling. Phase 3 starts with the dead-restore specification tests.
 > **CodeOps Artifact Schema**: 1
 
 ## Implementation Phases
@@ -90,8 +90,8 @@ gate is not met.
 
 ### Session 2.3 — Hardening and verification
 
-- [~] 2.3.1 GREEN ST-06 with public authenticated non-identical final tuples and ST-02 pointer trace; challenge late rejection, stale selector, invariant failure and actual ordinary fallback. ⏳ (implemented: 2026-12-07 18:27; Frozen ST-06 30/30 and focused stale, terminal, ordinary, temporal and stock trace controls pass; the matched retained-NMI entry failure prevents accepting the tuples.)
-- [!] 2.3.2 Run candidate-admission slice and serial VICE cases; require independent correctness, ABI and platform review before accepting the prerequisite for phase 3. 🚫 (Blocked: Retained NMI distinguishes the Closed startup capture: matched latch 444 gives $DD02=$A4 instead of $84. Preserve the 2,375 B fallback; no existing prefix-preserving geometry has qualified.; 2026-12-07 18:27)
+- [x] 2.3.1 GREEN ST-06 with public authenticated non-identical final tuples and ST-02 pointer trace; challenge late rejection, stale selector, invariant failure and actual ordinary fallback. ✅ (completed: 2026-12-07 21:00; Frozen ST-06 30/30 and independent earlier placement oracle 1/1; actual distinct 2375/2183 optimized entrants, stale/preferral and no-publication controls pass, exact production pointer values and 2173 normalized neutral effects confirmed.)
+- [x] 2.3.2 Run candidate-admission slice and serial VICE cases; require independent correctness, ABI and platform review before accepting the prerequisite for phase 3. ✅ (completed: 2026-12-07 21:02; Exact 2183 B production entry/neutral traces and affected checkpoint pass. Independent correctness, ABI, platform and byte-accounting reviews clear; earlier-only startup invariant RED/GREEN with no new generation, four hashes unchanged.)
 
 ## Phase 3 — Dead restore
 

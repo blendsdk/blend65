@@ -1,6 +1,6 @@
 # Ambiguity Register: Ledge Room expert parity
 
-> **Status**: ✅ GATE PASSED — seven items resolved
+> **Status**: ✅ GATE PASSED — eight items resolved
 > **Last Updated**: 2026-12-07
 
 | ID   | Category                        | Decision                                                                                                                                                                                                                                                             | Status      |
@@ -12,6 +12,7 @@
 | AR-5 | Technical scope / escalation    | User confirmed the existing proof, lowering, allocation and layout boundaries first. If a measured residual requires crossing that boundary, stop and bring back the exact proposal before planning or implementing it.                                              | ✅ Resolved |
 | AR-6 | Verification / permissions      | User confirmed impact-based gates, affected public builds and serial VICE, with one full checkpoint if impact is major or unbounded. This request produces planning and preflight artifacts only.                                                                    | ✅ Resolved |
 | AR-7 | Acceptance / platform (runtime) | Adopt the recommended narrow cadence gate: four actual line-251 waits, allowing a missed physical frame only when the calibrated trace proves the active wait was blocked by stock KERNAL IRQ for the entire observation window. Every unexplained miss still fails. | ✅ Resolved |
+| AR-8 | Technical scope (runtime) | Qualify one distinct optimized alternative that preserves the incumbent's executed startup sequence, then rerun the matched retained-NMI probe before comparing size. The incumbent and qualified reference remain fixed. | ✅ Resolved |
 
 ## Coverage Map
 
@@ -42,3 +43,10 @@
   was presented for approval. Applied that exception only; preserve the real four waits, reject all
   unexplained gaps and keep the stock IRQ/NMI, exact startup captures and ordered effects. The
   decision does not authorize firmware changes, a new timing mechanism, or relaxing parity.
+- **AR-8:** The user replied “i approve” to the [entry-preserving continuation](09-phase-2-admission.md#stop-boundary).
+  Attempt one bounded placement alternative reusing closed layout and cost selection. Preserve the
+  original recipe as a selectable incumbent and reject the shortened startup from the new observer
+  domain. Preserve capture addresses, values, order, and timing. Apply the existing final-layout
+  proof to moved private snapshot slots and initializer destinations. This approval does not
+  change the startup constructor, the frozen tests or
+  specification, firmware ownership, any later lowering phase, or the ceiling.

@@ -30,6 +30,8 @@ export interface RawSite {
   readonly owner: BindingId;
   /** Source-proved 16-bit base addresses, before adding the effective-byte ordinal. */
   readonly ranges: readonly StorageRange[];
+  /** Lowest source counter value when the actual access uses its declared index base. */
+  readonly indexMinimum?: number;
   /** Exact source block; final layout order is not source execution order. */
   readonly block: SemanticBlock;
 }
@@ -53,6 +55,8 @@ export type ResidualEffectsResult =
       readonly originalAccessGuards?: ReadonlyMap<SemanticOperation, ReadonlyMap<string, bigint>>;
       /** Exact composed counter changes; field consumers still close independently. */
       readonly lowByteComposition?: LowByteComposition;
+      /** Original raw induction and sprite effects both closed with the same executed startup. */
+      readonly originalSpriteLayout?: true;
     }
   | {
       /** Unsupported proof rejects the tuple; an inconsistent producer association is terminal. */
@@ -81,6 +85,11 @@ export function failure(
 /** Possible incidental accesses must remain in ordinary CPU-visible RAM. */
 function ordinaryRam(range: StorageRange): boolean {
   return (range.start >= 2 && range.end <= 0xff) || (range.start >= 0x200 && range.end <= 0xcfff);
+}
+
+/** The C64's four-bit display color storage; reading it does not consume a device latch. */
+export function c64ColorRam(range: StorageRange): boolean {
+  return range.start >= 0xd800 && range.end <= 0xdbff;
 }
 
 /** The first raw class excludes ports, page one, firmware vectors and every device window. */
@@ -546,7 +555,10 @@ export function checkLayout(
                 heldIndex(site),
               );
               if (typeof base !== "number") return base;
-              if (site.ranges.length !== 1 || site.ranges[0]!.start !== base)
+              if (
+                site.ranges.length !== 1 ||
+                site.ranges[0]!.start !== base + (site.indexMinimum ?? 0)
+              )
                 return failure(
                   "rejected",
                   "Raw indexed read needs one nonwrapping source envelope",
@@ -597,7 +609,7 @@ export function checkLayout(
             origin.byte === null
               ? undefined
               : indexedBase !== undefined
-                ? { start: 0, end: site.ranges.at(-1)!.end - indexedBase }
+                ? { start: site.indexMinimum ?? 0, end: site.ranges.at(-1)!.end - indexedBase }
                 : origin.recipe === "raw-indirect"
                   ? { start: origin.byte, end: origin.byte }
                   : undefined;
@@ -620,7 +632,24 @@ export function checkLayout(
           if (
             !accesses
               .filter(({ role }) => role !== "data")
-              .every((access) => access.ranges.every(ordinaryRam))
+              .every(
+                (access) =>
+                  access.ranges.every(ordinaryRam) ||
+                  // A canonical STA (zp),Y with a verified zero Y reads the
+                  // same Color RAM nibble that it writes. Do not extend this
+                  // exception to an indexed dummy read at another location.
+                  (input.checked.profile.id === "c64-pal-prg-kernal-6581" &&
+                    origin.recipe === "raw-indirect" &&
+                    origin.byte === 0 &&
+                    site.operation.kind === "memory-write" &&
+                    site.operation.width === 1 &&
+                    instruction.opcode === "sta" &&
+                    instruction.mode === "indirect-indexed-y" &&
+                    access.kind === "read" &&
+                    access.role === "dummy" &&
+                    access.ranges.every(c64ColorRam) &&
+                    JSON.stringify(access.ranges) === JSON.stringify(site.ranges)),
+              )
           )
             return failure(
               "rejected",

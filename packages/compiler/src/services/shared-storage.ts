@@ -24,11 +24,13 @@ import type {
 import type { TargetProfile } from "../target/profile.js";
 import { mergeVicFetchRanges, vicConsumerAlignment } from "../target/vic-fetch.js";
 import type { SourceSpan } from "../project/types.js";
+import type { ServiceFailure } from "./types.js";
 
 type ClosedStorage = Extract<StorageClosureResult, { readonly kind: "complete" }>;
 type BoundMachine = Extract<ReturnType<typeof bindMachineProgram>, { readonly kind: "complete" }>;
 type CompleteLayout = Extract<C64LayoutResult, { readonly kind: "complete" }>;
-type SpriteReservation = NonNullable<C64LayoutInput["spriteReservation"]>;
+/** One automatic sprite sheet and its proposed aligned address. */
+export type SpriteReservation = NonNullable<C64LayoutInput["spriteReservation"]>;
 
 /** Private output evidence cannot be copied onto another root and become producer authority. */
 const SHARED_EVIDENCE = Symbol("shared-storage-evidence");
@@ -48,6 +50,7 @@ export type SharedStorageResult =
       readonly layout: CompleteLayout;
     }
   | Extract<C64LayoutResult, { readonly kind: "error" }>
+  | Extract<PackedLayoutVerdict, { readonly kind: "terminal" }>
   | {
       /** Source-owned RAM exhaustion, not a compiler layout invariant failure. */
       readonly kind: "resource-error";
@@ -59,6 +62,12 @@ export type SharedStorageResult =
 
 /** Fully closed output of this owner, before any observer or cost acceptance. */
 type CompleteSharedStorage = Extract<SharedStorageResult, { readonly kind: "complete" }>;
+
+/** A packed tuple can lose to ordinary placement, but a broken proof cannot be skipped. */
+export type PackedLayoutVerdict =
+  | { readonly kind: "accept" }
+  | { readonly kind: "reject" }
+  | { readonly kind: "terminal"; readonly failure: ServiceFailure };
 
 /** Capture plain final certificate/layout facts; source graphs are covered by their original hash. */
 function sharedContent(result: CompleteSharedStorage, profile: TargetProfile): string {
@@ -240,6 +249,41 @@ function compactSpriteReservation(
 }
 
 /**
+ * Offer the first aligned placement in the fill just before one already packed
+ * sprite sheet. The sheet may occupy part of its current interval; other objects
+ * still require a complete retry through the normal layout and storage closure.
+ * @param layout Actual incumbent, already packed below character ROM.
+ * @param profile Selected target and visibility constraints.
+ * @returns One bounded proposal, or undefined when it does not move the sheet earlier.
+ */
+export function earlierSpriteReservation(
+  layout: CompleteLayout,
+  profile: TargetProfile,
+): SpriteReservation | undefined {
+  const sheets = layout.program.data.filter(
+    (object) =>
+      object.kind === "immutable" &&
+      object.placement?.at == null &&
+      object.vicFetch?.field === "vic-sprite-block",
+  );
+  const [sheet] = sheets;
+  if (sheets.length !== 1 || sheet === undefined) return;
+  const occupied = layout.intervals.find(({ id }) => id === sheet.id);
+  if (occupied === undefined || occupied.end >= profile.machine.characterRomStart) return;
+  const fill = layout.intervals.find(
+    ({ kind, end }) => kind === "fill" && end === occupied.start - 1,
+  );
+  if (fill === undefined || fill.start < profile.packager.startupAddress) return;
+  const alignment = Math.max(
+    vicConsumerAlignment("vic-sprite-block"),
+    sheet.alignment,
+    sheet.placement?.align ?? 1,
+  );
+  const start = Math.ceil(fill.start / alignment) * alignment;
+  return start < occupied.start ? { id: sheet.id, start } : undefined;
+}
+
+/**
  * Try a preferred VIC layout when its full placement and final source checks
  * close. The ordinary layout still decides acceptance otherwise.
  * @param symbolic Original lowered program with required and preferred placement facts.
@@ -247,7 +291,8 @@ function compactSpriteReservation(
  * @param provisional Provisional closure before platform-owned RAM is placed.
  * @param profile Selected target facts.
  * @param acceptPreferred Optional final checks for the preferred placement only.
- * @param acceptPackedSprite Additional observation checks for a packed optimizer candidate.
+ * @param judgePackedSprite Checks the actual packed tuple or reports its original terminal fault.
+ * @param earlierSprite Exact earlier reservation to close as a separate competitor; no hidden retry.
  * @returns A fully closed layout, or the ordinary placement failure.
  */
 export function closeSharedStorage(
@@ -256,8 +301,11 @@ export function closeSharedStorage(
   provisional: ClosedStorage,
   profile: TargetProfile,
   acceptPreferred?: (shared: CompleteSharedStorage) => boolean,
-  acceptPackedSprite?: (shared: CompleteSharedStorage) => boolean,
+  judgePackedSprite?: (shared: CompleteSharedStorage) => PackedLayoutVerdict,
+  earlierSprite?: SpriteReservation,
 ): SharedStorageResult {
+  if (earlierSprite !== undefined)
+    return closeSharedLayout(symbolic, binder, provisional, profile, undefined, earlierSprite);
   if (symbolic.data.some(({ vicFetch }) => vicFetch?.forwardCharsetRanges !== undefined)) {
     const data = Object.freeze(
       symbolic.data.map((object) => {
@@ -280,13 +328,28 @@ export function closeSharedStorage(
   const reservation = compactSpriteReservation(ordinary.layout, profile);
   if (reservation === undefined) return ordinary;
   const packed = closeSharedLayout(symbolic, binder, provisional, profile, undefined, reservation);
-  return packed.kind === "complete" &&
-    packed.layout.loadRange.end < ordinary.layout.loadRange.end &&
-    packed.layout.loadRange.end <= profile.machine.characterRomEnd &&
-    acceptPreferred(packed) &&
-    (acceptPackedSprite?.(packed) ?? true)
-    ? packed
-    : ordinary;
+  if (packed.kind === "resource-error") return ordinary;
+  if (packed.kind === "error") {
+    // These failures name a real placement restriction. Binding, certificate
+    // and layout instability errors must retain the compiler failure path.
+    const placementRejected =
+      packed.reason === "resident-range" ||
+      packed.reason === "source-placement" ||
+      packed.reason === "vic-visibility" ||
+      packed.reason === "character-rom" ||
+      (packed.reason === "code-conflict" && packed.objectId === "startup.restore");
+    return placementRejected || judgePackedSprite === undefined ? ordinary : packed;
+  }
+  if (packed.kind !== "complete") return packed;
+  if (
+    packed.layout.loadRange.end >= ordinary.layout.loadRange.end ||
+    packed.layout.loadRange.end > profile.machine.characterRomEnd
+  )
+    return ordinary;
+  if (judgePackedSprite === undefined) return acceptPreferred(packed) ? packed : ordinary;
+  const verdict = judgePackedSprite(packed);
+  if (verdict.kind === "terminal") return verdict;
+  return verdict.kind === "accept" ? packed : ordinary;
 }
 
 /**

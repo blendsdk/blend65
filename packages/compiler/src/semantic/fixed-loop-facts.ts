@@ -226,11 +226,9 @@ function wordLoad(operation: SemanticOperation | undefined) {
  */
 export const FIXED_LOOP_MAX_BOUND = 8;
 
-/** Recognize only source integer/conversion constants in the admitted small domain. */
-function smallLiteral(value: bigint | undefined): number | undefined {
-  return value !== undefined && value >= 0n && value <= BigInt(FIXED_LOOP_MAX_BOUND)
-    ? Number(value)
-    : undefined;
+/** Recognize a literal that fits the consumer's independently bounded loop domain. */
+function boundedLiteral(value: bigint | undefined, maximum: number): number | undefined {
+  return value !== undefined && value >= 0n && value <= BigInt(maximum) ? Number(value) : undefined;
 }
 
 /** Recover one canonical unit update without admitting any extra side effect in its block. */
@@ -238,6 +236,7 @@ function unitUpdate(
   block: SemanticBlock,
   counter: BindingId,
   definitions: ReadonlyMap<ValueId, SemanticOperation>,
+  unchangedRawLoops: boolean,
 ) {
   const store = block.operations.at(-1);
   if (
@@ -265,17 +264,18 @@ function unitUpdate(
         : undefined;
   if (
     step !== 1n ||
-    block.operations.some(
-      (operation) =>
-        operation !== store &&
-        operation.kind !== "constant" &&
-        operation.kind !== "convert" &&
-        !(
-          operation.kind === "load" &&
-          bindingIdentityKey(operation.place.root) === bindingIdentityKey(counter)
-        ) &&
-        operation !== addition,
-    )
+    (!unchangedRawLoops &&
+      block.operations.some(
+        (operation) =>
+          operation !== store &&
+          operation.kind !== "constant" &&
+          operation.kind !== "convert" &&
+          !(
+            operation.kind === "load" &&
+            bindingIdentityKey(operation.place.root) === bindingIdentityKey(counter)
+          ) &&
+          operation !== addition,
+      ))
   )
     return undefined;
   return { store, addition };
@@ -305,6 +305,7 @@ function bodyMembers(
 function loopCandidates(
   fn: SemanticFunction,
   globals: ReadonlySet<string>,
+  unchangedRawLoops: boolean,
 ): readonly LoopCandidate[] {
   const reached = reachableBlocks(fn.entry, fn.blocks);
   const blocks = new Map(reached.map((block) => [block.id, block]));
@@ -324,10 +325,17 @@ function loopCandidates(
   for (const header of reached) {
     if (header.terminator.kind !== "branch") continue;
     const comparison = definitions.get(header.terminator.condition);
-    if (comparison?.kind !== "binary" || comparison.operator !== "<") continue;
+    if (
+      comparison?.kind !== "binary" ||
+      (comparison.operator !== "<" && !(unchangedRawLoops && comparison.operator === "<="))
+    )
+      continue;
     const counterLoad = wordLoad(definitions.get(comparison.left));
-    const bound = smallLiteral(literal(comparison.right));
-    if (counterLoad === undefined || bound === undefined) continue;
+    const maximum = unchangedRawLoops ? 0xffff : FIXED_LOOP_MAX_BOUND;
+    const limit = boundedLiteral(literal(comparison.right), maximum);
+    if (counterLoad === undefined || limit === undefined) continue;
+    const bound = comparison.operator === "<=" ? limit + 1 : limit;
+    if (bound > maximum) continue;
     const counter = counterLoad.place.root;
     const key = bindingIdentityKey(counter);
     if (
@@ -346,7 +354,7 @@ function loopCandidates(
     if (incoming.length !== 2) continue;
     const updates = incoming.flatMap((block) => {
       if (block.terminator.kind !== "jump" || block.terminator.target !== header.id) return [];
-      const update = unitUpdate(block, counter, definitions);
+      const update = unitUpdate(block, counter, definitions, unchangedRawLoops);
       return update === undefined ? [] : [{ block, ...update }];
     });
     if (updates.length !== 1) continue;
@@ -362,8 +370,11 @@ function loopCandidates(
       )
       .at(-1);
     if (initialization === undefined) continue;
-    let initial: number | BindingId | undefined = smallLiteral(literal(initialization.value));
-    if (initial === undefined) {
+    let initial: number | BindingId | undefined = boundedLiteral(
+      literal(initialization.value),
+      maximum,
+    );
+    if (initial === undefined && !unchangedRawLoops) {
       const value = definitions.get(initialization.value);
       if (
         value?.kind === "binary" &&
@@ -383,6 +394,14 @@ function loopCandidates(
     if (initial === undefined) continue;
     const body = blocks.get(header.terminator.whenTrue)!;
     const exit = blocks.get(header.terminator.whenFalse)!;
+    if (
+      unchangedRawLoops &&
+      (body !== update.block ||
+        !body.operations.some(
+          (operation) => operation.kind === "memory-write" && operation.width === 1,
+        ))
+    )
+      continue;
     const members = bodyMembers(body.id, header.id, exit.id, blocks);
     if (!members.has(update.block.id)) continue;
     let invalid = false;
@@ -507,12 +526,16 @@ function counterBounds(
  * of both reference and selected counter homes. No pending premise is a certificate.
  * @param program Exact checked source program, independent of canonical allocation success.
  * @param nesting Optional paired checked-source context; missing depth is unknown, never guessed.
+ * @param unchangedRawLoops Observe a straight-line word loop with byte stores without
+ * granting a lowering recipe. The final observer must still check both materialized loops,
+ * every device access and alias freedom before using these bounds.
  * @returns Source-associated canonical loops; unsupported shapes keep ordinary lowering.
  * @throws {Error} If supplied nesting belongs to another source program or function.
  */
 export function deriveFixedLoopFacts(
   program: WholeProgram,
   nesting?: SourceLoopNesting,
+  unchangedRawLoops = false,
 ): readonly FixedLoopFacts[] {
   if (
     nesting !== undefined &&
@@ -533,7 +556,7 @@ export function deriveFixedLoopFacts(
   const reached = new Set(program.reachableFunctions.map(bindingIdentityKey));
   const candidates = program.semantic.functions
     .filter((fn) => reached.has(bindingIdentityKey(fn.id)))
-    .flatMap((fn) => loopCandidates(fn, globals));
+    .flatMap((fn) => loopCandidates(fn, globals, unchangedRawLoops));
   const facts = new Map<LoopCandidate, FixedLoopFacts>();
   let changed = true;
   while (changed) {

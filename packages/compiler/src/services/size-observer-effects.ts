@@ -8,7 +8,7 @@ import type {
 import type { StorageRange } from "../storage/storage-types.js";
 import type { BindingId } from "../frontend/semantic-types.js";
 import type { FixedLoopFacts } from "../semantic/fixed-loop-facts.js";
-import { fixedLoopValueBounds } from "../semantic/fixed-loop-facts.js";
+import { deriveFixedLoopFacts, fixedLoopValueBounds } from "../semantic/fixed-loop-facts.js";
 import { instructionAccessEnvelope } from "../machine/nmos6510-access.js";
 import { machineSuccessors as targets, semanticSuccessors } from "../machine/lower-control.js";
 import {
@@ -21,7 +21,13 @@ import {
   placeMayEscapeRoot,
 } from "../semantic/aggregate-place-proof.js";
 import type { SemanticOperation, SemanticBlock, SemanticFunction } from "../semantic/operations.js";
-import { admittedRawRam, byteRanges, checkLayout, failure } from "./size-observer-raw-layout.js";
+import {
+  admittedRawRam,
+  byteRanges,
+  c64ColorRam,
+  checkLayout,
+  failure,
+} from "./size-observer-raw-layout.js";
 import type {
   RawOperation,
   RawSite,
@@ -30,6 +36,7 @@ import type {
 } from "./size-observer-raw-layout.js";
 import type { FinalObserverInput } from "./size-observers.js";
 import { validateNamedBorrows } from "./size-observer-borrows.js";
+import { validateOriginalC64Effects } from "./size-observer-c64-effects.js";
 import type { BorrowValidation } from "./size-observer-borrows.js";
 import { validateSelectedLoops } from "./size-observer-selected-loops.js";
 import { validateComposedLowByte } from "./size-observer-low-byte-composition.js";
@@ -72,6 +79,7 @@ function loopRepresentation(
   input: FinalObserverInput,
   loop: FixedLoopFacts,
   shared: FinalObserverInput["candidate"]["shared"],
+  protectLoopLifetime = false,
 ): ResidualFailure | null {
   const functions = shared.layout.program.functions.filter(
     (fn) => fn.sourceFunction === loop.function.id,
@@ -168,6 +176,42 @@ function loopRepresentation(
     }
   };
   const sourceById = new Map(loop.function.blocks.map((block) => [block.id, block]));
+  /** Match the already emitted unit step, including the low-byte wrap edge. */
+  const inPlaceUpdate = new Set<MachineInstruction>();
+  if (protectLoopLifetime) {
+    const isIncrement = (instruction: MachineInstruction | undefined, address: number) =>
+      instruction?.source === loop.increment.span &&
+      instruction.opcode === "inc" &&
+      (instruction.mode === "absolute" || instruction.mode === "zero-page") &&
+      instruction.operand?.kind === "absolute" &&
+      instruction.operand.value === address;
+    for (const label of mapping.get(loop.update) ?? []) {
+      const step = actual.get(label);
+      const low = step?.instructions.at(-1);
+      const edge = step?.terminator;
+      if (low === undefined || !isIncrement(low, home.address)) continue;
+      const skip =
+        edge?.kind === "branch" && edge.opcode === "bne"
+          ? edge.target
+          : edge?.kind === "long-branch" && edge.opcode === "beq"
+            ? edge.jump.target
+            : null;
+      if (skip === null || (edge?.kind !== "branch" && edge?.kind !== "long-branch")) continue;
+      const highBlock = actual.get(edge.fallthrough);
+      const [high] = highBlock?.instructions ?? [];
+      const highExit = highBlock?.terminator;
+      if (
+        high === undefined ||
+        !isIncrement(high, home.address + 1) ||
+        highBlock?.instructions.length !== 1 ||
+        (highExit?.kind !== "fallthrough" && highExit?.kind !== "jump") ||
+        highExit.target !== skip
+      )
+        continue;
+      inPlaceUpdate.add(low);
+      inPlaceUpdate.add(high);
+    }
+  }
   /**
    * Existing jump threading may bypass empty source arms while retaining their
    * labels for evidence. Permit only an instruction-free unconditional chain;
@@ -290,10 +334,27 @@ function loopRepresentation(
         if (typeof endpoint !== "string") return endpoint;
         const next = ranks.get(endpoint);
         if (next !== undefined) {
+          // A frame wait may share this source body with original raw loops.
+          // Its two polling branches are checked as a pair by the typed
+          // device observer before any of these counter bounds can escape.
+          const rasterPoll =
+            protectLoopLifetime &&
+            endpoint === label &&
+            block.instructions.length === 2 &&
+            block.instructions.every(({ observerOrigins }) =>
+              observerOrigins?.some(
+                ({ kind, operation }) =>
+                  kind === "platform" &&
+                  operation.kind === "platform" &&
+                  operation.capability === "c64.video.waitNextFrame" &&
+                  source.operations.includes(operation),
+              ),
+            );
           if (
             next <= (ranks.get(canonical) ?? rank) &&
             canonical === label &&
             !constructionBlock(block) &&
+            !rasterPoll &&
             !isOriginalByteShiftCycle(source, block, selected, actual, canonicalTarget)
           )
             return failure(
@@ -380,7 +441,12 @@ function loopRepresentation(
         // Implied/stack-only instructions carry no ordinary memory operand; the
         // stack-evidence proofs own their effects.
         const stackOnly = instruction.operand === null && instruction.memory.length === 0;
-        if (!sourceAccess && !aggregateConstruction && !stackOnly) {
+        const counterLive =
+          !protectLoopLifetime ||
+          source === loop.preheader ||
+          source === loop.header ||
+          loop.members.has(source.id);
+        if (counterLive && !sourceAccess && !aggregateConstruction && !stackOnly) {
           const accesses = instructionAccessEnvelope({
             cpu: input.checked.profile.cpu,
             instruction,
@@ -405,7 +471,7 @@ function loopRepresentation(
                         : null;
                   if (
                     store === null ||
-                    instruction.source !== store.span ||
+                    (instruction.source !== store.span && !inPlaceUpdate.has(instruction)) ||
                     range.start !== range.end ||
                     range.start < home.address ||
                     range.end >= home.address + 2
@@ -430,7 +496,16 @@ function loopRepresentation(
   }
   for (const store of [loop.initialization, loop.updateStore]) {
     const bytes = writes.get(store);
-    if (bytes?.length !== 2 || bytes[0] !== home.address || bytes[1] !== home.address + 1)
+    // Each matched NMOS INC writes the original byte before the final byte.
+    // These are not extra source assignments or spare writes to a device.
+    const expected =
+      store === loop.updateStore && inPlaceUpdate.size === 2
+        ? [home.address, home.address, home.address + 1, home.address + 1]
+        : [home.address, home.address + 1];
+    if (
+      bytes?.length !== expected.length ||
+      bytes.some((address, index) => address !== expected[index])
+    )
       return failure(
         "rejected",
         "Original counter initialization or unit update is not completely materialized",
@@ -594,6 +669,53 @@ function originalInduction(
         }
       }
     for (const [operation, maxima] of guarded) originalCallGuards.set(operation, maxima);
+  }
+  return null;
+}
+
+/**
+ * Close the existing word counter forms without passing new lowering facts.
+ * A reused counter can enter a second loop only through that loop's own reset;
+ * all other reads outside the proved loop ranges retain the existing fallback.
+ */
+function validateOriginalRawLoops(
+  input: FinalObserverInput,
+  loops: readonly FixedLoopFacts[],
+): ResidualFailure | null {
+  if (input.reference.kind !== "feasible")
+    return failure("rejected", "Original raw loops require both actual layouts");
+  const loopSet = new Set(loops);
+  const uses = new Map<string, Set<SemanticOperation>>();
+  for (const loop of loops) {
+    const key = bindingIdentityKey(loop.counter);
+    const permitted = uses.get(key) ?? new Set();
+    permitted.add(loop.initialization);
+    for (const block of [
+      loop.header,
+      ...loop.function.blocks.filter(({ id }) => loop.members.has(id)),
+    ])
+      for (const operation of block.operations) permitted.add(operation);
+    uses.set(key, permitted);
+  }
+  for (const loop of loops) {
+    if (
+      loop.parameter ||
+      loop.initial.kind !== "constant" ||
+      loop.bodyDomain === null ||
+      !initialized(loop, loopSet) ||
+      loop.outsideAccesses.some(
+        (operation) => !uses.get(bindingIdentityKey(loop.counter))!.has(operation),
+      )
+    )
+      return failure(
+        "rejected",
+        "Original raw counter lacks a private initialized loop",
+        loop.comparison.span,
+      );
+    const before = loopRepresentation(input, loop, input.reference.shared, true);
+    if (before !== null) return before;
+    const after = loopRepresentation(input, loop, input.candidate.shared, true);
+    if (after !== null) return after;
   }
   return null;
 }
@@ -881,6 +1003,19 @@ export function validateResidualEffects(input: FinalObserverInput): ResidualEffe
   if (borrows.kind !== "complete") return borrows;
   const operations = new Set(borrows.operations);
   const facts = input.candidate.lowered.program.storageSelection?.sourceFacts;
+  const originalSpriteEffects =
+    input.checked.profile.id === "c64-pal-prg-kernal-6581" &&
+    facts?.loopPolicy === "original" &&
+    [...operations].some(
+      (op) => op.kind === "platform" && op.capability === "c64.vic.vicSpriteBlock",
+    );
+  const rawLoops = originalSpriteEffects
+    ? deriveFixedLoopFacts(program, input.checked.loopNesting, true)
+    : [];
+  if (rawLoops.length > 0) {
+    const rawInduction = validateOriginalRawLoops(input, rawLoops);
+    if (rawInduction !== null) return rawInduction;
+  }
   const loops = new Set(
     [...(facts?.functions.values() ?? [])].flatMap((packet) => packet.objects.rangeObservers),
   );
@@ -923,7 +1058,10 @@ export function validateResidualEffects(input: FinalObserverInput): ResidualEffe
   if (induction !== null) return induction;
   for (const loop of selected) loops.add(loop);
   const bounds = new Map<BindingId, ReadonlyMap<string, bigint>>(
-    [...fixedLoopValueBounds(program, [...loops]).owners].map(([fn, values]) => [fn.id, values]),
+    [...fixedLoopValueBounds(program, [...loops, ...rawLoops]).owners].map(([fn, values]) => [
+      fn.id,
+      values,
+    ]),
   );
   const admittedByteLoops = new Set<BindingId>();
   /**
@@ -1006,7 +1144,8 @@ export function validateResidualEffects(input: FinalObserverInput): ResidualEffe
     !asyncProved ||
     bodies.some(
       (body) =>
-        (!bounds.has(body.id) &&
+        (!originalSpriteEffects &&
+          !bounds.has(body.id) &&
           !admittedByteLoops.has(body.id) &&
           cycle?.main !== body &&
           body.blocks.some((block) =>
@@ -1019,7 +1158,9 @@ export function validateResidualEffects(input: FinalObserverInput): ResidualEffe
           block.operations.some(
             (operation) =>
               operation.kind === "indirect-call" ||
-              (operation.kind === "platform" && !vectorCapabilities.has(operation.capability)),
+              (operation.kind === "platform" &&
+                !originalSpriteEffects &&
+                !vectorCapabilities.has(operation.capability)),
           ),
         ),
     )
@@ -1056,9 +1197,88 @@ export function validateResidualEffects(input: FinalObserverInput): ResidualEffe
     Object.freeze({ start: machine.cia1Base, end: machine.cia1Base + 15 }),
     Object.freeze({ start: machine.cia2Base, end: machine.cia2Base + 15 }),
   ]);
-  const admittedRaw = (range: StorageRange): boolean =>
-    admittedRawRam(range) ||
-    deviceWindows.some((window) => range.start >= window.start && range.end <= window.end);
+  const rawVicSetup = new Set<number>([
+    machine.spriteYExpand,
+    machine.spritePriority,
+    machine.spriteMulticolor,
+    machine.spriteXExpand,
+    machine.backgroundColor,
+  ]);
+  /**
+   * An enable can expose the caller's incoming pointer. Count only stores
+   * in the executing prefix, including a direct straight-line helper which
+   * has already returned. A later or conditional publication buys nothing.
+   */
+  const publishedBefore = (
+    block: SemanticBlock,
+    enable: RawOperation,
+    literal: (value: string) => bigint | undefined,
+  ): number => {
+    const pointerBit = (operation: SemanticOperation, resolve: typeof literal): number => {
+      if (
+        operation.kind !== "platform" ||
+        operation.capability !== "c64.vic.setSpritePointer" ||
+        !operations.has(operation)
+      )
+        return 0;
+      const slot = resolve(operation.arguments[0]!);
+      return slot !== undefined && slot >= 0n && slot <= 7n ? 1 << Number(slot) : 0;
+    };
+    let mask = 0;
+    for (const operation of block.operations) {
+      if (operation === enable) break;
+      mask |= pointerBit(operation, literal);
+      if (operation.kind !== "call") continue;
+      const callee = program.semantic.functions.find(
+        ({ id }) => bindingIdentityKey(id) === bindingIdentityKey(operation.callee),
+      );
+      const [entry] = callee?.blocks ?? [];
+      if (
+        callee === undefined ||
+        callee.blocks.length !== 1 ||
+        entry === undefined ||
+        entry.id !== callee.entry ||
+        entry.terminator.kind !== "return"
+      )
+        continue;
+      const calleeLiteral = literalResolver(valueDefinitions([entry]));
+      for (const member of entry.operations) mask |= pointerBit(member, calleeLiteral);
+    }
+    return mask;
+  };
+  const admittedRaw = (
+    range: StorageRange,
+    operation: RawOperation,
+    block: SemanticBlock,
+    value: bigint | undefined,
+    literal: (value: string) => bigint | undefined,
+  ): boolean => {
+    if (admittedRawRam(range)) return true;
+    if (!originalSpriteEffects)
+      return deviceWindows.some((window) => range.start >= window.start && range.end <= window.end);
+    if (operation.kind !== "memory-write") return false;
+    const address = range.start;
+    // Keep the stock text screen and bank relation used by the selector proof.
+    // A raw write cannot introduce another screen or enable unproved sprites.
+    if (range.end === address && operation.width === 1) {
+      if (address === machine.vicRaster - 1) return value === 0x1bn;
+      if (address === machine.spriteEnable + 1) return value === 0x08n;
+      if (address === machine.vicMemoryPointer) return value === 0x14n;
+      if (address === machine.spriteEnable)
+        return (
+          value !== undefined &&
+          value >= 0n &&
+          (value === 0n || (value & BigInt(publishedBefore(block, operation, literal))) === value)
+        );
+    }
+    return (
+      c64ColorRam(range) ||
+      (range.start === range.end &&
+        ((operation.width === 1 && rawVicSetup.has(range.start)) ||
+          (range.start >= 0xd400 && range.end <= 0xd406) || // SID voice one.
+          range.start === 0xd418)) // SID volume/filter mode.
+    );
+  };
   for (const { body, block, operation } of raw) {
     const query = queries.get(body)!;
     const base = rawAccessFootprint(
@@ -1069,13 +1289,57 @@ export function validateResidualEffects(input: FinalObserverInput): ResidualEffe
     );
     if (base === null)
       return failure("rejected", "Raw address has no proved ordinary-RAM envelope", operation.span);
-    const site = { operation, owner: body.id, ranges: base, block };
+    const rawLoop = rawLoops.find((loop) => loop.function === body && loop.members.has(block.id));
+    const indexMinimum = rawLoop?.bodyDomain?.minimum ?? 0;
+    let ranges = base;
+    if (indexMinimum > 0) {
+      const address = query.definitions.get(operation.address);
+      if (address?.kind === "binary" && address.operator === "+" && base.length === 1) {
+        const [left, right] = [address.left, address.right];
+        const ordinal = query.literal(left) === undefined ? left : right;
+        const definition = query.definitions.get(ordinal);
+        const literalBase = query.literal(ordinal === left ? right : left);
+        if (
+          rawLoop === undefined ||
+          definition?.kind !== "load" ||
+          definition.place.path.length !== 0 ||
+          bindingIdentityKey(definition.place.root) !== bindingIdentityKey(rawLoop.counter) ||
+          literalBase !== BigInt(base[0]!.start) ||
+          base[0]!.end !== base[0]!.start + rawLoop.bound - 1
+        )
+          return failure(
+            "rejected",
+            "Raw loop address has no exact counter displacement",
+            operation.span,
+          );
+        ranges = [{ start: base[0]!.start + indexMinimum, end: base[0]!.end }];
+      } else if (query.literal(operation.address) === undefined) {
+        return failure(
+          "rejected",
+          "Raw loop address has no exact counter displacement",
+          operation.span,
+        );
+      }
+    }
+    const site = {
+      operation,
+      owner: body.id,
+      ranges,
+      block,
+      ...(ranges === base ? {} : { indexMinimum }),
+    };
     for (let byte = 0; byte < operation.width; byte += 1) {
       if (
         byteRanges(site, byte).some(
           (range) =>
-            !admittedRaw(range) ||
-            (operation.kind === "memory-write" &&
+            !admittedRaw(
+              range,
+              operation,
+              block,
+              operation.kind === "memory-write" ? query.literal(operation.value) : undefined,
+              query.literal,
+            ) ||
+            ((operation.kind === "memory-write" || originalSpriteEffects) &&
               range.start < input.checked.profile.machine.spritePointerBase + 8 &&
               range.end >= input.checked.profile.machine.spritePointerBase),
         )
@@ -1134,6 +1398,10 @@ export function validateResidualEffects(input: FinalObserverInput): ResidualEffe
     ownedWord,
   );
   if (before !== null) return before;
+  if (originalSpriteEffects) {
+    const typed = validateOriginalC64Effects(input, operations, covered);
+    if (typed !== null) return typed;
+  }
   if (cycle !== null) {
     const checkedCycle =
       validateRawReadCycleLayout(
@@ -1158,6 +1426,7 @@ export function validateResidualEffects(input: FinalObserverInput): ResidualEffe
     bounds,
     originalCallGuards,
     originalAccessGuards,
+    ...(rawLoops.length > 0 ? { originalSpriteLayout: true as const } : {}),
     ...(composition === null ? {} : { lowByteComposition: composition }),
   });
 }

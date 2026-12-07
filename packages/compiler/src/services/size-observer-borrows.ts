@@ -20,6 +20,7 @@ import type { FinalObserverInput } from "./size-observers.js";
 import { findNamedObjectBacking } from "./size-observer-backing.js";
 import type { ObjectRoot, Backing } from "./size-observer-backing.js";
 import { validateCapturedAggregates } from "./size-observer-captures.js";
+import { observeSpriteField } from "./size-observer-sprite-field.js";
 
 /** Invocation-local source premises; this is neither a receipt nor whole-tuple acceptance. */
 export type BorrowValidation =
@@ -123,13 +124,18 @@ export function validateNamedBorrows(input: FinalObserverInput): BorrowValidatio
       block.operations.map((operation, index) => ({ fn, block, index, operation })),
     ),
   );
-  const constructors = sites.filter((site) => site.operation.kind === "place-address");
-  if (constructors.length === 0) return Object.freeze({ kind: "complete", operations, parameters });
+  const addressSites = sites.filter((site) => site.operation.kind === "place-address");
+  if (addressSites.length === 0) return Object.freeze({ kind: "complete", operations, parameters });
   if (facts?.program !== input.checked.program)
     return failure("error", "Borrow facts belong to another checked source");
   if (
-    (facts.objectOnly !== true && facts.nonLoopBundle !== "closed") ||
-    input.reference.kind !== "feasible"
+    input.reference.kind !== "feasible" ||
+    (facts.objectOnly !== true &&
+      facts.nonLoopBundle !== "closed" &&
+      !sites.some(
+        ({ operation }) =>
+          operation.kind === "platform" && operation.capability === "c64.vic.vicSpriteBlock",
+      ))
   )
     return failure(
       "rejected",
@@ -222,9 +228,6 @@ export function validateNamedBorrows(input: FinalObserverInput): BorrowValidatio
     )
       return failure("error", "A borrow storage recipe is stale", fn.source);
   }
-  const captures = validateCapturedAggregates(input);
-  if (captures.kind !== "complete") return captures;
-  for (const operation of captures.operations) operations.add(operation);
   /** A redirected local has no independent object home, even if its ABI pointer has storage. */
   const replacedRoots = new Set<string>();
   for (const shared of layouts)
@@ -355,6 +358,35 @@ export function validateNamedBorrows(input: FinalObserverInput): BorrowValidatio
     }
     usesByFunction.set(fn, uses);
   }
+
+  // A pure VIC selector transports no runtime address to another object or
+  // function. Close its own final-layout obligations before asking for the
+  // selected aggregate-borrow recipes needed by ordinary address transport.
+  const constructors: Site[] = [];
+  for (const site of addressSites) {
+    const operation = site.operation;
+    if (operation.kind !== "place-address") continue;
+    const uses = usesByFunction.get(site.fn)!;
+    const sprite = observeSpriteField(
+      input,
+      site.fn,
+      { ...site, operation },
+      (value) => uses.get(value) ?? [],
+    );
+    if (sprite === null) constructors.push(site);
+    else if (sprite.kind === "complete") {
+      for (const proved of sprite.operations) operations.add(proved);
+    } else return sprite;
+  }
+  if (constructors.length === 0) return Object.freeze({ kind: "complete", operations, parameters });
+  if (facts.objectOnly !== true && facts.nonLoopBundle !== "closed")
+    return failure(
+      "rejected",
+      "Named borrowing needs active Closed recipes and both actual layouts",
+    );
+  const captures = validateCapturedAggregates(input);
+  if (captures.kind !== "complete") return captures;
+  for (const operation of captures.operations) operations.add(operation);
 
   /**
    * Admit only existing direct redirection into a named caller object. The canonical result's

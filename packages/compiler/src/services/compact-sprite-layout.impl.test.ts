@@ -1,6 +1,15 @@
-import { describe, expect, it } from "vitest";
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
 import { effectFixture } from "../../test-support/size-observer-effects-fixture.js";
+import * as layout from "../layout/c64-layout.js";
+import { C64_STARTUP_STATE_ID } from "../layout/startup.js";
+import { projectDiagnostic } from "../project/diagnostics.js";
+import { buildProject } from "./services.js";
+import * as observers from "./size-observers.js";
 import { closeCanonicalReference, closeCanonicalStorage } from "./size-selection.js";
+import type { ServiceFailure } from "./types.js";
 
 /** Force the ordinary layout to put the sprite above the character-ROM window. */
 const source = `module Game;
@@ -31,4 +40,119 @@ describe("optional packed sprite layout", () => {
     if (result.kind !== "feasible") throw new Error("The ordinary layout must remain feasible");
     expect(result.shared.layout.loadRange.end).toBe(0x20ff);
   });
+
+  it("preserves a terminal packed-only fault even when the ordinary layout is feasible", () => {
+    const { checked } = effectFixture(source, "size", false);
+    const storage = closeCanonicalStorage(checked);
+    if (storage.kind !== "complete") throw new Error("Expected a complete storage closure");
+
+    const fault: ServiceFailure = {
+      kind: "failure",
+      category: "compiler",
+      diagnostics: [
+        projectDiagnostic("COMPILER_INCOMPLETE", "Injected packed layout invariant", null),
+      ],
+    };
+    const outcome = closeCanonicalReference(storage.value, true, (packed) => {
+      expect(packed.layout.loadRange.end).toBeLessThan(0x2000);
+      return { kind: "terminal", failure: fault };
+    });
+
+    expect(outcome).toEqual({ kind: "failure", failure: fault });
+  });
+
+  it("publishes no new generation after a packed-only observer invariant", async () => {
+    const root = await mkdtemp(join(process.env.CODEOPS_TMPDIR ?? tmpdir(), "packed-invariant-"));
+    try {
+      await mkdir(join(root, "src"));
+      await writeFile(join(root, "src", "game.blend"), source);
+      const project = join(root, "blend65.json");
+      await writeFile(
+        project,
+        JSON.stringify({
+          schemaVersion: 1,
+          name: "packed-invariant",
+          sourceRoot: "src",
+          entry: "Game",
+          target: "c64-pal-prg-kernal-6581",
+          assetPaths: [],
+          outDir: "out",
+          optimization: "size",
+        }),
+      );
+      const first = await buildProject({ project });
+      if (first.kind !== "success") throw new Error(JSON.stringify(first.diagnostics));
+      const generations = dirname(first.generation.directory);
+      const entries = (await readdir(generations)).sort();
+      const primary = join(first.generation.directory, first.generation.primaryArtifact);
+      const originalBytes = await readFile(primary);
+      const validate = observers.validateSizeObservers;
+      const inject = vi.spyOn(observers, "validateSizeObservers").mockImplementation((input) =>
+        input.candidate.shared.layout.loadRange.end <= input.checked.profile.machine.characterRomEnd
+          ? {
+              kind: "error",
+              reason: "Injected packed observer invariant",
+              source: null,
+              objectId: null,
+            }
+          : validate(input),
+      );
+      try {
+        const second = await buildProject({ project });
+        expect(second).toMatchObject({
+          kind: "failure",
+          category: "compiler",
+          diagnostics: [expect.objectContaining({ code: "COMPILER_INCOMPLETE" })],
+        });
+        expect(inject).toHaveBeenCalled();
+        expect((await readdir(generations)).sort()).toEqual(entries);
+        expect(await readFile(primary)).toEqual(originalBytes);
+      } finally {
+        inject.mockRestore();
+      }
+    } finally {
+      await rm(root, { force: true, recursive: true });
+    }
+  }, 30_000);
+
+  it("publishes no new generation after an earlier-placement startup invariant", async () => {
+    const root = await mkdtemp(join(process.env.CODEOPS_TMPDIR ?? tmpdir(), "sprite-startup-"));
+    try {
+      const example = new URL("../../../../examples/ledge-room/", import.meta.url);
+      await mkdir(join(root, "src"));
+      await copyFile(new URL("src/room.blend", example), join(root, "src", "room.blend"));
+      const project = join(root, "blend65.json");
+      await copyFile(new URL("blend65.json", example), project);
+      const first = await buildProject({ project, optimization: "size" });
+      if (first.kind !== "success") throw new Error(JSON.stringify(first.diagnostics));
+      const generations = dirname(first.generation.directory);
+      const entries = (await readdir(generations)).sort();
+      const primary = join(first.generation.directory, first.generation.primaryArtifact);
+      const originalBytes = await readFile(primary);
+      const close = layout.layoutC64Program;
+      let faultInjected = false;
+      const inject = vi.spyOn(layout, "layoutC64Program").mockImplementation((input) => {
+        // The incumbent's sprite reservation still passes. Only re-closing the
+        // earlier sheet reports an invalid generated startup save object.
+        if (input.spriteReservation?.start !== 0x0e40) return close(input);
+        faultInjected = true;
+        return { kind: "error", reason: "invalid-data", objectId: C64_STARTUP_STATE_ID };
+      });
+      try {
+        const second = await buildProject({ project, optimization: "size" });
+        expect(faultInjected).toBe(true);
+        expect(second).toMatchObject({
+          kind: "failure",
+          category: "compiler",
+          diagnostics: [expect.objectContaining({ code: "COMPILER_LAYOUT" })],
+        });
+        expect((await readdir(generations)).sort()).toEqual(entries);
+        expect(await readFile(primary)).toEqual(originalBytes);
+      } finally {
+        inject.mockRestore();
+      }
+    } finally {
+      await rm(root, { force: true, recursive: true });
+    }
+  }, 30_000);
 });
