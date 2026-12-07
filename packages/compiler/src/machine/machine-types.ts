@@ -158,6 +158,8 @@ export interface MachineSourceFacts {
   readonly loopPolicy?: FixedLoopPolicy;
   /** Selected cooperative startup construction; omission preserves the proof-derived default. */
   readonly startupPolicy?: C64StartupPolicy;
+  /** Request a separate optimizer trial for an unreachable normal restore. */
+  readonly omitDeadRestore?: true;
   /** Object-only canonical ABI scope; never activates complement, loop or optimizer admission. */
   readonly objectOnly?: true;
   /** Immutable function keys avoid deriving or scanning source facts per machine variant. */

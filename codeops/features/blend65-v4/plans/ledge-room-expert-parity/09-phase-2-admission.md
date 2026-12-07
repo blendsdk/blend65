@@ -261,7 +261,7 @@ interrupt entry/exit contracts (`MOS-6526-1981`, `CBM-C64-KERNAL-03`).
 
 The Phase 2 compiler diff and unchanged frozen ST-06 are preserved in local
 stash `c6287f2e2615633915cd57cb3d8f41a0cf057702`, based on `187ffc33`. The
-working compiler uses the original committed production code. On that checkout,
+compiler at this stop used the original committed production code. On that checkout,
 `yarn build` and `yarn typecheck` passed, all four public builds reproduced their
 Phase 1 PRG hashes, and the unchanged Ledge Room VICE suite passed **5/5** serial
 replays, including the historical twin.

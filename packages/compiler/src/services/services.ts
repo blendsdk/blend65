@@ -61,6 +61,7 @@ import {
   closeCanonicalStorage,
   closeSizeCandidate,
   sizeSelectionPlans,
+  tryDeadRestoreCandidate,
   tryEarlierSpriteCandidate,
 } from "./size-selection.js";
 import type {
@@ -68,6 +69,7 @@ import type {
   CanonicalReferenceOutcome,
   CheckedSourceInput,
   ClosedSizeCandidate,
+  SizeCandidateInput,
   SizeCandidateResult,
 } from "./size-selection.js";
 
@@ -482,6 +484,7 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
       ...(referenceUnreadBytes === undefined ? {} : { unreadBytes: referenceUnreadBytes }),
     });
     let baselineRecipe: string | undefined;
+    let restoreTrial: { input: SizeCandidateInput; incumbent: ClosedSizeCandidate } | undefined;
     /** Retain one closed cost or refusal under the exact recipe reported by its owner. */
     const recordCandidate = (candidate: Exclude<SizeCandidateResult, { kind: "failure" }>) => {
       if (candidate.kind === "complete") {
@@ -504,7 +507,8 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
         if (
           plan.nonLoopBundle === "closed" &&
           plan.loopPolicy === "original" &&
-          plan.startupPolicy === "full"
+          plan.startupPolicy === "full" &&
+          plan.sourceFacts.omitDeadRestore !== true
         )
           baselineRecipe = plan.id;
       } else {
@@ -540,6 +544,36 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
       const earlier = tryEarlierSpriteCandidate(input, candidate.value);
       if (earlier?.kind === "failure") return { kind: "failure", failure: earlier.failure };
       if (earlier !== null) recordCandidate(earlier);
+      if (
+        source.value.profile.id === "c64-pal-prg-kernal-6581" &&
+        reference.kind === "feasible" &&
+        plan.loopPolicy === "original" &&
+        plan.startupPolicy === "full" &&
+        candidate.value.shared.layout.program.functions.length > 1 &&
+        candidate.value.shared.layout.program.c64Startup?.restoreRequired !== false &&
+        source.value.program.interruptOwnership?.returningBodies?.get(
+          bindingIdentityKey(source.value.program.semantic.main),
+        ) === false
+      ) {
+        const incumbent =
+          earlier?.kind === "complete" &&
+          earlier.value.cost.programBytes < candidate.value.cost.programBytes
+            ? earlier.value
+            : candidate.value;
+        if (
+          restoreTrial === undefined ||
+          incumbent.cost.programBytes < restoreTrial.incumbent.cost.programBytes ||
+          (incumbent.cost.programBytes === restoreTrial.incumbent.cost.programBytes &&
+            plan.nonLoopBundle === "closed")
+        )
+          restoreTrial = { input, incumbent };
+      }
+    }
+    if (restoreTrial !== undefined) {
+      if (isCancelled(options.signal)) return { kind: "failure", failure: cancelled() };
+      const alternate = tryDeadRestoreCandidate(restoreTrial.input, restoreTrial.incumbent);
+      if (alternate.kind === "failure") return { kind: "failure", failure: alternate.failure };
+      recordCandidate(alternate);
     }
     // An unsupported transformation must not reject otherwise legal source.
     // Reuse the exact canonical objects only after their final observer checks;

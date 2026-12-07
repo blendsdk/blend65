@@ -320,6 +320,7 @@ export function validateMachineSourceFacts(input: MachineLoweringInput): void {
     (facts.nonLoopBundle !== undefined ||
       facts.loopPolicy !== undefined ||
       facts.startupPolicy !== undefined ||
+      facts.omitDeadRestore !== undefined ||
       ![...facts.functions.values()].some((entry) => entry.storage !== undefined) ||
       [...facts.functions.values()].some((entry) => entry.complements !== undefined))
   )

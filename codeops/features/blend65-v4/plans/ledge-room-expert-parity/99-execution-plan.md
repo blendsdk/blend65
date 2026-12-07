@@ -1,7 +1,7 @@
 # Execution Plan: T-304 Ledge Room expert parity
 
 > **Parent**: [Index](00-index.md)
-> **Progress**: 12/37 tasks (32%)
+> **Progress**: 17/37 tasks (46%)
 > **Status**: Phase 2 passes. Qualified `size` is 2,183 B against the pinned
 > 1,106 B ceiling. Phase 3 starts with the dead-restore specification tests.
 > **CodeOps Artifact Schema**: 1
@@ -90,26 +90,27 @@ gate is not met.
 
 ### Session 2.3 — Hardening and verification
 
-- [x] 2.3.1 GREEN ST-06 with public authenticated non-identical final tuples and ST-02 pointer trace; challenge late rejection, stale selector, invariant failure and actual ordinary fallback. ✅ (completed: 2026-12-07 21:00; Frozen ST-06 30/30 and independent earlier placement oracle 1/1; actual distinct 2375/2183 optimized entrants, stale/preferral and no-publication controls pass, exact production pointer values and 2173 normalized neutral effects confirmed.)
+- [x] 2.3.1 GREEN ST-06 with public authenticated non-identical final tuples and ST-02 pointer trace; challenge late rejection, stale selector, invariant failure and actual ordinary fallback. ✅ (completed: 2026-12-07 21:00; Frozen ST-06 30/30 and independent earlier placement oracle 1/1; distinct 2375/2183 optimized entrants, stale-selector, preferred-layout refusal and no-publication controls pass; exact pointer values and 2173 matched neutral effects confirmed.)
 - [x] 2.3.2 Run candidate-admission slice and serial VICE cases; require independent correctness, ABI and platform review before accepting the prerequisite for phase 3. ✅ (completed: 2026-12-07 21:02; Exact 2183 B production entry/neutral traces and affected checkpoint pass. Independent correctness, ABI, platform and byte-accounting reviews clear; earlier-only startup invariant RED/GREEN with no new generation, four hashes unchanged.)
 
 ## Phase 3 — Dead restore
 
+> **Phase baseline tree**: `1002719280e35a73f5ad1ae6db8d6b349f0aacda` (`cc222603`).
 > **Reasoning**: xhigh — exact reachability and caller/device restoration
 
 ### Session 3.1 — Specification tests
 
-- [ ] 3.1.1 Author ST-04–05 in the two declared public test files; run public RED for multi-helper dead restore and green for returning/raw, singleton and canonical fallback controls.
+- [x] 3.1.1 Author ST-04–05 in the two declared public test files; run public RED for multi-helper dead restore and green for returning/raw, singleton and canonical fallback controls. ✅ (completed: 2026-12-07 21:22; Frozen independent public oracle edfcb866…: three restore/admission REDs and 27 green; native a131e7ec…: one restore-only RED after firmware checks and six green returning/observer/initializer/IRQ/NMI controls. Existing machine25, public8 and serial capture3 green.)
 
 ### Session 3.2 — Implementation
 
-- [ ] 3.2.1 Extend `machine/lower-startup.ts` using exact closed call/initializer facts and selected-machine reachability (design A).
-- [ ] 3.2.2 Wire candidate-only selection via `machine/lower.ts` and existing candidate and final observer consumers. Keep the exact selectable full-restore optimized incumbent under its own ID, canonical proof/fallback, and all selected helpers; no singleton raster rewrite on the new path.
+- [x] 3.2.1 Extend `machine/lower-startup.ts` using exact closed call/initializer facts and selected-machine reachability (design A). ✅ (completed: 2026-12-07 21:24; 26 directed machine tests pass. Selected graph preserves helper bodies, retains a return continuation even with false source summary, and rejects unproved transfer and startup targets.)
+- [x] 3.2.2 Wire candidate-only selection via `machine/lower.ts` and existing candidate and final observer consumers. Keep the exact selectable full-restore optimized incumbent under its own ID, canonical proof/fallback, and all selected helpers; no singleton raster rewrite on the new path. ✅ (completed: 2026-12-07 21:37; Public ACME and serial native witnesses pass. Separate feasible 2183 B full restore and 1857 B trial; singleton and canonical fallbacks retained; trial-only terminal fault creates no generation.)
 
 ### Session 3.3 — Hardening and verification
 
-- [ ] 3.3.1 GREEN ST-04–05; mutation-test omitted return edge, unknown transfer, stale fact, singleton rewrite and raw observer fallback; compare entry and caller state.
-- [ ] 3.3.2 Run Restore slice and changed Ledge replay serially; independent artifact/ABI/platform review and local checkpoint with actual PRG delta.
+- [x] 3.3.1 GREEN ST-04–05; mutation-test omitted return edge, unknown transfer, stale fact, singleton rewrite and raw observer fallback; compare entry and caller state. ✅ (completed: 2026-12-07 21:37; Frozen ST-04 30/30 and ST-05 7/7; selected return, opaque branch bypass, stale and unknown facts refuse; both exact production hashes match 122 seeded entry events, 2164 ordered effects and eight AR-7 samples in stock and retained NMI.)
+- [x] 3.3.2 Run Restore slice and changed Ledge replay serially; independent artifact/ABI/platform review and local checkpoint with actual PRG delta. ✅ (completed: 2026-12-07 21:42; Exact public 1857 B in size/balanced/speed (-326 B), none unchanged. ACME relocation and closed RAM proved; affected 2489+2 skips / 41 / 16; final RD-08 pins 15+17. Correctness fix, ABI, platform and output reviews clear. See 10-phase-3-dead-restore.md.)
 
 ## Phase 4 — Sprite arithmetic and delivery
 

@@ -204,4 +204,80 @@ describe("selected-machine dead restore boundaries", () => {
     expect(result?.[0]?.blocks).toHaveLength(6001);
     expect(result?.[0]?.blocks.at(-1)?.terminator.kind).toBe("unreachable");
   });
+
+  it("only cuts a call continuation for a proved terminal selected helper", () => {
+    const { input, source, main } = current();
+    const trial: MachineLoweringInput = {
+      ...input,
+      sourceFacts: {
+        program: input.program,
+        startupPolicy: "full",
+        omitDeadRestore: true,
+        functions: new Map(),
+      },
+    };
+    const returning: MachineFunction = {
+      id: "returning",
+      blocks: [{ label: "returning.entry", instructions: [], terminator: { kind: "return" } }],
+    };
+    const terminal: MachineFunction = {
+      id: "terminal",
+      blocks: [{ label: "terminal.entry", instructions: [], terminator: jump("terminal.entry") }],
+    };
+    const call = (label: string) =>
+      machineInstruction(input.profile.cpu, "jsr", "absolute", { kind: "label", label });
+    const selected = {
+      ...main,
+      blocks: [
+        {
+          label: "main.selected",
+          instructions: [call(returning.id), call(terminal.id)],
+          terminator: jump("startup.restore"),
+        },
+      ],
+    };
+    const visit = (owner: MachineFunction) =>
+      omitUnreachableRestore(trial, source, [owner, returning, terminal]);
+    const omitted = visit(selected);
+    expect(omitted?.[0]?.blocks[0]?.terminator.kind).toBe("unreachable");
+    expect(omitted?.[1]).toBe(returning);
+    expect(omitted?.[2]).toBe(terminal);
+    const [entry] = selected.blocks;
+    expect(
+      visit({
+        ...selected,
+        blocks: [{ ...entry!, instructions: [call(returning.id)] }],
+      }),
+    ).toBeNull();
+    expect(
+      visit({
+        ...selected,
+        blocks: [{ ...entry!, instructions: [call("unknown")] }],
+      }),
+    ).toBeNull();
+    const bypass = machineInstruction(input.profile.cpu, "bne", "relative", {
+      kind: "label",
+      label: "main.restore-edge",
+    });
+    expect(
+      visit({
+        ...selected,
+        blocks: [
+          { ...entry!, instructions: [bypass, ...entry!.instructions] },
+          { label: "main.restore-edge", instructions: [], terminator: jump("startup.restore") },
+        ],
+      }),
+    ).toBeNull();
+    expect(
+      omitUnreachableRestore(trial, { ...source }, [selected, returning, terminal]),
+    ).toBeNull();
+    expect(
+      omitUnreachableRestore(
+        trial,
+        source,
+        [selected, returning, terminal],
+        [{ kind: "call", label: "unknown.initializer" }],
+      ),
+    ).toBeNull();
+  });
 });

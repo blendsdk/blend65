@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import { C64_STARTUP_STATE_ID, type C64StartupPolicy } from "../layout/startup.js";
 import { deriveC64ActiveScreen } from "../machine/active-screen.js";
@@ -679,6 +680,7 @@ export function closeCanonicalReference(
       // startup data here is an invariant failure, not another recipe to skip.
       (candidate === true &&
         earlierSprite === undefined &&
+        checked.lowered.program.storageSelection?.sourceFacts.omitDeadRestore !== true &&
         shared.reason === "invalid-data" &&
         shared.objectId === C64_STARTUP_STATE_ID)
       ? rejected("layout", failed.failure, { ...facts, objectId: shared.objectId })
@@ -1024,6 +1026,16 @@ export function closeSizeCandidate(input: SizeCandidateInput): SizeCandidateResu
   });
   if (lowered.kind === "error")
     return candidateRejected(plan, "semantics", lowered.reason, lowered.source);
+  if (
+    plan.sourceFacts.omitDeadRestore === true &&
+    lowered.program.c64Startup?.restoreRequired !== false
+  )
+    return candidateRejected(
+      plan,
+      "semantics",
+      "The selected program does not prove normal restoration unreachable",
+      checked.program.semantic.main.span,
+    );
   if (!validStorageDemands(lowered.program.requiredStorage))
     return Object.freeze({
       kind: "failure",
@@ -1127,35 +1139,83 @@ export function tryEarlierSpriteCandidate(
   const alternate = Object.freeze({ ...plan, id: `${plan.id}:earlier-sprite` });
   const pipeline = incumbent.pipeline;
   const placed = closeCanonicalReference(pipeline, true, undefined, reservation);
-  if (placed.kind === "feasible") {
-    const original = incumbent.shared.layout.program.functions;
-    const selected = placed.shared.layout.program.functions;
-    // The existing application instructions were qualified at their current
-    // PCs. Moving a block could change branch-page timing even if emitted size
-    // and device accesses still match.
-    if (
-      original.length !== selected.length ||
-      original.some((fn, index) => {
-        const next = selected[index]!;
-        return (
-          fn.id !== next.id ||
-          fn.blocks.length !== next.blocks.length ||
-          fn.blocks.some(
-            (block, i) =>
-              block.label !== next.blocks[i]!.label || block.origin !== next.blocks[i]!.origin,
-          )
-        );
-      })
-    )
-      return candidateRejected(
-        alternate,
-        "layout",
-        "Earlier sprite placement moves application instructions",
-        checked.program.semantic.main.span,
-        reservation.id,
-      );
-  }
+  if (placed.kind === "feasible" && !sameApplicationOrigins(incumbent.shared, placed.shared))
+    return candidateRejected(
+      alternate,
+      "layout",
+      "Earlier sprite placement moves application instructions",
+      checked.program.semantic.main.span,
+      reservation.id,
+    );
   return finishSizeCandidate({ ...input, plan: alternate }, pipeline, placed);
+}
+
+/** Retain the selected application and initializer entry PCs through an optional layout change. */
+function sameApplicationOrigins(
+  before: ClosedSizeCandidate["shared"],
+  after: ClosedSizeCandidate["shared"],
+): boolean {
+  const original = before.layout.program.functions;
+  const selected = after.layout.program.functions;
+  return (
+    original.length === selected.length &&
+    original.every((fn, index) => {
+      const next = selected[index]!;
+      return (
+        fn.id === next.id &&
+        fn.blocks.length === next.blocks.length &&
+        fn.blocks.every(
+          (block, i) =>
+            block.label === next.blocks[i]!.label && block.origin === next.blocks[i]!.origin,
+        )
+      );
+    })
+  );
+}
+
+/**
+ * Rerun one admitted full-entry recipe with its independently proved dead
+ * restore edge removed. The full incumbent remains feasible and selectable.
+ * @param input Exact source and canonical reference already used for the incumbent.
+ * @param incumbent Final optimized tuple with its normal restore intact.
+ * @returns The distinct closed trial or its proof or resource refusal.
+ */
+export function tryDeadRestoreCandidate(
+  input: SizeCandidateInput,
+  incumbent: ClosedSizeCandidate,
+): SizeCandidateResult {
+  const plan = Object.freeze({
+    ...input.plan,
+    id: `${input.plan.id}:dead-restore`,
+    sourceFacts: Object.freeze({ ...input.plan.sourceFacts, omitDeadRestore: true as const }),
+  });
+  const result = closeSizeCandidate({ ...input, plan });
+  if (result.kind !== "complete") return result;
+  const before = incumbent.shared.layout.program;
+  const after = result.value.shared.layout.program;
+  const sameEntry = isDeepStrictEqual(before.startup.blocks[0], after.startup.blocks[0]);
+  const sameStorage =
+    isDeepStrictEqual(before.c64Startup?.borrowedZeroPage, after.c64Startup?.borrowedZeroPage) &&
+    isDeepStrictEqual(
+      incumbent.pipeline.lowered.program.requiredStorage,
+      result.value.pipeline.lowered.program.requiredStorage,
+    );
+  // The initializer call runs inside startup. Its executed code placement must
+  // survive as well. After startup, ordinary branch repair may move the retained
+  // application and its helpers as long as their final observers close.
+  const callsInitializer = before.c64Startup?.initializers?.some(({ kind }) => kind === "call");
+  if (
+    !sameEntry ||
+    !sameStorage ||
+    (callsInitializer && !sameApplicationOrigins(incumbent.shared, result.value.shared))
+  )
+    return candidateRejected(
+      plan,
+      "layout",
+      "Removing restoration changes executed startup or its storage",
+      input.checked.program.semantic.main.span,
+    );
+  return result;
 }
 
 /** Apply the same diagnostics, final observers and cost closure to either placement. */

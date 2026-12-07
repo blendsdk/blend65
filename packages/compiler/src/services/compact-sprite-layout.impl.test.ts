@@ -115,44 +115,58 @@ describe("optional packed sprite layout", () => {
     }
   }, 30_000);
 
-  it("publishes no new generation after an earlier-placement startup invariant", async () => {
-    const root = await mkdtemp(join(process.env.CODEOPS_TMPDIR ?? tmpdir(), "sprite-startup-"));
-    try {
-      const example = new URL("../../../../examples/ledge-room/", import.meta.url);
-      await mkdir(join(root, "src"));
-      await copyFile(new URL("src/room.blend", example), join(root, "src", "room.blend"));
-      const project = join(root, "blend65.json");
-      await copyFile(new URL("blend65.json", example), project);
-      const first = await buildProject({ project, optimization: "size" });
-      if (first.kind !== "success") throw new Error(JSON.stringify(first.diagnostics));
-      const generations = dirname(first.generation.directory);
-      const entries = (await readdir(generations)).sort();
-      const primary = join(first.generation.directory, first.generation.primaryArtifact);
-      const originalBytes = await readFile(primary);
-      const close = layout.layoutC64Program;
-      let faultInjected = false;
-      const inject = vi.spyOn(layout, "layoutC64Program").mockImplementation((input) => {
-        // The incumbent's sprite reservation still passes. Only re-closing the
-        // earlier sheet reports an invalid generated startup save object.
-        if (input.spriteReservation?.start !== 0x0e40) return close(input);
-        faultInjected = true;
-        return { kind: "error", reason: "invalid-data", objectId: C64_STARTUP_STATE_ID };
-      });
+  it.each([
+    {
+      fault: "an earlier-placement startup invariant",
+      matches: (input: layout.C64LayoutInput) => input.spriteReservation?.start === 0x0e40,
+    },
+    {
+      fault: "a dead-restore trial startup invariant",
+      matches: (input: layout.C64LayoutInput) =>
+        input.program.c64Startup?.restoreRequired === false,
+    },
+  ])(
+    "publishes no new generation after $fault",
+    async ({ matches }) => {
+      const root = await mkdtemp(join(process.env.CODEOPS_TMPDIR ?? tmpdir(), "sprite-startup-"));
       try {
-        const second = await buildProject({ project, optimization: "size" });
-        expect(faultInjected).toBe(true);
-        expect(second).toMatchObject({
-          kind: "failure",
-          category: "compiler",
-          diagnostics: [expect.objectContaining({ code: "COMPILER_LAYOUT" })],
+        const example = new URL("../../../../examples/ledge-room/", import.meta.url);
+        await mkdir(join(root, "src"));
+        await copyFile(new URL("src/room.blend", example), join(root, "src", "room.blend"));
+        const project = join(root, "blend65.json");
+        await copyFile(new URL("blend65.json", example), project);
+        const first = await buildProject({ project, optimization: "size" });
+        if (first.kind !== "success") throw new Error(JSON.stringify(first.diagnostics));
+        const generations = dirname(first.generation.directory);
+        const entries = (await readdir(generations)).sort();
+        const primary = join(first.generation.directory, first.generation.primaryArtifact);
+        const originalBytes = await readFile(primary);
+        const close = layout.layoutC64Program;
+        let faultInjected = false;
+        const inject = vi.spyOn(layout, "layoutC64Program").mockImplementation((input) => {
+          // The ordinary full-restore layouts still pass. Only the matching
+          // optional trial reports an invalid generated startup save object.
+          if (!matches(input)) return close(input);
+          faultInjected = true;
+          return { kind: "error", reason: "invalid-data", objectId: C64_STARTUP_STATE_ID };
         });
-        expect((await readdir(generations)).sort()).toEqual(entries);
-        expect(await readFile(primary)).toEqual(originalBytes);
+        try {
+          const second = await buildProject({ project, optimization: "size" });
+          expect(faultInjected).toBe(true);
+          expect(second).toMatchObject({
+            kind: "failure",
+            category: "compiler",
+            diagnostics: [expect.objectContaining({ code: "COMPILER_LAYOUT" })],
+          });
+          expect((await readdir(generations)).sort()).toEqual(entries);
+          expect(await readFile(primary)).toEqual(originalBytes);
+        } finally {
+          inject.mockRestore();
+        }
       } finally {
-        inject.mockRestore();
+        await rm(root, { force: true, recursive: true });
       }
-    } finally {
-      await rm(root, { force: true, recursive: true });
-    }
-  }, 30_000);
+    },
+    30_000,
+  );
 });

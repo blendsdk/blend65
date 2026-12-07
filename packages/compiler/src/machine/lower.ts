@@ -573,11 +573,17 @@ function lowerMachineProgramBody(input: MachineLoweringInput): MachineLoweringRe
       throw loweringFailure("Main function is absent", input.program.semantic.main.span);
     }
     const mainLabel = bindingLabel("fn", mainFunction.id);
-    const withoutRestore = omitUnreachableRestore(input, mainFunction, selectedFunctions);
+    const withoutRestore = omitUnreachableRestore(
+      input,
+      mainFunction,
+      selectedFunctions,
+      startupInitializers,
+    );
     const mainWithoutRestore = withoutRestore?.[0];
     const startupFunctions =
       input.optimizationFacts !== undefined &&
       input.profile.id === "c64-pal-prg-kernal-6581" &&
+      withoutRestore?.length === 1 &&
       mainWithoutRestore !== undefined &&
       mainWithoutRestore.placement === undefined &&
       hasOnlyPalRasterWait(input, mainFunction)
