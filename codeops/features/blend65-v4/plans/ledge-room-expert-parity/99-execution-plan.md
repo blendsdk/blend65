@@ -1,8 +1,9 @@
 # Execution Plan: T-304 Ledge Room expert parity
 
 > **Parent**: [Index](00-index.md)
-> **Progress**: 6/37 tasks (16%)
-> **Status**: Phase 1 reference pinned; Phase 2 starts with specification tests before compiler edits.
+> **Progress**: 10/37 tasks (27%)
+> **Status**: Phase 2 blocked by the retained-NMI entry proof. Qualified `size` remains
+> 2,375 B against the pinned 1,106 B ceiling.
 > **CodeOps Artifact Schema**: 1
 
 ## Implementation Phases
@@ -75,21 +76,22 @@ gate is not met.
 ## Phase 2 — Proof-only candidate admission
 
 > **Reasoning**: xhigh — source effects, loop envelopes, closed identities and publication failures
+> **Evidence**: [Public and native candidate admission checks](09-phase-2-admission.md).
 
 ### Session 2.1 — Specification tests
 
-- [ ] 2.1.1 Author ST-06 in `vic-sprite-candidate-closure.spec.test.ts`; record unchanged-room public RED, individual rejection causes from minimal fixtures, and typed terminal/fallback controls. Include an existing ordered-effects shape before changing emission.
+- [x] 2.1.1 Author ST-06 in `vic-sprite-candidate-closure.spec.test.ts`; record unchanged-room public RED, individual rejection causes from minimal fixtures, and typed terminal/fallback controls. Include an existing ordered-effects shape before changing emission. ✅ (completed: 2026-12-07 17:42; Frozen independent oracle bcef86f5…; three expected admission REDs, 27 passing public controls across the baseline runs, plus two unchanged serial VICE witnesses.)
 
 ### Session 2.2 — Implementation
 
-- [ ] 2.2.1 Close exact pure-field acceptance in the borrow observer with symbolic identities and final effective offsets on both layouts (design B.1).
-- [ ] 2.2.2 Prove bounded source loop and device effects for the existing raw and typed operations of the actual room in the existing observer owners. Do not select new loop instructions in this phase; stop if the authenticated unchanged-effects path cannot reach comparison (design B.2).
-- [ ] 2.2.3 Preserve the preferred-layout handoff's acceptance/rejection/terminal outcomes through publication and scope the distinction to the affected path (design B).
+- [x] 2.2.1 Close exact pure-field acceptance in the borrow observer with symbolic identities and final effective offsets on both layouts (design B.1). ✅ (completed: 2026-12-07 17:45; Public pure admission, escape fallback and both placement witnesses pass (10 directed); serial VICE selected Closed and stored $31/$3D. Both room recipes now reach the actual raw/platform guard.)
+- [x] 2.2.2 Prove bounded source loop and device effects for the existing raw and typed operations of the actual room in the existing observer owners. Do not select new loop instructions in this phase; stop if the authenticated unchanged-effects path cannot reach comparison (design B.2). ✅ (completed: 2026-12-07 18:05; Exact three original loop domains and typed device proof; mixed control 4/4, two real feasible public room tuples, 2,370 B selected while none is byte-identical; unchanged serial VICE 5/5.)
+- [x] 2.2.3 Preserve the preferred-layout handoff's acceptance/rejection/terminal outcomes through publication and scope the distinction to the affected path (design B). ✅ (completed: 2026-12-07 18:08; Packed-only failure was RED while ordinary fallback passed; all 3 focused controls now pass, including original public generation retained byte-for-byte and no new publication.)
 
 ### Session 2.3 — Hardening and verification
 
-- [ ] 2.3.1 GREEN ST-06 with public authenticated non-identical final tuples and ST-02 pointer trace; challenge late rejection, stale selector, invariant failure and actual ordinary fallback.
-- [ ] 2.3.2 Run candidate-admission slice and serial VICE cases; require independent correctness, ABI and platform review before accepting the prerequisite for phase 3.
+- [~] 2.3.1 GREEN ST-06 with public authenticated non-identical final tuples and ST-02 pointer trace; challenge late rejection, stale selector, invariant failure and actual ordinary fallback. ⏳ (implemented: 2026-12-07 18:27; Frozen ST-06 30/30 and focused stale, terminal, ordinary, temporal and stock trace controls pass; the matched retained-NMI entry failure prevents accepting the tuples.)
+- [!] 2.3.2 Run candidate-admission slice and serial VICE cases; require independent correctness, ABI and platform review before accepting the prerequisite for phase 3. 🚫 (Blocked: Retained NMI distinguishes the Closed startup capture: matched latch 444 gives $DD02=$A4 instead of $84. Preserve the 2,375 B fallback; no existing prefix-preserving geometry has qualified.; 2026-12-07 18:27)
 
 ## Phase 3 — Dead restore
 
