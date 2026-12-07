@@ -88,7 +88,7 @@ boundary: the dummy load and final store of one indexed instruction can share a 
 These are disposable calibration controls. They do not establish cadence or entry equivalence
 of a complete game artifact.
 
-## Independent reference candidate
+## Initial independent reference candidate
 
 Strict ACME 0.97 assembly of `test/measurements/ledge-room-equivalent.asm` produced **756 PRG
 bytes**, hash `1cde919a89ae942e60303ff122f3a1991764750af156eba84679268c41fd7595`.
@@ -154,7 +154,7 @@ Native log fingerprints from these runs:
 
 ## Independent startup review
 
-The reference's initial capture and interrupt state do not qualify. Its port and DDRA reads
+The initial reference's capture and interrupt state do not qualify. Its port and DDRA reads
 occur earlier, and it executes `CLI` even though the public full startup preserves incoming I.
 A retained NMI between DDR samples can change an unowned bit while preserving CPU registers.
 Changing bit 5 from `$2F` to `$0F` between samples would make the two mapping writes differ.
@@ -170,7 +170,47 @@ There is no standalone startup clear. The separate initial-publication control m
 one `$D010` read and write, producing `$FE` then `$FC`. The existing independent replay's
 post-setup seed covers subsequent gameplay publication only.
 
+### Revised fixture
+
+The independent author restored the full ordered startup transaction in the fixture, including
+the incoming CPU snapshots, ordered device snapshots, startup VIC writes separate from the
+source writes, binary arithmetic, and preservation of incoming I. The 6510 port readbacks and
+CIA2 DDRA drive the actual mapping writes. It still uses five free ZP bytes. Its own snapshots
+and one gameplay byte occupy 50 bytes of RAM outside the loaded image. The author did not
+inspect compiler output.
+
+Strict ACME assembled **884 PRG bytes**: 14 header/stub, 594 executable, 19 table, 1 pad,
+and 256 art. Source SHA-256: `f1b98c24320c5830ec9e83a77d8180322967697c8f9dde60bfb258a7e5b72181`.
+PRG SHA-256: `ce9087291d586d922d3677e37f78de83fb8ba0c6a4555b1a2a5262c45b185b8d`.
+The code remains a candidate: the ordered capture sequence is assembled, but equivalence
+of capture phase and values under a retained NMI is still unproved. The revised fixture
+exports `first_publication` for the separate initial `$D010` control.
+
+The candidate's nominal `$00` and `$01` capture cycles are 34 and 41 after the entry opcode
+fetch is counted as cycle 1. Its ordered VIC setup captures occupy cycles 55–215; the
+position, color and pointer captures run through cycle 726. The actual mapping writes are
+at 748 and 757, and `$DD02` is sampled at 761 and written at 771. These are isolated CPU
+instruction counts. Firmware and VIC stalls can change the elapsed phase.
+
+The revised fixture passed **7/7** scoped tests, including the initial-publication control
+(`$FF` seed, `$FE` after sprite 0, `$FC` after sprite 1). `yarn build` and `yarn typecheck`
+also passed. A separate serial native run of the revised PRG completed 100 four-poll groups,
+with physical sample intervals of four or five frames. It missed frames 485, 551, 617, and 683. In frame 485, stock IRQ entered at line 249/cycle 38 (clock 9,548,885) and reached its
+restore tail at line 252/cycle 10 (clock 9,549,046). This confirms that the correction did
+not remove the physical cadence blocker. Native log SHA-256:
+`447d4156d4799ea68ac24f0cfe3ff7effc81396322f1946315f1bfc0e8051f1f` (228,435 bytes).
+
+The behavior oracle was written independently from the room contract. Its initial pass
+characterizes the hand-written fixture, as specified by the test strategy. It is not the
+compiler size RED. The monitor mutations and actual cadence misses supply separate
+negative evidence; ST-10 remains blocked until there is an independently qualified pin.
+
+Independent checkpoint review and its focused recheck cleared the fixture's test cleanup,
+exact token-store count and terminal evidence wording. The serial suite passed 7/7 again
+after those changes. The terminal case establishes no re-entry into the named sampler;
+it does not certify every possible `$DC00` access after the win.
+
 **Disposition:** The best validated public `size` artifact is **2,375 B**. The qualification
-gap is **unknown** because the 756 B reference cannot set the ceiling. The baseline and
-candidate both fail the strict physical cadence gate, and the candidate additionally lacks
-startup equivalence. There is no Phase 1 pin or ST-10 parity result.
+gap is **unknown** because neither draft establishes a ceiling. The public baseline and the
+revised candidate fail the strict physical cadence gate. The revised candidate still needs
+qualified startup, effects and timing. There is no Phase 1 pin or ST-10 parity result.

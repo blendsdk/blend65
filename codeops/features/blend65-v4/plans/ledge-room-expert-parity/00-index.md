@@ -1,7 +1,7 @@
 # Ledge Room expert parity
 
 > **Feature**: Blend65 v4
-> **Status**: Plan preflighted; awaiting execution authorization
+> **Status**: Phase 1 blocked on the [physical cadence decision](00-ambiguity-register.md)
 > **Created**: 2026-12-07
 > **Implements**: blend65-v4/T-304
 > **CodeOps Artifact Schema**: 1
@@ -50,6 +50,7 @@ qualification](../rd-08-optimizer/99-execution-plan.md) are context, not reopene
 | [Reference and measurement](03-01-reference-and-measurement.md) | Independent equal-work reference, timing and accounting |
 | [Compiler repair design](03-02-compiler-repairs.md)             | Producer/consumer boundaries, fallback and sequencing   |
 | [Testing strategy](07-testing-strategy.md)                      | Behavior cases, byte/cost oracles, and commands         |
+| [Phase 1 measurements](08-phase-1-measurements.md)              | Baseline, candidate, monitor calibration and blocker    |
 | [Execution plan](99-execution-plan.md)                          | Tasks and gates                                         |
 | [Preflight report](00-preflight-report.md)                      | Independent findings, dispositions and evidence limits  |
 
