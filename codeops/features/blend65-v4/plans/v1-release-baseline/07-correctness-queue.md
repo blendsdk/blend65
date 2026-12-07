@@ -990,6 +990,6 @@ set; `$18` would select bitmap `$2000`. This is a material hardware
 effect, even though the same move corrects the stock text-mode pixels.
 Below `$2000`, the resident PRG and VIC character ROM prevent a complete
 visible pair. [AR-P9](00-ambiguity-register.md#ar-p9-runtime--stock-mode-only-charset-arithmetic-in-v10)
-records the proposed v1.0 disposition. This choice resembles explicit
-volatile register writes in C: store the requested byte and do not infer
+records the approved v1.0 limitation, now documented in the root README.
+This choice resembles explicit volatile register writes in C: store the requested byte and do not infer
 an undocumented incoming device mode. The VICE result is hardware-unverified.

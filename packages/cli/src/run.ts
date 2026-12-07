@@ -16,7 +16,7 @@ import { escapeTerminalText, renderDiagnostics, renderUsage } from "./render.js"
 import { readToolsConfig } from "@blend65/compiler/tools";
 
 /** CLI package version, kept equal to the package manifest by executable qualification. */
-const CLI_VERSION = "0.1.0";
+const CLI_VERSION = "1.0.0";
 
 /** Stable process statuses exposed by the Blend65 CLI. */
 export type CliExitStatus = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 130;

@@ -264,3 +264,13 @@ Review authority: Specification 4.0, C64 appendix §§7.2, 9.3 and
 *VIC-II register contract*, *Display modes*, *VIC view and placement*,
 and *Final Storage Closure* (`CBM-C64-PRG-1982`, `CSG-6567-318014`,
 `VIC-BAUER-2024`).
+
+## npm v1.0.0 candidate
+
+The independent review confirmed [AR-P10](00-ambiguity-register.md#ar-p10-release--exact-v100-package-identity)'s
+single approved oracle change and the matching workspace versions. It found
+that a general instruction to set text mode could imply that a write in a
+helper or earlier block would satisfy the charset placement proof. The
+README now recommends naming the intended slot directly. AR-P9 retains
+the qualified same-block example. The README ownership assertion passed,
+the package inputs are unchanged, and the fix-only review cleared the finding.

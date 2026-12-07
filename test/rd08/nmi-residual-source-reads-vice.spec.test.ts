@@ -46,6 +46,7 @@ function main(): void {
     configureTimerA(timerOneShot);
     writeTimerALatch($00FF);
     enableInterruptSources(sourceTimerA);
+    asm_sei();
     configureTimerA(timerLoad | timerOneShot | timerStart);
     while (${loopCondition}) { asm_nop(); }
     restoreNMI();

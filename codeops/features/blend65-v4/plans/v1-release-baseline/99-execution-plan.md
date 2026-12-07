@@ -3,7 +3,7 @@
 > **Type**: Task (lightweight) · **Feature**: blend65-v4 · **CodeOps Artifact Schema**: 1
 > **Implements**: blend65-v4/T-300
 > **Baseline**: `92d52603`
-> **Progress**: 8/9 tasks (89%)
+> **Progress**: 9/9 tasks (100%); candidate qualification 2/2; publication deferred
 
 ## Objective and scope
 
@@ -15,8 +15,9 @@ The v1.0 deliverable is the compiler and `blendc` CLI on npm. VICE is the C64 ex
 authority. The eventual release gate is a full checkpoint and clean install of the exact
 candidate. Native host, physical C64, producer and editor qualification are outside this
 plan. The existing CI jobs and explicit full-suite command remain available. No npm
-publication, external issue closure, frozen-specification change or edit to an existing
-specification-test oracle is authorized by this plan.
+publication, external issue closure or frozen-specification change is authorized by this plan.
+Existing specification-test oracles stay frozen except for the exact approval recorded
+in the [ambiguity register](00-ambiguity-register.md).
 
 The previous full checkpoint passed 6,455 root host and 2,517 VICE tests. At the baseline,
 `test:changed --host` ran the fast tier and then the encompassing host tier; the normal
@@ -108,13 +109,95 @@ issue closure. A confirmed release-scope defect remains a blocker until fixed. O
 profitability and expert-assembly tuning begin after the correctness gate.
 
 - [x] Reconcile the public bug inventory and reproduce the first ready case. The [correctness queue](07-correctness-queue.md) records #195's non-reproduction, #198's confirmed wrong placement and the unaffected controls.
-- [!] Land independently specified and reviewed fixes for reproduced silent wrong code. #164's approved constant-overlap repair passed 1,103 focused cases, including 18 serial VICE, in [T-301](../variant-callable-placement/99-execution-plan.md). [T-302](../raw-write-ownership-warning/99-execution-plan.md) delivers W10213 under AR-P3 and AR-P6. Both direct #198 cases and both approved #201 steps in proved text addressing passed. The #205 public path did not reproduce. [AR-P9](00-ambiguity-register.md#ar-p9-runtime--stock-mode-only-charset-arithmetic-in-v10) records the release-scope decision for the reproduced stock-only case.
+- [x] Land independently specified and reviewed fixes for reproduced silent wrong code. #164's approved constant-overlap repair passed 1,103 focused cases, including 18 serial VICE, in [T-301](../variant-callable-placement/99-execution-plan.md). [T-302](../raw-write-ownership-warning/99-execution-plan.md) delivers W10213 under AR-P3 and AR-P6. Both direct #198 cases and both approved #201 steps in proved text addressing passed. The #205 public path did not reproduce. [AR-P9](00-ambiguity-register.md#ar-p9-runtime--stock-mode-only-charset-arithmetic-in-v10) approves the documented v1.0 limitation for the reproduced stock-only case.
 - [x] Resolve remaining reproduced release-scope compiler crashes and legal-source refusals with their directed checks. The [#198 helper repairs](07-correctness-queue.md#matching-xors-through-helper-calls), [constant cast index](07-correctness-queue.md#constant-array-index-after-an-explicit-cast), [#202 trailing BSS](07-correctness-queue.md#feasible-trailing-bss-layout-202), [#199 bounded CPU writes](07-correctness-queue.md#computed-cpu-ram-write-199), [#188 bare module byte](07-correctness-queue.md#bounded-module-byte-crossings-188) and both #194 [borrowed reader](07-correctness-queue.md#bounded-byte-array-reader-194) and [write-through](07-correctness-queue.md#bounded-write-through-borrow-194) pass. #193's exact refusal remains a bounded non-reproduction. The [#201 forward placement](07-correctness-queue.md#forward-one-slot-candidate-201) preserves acceptance under AR-P7 and AR-P8 when the preferred layout fails.
-- [x] Verify the combined compiler checkpoint and record remaining blockers or the ready handoff to optimizer and expert-assembly work. The [landed-compiler checkpoint](07-correctness-queue.md#landed-compiler-checkpoint) passed 19 public integration and 24 serial VICE tests, including Boing Ball, M1 and #169. The full checkpoint and clean install/build/run wait for the [stock-mode disposition](00-ambiguity-register.md#ar-p9-runtime--stock-mode-only-charset-arithmetic-in-v10) and the [exact 1.0.0 candidate](00-ambiguity-register.md#ar-p10-release--exact-v100-package-identity).
+- [x] Verify the combined compiler checkpoint and record remaining blockers or the ready handoff to optimizer and expert-assembly work. The [landed-compiler checkpoint](07-correctness-queue.md#landed-compiler-checkpoint) passed 19 public integration and 24 serial VICE tests, including Boing Ball, M1 and #169.
 
 **Task verify:** affected host tests, an independent regression, applicable artifacts and
 serial VICE for each bounded case; broaden only for unbounded or major changes. Use
 Boing Ball and M1 at the combined correctness checkpoint.
+
+## 4. Qualify the exact npm candidate
+
+[AR-P10](00-ambiguity-register.md#ar-p10-release--exact-v100-package-identity)
+sets the compiler and CLI package identities to `1.0.0`. Run frozen install,
+build, typecheck, and `yarn test:full` on the versioned source. Pack only the
+compiler and CLI, record their hashes, and install those tarballs into a clean
+prefix. Use the installed `blendc` for version, check, build, and fresh run. Confirm
+that VICE launches the run's own generation and independently observe that
+generation's result in pinned VICE. Keep release status pending until both
+the complete checkpoint and the installed journey pass.
+
+The first `1.0.0` full run passed the frozen install, build, typecheck,
+4,829 workspace tests (two existing skips), and all 6,713 root host tests.
+The serial VICE tier passed 2,552 tests and reported four existing skips.
+Its four remaining cases failed before launching VICE: the harness's
+session temp directory was absent when the high-byte-write fixture
+called `mkdtemp`. Boing Ball, M1, and all 16 #169 collision cases passed.
+The four unchanged fixtures then passed with a job-owned temp directory.
+The same compiler and test inputs are used for one complete serial VICE
+retry, followed by the installed journey. The passing workspace and root
+host tiers are retained; the original `test:full` exit remains nonzero.
+
+The serial retry passed 2,555 cases (four existing skips), including the
+four cases that previously could not start and all 16 #169 collision
+cases. The remaining failure was a different test:
+`test/rd08/nmi-residual-source-reads-vice.spec.test.ts` observed the NMI's
+stacked PC at `$F6AE` rather than within `main` (`$0956–$09C7`). The
+pinned KERNAL calls its `$FFEA` clock-update API from the stock IRQ at
+`$EA31`; `$FFEA` jumps to `$F69B`, and `$F6AE` is inside that routine.
+The same unchanged oracle passed both cases in isolation. The
+[proposed exact fixture correction](00-ambiguity-register.md#ar-p11-release--make-the-timer-a-nmi-oracles-foreground-premise-explicit)
+passed both cases in a disposable copy. It added one mainline byte and
+left the handler extents and assertions unchanged.
+
+A separate, controlled VICE run of both original, byte-identical PRGs
+scheduled a stock IRQ and delivered the CIA2 Timer A NMI at its KERNAL
+clock update. Both NMI frames saved `$F69F`, outside `main`. Both programs
+still performed one ICR load and one global store, restored A/X/Y/SP
+on the handler exit, and returned with the original caller state.
+This confirms the mechanism independently of the exact cycle of the
+serial run's `$F6AE` observation. The platform review identified a fixture
+precondition gap and cleared the proposed one-line correction. The user
+approved the exact edit under AR-P11, and it has been applied.
+
+The corrected fixture passed both PAL/6581 cases with the original assertions.
+The [complete serial VICE command](../../../../../vitest.vice.config.ts) then
+passed **2,556 tests** in 167 files, with four existing skips and no failures.
+Its elapsed time was 5,182.52 seconds. The package-input diff against `a72bd936`
+still hashes to `b155a3ad0555cd768127553c0b4f1384bedb320f26e1b455f3b44a7ee79afe2a`.
+No other runtime fixture, frozen specification, expert baseline or runner input
+changed. This closes the complete checkpoint using the unchanged passing
+workspace and host tiers above and the corrected serial VICE tier.
+
+The independent installed-package endpoint passed on Linux/x64 with
+Node 22.23.1, npm 10.9.8, ACME 0.97, and VICE 3.10. Both packing attempts
+produced the same tarball SHA-256 values:
+
+| Tarball | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `blend65-compiler-1.0.0.tgz` | 1,968,131 | `359fcfc4b6c881b4a0c1d5221454d685d7f83b3ae9df9c455dabc48e33ca2763` |
+| `blend65-cli-1.0.0.tgz` | 19,533 | `dc774acb00f4c16caa4841cd2f81ed7d09173e0deae27d0c2896ea890ede0641` |
+
+The clean prefix installed exactly those two tarballs and `jsonc-parser`
+3.3.1. The installed `blendc --version`, `check`, and `build` passed
+with bundled `c64.input` source. The installed `run` started the actual
+VICE executable on generation `96c31a47-c79f-4a3f-b0f1-1182c80a592b`,
+separate from `build` generation `2acaa7f0-a3c4-4723-ab3d-58237d21cc3b`.
+Cancellation exited 130 with no surviving child. The
+run's exact 629-byte PRG
+(`3562a69229d1e8cd7f08f2c0a31edd87051ed63e2dfc66d01627726da206d29f`)
+was then replayed in pinned PAL/6581 VICE. It stored `$30` once at
+`$C000`, returned through `$E147`, restored SP from `$F6` to `$F8`,
+and restored CPU ports `$2F/$37` and CIA2 `$C7/$3F`.
+The [pinned runtime fixture](../../../../../test/m1/vice-runtime.ts)
+attested the executable and all three ROM hashes for the replay. Independent
+review cleared the installed endpoint, with observed launch/cancellation
+and confirmed execution in the separate exact-file replay.
+
+Both qualification endpoints pass. The user deferred publication in favor of the
+C64 measurement phase. The versioned tree is a local development baseline;
+there is no npm publication or release tag.
 
 ## Review and checkpoint policy
 

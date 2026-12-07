@@ -198,7 +198,8 @@ clears `$D016` before observing both glyphs.
 
 ## AR-P9 (runtime) — Stock-mode-only charset arithmetic in v1.0
 
-**Status:** Pending. The [post-commit VICE recheck](07-correctness-queue.md#landed-compiler-checkpoint)
+**Status:** Approved by the user on 2026-12-07 (“I approve”). The
+[post-commit VICE recheck](07-correctness-queue.md#landed-compiler-checkpoint)
 confirms that the stock-mode-only backward step draws from character ROM.
 The same PRG also runs with incoming bitmap mode. In that case `$D018=$16`
 selects bitmap `$0000`; moving the pair to `$2000/$2800` would produce `$18`
@@ -206,23 +207,25 @@ and change the bitmap base to `$2000`. The cooperative profile does not
 establish `$D011`, and there is no legal visible pair below `$2000` in the
 current resident layout.
 
-**Recommendation:** Qualify the explicit text-mode repair and keep the
+**Decision:** Qualify the explicit text-mode repair and keep the
 unproved-mode case as a documented v1.0 limitation of raw `$D018`
-arithmetic. Text-mode source can establish `$D011=$1B` before the step or
-pass the intended slot directly to `vicCharsetSelect`. Preserve existing
+arithmetic. Text-mode source can pass the intended slot directly to
+`vicCharsetSelect`. The qualified arithmetic example writes `$D011=$1B`
+immediately before publishing to `$D018` in the same block, with startup
+bank and I/O mapping intact. Preserve existing
 acceptance and register effects when the mode is unproved. Keep #201 open
 for broader scope; no new startup side effect, warning, or refusal is
 authorized by this disposition.
 
 ## AR-P10 (release) — Exact v1.0.0 package identity
 
-**Status:** Pending exact oracle approval. The compiler and CLI manifests,
-compiler build evidence, and `blendc --version` still report `0.1.0`.
+**Status:** Approved by the user on 2026-12-07 (“I approve”). The baseline
+compiler and CLI manifests, build evidence, and `blendc --version` report `0.1.0`.
 Bumping only the tarball manifests would make the installed tool report
 the wrong version. Yarn classic also needs the workspace consumers to
 depend on the versions being built locally.
 
-**Recommendation:** Set `@blend65/compiler` and `@blend65/cli` to `1.0.0`,
+**Decision:** Set `@blend65/compiler` and `@blend65/cli` to `1.0.0`,
 including their existing runtime version constants and the corresponding
 compiler/CLI dependency pins in the consuming workspace manifests.
 Keep the language server and VS Code package versions at `0.1.0`. In
@@ -232,3 +235,26 @@ Synchronize the same dependency string in `extension.impl.test.ts`;
 all other assertions remain unchanged. Qualify those exact source-tree
 versions with the complete checkpoint and a clean install of the two
 local npm tarballs. No publication or push is part of this gate.
+
+## AR-P11 (release) — Make the Timer A NMI oracle's foreground premise explicit
+
+**Status:** Approved by the user on 2026-12-07 (“I approve AP-P11”).
+
+The [serial VICE retry](99-execution-plan.md#4-qualify-the-exact-npm-candidate)
+failed one existing case in `test/rd08/nmi-residual-source-reads-vice.spec.test.ts`.
+The NMI frame saved `$F6AE`, inside the pinned KERNAL's clock update,
+while the fixture expects the return address inside `main`. The same
+unchanged case passed in the first full run and in isolation. The fixture
+leaves the stock IRQ enabled, so its foreground-only assertion depends
+on the IRQ and NMI phases. The real CIA2 NMI is still required.
+
+**Decision:** Add only `    asm_sei();` in the shared Blend65
+fixture in `test/rd08/nmi-residual-source-reads-vice.spec.test.ts`, immediately
+before `    configureTimerA(timerLoad | timerOneShot | timerStart);`.
+Maskable IRQ stays closed during the foreground witness; `SEI` does not
+mask NMI. The exact foreground frame, CIA2 pending bits, one consuming
+read, one store, register/stack restoration, and return to BASIC remain
+asserted, including restoration of the caller's interrupt and decimal
+bits. Both cases passed in a disposable copy with that one source
+insertion. Leave all assertions, the production compiler, and the test
+runner unchanged.

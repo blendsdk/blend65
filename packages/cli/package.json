@@ -1,6 +1,6 @@
 {
   "name": "@blend65/cli",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "type": "module",
   "exports": {
     ".": {
@@ -21,6 +21,6 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@blend65/compiler": "0.1.0"
+    "@blend65/compiler": "1.0.0"
   }
 }

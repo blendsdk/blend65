@@ -80,7 +80,7 @@
   "dependencies": {
     "@blend65/language-server": "0.1.0",
     "vscode-languageclient": "10.1.1",
-    "@blend65/cli": "0.1.0"
+    "@blend65/cli": "1.0.0"
   },
   "devDependencies": {
     "@types/vscode": "1.138.0",

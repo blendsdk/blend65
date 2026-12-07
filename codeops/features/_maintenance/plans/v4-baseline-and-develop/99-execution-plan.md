@@ -2,7 +2,7 @@
 
 > **Type**: Task (lightweight) · **Feature**: \_maintenance · **CodeOps Artifact Schema**: 1
 > **Implements**: `_maintenance/T-02`
-> **Progress**: 0/5 tasks (0%)
+> **Progress**: 2/5 tasks (40%)
 > **Reasoning**: high — preserve qualified compiler inputs and existing work
 > **Baseline**: `a72bd936` on `feature/v4-rebuild`, plus the verified candidate changes in the working tree
 
@@ -23,6 +23,9 @@ The historical `origin/devel` has diverged from v4 and is outside this setup.
 
 ## Scope and preconditions
 
+- The user approved the local branch roles and integration-policy change on
+  2026-12-07 and requested that the README state the project is still in development
+  and unpublished.
 - Confirm the local branch names and policy before establishing them. The
   [layout marker](../../../../.codeops.yml) and [repository guidance](../../../../../AGENTS.md)
   currently agree on `v3`. If approved, set the CodeOps integration branch to `develop`
@@ -40,8 +43,8 @@ The historical `origin/devel` has diverged from v4 and is outside this setup.
 
 ## Tasks
 
-- [ ] T-02.1 Confirm the local `main`/`develop` branch roles. Recheck refs, ancestry, existing worktrees, and the staged and unstaged scope. If either destination exists at an unexpected commit or there is new unrelated staged work, stop branch setup and report the discrepancy.
-- [ ] T-02.2 Record the completed [T-300 qualification](../../../blend65-v4/plans/v1-release-baseline/99-execution-plan.md) with publication deferred. Use the `git-commit` skill to checkpoint only the verified candidate and its evidence. Confirm the exact approved package diff and one-line AR-P11 fixture change before committing.
+- [x] T-02.1 Confirm the local `main`/`develop` branch roles. Recheck refs, ancestry, existing worktrees, and the staged and unstaged scope. If either destination exists at an unexpected commit or there is new unrelated staged work, stop branch setup and report the discrepancy. ✅ (completed: 2026-12-07 12:05; Approved roles, absent destination refs, ancestry, worktrees and empty index verified)
+- [x] T-02.2 Record the completed [T-300 qualification](../../../blend65-v4/plans/v1-release-baseline/99-execution-plan.md) with publication deferred. Use the `git-commit` skill to checkpoint only the verified candidate and its evidence. Confirm the exact approved package diff and one-line AR-P11 fixture change before committing. ✅ (completed: 2026-12-07 12:05; Exact inputs, 2/2 qualification, README assertion and independent scope review passed)
 - [ ] T-02.3 Create local `main` and `develop` at the checkpoint. If a target is already there, reuse it. Record the full commit and tree IDs and verify both branches start at the same commit. Preserve all prior refs and worktrees.
 - [ ] T-02.4 Apply the approved integration-policy updates on `develop`, in its own worktree. Check that the marker and guidance agree; defer the portfolio roll-up to the approved integration branch. Reconcile only the workflow affected by this transition.
 - [ ] T-02.5 Hand off the pinned compiler commit to the measurement phase. Use M1 and Boing Ball as controls, then start with the one-room PAL platformer and its independent assembly comparison. Workload-only changes use a directed public build, an independent behavior check, and serial VICE cases for the claimed result.

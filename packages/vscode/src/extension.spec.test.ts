@@ -45,7 +45,7 @@ describe("thin Blend65 VS Code extension", () => {
     expect(packageJson).not.toHaveProperty("icon");
     expect(packageJson).not.toHaveProperty("scripts.package");
     expect(JSON.stringify(packageJson)).not.toMatch(/configuration|themes|test-host|vsix/i);
-    expect((packageJson.dependencies as Record<string, string>)["@blend65/cli"]).toBe("0.1.0");
+    expect((packageJson.dependencies as Record<string, string>)["@blend65/cli"]).toBe("1.0.0");
   });
 
   it("ships real Node bundles for the extension and diagnostics server without backend imports", async () => {

@@ -10,4 +10,4 @@
 | ID | Title | Plan | Stage | Status | Depends-on / Blocker |
 | --- | --- | --- | --- | --- | --- |
 | T-01 | OpenCode-native workflow migration | [Plan](plans/opencode-native-migration/99-execution-plan.md) | Done | ✅ | 6/6 migration tasks; 13 native agents verified and exact legacy files retired. Approved instruction-policy follow-up verified with correctness/security clearance; effort advice is non-blocking and non-secret workflow reads no longer need per-file chat approval. Secret/native/oracle safeguards and compiler progress are unchanged. |
-| T-02 | Establish the v4 baseline and start `develop` | [Mini-plan](plans/v4-baseline-and-develop/99-execution-plan.md) | Backlog | ⬜ | Qualified candidate ready to checkpoint; local branch cutover and integration policy pending confirmation. npm publication deferred. |
+| T-02 | Establish the v4 baseline and start `develop` | [Mini-plan](plans/v4-baseline-and-develop/99-execution-plan.md) | Executing | 🔄 | Local branch roles and integration policy approved. Record the qualified checkpoint before creating the branches. npm publication deferred. |

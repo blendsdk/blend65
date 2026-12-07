@@ -24,7 +24,7 @@ describe("VS Code extension implementation bounds", () => {
       throw new Error("Invalid extension manifest");
     }
     expect(parsed.dependencies).toEqual({
-      "@blend65/cli": "0.1.0",
+      "@blend65/cli": "1.0.0",
       "@blend65/language-server": "0.1.0",
       "vscode-languageclient": "10.1.1",
     });
