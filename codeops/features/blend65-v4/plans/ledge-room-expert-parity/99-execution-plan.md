@@ -1,8 +1,8 @@
 # Execution Plan: T-304 Ledge Room expert parity
 
 > **Parent**: [Index](00-index.md)
-> **Progress**: 3/37 tasks (8%)
-> **Status**: Executing Phase 1 under the resolved cadence decision ([AR-7](00-ambiguity-register.md)); compiler edits remain gated.
+> **Progress**: 6/37 tasks (16%)
+> **Status**: Phase 1 reference pinned; Phase 2 starts with specification tests before compiler edits.
 > **CodeOps Artifact Schema**: 1
 
 ## Implementation Phases
@@ -52,7 +52,8 @@ gate is not met.
 > **Phase baseline tree**: `afc27faa2ce303f867f1405b0234df3e76628185` (`6cf53dbf`).
 > **Scope**: Strict. Changes are confined to the plan's execution and measurement records, the
 > feature roadmap, the new equal-work assembly and behavior fixture, and the isolated ST-10
-> assertion outside test discovery.
+> assertion outside test discovery. The measurement record includes the archived native logs
+> and ACME evidence.
 > **Reasoning**: xhigh — equal effects, measured timing, independent reference and authors
 > **Evidence**: [Baseline, independent candidate and native timing counterexample](08-phase-1-measurements.md).
 
@@ -64,12 +65,12 @@ gate is not met.
 ### Session 1.2 — Reference fixture
 
 - [x] 1.2.1 Author `test/measurements/ledge-room-equivalent.asm` from the independent packet; record ACME report, symbols and complete bytes (reference design). ✅ (completed: 2026-12-07 16:17; Strict ACME emitted 756 B with pinned hash and labels. Candidate size is not a qualified ceiling.)
-- [ ] 1.2.2 Measure calibrated unwrapped clocks and independent behavior/ordered-effects runs via `test/measurements/ledge-room-equivalent-vice.spec.test.ts` and bounded native monitor probe (ST-01–03, AR-7).
+- [x] 1.2.2 Measure calibrated unwrapped clocks and independent behavior/ordered-effects runs via `test/measurements/ledge-room-equivalent-vice.spec.test.ts` and bounded native monitor probe (ST-01–03, AR-7). ✅ (completed: 2026-12-07 17:12; Four matched native gameplay paths, 122 capture/use events both with and without retained NMI, and 7/7 serial VICE tests; calibrated AR-7 controls pass.)
 
 ### Session 1.3 — Hardening and verification
 
-- [ ] 1.3.1 Obtain independent semantics, target, SFA and machine-code reviews of equivalence/realism. Challenge effect-order, extra-frame and same-final-state false positives.
-- [ ] 1.3.2 Pin reviewed ceiling, raw evidence identities, active obligations/path limits and a reconciled residual ledger in this plan folder. Run and freeze the exact ST-10 public byte assertion in isolation against the unchanged compiler (LR-1–2). Stop until complete; no production edit.
+- [x] 1.3.1 Obtain independent semantics, target, SFA and machine-code reviews of equivalence/realism. Challenge effect-order, extra-frame and same-final-state false positives. ✅ (completed: 2026-12-07 17:18; Independent machine, semantics, ABI and platform checks on final identity; platform recheck closed both final-hash and endpoint findings.)
+- [x] 1.3.2 Pin reviewed ceiling, raw evidence identities, active obligations/path limits and a reconciled residual ledger in this plan folder. Run and freeze the exact ST-10 public byte assertion in isolation against the unchanged compiler (LR-1–2). Stop until complete; no production edit. ✅ (completed: 2026-12-07 17:18; Ceiling 1,106 complete bytes; ST-10 isolated RED only at 2,375 > 1,106. Final artifact, oracle and native identities recorded.)
 
 ## Phase 2 — Proof-only candidate admission
 

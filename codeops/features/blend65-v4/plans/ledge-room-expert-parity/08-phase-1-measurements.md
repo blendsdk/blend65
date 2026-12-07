@@ -1,6 +1,6 @@
 # Phase 1: Ledge Room reference evidence
 
-> **Status**: Baseline reproduced; independent expert ceiling not established.
+> **Status**: Phase 1 evidence complete; independent 1,106 B ceiling pinned.
 > **Baseline**: `6cf53dbf` (compiler implementation unchanged from `05d871f1`).
 
 ## Input and tool identities
@@ -219,6 +219,175 @@ the active poll on both sides, the interval calculation and the negative control
 The historical traces explain the ruling; applying the amended predicate to complete traces
 is a separate qualification step.
 
-**Current baseline:** the best validated public `size` artifact is **2,375 B**. The qualification
-gap is **unknown** because neither draft establishes a ceiling. The candidate still needs
-qualified startup, effects and timing. There is no Phase 1 pin or ST-10 parity result.
+The diagnostic initially traced `$EA31` as the IRQ start. The public frame-683 miss exposed
+why this is insufficient: `$EA31` is already past ROM dispatch and appeared on line 251,
+cycle 35. The pinned KERNAL IRQ vector is `$FF48`, and its final `RTI` opcode is `$EA86`.
+Use those endpoints for the actual elapsed span, with `$EA31` confirming stock dispatch.
+Trace the last foreground polling read before entry and the first after return. Do not
+deduct nominal IRQ cycles from an observed timestamp.
+
+A separate public-entry control armed a one-shot CIA2 timer just after the program's `$DD02`
+read. The room captured `$A7`, the diagnostic NMI wrote `$87` while preserving the interrupted
+registers and status, and the room still wrote `$A4`, the original capture masked for bank 0.
+With the timer latch one clock later the room write happened first, and the NMI then wrote
+`$84`. The diagnostic did not alter the program PRG. This calibrates the control on the public
+artifact before its matched reference run; it is not evidence that the reference matches.
+
+## Phase-matched expert candidate
+
+The independent author matched the baseline's actual capture and setup schedule through the
+last early VIC write, while using separate private snapshot storage. The author then applied
+an independently reviewed byte reduction: the support helper returns the carry predicate
+used by both callers, and a pre-scaled ten-byte enemy X table removes arithmetic after the
+art placement boundary. The 1,114 B predecessor was the first same-schedule form; the final
+smaller candidate is **1,106 complete bytes**.
+
+| Component                          |     Bytes |
+| ---------------------------------- | --------: |
+| PRG header and BASIC stub          |        14 |
+| Required entry and early VIC setup |       371 |
+| Room code and procedures           |       442 |
+| Enemy patrol and pixel tables      |        20 |
+| VIC alignment fill                 |         3 |
+| Four 64-byte sprite frames         |       256 |
+| **Complete PRG**                   | **1,106** |
+
+- Source SHA-256: `600121d68ab585ad8ba852fa4476f5ef6ccb441a362fafce71252f4ac2238998`.
+- PRG SHA-256: `4e364c74fee291269a61e569e0161a713160c23c1a0f3e07b8791e3633212fe5`.
+- One contiguous load at `$0801`; art at `$0B00–$0BFF` in VIC bank 0, selectors `$2C–$2F`.
+  The loaded image is 1,104 B. Trailing private RAM is 59 B including 58 startup snapshots.
+  Resident contiguous RAM is 1,163 B, plus nine borrowed ZP bytes. Four are scratch pointers
+  during drawing and five hold gameplay state. Foreground stack use peaks at two bytes above
+  SYS entry; external aggregate bounds are not claimed.
+
+### Matched native play and AR-7
+
+Pinned serial VICE launched both PRGs from BASIC `SYS` at absolute clock **2,970,597**,
+line 40/cycle 21, using direct autostart injection to remove unequal virtual transfer time.
+The existing binary monitor injected the same active-low values before the corresponding
+room sample, while the native monitor traced before SYS. The whole-program loader control
+is the separate five-case replay above. All four paired paths matched exact ordered
+application address/value effects, with sprite pointers normalized to their selected
+64-byte art blocks. Each calibrated skipped frame had an already-active poll, an IRQ bracket
+with stock `$FF48 → $EA31 → $EA86`, and the same foreground poll afterward. The native
+execution trace starts at the first ROM instruction; the CPU's seven-cycle hardware entry
+is a lower bound before that point, not an elapsed-time guess. Partial spans, late waits
+and contradictory accepting reads were tested as negatives.
+
+| Matched input path            | Updates per artifact | Effects per artifact | Attributed missed frames (public / expert) | `$DC00` to last pointer, public / expert |
+| ----------------------------- | -------------------: | -------------------: | ------------------------------------------ | ---------------------------------------- |
+| Win and terminal              |                   28 |                2,369 | 160, 226 / 160, 226                        | 585–936 / 182–223 clocks                 |
+| Enemy collision               |                   17 |                2,255 | 160, 226 / 160                             | 711–931 / 203–211 clocks                 |
+| Gate without token, then left |                   30 |                2,385 | 160, 226 / 160, 226                        | 601–931 / 179–215 clocks                 |
+| Hold, release and press fire  |                   12 |                2,205 | 160 / 160                                  | 584–803 / 174–211 clocks                 |
+
+SYS to the initial last pointer store: 131,704 / 28,575 clocks. The 8,000 compared startup
+clear stores across the four paired paths were in exact address and value order per artifact.
+Each `$DC00` timestamp follows the fourth accepting read in its physical frame. Only proven
+firmware-covered misses account for five-frame intervals; a candidate's slower foreground
+path cannot use this exception. The 28-update win trace includes six stock IRQ observations
+after the green border with no further room sample or publication. These measurements do
+not provide a global stack bound, exact worst-case paths, physical hardware timing, or
+equivalence for short wall-clock input pulses between paired sample boundaries.
+
+The win trace additionally calibrated the sampling boundary on the exact final artifacts.
+All 28 `LDA $DC00` and all 29 `STA $07F9` clock stamps matched the next opcode boundary
+in each artifact. Both are absolute NMOS four-cycle instructions whose effective bus
+access is the final cycle. The first update's load/store stamps were
+3,200,122 / 3,200,834 (public) and 3,062,504 / 3,062,708 (expert).
+
+### Matched entry and retained NMI
+
+The final ACME image retained the public prefix's 134 instructions and all non-snapshot
+operands through the last startup VIC write. The `size` snapshot range is `$114F–$1188`;
+the expert snapshot range is `$0C51–$0C8A`. Paired VICE at that same SYS clock seeded distinct
+incoming registers, status, borrowed ZP, sprite pointers and device values. A first trial left
+the pointer table unseeded and exposed an initial **`$07FE` difference** from autoload history;
+it was rejected as a mismatched initial state before running the saved-value comparison.
+Matching the pointer inputs made the whole capture ledger comparable.
+
+All **122** application entry events matched by address, value and elapsed clock, with the
+58 private snapshot destinations mapped by the independently reconciled capture pairs.
+This passed with stock firmware and a separate retained-NMI perturbation. In both images
+the room read `$DD02=$A7` at +456 clocks and in the stock control wrote `$A4` at +466.
+The diagnostic retained handler acknowledged `$81` at +487, wrote `$87` at +497, and
+returned with the interrupted A/X/Y/status restored. Both room images wrote the original
+captured value masked to `$A4` at +517. Reloading after the perturbation would use `$87`
+and write `$84`. The diagnostic did not change either measured PRG.
+Both handler entries sampled A/X/Y/S=`A4/2F/37/F3` with I set and D clear; the
+resuming foreground store sampled `A4/2F/37/F6` with I and D clear and N preserved.
+
+The final reference suite passed **7/7** scoped cases in serial VICE, including
+the `$FF → $FE → $FC` initial-publication control and the bounded post-win terminal probe.
+Combined with the four paired native paths, this is **VICE-verified / hardware-unverified**
+for the selected profile and seeded states. It is not a finite retained-NMI completion
+or stack bound.
+
+### Raw evidence identities
+
+The [native evidence archive](phase-1-native-evidence.tar.zst) retains the original logs
+and the final ACME report and symbols. Its SHA-256 is
+`1f8cbc8b408f4fb26a14c61ef214cecccf8358e865f6040140d6ec99caf32a6e`.
+Use `tar --zstd -tf phase-1-native-evidence.tar.zst` to list members and
+`tar --zstd -xOf phase-1-native-evidence.tar.zst <member>` to read one. The member
+names start with `baseline-` or `expert-`: gameplay uses
+`{win,collision,noToken,hold}.native.log` and seeded entry uses `{stock,late}.entry.log`.
+Each hash identifies a single bounded run.
+
+| Trace              | Public SHA-256                                                     | Expert SHA-256                                                     |
+| ------------------ | ------------------------------------------------------------------ | ------------------------------------------------------------------ |
+| Win                | `121e26d7a1df30c171d20bd521e7b6ed346b5f3720bb9c9b3af1b4183f6f4dce` | `5af8879169075586ce8cb7cb1da8fb4eaebad2a1a786552c74a2a35f2fa5d6f5` |
+| Collision          | `ec7a81879edbb8f7f6554ed305b9545b78320d25dddbb2cbc98cdf7d7f7a57a6` | `ab10f1cd72e79840920135fe85da8583982b491d55e416899c06ab82b1b4d769` |
+| Gate without token | `7cd0d2f1f7e646cbaaf599eaa65cdd9fa99c8904f2a8d4c08592dd4dd8c67713` | `d44b8a0dbc96a5ef9c65a0fca96fd11890c0bc936d62fca347164ef554d15e25` |
+| Fire hold          | `096f6b0577cab92a6f85b1056678a07e61474d72892af9357802d932ae918095` | `269c11b3aa33df297184670eb30b9d3fa654d36b0107999917ba4369f0dbc5a7` |
+| Seeded stock entry | `acf6a35d556a689730be119b943c101013f37670f110fcd5b0885bee1db20780` | `d330b1e2d39945a803c3fa868e662eacad0588596b1abb33ab524eadcde2e5f5` |
+| Seeded NMI entry   | `b6a3a9fd13d59080ba2d077ce797edaf68d4c830e42b288aceb0e79b79c3fbcb` | `fc4288441e2e05ab145b990e4258d129ed677e17510e58a80e6f11fe9c9ac8ea` |
+
+| ACME member     | SHA-256                                                            |
+| --------------- | ------------------------------------------------------------------ |
+| `expert.report` | `e34fc1a775af025953605cf66e1bd86d698504b5241e2e185f6af443d604869c` |
+| `expert.sym`    | `d0cea2c0196f44ac7441c14cd844d155c985bb9bd5026046226701a48645c7f1` |
+
+### Isolated whole-PRG assertion
+
+The independent author's exact [ST-10 source](ledge-room-size-parity.spec.test.ts.txt)
+was copied unchanged to `test/measurements/ledge-room-size-parity.spec.test.ts` in a disposable
+proof tree. Source SHA-256 is `a48c18737ccfe1594beed70215c9eaa03f2d8ab3a15f20e72949b42cd2fc9c4c`.
+The proof tree used the current tracked `vitest.integration.config.ts`, its named helpers,
+the exact tracked source/manifest and ACME fixture, and the unchanged compiler build.
+
+```sh
+yarn vitest run --config vitest.integration.config.ts test/measurements/ledge-room-size-parity.spec.test.ts
+```
+
+Result: **one expected RED**, `expected 2375 to be less than or equal to 1106`. Both public
+and ACME builds and all digest/header checks passed; the only failure was the complete-file
+comparison. This is a **1,269 B** gap. Keep this assertion outside ordinary test discovery
+until the same file passes unchanged.
+
+## Phase 1 pin
+
+Independent semantic, storage/ABI, platform and machine-output reviews established the bounded
+comparison for the final **1,106 B** artifact under expert 2.0.4,
+`0e2a6280ddf77e42252b7a50b85cf9ea3d732b15`, and Specification 4.0. The output reviewer
+found and the author measured the eight-byte improvement over 1,114 B. The platform recheck
+closed both final-hash attribution and bus sampling findings using the attached entry and
+win traces. The correctness recheck closed the evidence-custody finding after all 14
+archive members were compared byte-for-byte to the originals. The old 769 B twin and the
+756 B and 884 B drafts do not qualify.
+
+| Complete PRG accounting      | Public `size` | Pinned expert | Difference |
+| ---------------------------- | ------------: | ------------: | ---------: |
+| Header and BASIC stub        |            14 |            14 |          0 |
+| Executed entry region        |           410 |           371 |         39 |
+| Normal restore region        |           326 |             0 |        326 |
+| Room code and private tables |         1,140 |           462 |        678 |
+| Art                          |           256 |           256 |          0 |
+| Loaded fill                  |           229 |             3 |        226 |
+| **Complete PRG**             |     **2,375** |     **1,106** |  **1,269** |
+
+These are reconciled layout categories, not individually additive transformation estimates.
+The generated entry total includes module initialization; the expert accounting places
+its once-only private initialization with the room code. The active application spans and
+firmware times are recorded above. The production compiler's entry-to-return cost remains
+unknown in every mode; calibrated paths do not change that cost field.

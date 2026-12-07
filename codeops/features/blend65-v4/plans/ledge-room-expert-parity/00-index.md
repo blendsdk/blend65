@@ -1,7 +1,7 @@
 # Ledge Room expert parity
 
 > **Feature**: Blend65 v4
-> **Status**: Executing Phase 1; cadence decision resolved, reference qualification pending
+> **Status**: Executing; Phase 1 reference pinned at 1,106 bytes
 > **Created**: 2026-12-07
 > **Implements**: blend65-v4/T-304
 > **CodeOps Artifact Schema**: 1

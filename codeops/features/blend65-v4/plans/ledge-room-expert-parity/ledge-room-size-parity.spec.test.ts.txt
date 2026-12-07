@@ -1,0 +1,93 @@
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { copyFile, lstat, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
+
+import { buildProject } from "@blend65/compiler";
+import { expect, test } from "vitest";
+
+function sha256(bytes: Buffer): string {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+/** Check containment by path component so a similarly named sibling is not accepted. */
+function containedParts(root: string, candidate: string): string[] {
+  const path = relative(root, candidate);
+  expect(isAbsolute(path) || path === ".." || path.startsWith(`..${sep}`)).toBe(false);
+  return path === "" ? [] : path.split(sep);
+}
+
+/** Check each entry before descending so a symlink cannot redirect the artifact read. */
+async function readPublishedPrg(scratch: string, directory: string, artifact: string) {
+  expect(isAbsolute(artifact), "The primary artifact must be relative").toBe(false);
+  expect(artifact.endsWith(".prg"), "The primary artifact must be a PRG").toBe(true);
+
+  const path = resolve(directory, artifact);
+  containedParts(scratch, directory);
+  expect(containedParts(directory, path)).not.toHaveLength(0);
+
+  const parts = containedParts(scratch, path);
+  let entry = scratch;
+  for (const [index, part] of parts.entries()) {
+    if (part.startsWith(".")) throw new Error("Cannot inspect a hidden publication path");
+    entry = join(entry, part);
+    const stat = await lstat(entry);
+    const expectedKind = index === parts.length - 1 ? stat.isFile() : stat.isDirectory();
+    expect(expectedKind, "Publication must use real directories and a regular PRG file").toBe(true);
+  }
+
+  return readFile(path);
+}
+
+test("the size build of Ledge Room is no larger than the equivalent expert PRG", async () => {
+  const example = resolve("examples/ledge-room");
+  const fixture = resolve("test/measurements/ledge-room-equivalent.asm");
+  const scratch = await mkdtemp(resolve(process.env.CODEOPS_TMPDIR ?? tmpdir(), "ledge-room-"));
+
+  try {
+    const project = join(scratch, "blend65.json");
+    const source = join(scratch, "src", "room.blend");
+    await mkdir(join(scratch, "src"));
+    await copyFile(join(example, "blend65.json"), project);
+    await copyFile(join(example, "src", "room.blend"), source);
+    expect(sha256(await readFile(project))).toBe(
+      "dd26ea8d5bc64a715871f2087c41d75320c73833319b61fec3a3ff01cca0cb6c",
+    );
+    expect(sha256(await readFile(source))).toBe(
+      "90edfbf5640ee8992ee44b6469a7a50c2476b113b2c6385e152c44a4daa5a4f0",
+    );
+
+    const result = await buildProject({ project, optimization: "size" });
+    if (result.kind !== "success") {
+      throw new Error(`Expected a successful size build; received ${result.kind}`);
+    }
+    const { directory, primaryArtifact } = result.generation;
+    if (typeof primaryArtifact !== "string") {
+      throw new Error("Build did not publish a primary artifact");
+    }
+    const generated = await readPublishedPrg(scratch, directory, primaryArtifact);
+
+    const version = execFileSync("acme", ["--version"], {
+      cwd: scratch,
+      encoding: "utf8",
+      timeout: 15_000,
+    });
+    expect(version).toMatch(/^This is ACME, release 0\.97(?=[ ,\r\n]|$)/m);
+    const reference = join(scratch, "expert.prg");
+    execFileSync("acme", ["--strict-segments", "-f", "cbm", "-o", reference, fixture], {
+      cwd: scratch,
+      timeout: 15_000,
+    });
+    const expert = await readFile(reference);
+    expect(sha256(expert)).toBe("4e364c74fee291269a61e569e0161a713160c23c1a0f3e07b8791e3633212fe5");
+    expect(expert.length).toBe(1106);
+    expect([...expert.subarray(0, 2)]).toEqual([0x01, 0x08]);
+    expect([...generated.subarray(0, 2)]).toEqual([0x01, 0x08]);
+
+    // Compare complete files: the load header and any gaps count toward the ceiling.
+    expect(generated.length).toBeLessThanOrEqual(expert.length);
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+});

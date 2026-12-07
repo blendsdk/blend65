@@ -38,18 +38,31 @@ LEDGE = 17
 PLAYER_LEFT = 2
 GATE_COLUMN = 29
 START_COLUMN = 4
+SCREEN_CELLS = 1000
 TOKEN_COLUMN = 13
 TOKEN_CELL = SCREEN + 16 * 40 + TOKEN_COLUMN
 TRIANGLE = $10
 TRIANGLE_GATE = $11
 FIRE_BIT = $10
 
-; Free zero page on the cooperative machine. X holds the player column outside startup.
-enemy_phase = $02
-feet = $fb
-jump_steps = $fc
-previous_joystick = $fd
-token_state = $fe  ; 0: absent, $11: collected with gate on, $10: collected with gate off.
+; BASIC's homes are available after the cooperative mapping write. X holds the player column
+; during play. The two pairs are private to the ordered clear; neither pair overlaps game state.
+enemy_phase = $03
+feet = $04
+jump_steps = $05
+previous_joystick = $06
+token_state = $07  ; 0: absent, $11: collected with gate on, $10: collected with gate off.
+screen_fill_pointer = $08
+color_fill_pointer = $0a
+
+!if ((SCREEN | COLOR_RAM) & $ff) != 0 {
+    !error "The ordered clear requires page-aligned screen and color bases."
+}
+
+!macro snapshot .source, .home {
+    lda .source
+    sta .home
+}
 
 * = $0801
 basic_stub:
@@ -68,47 +81,49 @@ entry:
     stx incoming_sp
     cld
 
-    lda CPU_DDR
-    sta incoming_ddr
-    lda CPU_PORT
-    sta incoming_port
+    ; Carry the original readbacks in X and Y as well as recording them. A returning stock
+    ; interrupt preserves both registers and status, including between each load and store.
+    ldx CPU_DDR
+    stx incoming_ddr
+    ldy CPU_PORT
+    sty incoming_port
 
-    ldy #0
+    ; The matched entry takes a sample every eight CPU cycles, with the write four cycles
+    ; after the read. Unroll the pairs so there is no intervening counter or branch.
 capture_vic_setup:
-    ldx vic_setup_offsets,y
-    lda VIC_SPRITE_0_X,x
-    sta incoming_vic_setup,y
-    iny
-    cpy #9
-    bne capture_vic_setup
-
-    ; Pack the three ranges in one RAM record. Each indexed read stays within
-    ; its address page, including the last sprite pointer at $07ff.
-    ldx #0
+    +snapshot VIC_MEMORY,               incoming_vic_setup + 0
+    +snapshot VIC_SPRITE_ENABLE,        incoming_vic_setup + 1
+    +snapshot VIC_SPRITE_X_MSB,         incoming_vic_setup + 2
+    +snapshot VIC_SPRITE_DOUBLE_HEIGHT, incoming_vic_setup + 3
+    +snapshot VIC_SPRITE_PRIORITY,      incoming_vic_setup + 4
+    +snapshot VIC_SPRITE_MULTICOLOR,     incoming_vic_setup + 5
+    +snapshot VIC_SPRITE_DOUBLE_WIDTH,  incoming_vic_setup + 6
+    +snapshot VIC_BORDER,               incoming_vic_setup + 7
+    +snapshot VIC_BACKGROUND,           incoming_vic_setup + 8
 capture_sprite_positions:
-    lda VIC_SPRITE_0_X,x
-    sta incoming_sprite_state,x
-    inx
-    cpx #16
-    bne capture_sprite_positions
+    !for .offset, 0, 15 {
+        +snapshot VIC_SPRITE_0_X + .offset, incoming_sprite_state + .offset
+    }
 capture_sprite_colors:
-    lda VIC_SPRITE_0_COLOR - 16,x
-    sta incoming_sprite_state,x
-    inx
-    cpx #24
-    bne capture_sprite_colors
+    !for .offset, 0, 7 {
+        +snapshot VIC_SPRITE_0_COLOR + .offset, incoming_sprite_state + 16 + .offset
+    }
 capture_sprite_pointers:
-    lda SPRITE_POINTER_0 - 24,x
-    sta incoming_sprite_state,x
-    inx
-    cpx #32
-    bne capture_sprite_pointers
+    !for .offset, 0, 7 {
+        +snapshot SPRITE_POINTER_0 + .offset, incoming_sprite_state + 24 + .offset
+    }
+capture_zero_page:
+    ; Save the actual borrowed homes before selecting the BASIC-out mapping or writing any
+    ; of them. The zero-page loads shorten the interval to seven cycles per pair.
+    !for .home, enemy_phase, color_fill_pointer + 1 {
+        +snapshot .home, incoming_zero_page + .home - enemy_phase
+    }
 
-    lda incoming_port
+    tya
     and #$f8
     ora #$06
     sta CPU_PORT
-    lda incoming_ddr
+    txa
     ora #$07
     sta CPU_DDR
     lda CIA2_DDRA
@@ -156,27 +171,35 @@ draw_room:
     sta VIC_BACKGROUND
     sta VIC_BORDER
 
-    tax
-    ldy #4
+    ; The low bytes stay zero. Y visits each of the first three pages in full and then
+    ; only offsets 0–231 on the last page. For each indexed store, the discarded NMOS
+    ; read and final write address the same screen byte or Color RAM nibble; no carries
+    ; reach the page byte, and neither read changes device state.
+    sta screen_fill_pointer
+    sta color_fill_pointer
+    tay
+    ; Enter through the same page advance used on Y wrap. No pointer is used before it
+    ; reaches its first page.
+    ldx #(>SCREEN - 1)
+    lda #(>COLOR_RAM - 1)
+    sta color_fill_pointer + 1
+fill_next_page:
+    inx
+    stx screen_fill_pointer + 1
+    inc color_fill_pointer + 1
 fill_cell:
-    ; Patch the absolute stores so NMOS indexed-store dummy reads never reach color RAM.
-    stx fill_screen + 1
-    stx fill_color + 1
     lda #32
 fill_screen:
-    sta SCREEN
+    sta (screen_fill_pointer),y
     lda #1
 fill_color:
-    sta COLOR_RAM
-    inx
-    bne check_last_cell
-    inc fill_screen + 2
-    inc fill_color + 2
-    dey
+    sta (color_fill_pointer),y
+    iny
+    beq fill_next_page
 check_last_cell:
-    cpx #232              ; The fourth page has 232 cells, for 1000 total.
+    cpy #<(SCREEN + SCREEN_CELLS)
     bne fill_cell
-    cpy #1
+    cpx #>(SCREEN + SCREEN_CELLS)
     bne fill_cell
 
     ldx #0
@@ -233,42 +256,6 @@ reach_raster:
     bne reach_raster
     dey
     bne leave_raster
-    jmp joystick_sample
-
-; Return the one-way floor row for the current X and feet. Y retains the joystick observation.
-floor_at:
-    cpx #11
-    bcc ground_floor
-    cpx #16
-    bcs ground_floor
-    lda feet
-    cmp #LEDGE + 1
-    bcs ground_floor
-    lda #LEDGE
-    rts
-ground_floor:
-    lda #GROUND
-    rts
-
-enemy_columns:
-    !byte 18, 19, 20, 21, 22, 23, 22, 21, 20, 19
-vic_setup_offsets:
-    !byte $18, $15, $10, $17, $1b, $1c, $1d, $20, $21
-pre_art_end:
-    !align $3f, $00, $00
-sprite_art:
-!macro sprite .r0, .r1, .r2, .r3, .r4, .r5, .r6, .r7 {
-    !fill 39, 0
-    !byte .r0,0,0, .r1,0,0, .r2,0,0, .r3,0,0
-    !byte .r4,0,0, .r5,0,0, .r6,0,0, .r7,0,0, 0
-}
-    +sprite $18, $3c, $18, $7e, $5a, $3c, $24, $42
-    +sprite $18, $3c, $18, $7e, $5a, $3c, $18, $24
-    +sprite $3c, $7e, $db, $ff, $7e, $3c, $66, $42
-    +sprite $3c, $7e, $db, $ff, $7e, $3c, $24, $66
-sprite_art_end:
-
-SPRITE_BLOCK = sprite_art / 64
 
 joystick_sample:
     lda CIA1_JOYSTICK_2
@@ -281,8 +268,7 @@ joystick_sample:
     lda jump_steps
     bne move_horizontally
     jsr floor_at
-    cmp feet
-    bne move_horizontally
+    bcs move_horizontally
     lda #4
     sta jump_steps
 
@@ -313,8 +299,7 @@ move_vertically:
     bne move_enemy        ; Even a jump from the ledge bottoms out at row 13.
 fall:
     jsr floor_at
-    cmp feet
-    beq move_enemy        ; floor_at cannot return a row above the current feet.
+    bcc move_enemy
     inc feet
 
 move_enemy:
@@ -374,6 +359,48 @@ terminal_nop:
 next_tick:
     jmp room_ready
 
+!macro enemy_patrol .scale, .offset {
+    !byte .offset + .scale * 18, .offset + .scale * 19, .offset + .scale * 20
+    !byte .offset + .scale * 21, .offset + .scale * 22, .offset + .scale * 23
+    !byte .offset + .scale * 22, .offset + .scale * 21, .offset + .scale * 20
+    !byte .offset + .scale * 19
+}
+
+enemy_columns:
+    +enemy_patrol 1, 0
+enemy_pixels:
+    ; Store the VIC X coordinates in space available before the aligned art.
+    +enemy_patrol 8, 24
+pre_art_end:
+    !align $3f, $00, $00
+sprite_art:
+!macro sprite .r0, .r1, .r2, .r3, .r4, .r5, .r6, .r7 {
+    !fill 39, 0
+    !byte .r0,0,0, .r1,0,0, .r2,0,0, .r3,0,0
+    !byte .r4,0,0, .r5,0,0, .r6,0,0, .r7,0,0, 0
+}
+    +sprite $18, $3c, $18, $7e, $5a, $3c, $24, $42
+    +sprite $18, $3c, $18, $7e, $5a, $3c, $18, $24
+    +sprite $3c, $7e, $db, $ff, $7e, $3c, $66, $42
+    +sprite $3c, $7e, $db, $ff, $7e, $3c, $24, $66
+sprite_art_end:
+
+SPRITE_BLOCK = sprite_art / 64
+
+; Return carry clear if the player is supported, preserving X and Y. Feet stay in rows 13–20.
+floor_at:
+    lda feet
+    cmp #LEDGE
+    bne ground_floor
+    txa
+    sbc #11               ; The equal compare set carry; columns below 11 wrap above the span.
+    cmp #5
+    rts
+ground_floor:
+    lda #GROUND - 1
+    cmp feet              ; Only ground-level feet exceed this value.
+    rts
+
 ; X is the player column and Y is the patrol phase. Both survive publication.
 publish_actors:
     txa
@@ -391,14 +418,10 @@ publish_actors:
     cpx #GATE_COLUMN     ; Only column 29 reaches pixel X = 256.
     lda VIC_SPRITE_X_MSB
     and #$fe
-    adc #0               ; Carry sets bit 0 without changing any other sprite's bit.
+    adc #0               ; Set bit 0 if needed; the even value plus at most one cannot carry out.
     sta VIC_SPRITE_X_MSB
 
-    lda enemy_columns,y
-    asl
-    asl
-    asl
-    adc #24              ; Enemy columns also scale without carrying out.
+    lda enemy_pixels,y
     sta VIC_SPRITE_1_X
     lda #29 + GROUND * 8
     sta VIC_SPRITE_1_Y
@@ -407,7 +430,7 @@ publish_actors:
     sta VIC_SPRITE_X_MSB
     tya
     and #1
-    adc #SPRITE_BLOCK    ; The enemy X computation left carry clear.
+    adc #SPRITE_BLOCK    ; Carry is still clear from the player high-X update.
     sta SPRITE_POINTER_0
     adc #2               ; The first pointer is well below the bank-0 limit.
     sta SPRITE_POINTER_1
@@ -424,5 +447,6 @@ incoming_port = incoming_ddr + 1
 incoming_vic_setup = incoming_port + 1
 incoming_sprite_state = incoming_vic_setup + 9
 incoming_ddra = incoming_sprite_state + 32
-previous_feet = incoming_ddra + 1
+incoming_zero_page = incoming_ddra + 1
+previous_feet = incoming_zero_page + 9
 resident_end = previous_feet + 1
