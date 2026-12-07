@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "name": "ledge-room",
+  "sourceRoot": "src",
+  "entry": "Room",
+  "target": "c64-pal-prg-kernal-6581",
+  "outDir": "out",
+  "optimization": "none"
+}

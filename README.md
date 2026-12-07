@@ -39,7 +39,8 @@ No copied legacy runtime is maintained here.
 
 `main` holds the verified compiler baseline. C64 measurement work is integrated
 on `develop`. Changes limited to a workload use its public build, behavior checks,
-and focused serial VICE cases.
+and focused serial VICE cases. The first workload is [Ledge Room](examples/ledge-room/README.md),
+a one-room platformer with an [independent assembly comparison](examples/ledge-room/measurements.md).
 
 Requires Node.js 22 or newer and Yarn classic 1.22.22. The compiler and CLI use the normal stable
 TypeScript 7 package, `tsc --build`, Turbo and Vitest. The editor packages add Vite for their

@@ -1,0 +1,229 @@
+module Room;
+
+const SCREEN: word = $0400;
+const COLOR_RAM: word = $D800;
+const VIC_CONTROL_1: word = $D011;
+const VIC_CONTROL_2: word = $D016;
+const VIC_MEMORY: word = $D018;
+const VIC_SPRITE_ENABLE: word = $D015;
+const VIC_SPRITE_DOUBLE_HEIGHT: word = $D017;
+const VIC_SPRITE_PRIORITY: word = $D01B;
+const VIC_SPRITE_MULTICOLOR: word = $D01C;
+const VIC_SPRITE_DOUBLE_WIDTH: word = $D01D;
+const VIC_BACKGROUND: word = $D021;
+const SID_VOICE_1_FREQUENCY: word = $D400;
+const SID_VOICE_1_CONTROL: word = $D404;
+const SID_VOICE_1_ATTACK_DECAY: word = $D405;
+const SID_VOICE_1_SUSTAIN_RELEASE: word = $D406;
+const SID_VOLUME: word = $D418;
+const TRIANGLE: byte = $10;
+const TRIANGLE_GATE: byte = $11;
+
+const SCREEN_WIDTH: word = 40;
+const SCREEN_CELLS: word = 1000;
+const EMPTY_TILE: byte = 32;
+const SOLID_TILE: byte = 160;
+const GROUND: byte = 20;
+const LEDGE: byte = 17;
+const LEDGE_LEFT: byte = 11;
+const LEDGE_RIGHT: byte = 15;
+const TOKEN_COLUMN: byte = 13;
+const TOKEN_CELL: word = SCREEN + 16 * SCREEN_WIDTH + TOKEN_COLUMN;
+const ENEMY_LEFT: byte = 18;
+const ENEMY_RIGHT: byte = 23;
+const PLAYER_LEFT: byte = 2;
+const GATE_COLUMN: byte = 29;
+const START_COLUMN: byte = 4;
+
+// Each 64-byte block contains one 24x21 sprite. The art sits at its feet
+// so the visible pixels meet the floor on the same row as tile collision.
+const SPRITES: byte[4][64] = [
+  [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    $18, 0, 0, $3C, 0, 0, $18, 0, 0, $7E, 0, 0,
+    $5A, 0, 0, $3C, 0, 0, $24, 0, 0, $42, 0, 0; 0
+  ],
+  [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    $18, 0, 0, $3C, 0, 0, $18, 0, 0, $7E, 0, 0,
+    $5A, 0, 0, $3C, 0, 0, $18, 0, 0, $24, 0, 0; 0
+  ],
+  [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    $3C, 0, 0, $7E, 0, 0, $DB, 0, 0, $FF, 0, 0,
+    $7E, 0, 0, $3C, 0, 0, $66, 0, 0, $42, 0, 0; 0
+  ],
+  [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    $3C, 0, 0, $7E, 0, 0, $DB, 0, 0, $FF, 0, 0,
+    $7E, 0, 0, $3C, 0, 0, $24, 0, 0, $66, 0, 0; 0
+  ]
+];
+
+let playerColumn: byte = START_COLUMN;
+let feet: byte = GROUND;
+let enemyColumn: byte = ENEMY_LEFT;
+let enemyMovingRight: boolean = true;
+let jumpSteps: byte = 0;
+let previousFire: boolean = false;
+let hasToken: boolean = false;
+let notePlaying: boolean = false;
+let animationFrame: byte = 0;
+
+/** The ledge is one-way: it supports an actor above it but does not stop a jump from below. */
+function floorAt(column: byte, feetRow: byte): byte {
+  if (column >= LEDGE_LEFT && column <= LEDGE_RIGHT && feetRow <= LEDGE) {
+    return LEDGE;
+  }
+  return GROUND;
+}
+
+/** Initialize display memory and device state before sprites become visible. */
+function drawRoom(): void {
+  poke(VIC_SPRITE_ENABLE, 0);
+  poke(VIC_CONTROL_1, $1B);
+  poke(VIC_CONTROL_2, $08);
+  poke(VIC_MEMORY, $14);
+  poke(VIC_SPRITE_DOUBLE_HEIGHT, 0);
+  poke(VIC_SPRITE_DOUBLE_WIDTH, 0);
+  poke(VIC_SPRITE_MULTICOLOR, 0);
+  poke(VIC_SPRITE_PRIORITY, 0);
+  poke(VIC_BACKGROUND, 0);
+  c64.vic.setBorderColor(0);
+
+  let cell: word = 0;
+  while (cell < SCREEN_CELLS) {
+    poke(SCREEN + cell, EMPTY_TILE);
+    poke(COLOR_RAM + cell, 1);
+    cell = cell + 1;
+  }
+  let column: word = 0;
+  while (column < SCREEN_WIDTH) {
+    poke(SCREEN + GROUND * SCREEN_WIDTH + column, SOLID_TILE);
+    column = column + 1;
+  }
+  column = LEDGE_LEFT;
+  while (column <= LEDGE_RIGHT) {
+    poke(SCREEN + LEDGE * SCREEN_WIDTH + column, SOLID_TILE);
+    column = column + 1;
+  }
+  poke(TOKEN_CELL, 42);
+  poke(SCREEN + 19 * SCREEN_WIDTH + GATE_COLUMN, 62);
+
+  pokew(SID_VOICE_1_FREQUENCY, $2050);
+  poke(SID_VOICE_1_ATTACK_DECAY, $04);
+  poke(SID_VOICE_1_SUSTAIN_RELEASE, $80);
+  poke(SID_VOICE_1_CONTROL, TRIANGLE);
+  poke(SID_VOLUME, 15);
+}
+
+/** Joystick input is one observation; a pressed fire button must be released before jumping again. */
+function movePlayer(sample: byte): void {
+  let supported: boolean = jumpSteps == 0 && feet == floorAt(playerColumn, feet);
+  let left: boolean = c64.input.joystickLeft(sample);
+  let right: boolean = c64.input.joystickRight(sample);
+  let fire: boolean = c64.input.joystickFire(sample);
+  if (left && !right && playerColumn > PLAYER_LEFT) {
+    playerColumn = playerColumn - 1;
+  }
+  if (right && !left && playerColumn < GATE_COLUMN) {
+    playerColumn = playerColumn + 1;
+  }
+  if (fire && !previousFire && supported) {
+    jumpSteps = 4;
+  }
+  previousFire = fire;
+
+  if (jumpSteps > 0) {
+    feet = feet - 1;
+    jumpSteps = jumpSteps - 1;
+  } else {
+    if (feet < floorAt(playerColumn, feet)) {
+      feet = feet + 1;
+    }
+  }
+}
+
+/** Turn at room boundaries, then resolve same-tile contact against the new enemy position. */
+function moveEnemy(): void {
+  if (enemyMovingRight) {
+    enemyColumn = enemyColumn + 1;
+    if (enemyColumn == ENEMY_RIGHT) {
+      enemyMovingRight = false;
+    }
+  } else {
+    enemyColumn = enemyColumn - 1;
+    if (enemyColumn == ENEMY_LEFT) {
+      enemyMovingRight = true;
+    }
+  }
+  if (feet == GROUND && playerColumn == enemyColumn) {
+    playerColumn = START_COLUMN;
+    jumpSteps = 0;
+  }
+}
+
+/** Convert tile coordinates to sprite coordinates, including the player's ninth X bit. */
+function publishActors(): void {
+  let playerX: word = 24 + word(playerColumn) * 8;
+  let playerY: byte = 29 + feet * 8;
+  let enemyX: word = 24 + word(enemyColumn) * 8;
+  let block: byte = c64.vic.vicSpriteBlock(&SPRITES);
+  c64.vic.setSpritePosition(0, playerX, playerY);
+  c64.vic.setSpritePosition(1, enemyX, 29 + GROUND * 8);
+  c64.vic.setSpritePointer(0, block + animationFrame);
+  c64.vic.setSpritePointer(1, block + 2 + animationFrame);
+}
+
+/** Update gameplay once and report whether the fully drawn room has been won. */
+function playFrame(): boolean {
+  let sample: byte = c64.input.readJoystick2();
+  let previousFeet: byte = feet;
+  movePlayer(sample);
+  moveEnemy();
+  if (notePlaying) {
+    poke(SID_VOICE_1_CONTROL, TRIANGLE);
+    notePlaying = false;
+  }
+  if (!hasToken && playerColumn == TOKEN_COLUMN && previousFeet < LEDGE && feet == LEDGE) {
+    hasToken = true;
+    poke(TOKEN_CELL, EMPTY_TILE);
+    poke(SID_VOICE_1_CONTROL, TRIANGLE_GATE);
+    notePlaying = true;
+  }
+  animationFrame = animationFrame ^ 1;
+  publishActors();
+  return hasToken && playerColumn == GATE_COLUMN && feet == GROUND;
+}
+
+/** Show the final frame until reset, retaining the normal KERNAL interrupt route. */
+function finishRoom(): void {
+  while (true) {
+    asm_nop();
+  }
+}
+
+function main(): void {
+  drawRoom();
+  c64.vic.setSpriteColor(0, 3);
+  c64.vic.setSpriteColor(1, 2);
+  publishActors();
+  poke(VIC_SPRITE_ENABLE, 3);
+
+  while (true) {
+    // Keep this deliberately small room playable: one tile step every four video frames.
+    let remaining: byte = 4;
+    while (remaining > 0) {
+      c64.video.waitNextFrame();
+      remaining = remaining - 1;
+    }
+    if (playFrame()) {
+      c64.vic.setBorderColor(5);
+      finishRoom();
+    }
+  }
+}
