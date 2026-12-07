@@ -238,7 +238,8 @@ native permission denials remain binding.
 
 ### Branch strategy
 
-- **Integration branch:** `v3`; current rebuild work stays on `feature/v4-rebuild`.
+- **Stable baseline:** `main` holds verified compiler checkpoints.
+- **Integration branch:** `develop` integrates measurement work.
 - **Feature branches:** `feature/[name]`
 - **Convention:** keep `spec/` untouched in any commit during compiler implementation (D3).
 
