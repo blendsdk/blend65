@@ -1,6 +1,10 @@
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import { selectAnonymousComparisonValues } from "./sprite-publication-proof.js";
-import { selectAnonymousByteWriteValues } from "./byte-write-forwarding.js";
+import {
+  selectAnonymousByteWriteValues,
+  selectSpritePointerValues,
+} from "./byte-write-forwarding.js";
+import { lowerSpriteCoordinate, selectSpriteCoordinates } from "./sprite-coordinate-projection.js";
 import {
   narrowableCounters,
   selectForwardedWordAssignments,
@@ -360,6 +364,7 @@ export function lowerFunction(
   const sourceFunction = input.program.semantic.functions.find(
     (candidate) => bindingIdentityKey(candidate.id) === bindingIdentityKey(owner),
   );
+  const spriteCoordinates = selectSpriteCoordinates(input, sourceFunction, blocks, singleUseValues);
   const sourceFacts =
     sourceFunction === undefined ? undefined : input.sourceFacts?.functions.get(sourceFunction);
   const complements =
@@ -508,6 +513,7 @@ export function lowerFunction(
         /* includeNamedArithmeticStores */ true,
         /* includeHighByteExtractions */ true,
       ),
+      ...selectSpritePointerValues(input, sourceFunction, blocks, singleUseValues),
     ]),
     zeroFlagValues: new Set(zeroFlagValues),
     booleanValues: new Set(booleanValues),
@@ -690,6 +696,12 @@ export function lowerFunction(
       precedingSite = operation;
       precedingInstructions = currentInstructions.length;
       precedingBlocks = loweredBlocks.length;
+      if (spriteCoordinates.skip.has(operation)) continue;
+      const spriteCoordinate = spriteCoordinates.stores.get(operation);
+      if (spriteCoordinate !== undefined) {
+        currentInstructions.push(...lowerSpriteCoordinate(spriteCoordinate, operation, state));
+        continue;
+      }
       if (selectFixedLoopOperation(operation, state)) continue;
       if (
         input.boundsCheck === true &&

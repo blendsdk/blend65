@@ -321,6 +321,8 @@ export function validateMachineSourceFacts(input: MachineLoweringInput): void {
       facts.loopPolicy !== undefined ||
       facts.startupPolicy !== undefined ||
       facts.omitDeadRestore !== undefined ||
+      facts.spriteCoordinates !== undefined ||
+      facts.spritePointers !== undefined ||
       ![...facts.functions.values()].some((entry) => entry.storage !== undefined) ||
       [...facts.functions.values()].some((entry) => entry.complements !== undefined))
   )

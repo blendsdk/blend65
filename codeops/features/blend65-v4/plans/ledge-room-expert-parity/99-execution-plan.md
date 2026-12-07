@@ -1,7 +1,7 @@
 # Execution Plan: T-304 Ledge Room expert parity
 
 > **Parent**: [Index](00-index.md)
-> **Progress**: 17/37 tasks (46%)
+> **Progress**: 22/37 tasks (59%)
 > **Status**: Phase 2 passes. Qualified `size` is 2,183 B against the pinned
 > 1,106 B ceiling. Phase 3 starts with the dead-restore specification tests.
 > **CodeOps Artifact Schema**: 1
@@ -114,7 +114,7 @@ gate is not met.
 
 ## Phase 4 — Sprite arithmetic and delivery
 
-> **Phase baseline tree**: `782e59882153013fe8e65eee7cc7862505bcbf99` (`a64185fc`).
+> **Phase baseline tree**: `afd04e6053ca2a1ff6912e1af9c73f3dc0cf90d5` (`24ebc451`).
 > **Reasoning**: xhigh — bit demand, flags across MMIO and static homes
 
 The unchanged isolated ST-10 fails only at the whole-file assertion:
@@ -124,17 +124,17 @@ and call-return VICE controls pass 6/6 in one serial run.
 
 ### Session 4.1 — Specification tests
 
-- [ ] 4.1.1 Author separate behavior and assembly/cost checks for ST-08; public RED for both named-local wide paths and independently for pointer reload. Characterize literal versus runtime provenance; preserve full-use and exact device-effect controls.
+- [x] 4.1.1 Author separate behavior and assembly/cost checks for ST-08; public RED for both named-local wide paths and independently for pointer reload. Characterize literal versus runtime provenance; preserve full-use and exact device-effect controls. ✅ (completed: 2026-12-07 22:16; Frozen host fe1b3463… has four expected coordinate REDs, two independent pointer REDs, one closed-cost pass. Frozen serial fb087709… 7 controls pass on baseline (six plus typed alternate-screen fixture rerun); live $0200 correct and known literal discrepancy characterized.)
 
 ### Session 4.2 — Implementation
 
-- [ ] 4.2.1 Select bounded demand/projection before static allocation and verify status-safe delivery through existing `machine/lower-function.ts` and `machine/lower-c64.ts` paths (design C).
-- [ ] 4.2.2 Remove the proved redundant pointer delivery using the existing selected address/store facts; price each alternative in the final artifact. Leave unrelated call or register changes out of this diff.
+- [x] 4.2.1 Select bounded demand/projection before static allocation and verify status-safe delivery through existing `machine/lower-function.ts` and `machine/lower-c64.ts` paths (design C). ✅ (completed: 2026-12-07 22:22; Public coordinate and closed-cost slice 5/5, direct comparison 1857→1793 complete PRG; actual existing candidate closure, selected home and fallback remain in gate.)
+- [x] 4.2.2 Remove the proved redundant pointer delivery using the existing selected address/store facts; price each alternative in the final artifact. Leave unrelated call or register changes out of this diff. ✅ (completed: 2026-12-07 22:27; Both public pointer witnesses GREEN, including isolated default-screen delivery. Complete optimized Ledge PRG 1793→1729 with pointer trial; earlier full and projection-only recipes remain feasible.)
 
 ### Session 4.3 — Hardening and verification
 
-- [ ] 4.3.1 GREEN ST-08 including terminal carry, live P/window, dynamic slot and mixed-consumer controls; verify final homes/clobbers against both equal-work oracles.
-- [ ] 4.3.2 Run Sprite slice and Ledge VICE; review independently and commit only against actual assembled and closed deltas.
+- [x] 4.3.1 GREEN ST-08 including terminal carry, live P/window, dynamic slot and mixed-consumer controls; verify final homes/clobbers against both equal-work oracles. ✅ (completed: 2026-12-07 22:42; Exact public ST-08 7/7 plus 512 candidate-active all-byte/two-carry VICE executions, exact alias and returning pointer control, verified SFA 18→12 B, equal-width ADC saves four more actor clocks; no oracle edits.)
+- [x] 4.3.2 Run Sprite slice and Ledge VICE; review independently and commit only against actual assembled and closed deltas. ✅ (completed: 2026-12-07 22:43; Exact 1729 B / all three optimized, none byte-identical; 122 captures and 2164 ordered effects in stock and latch-444 plus eight AR-7 samples. 2491+2 skips / 101 / 32 affected; final 8 host and 12 VICE. Correctness, ABI, platform and output reviews clear. See 11-phase-4-sprite-delivery.md.)
 
 ## Phase 5 — Ordered raw writes
 

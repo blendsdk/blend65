@@ -1,6 +1,7 @@
-import { valueDefinitions } from "../semantic/aggregate-place-proof.js";
+import { literalResolver, valueDefinitions } from "../semantic/aggregate-place-proof.js";
 import type { SemanticBlock, SemanticFunction } from "../semantic/operations.js";
 import { potentialValueInputs } from "../semantic/value-lifetimes.js";
+import { hasNoAsynchronousInterleaving } from "./byte-capture-observers.js";
 import type { MachineLoweringInput } from "./machine-types.js";
 import { proveSpritePublications } from "./sprite-publication-proof.js";
 
@@ -158,4 +159,49 @@ export function selectAnonymousByteWriteValues(
   // sprites. No initial-read exemption or provisional-home guess is needed.
   if (candidates.size > 0 && proveSpritePublications(input, source) === null) return new Set();
   return candidates;
+}
+
+/**
+ * An adjacent fixed pointer store can consume the fresh result in A. The
+ * default screen needs no address setup, and neither the store nor the omitted
+ * same-byte reload changes the result flags. Raw aliases still require both
+ * final layouts to pass the observer checks.
+ */
+export function selectSpritePointerValues(
+  input: MachineLoweringInput,
+  source: SemanticFunction | undefined,
+  blocks: readonly SemanticBlock[],
+  singleUse: ReadonlySet<string>,
+): ReadonlySet<string> {
+  const values = new Set<string>();
+  if (
+    input.sourceFacts?.spritePointers !== true ||
+    input.metadataOnly === true ||
+    input.c64ActiveScreen?.kind !== "default" ||
+    source === undefined ||
+    blocks.length !== source.blocks.length ||
+    blocks.some((block, index) => block !== source.blocks[index]) ||
+    !hasNoAsynchronousInterleaving(input, source)
+  )
+    return values;
+  for (const block of blocks) {
+    const literal = literalResolver(valueDefinitions([block]));
+    for (const [index, add] of block.operations.entries()) {
+      const store = block.operations[index + 1];
+      if (
+        add.kind !== "binary" ||
+        add.operator !== "+" ||
+        add.type.kind !== "scalar" ||
+        add.type.name !== "byte" ||
+        !singleUse.has(add.result) ||
+        store?.kind !== "platform" ||
+        store.capability !== "c64.vic.setSpritePointer" ||
+        store.arguments[1] !== add.result
+      )
+        continue;
+      const slot = literal(store.arguments[0]!);
+      if (slot !== undefined && slot >= 0n && slot <= 7n) values.add(add.result);
+    }
+  }
+  return values;
 }

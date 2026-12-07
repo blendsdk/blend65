@@ -160,6 +160,10 @@ export interface MachineSourceFacts {
   readonly startupPolicy?: C64StartupPolicy;
   /** Request a separate optimizer trial for an unreachable normal restore. */
   readonly omitDeadRestore?: true;
+  /** Trial the low-nine-bit computation for proved private sprite coordinates. */
+  readonly spriteCoordinates?: true;
+  /** Trial delivering a fresh accumulator byte directly to a fixed sprite pointer. */
+  readonly spritePointers?: true;
   /** Object-only canonical ABI scope; never activates complement, loop or optimizer admission. */
   readonly objectOnly?: true;
   /** Immutable function keys avoid deriving or scanning source facts per machine variant. */

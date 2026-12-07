@@ -5,6 +5,7 @@
 
 | Path | Verdict | Reason | Lines | Date |
 |------|---------|--------|-------|------|
+| packages/compiler/src/machine/lower-function.ts | keep-whole | One function-lowering transaction shares current block, exact source sites and SFA demands. Sprite proof and emission already live in focused modules outside the driver. | 1366 | 2026-12-07 |
 | packages/compiler/src/machine/lower.ts | keep-whole | The selected call graph, initializer sequence and discovered SFA requests share one lowering transaction. The new walk is already extracted and the driver change is only its handoff. | 751 | 2026-12-07 |
 | packages/compiler/src/semantic/block-index-consumers.ts | keep-whole | One selector-consumer walk shares per-body value state and call paths. Terminal-consumer checks already have a separate module; splitting the walk would expose its private state. | 779 | 2026-12-02 |
 | packages/compiler/src/semantic/block-index-terminal.ts | keep-whole | Terminal selector proofs share consumer checks, raw observer windows, and Boolean call facts with the final-layout replay. Splitting would export private proof machinery across those boundaries. | 705 | 2026-12-03 |
@@ -17,4 +18,5 @@
 | packages/compiler/src/services/size-observers.ts | keep-whole | One final gate authenticates the reference, certificate, source effects, and typed footprints. Specialized checks are already delegated; splitting this gate would export its private evidence. | 719 | 2026-12-07 |
 | packages/compiler/src/services/size-selection.ts | keep-whole | Canonical, Direct and placement competitors share the exact lowering, closure, failure and cost owners. Splitting this repair would expose the private placement handoff. | 1216 | 2026-12-07 |
 | test/rd05/multi-helper-dead-restore-vice.spec.test.ts | keep-whole | One serial SYS-to-return or terminal witness shares authentic caller setup, checkpoints and cleanup. Splitting would duplicate that calibration or export test-only state. | 307 | 2026-12-07 |
+| test/rd05/sprite-coordinate-demand-vice.spec.test.ts | keep-whole | One serial sprite behavior fixture shares the real SYS monitor, status-save and device-effect helpers. Splitting would duplicate calibration or expose private test state. | 315 | 2026-12-07 |
 | test/rd05/vic-sprite-candidate-closure.spec.test.ts | keep-whole | One candidate-admission suite; pointer evidence is used by only two cases and shares the same project, frame bytes and artifact guards. A split would duplicate these fixtures or export test internals. | 371 | 2026-12-07 |

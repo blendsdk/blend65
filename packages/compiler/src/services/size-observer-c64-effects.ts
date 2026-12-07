@@ -83,6 +83,7 @@ function deviceAccesses(
   machine: TargetProfile["machine"],
   literal: (value: string) => bigint | undefined,
   spriteProofs: ReadonlySet<SemanticOperation>,
+  stockScreenPointers: boolean,
 ): readonly DeviceAccess[] | null {
   switch (operation.capability) {
     case "c64.vic.vicSpriteBlock":
@@ -107,7 +108,7 @@ function deviceAccesses(
       if (slot === undefined || slot < 0n || slot > 7n) return null;
       const n = Number(slot);
       if (operation.capability === "c64.vic.setSpritePointer")
-        return spriteProofs.has(operation)
+        return spriteProofs.has(operation) || stockScreenPointers
           ? [{ kind: "write", address: machine.spritePointerBase + n }]
           : null;
       if (operation.capability === "c64.vic.setSpriteColor")
@@ -164,12 +165,14 @@ function sameRasterWait(
  * @param input Exact checked source and its two authenticated layouts.
  * @param operations Source operations already admitted, including pure sprite uses and checked raw sites.
  * @param covered Actual final instructions whose bus envelopes must not be reclassified as ordinary RAM.
+ * @param stockScreenPointers The raw proof permits only the stock screen and no source enable.
  * @returns The first unproved device obligation, or null when both layouts close.
  */
 export function validateOriginalC64Effects(
   input: FinalObserverInput,
   operations: Set<SemanticOperation>,
   covered: Set<MachineInstruction>,
+  stockScreenPointers = false,
 ): ResidualFailure | null {
   if (input.reference.kind !== "feasible")
     return failure("rejected", "Typed device effects require two actual layouts");
@@ -210,7 +213,13 @@ export function validateOriginalC64Effects(
       const order: SemanticOperation[] = [];
       for (const operation of block.operations) {
         if (operation.kind === "platform") {
-          const accesses = deviceAccesses(operation, profile.machine, literal, operations);
+          const accesses = deviceAccesses(
+            operation,
+            profile.machine,
+            literal,
+            operations,
+            stockScreenPointers,
+          );
           if (accesses === null)
             return failure(
               "rejected",

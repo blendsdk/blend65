@@ -18,3 +18,14 @@ The omitted Phase 2 test exposed an oracle conflict after the scoped checkpoint.
 [AR-9](00-ambiguity-register.md) records the exact user-approved correction.
 Independent correctness review cleared the two-site oracle edit and confirmed
 that the separate retained-code test inspects the actual feasible candidate.
+
+## Phase 4 — Sprite coordinates and pointer delivery
+
+| Finding | Disposition | Recheck |
+|---|---|---|
+| RV-001 / SF-003 / TP-001: the native sweep exercised fallback. | Retain the frozen controls and qualify the exact public-selected coordinate artifact with monitor-seeded values and status. | 512 candidate-active VICE executions cover both sites, all byte inputs and both incoming carry states. All three reviews close the same evidence gap. |
+| MC-001: the carry materialization took two avoidable clocks per coordinate. | Use `LDA #0; ADC #0` with the carry from the third shift. The high byte and C/V/N/Z match at the same width. | Exact ACME bytes and post-change serial evidence clear the output review. |
+
+The [phase evidence](11-phase-4-sprite-delivery.md) binds the source, artifact,
+storage, device and cadence checks to the production hash. Pointer proof concerns
+the exact stores and return transaction; it makes no inherited-DMA claim.

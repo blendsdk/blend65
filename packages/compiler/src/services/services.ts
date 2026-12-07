@@ -485,10 +485,40 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
     });
     let baselineRecipe: string | undefined;
     let restoreTrial: { input: SizeCandidateInput; incumbent: ClosedSizeCandidate } | undefined;
+    const spriteBlocks =
+      source.value.profile.id === "c64-pal-prg-kernal-6581" && reference.kind === "feasible"
+        ? source.value.program.semantic.functions.flatMap(({ blocks }) => blocks)
+        : [];
+    const considerSpriteCoordinates = spriteBlocks.some(
+      ({ operations }) =>
+        operations.some(({ kind }) => kind === "convert") &&
+        operations.some(
+          (operation) =>
+            operation.kind === "platform" && operation.capability === "c64.vic.setSpritePosition",
+        ),
+    );
+    const considerSpritePointers = spriteBlocks.some(
+      ({ operations }) =>
+        operations.some((op) => op.kind === "binary" && op.operator === "+") &&
+        operations.some(
+          (op) => op.kind === "platform" && op.capability === "c64.vic.setSpritePointer",
+        ),
+    );
+    const considerSprite = considerSpriteCoordinates || considerSpritePointers;
+    let spriteTrial: ClosedSizeCandidate | undefined;
+    let spriteFallback: SizeCandidateInput["plan"] | undefined;
     /** Retain one closed cost or refusal under the exact recipe reported by its owner. */
     const recordCandidate = (candidate: Exclude<SizeCandidateResult, { kind: "failure" }>) => {
       if (candidate.kind === "complete") {
         const { plan } = candidate.value;
+        if (
+          considerSprite &&
+          plan.loopPolicy === "original" &&
+          plan.startupPolicy === "full" &&
+          (spriteTrial === undefined ||
+            candidate.value.cost.programBytes < spriteTrial.cost.programBytes)
+        )
+          spriteTrial = candidate.value;
         evidenceCandidates.push(
           Object.freeze({
             id: plan.id,
@@ -508,7 +538,9 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
           plan.nonLoopBundle === "closed" &&
           plan.loopPolicy === "original" &&
           plan.startupPolicy === "full" &&
-          plan.sourceFacts.omitDeadRestore !== true
+          plan.sourceFacts.omitDeadRestore !== true &&
+          plan.sourceFacts.spriteCoordinates !== true &&
+          plan.sourceFacts.spritePointers !== true
         )
           baselineRecipe = plan.id;
       } else {
@@ -531,6 +563,13 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
     };
     for (const plan of sizeSelectionPlans({ checked: source.value })) {
       if (isCancelled(options.signal)) return { kind: "failure", failure: cancelled() };
+      if (
+        considerSprite &&
+        plan.loopPolicy === "original" &&
+        plan.startupPolicy === "full" &&
+        plan.nonLoopBundle === "direct"
+      )
+        spriteFallback = plan;
       const input = {
         checked: source.value,
         reference,
@@ -574,6 +613,28 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
       const alternate = tryDeadRestoreCandidate(restoreTrial.input, restoreTrial.incumbent);
       if (alternate.kind === "failure") return { kind: "failure", failure: alternate.failure };
       recordCandidate(alternate);
+    }
+    // Close the coordinate-only comparison before testing pointer delivery
+    // against the best available sprite construction.
+    for (const [eligible, kind, suffix] of [
+      [considerSpriteCoordinates, "spriteCoordinates", "sprite-coordinates"],
+      [considerSpritePointers, "spritePointers", "sprite-pointers"],
+    ] as const) {
+      const base = spriteTrial?.plan ?? spriteFallback;
+      if (!eligible || base === undefined || reference.kind !== "feasible") continue;
+      if (isCancelled(options.signal)) return { kind: "failure", failure: cancelled() };
+      const projected = closeSizeCandidate({
+        checked: source.value,
+        reference,
+        optimizationFacts: sizeFacts,
+        plan: Object.freeze({
+          ...base,
+          id: `${base.id}:${suffix}`,
+          sourceFacts: Object.freeze({ ...base.sourceFacts, [kind]: true }),
+        }),
+      });
+      if (projected.kind === "failure") return { kind: "failure", failure: projected.failure };
+      recordCandidate(projected);
     }
     // An unsupported transformation must not reject otherwise legal source.
     // Reuse the exact canonical objects only after their final observer checks;

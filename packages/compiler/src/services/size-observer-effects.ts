@@ -1009,6 +1009,17 @@ export function validateResidualEffects(input: FinalObserverInput): ResidualEffe
     [...operations].some(
       (op) => op.kind === "platform" && op.capability === "c64.vic.vicSpriteBlock",
     );
+  // Full entry clears sprite enable. Without an art proof, admit only fixed
+  // register effects and stock-screen pointer stores, with no source enable.
+  // This is a proof of the writes, not of an incoming DMA schedule.
+  const fixedSpriteEffects =
+    input.checked.profile.id === "c64-pal-prg-kernal-6581" &&
+    facts?.loopPolicy === "original" &&
+    facts.startupPolicy === "full" &&
+    (facts.spriteCoordinates === true || facts.spritePointers === true) &&
+    program.roots.every(({ kind }) => kind !== "interrupt" && kind !== "callable");
+  const stockScreenPointers =
+    fixedSpriteEffects && facts?.spritePointers === true && !originalSpriteEffects;
   const rawLoops = originalSpriteEffects
     ? deriveFixedLoopFacts(program, input.checked.loopNesting, true)
     : [];
@@ -1160,6 +1171,8 @@ export function validateResidualEffects(input: FinalObserverInput): ResidualEffe
               operation.kind === "indirect-call" ||
               (operation.kind === "platform" &&
                 !originalSpriteEffects &&
+                !(fixedSpriteEffects && operation.capability === "c64.vic.setSpritePosition") &&
+                !(stockScreenPointers && operation.capability === "c64.vic.setSpritePointer") &&
                 !vectorCapabilities.has(operation.capability)),
           ),
         ),
@@ -1254,6 +1267,15 @@ export function validateResidualEffects(input: FinalObserverInput): ResidualEffe
     literal: (value: string) => bigint | undefined,
   ): boolean => {
     if (admittedRawRam(range)) return true;
+    if (fixedSpriteEffects && !originalSpriteEffects)
+      return (
+        stockScreenPointers &&
+        operation.kind === "memory-write" &&
+        operation.width === 1 &&
+        range.start === machine.vicMemoryPointer &&
+        range.end === range.start &&
+        value === 0x14n
+      );
     if (!originalSpriteEffects)
       return deviceWindows.some((window) => range.start >= window.start && range.end <= window.end);
     if (operation.kind !== "memory-write") return false;
@@ -1398,8 +1420,8 @@ export function validateResidualEffects(input: FinalObserverInput): ResidualEffe
     ownedWord,
   );
   if (before !== null) return before;
-  if (originalSpriteEffects) {
-    const typed = validateOriginalC64Effects(input, operations, covered);
+  if (originalSpriteEffects || fixedSpriteEffects) {
+    const typed = validateOriginalC64Effects(input, operations, covered, stockScreenPointers);
     if (typed !== null) return typed;
   }
   if (cycle !== null) {
