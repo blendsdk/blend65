@@ -110,11 +110,17 @@ gate is not met.
 ### Session 3.3 — Hardening and verification
 
 - [x] 3.3.1 GREEN ST-04–05; mutation-test omitted return edge, unknown transfer, stale fact, singleton rewrite and raw observer fallback; compare entry and caller state. ✅ (completed: 2026-12-07 21:37; Frozen ST-04 30/30 and ST-05 7/7; selected return, opaque branch bypass, stale and unknown facts refuse; both exact production hashes match 122 seeded entry events, 2164 ordered effects and eight AR-7 samples in stock and retained NMI.)
-- [x] 3.3.2 Run Restore slice and changed Ledge replay serially; independent artifact/ABI/platform review and local checkpoint with actual PRG delta. ✅ (completed: 2026-12-07 21:42; Exact public 1857 B in size/balanced/speed (-326 B), none unchanged. ACME relocation and closed RAM proved; affected 2489+2 skips / 41 / 16; final RD-08 pins 15+17. Correctness fix, ABI, platform and output reviews clear. See 10-phase-3-dead-restore.md.)
+- [x] 3.3.2 Run Restore slice and changed Ledge replay serially; independent artifact/ABI/platform review and local checkpoint with actual PRG delta. ✅ (completed: 2026-12-07 21:58; AR-9 exact approved oracle: restore-present baseline RED, public 61/61, retained-candidate implementation 6/6, serial VICE 12/12 with artifact hashes unchanged. Earlier scoped 2489+2 skips / 41 / 16 and final RD-08 pins 15+17. All bounded reviews clear.)
 
 ## Phase 4 — Sprite arithmetic and delivery
 
+> **Phase baseline tree**: `782e59882153013fe8e65eee7cc7862505bcbf99` (`a64185fc`).
 > **Reasoning**: xhigh — bit demand, flags across MMIO and static homes
+
+The unchanged isolated ST-10 fails only at the whole-file assertion:
+`expected 1857 to be less than or equal to 1106`. Baseline call-return linkage
+passes 30/30 on the host and C64 lowering passes 3/3. The fixed-slot sprite
+and call-return VICE controls pass 6/6 in one serial run.
 
 ### Session 4.1 — Specification tests
 

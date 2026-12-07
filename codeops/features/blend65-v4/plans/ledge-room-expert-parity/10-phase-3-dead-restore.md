@@ -6,6 +6,15 @@ Authority: Specification 4.0, Appendix C64, and expert `2.0.4` at
 `c64-pal-prg-kernal-6581`: NMOS 6510, PAL VIC-II 6569, SID 6581, CIA model 0,
 KERNAL 901227-03 and bank 0. Tools: ACME 0.97 and serial VICE 3.10 `x64sc`.
 
+The first Phase 3 checkpoint omitted the frozen Phase 2
+`vic-sprite-prefix-placement` test. The original test passes on `cc222603`
+and fails on `a64185fc` at `code.startup.restore`. The user approved the
+exact selected-restore assertion change in [AR-9](00-ambiguity-register.md).
+The approved oracle expects no restore interval in the selected PRG and
+preserves the executed-entry, layout and cost checks. A separate test checks
+nonempty restore instructions in the loaded extent of the actual feasible
+earlier-sprite candidate returned during normal build selection.
+
 ## What changed
 
 An optional full-entry trial combines source nonreturnability with an independent
@@ -113,6 +122,17 @@ hardware remain unverified.
   five optional packed layout tests passed, and build/typecheck passed.
 - The unchanged RD-08 acquisition and exact-output pins passed 15/15 after
   the guard. The saved-output suite also passed 17/17 with serial VICE.
+- The approved Phase 2 oracle, SHA-256
+  `7dd7e3a7c26b8fe55c59123ace08259ec5b4c1530d2ec64b57281f1ffef64536`,
+  fails on the retained-restore baseline with one interval where zero are
+  required. It passes with both the 30-case sprite admission suite and the
+  30-case dead-restore public suite on the current compiler (61/61).
+  All six packed-layout implementation cases pass, including the new
+  retained-code check. Serial VICE passed 12/12, including the caller and
+  firmware controls and unchanged hashes for all four public winning
+  playthroughs and the historical twin. No compiler code changed in this
+  correction. Independent review cleared the oracle scope and retained-code
+  check.
 - The ABI review challenged a synthetic inline `BNE` bypassing a terminal call
   to a restore edge. The mutation failed on the pre-fix walk. The fix declines
   inline relative transfers before analyzing calls; fix-only review cleared

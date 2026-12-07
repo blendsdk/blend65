@@ -1,6 +1,6 @@
 # Ambiguity Register: Ledge Room expert parity
 
-> **Status**: ✅ GATE PASSED — eight items resolved
+> **Status**: ✅ GATE PASSED — nine items resolved
 > **Last Updated**: 2026-12-07
 
 | ID   | Category                        | Decision                                                                                                                                                                                                                                                             | Status      |
@@ -13,6 +13,7 @@
 | AR-6 | Verification / permissions      | User confirmed impact-based gates, affected public builds and serial VICE, with one full checkpoint if impact is major or unbounded. This request produces planning and preflight artifacts only.                                                                    | ✅ Resolved |
 | AR-7 | Acceptance / platform (runtime) | Adopt the recommended narrow cadence gate: four actual line-251 waits, allowing a missed physical frame only when the calibrated trace proves the active wait was blocked by stock KERNAL IRQ for the entire observation window. Every unexplained miss still fails. | ✅ Resolved |
 | AR-8 | Technical scope (runtime) | Qualify one distinct optimized alternative that preserves the incumbent's executed startup sequence, then rerun the matched retained-NMI probe before comparing size. The incumbent and qualified reference remain fixed. | ✅ Resolved |
+| AR-9 | Frozen oracle authority (runtime) | User approved changing only the Phase 2 sprite-placement test title and selected-artifact restore assertion to expect zero restore. Preserve the remaining assertions and verify nonempty restore structurally on the separately feasible earlier-sprite candidate. | ✅ Resolved |
 
 ## Coverage Map
 
@@ -50,3 +51,21 @@
   proof to moved private snapshot slots and initializer destinations. This approval does not
   change the startup constructor, the frozen tests or
   specification, firmware ownership, any later lowering phase, or the ceiling.
+- **AR-9:** The Phase 3 checkpoint omitted the
+  [Phase 2 placement oracle](../../../../../test/rd05/vic-sprite-prefix-placement.spec.test.ts).
+  It passes 1/1 against the isolated baseline `cc222603`; its direct rerun on
+  `a64185fc` fails at the unconditional `code.startup.restore` interval
+  lookup. The sibling candidate-closure file passes 30/30. The 1,857 B selected
+  artifact is independently qualified for the dead-restore behavior and
+  retains the exact executed startup. The 2,183 B full-restore optimized
+  incumbent remains feasible under a distinct ID. An independent challenge
+  confirmed there is no existing invocation that selects both artifacts for
+  the same source and mode. It recommends changing only the test title and
+  its two selected-restore lines to require zero restore, while preserving all
+  other assertions and checking nonempty restore in the actual retained
+  candidate through the existing closure. A candidate ID or cost alone is not
+  that check. The alternative retains the 2,183 B selection and blocks this
+  dead-restore change for Ledge Room. No existing test or additional compiler
+  path was changed while this decision was open. The user replied “approve,
+  make it shine” to that exact recommendation. This grants no authority to
+  revise other assertions or add compiler options.

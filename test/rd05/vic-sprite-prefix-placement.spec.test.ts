@@ -50,7 +50,7 @@ function expectedSpriteBytes(): Buffer {
 }
 
 describe("public Ledge Room sprite placement", () => {
-  it("selects a smaller complete optimized PRG with earlier aligned art while retaining the full startup", async () => {
+  it("selects a smaller complete optimized PRG with earlier aligned art while preserving the full executed startup and omitting unreachable restore", async () => {
     const root = await mkdtemp(
       join(process.env.CODEOPS_TMPDIR ?? "/tmp/opencode", "blend65-sprite-prefix-"),
     );
@@ -85,8 +85,7 @@ describe("public Ledge Room sprite placement", () => {
       expect(prg.readUInt16LE(0)).toBe(0x0801);
       const entry = interval(intervals, "code.startup.entry");
       expect(entry).toMatchObject({ start: 0x080d, end: 0x09a7, size: 410 });
-      const restore = interval(intervals, "code.startup.restore");
-      expect(evidenceNumber(restore, "size")).toBeGreaterThan(0);
+      expect(intervals.filter((row) => row.id === "code.startup.restore")).toHaveLength(0);
       const snapshot = interval(intervals, "platform.startup-state");
       expect(snapshot.size).toBe(58);
 

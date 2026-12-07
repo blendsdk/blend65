@@ -8,7 +8,7 @@ import { C64_STARTUP_STATE_ID } from "../layout/startup.js";
 import { projectDiagnostic } from "../project/diagnostics.js";
 import { buildProject } from "./services.js";
 import * as observers from "./size-observers.js";
-import { closeCanonicalReference, closeCanonicalStorage } from "./size-selection.js";
+import * as selection from "./size-selection.js";
 import type { ServiceFailure } from "./types.js";
 
 /** Force the ordinary layout to put the sprite above the character-ROM window. */
@@ -25,11 +25,11 @@ function main(): void {
 describe("optional packed sprite layout", () => {
   it("falls back to the ordinary closed layout when a final observer rejects packing", () => {
     const { checked } = effectFixture(source, "size", false);
-    const storage = closeCanonicalStorage(checked);
+    const storage = selection.closeCanonicalStorage(checked);
     if (storage.kind !== "complete") throw new Error("Expected a complete storage closure");
 
     const inspected: number[] = [];
-    const result = closeCanonicalReference(storage.value, true, (packed) => {
+    const result = selection.closeCanonicalReference(storage.value, true, (packed) => {
       inspected.push(packed.layout.loadRange.end);
       return false;
     });
@@ -43,7 +43,7 @@ describe("optional packed sprite layout", () => {
 
   it("preserves a terminal packed-only fault even when the ordinary layout is feasible", () => {
     const { checked } = effectFixture(source, "size", false);
-    const storage = closeCanonicalStorage(checked);
+    const storage = selection.closeCanonicalStorage(checked);
     if (storage.kind !== "complete") throw new Error("Expected a complete storage closure");
 
     const fault: ServiceFailure = {
@@ -53,7 +53,7 @@ describe("optional packed sprite layout", () => {
         projectDiagnostic("COMPILER_INCOMPLETE", "Injected packed layout invariant", null),
       ],
     };
-    const outcome = closeCanonicalReference(storage.value, true, (packed) => {
+    const outcome = selection.closeCanonicalReference(storage.value, true, (packed) => {
       expect(packed.layout.loadRange.end).toBeLessThan(0x2000);
       return { kind: "terminal", failure: fault };
     });
@@ -111,6 +111,41 @@ describe("optional packed sprite layout", () => {
         inject.mockRestore();
       }
     } finally {
+      await rm(root, { force: true, recursive: true });
+    }
+  }, 30_000);
+
+  it("keeps loaded restore code in the feasible earlier sprite candidate", async () => {
+    const root = await mkdtemp(join(process.env.CODEOPS_TMPDIR ?? tmpdir(), "sprite-incumbent-"));
+    // Observe the actual candidate returned after layout and observer validation.
+    // The public build still runs normal selection and publishes its own winner.
+    const trial = vi.spyOn(selection, "tryEarlierSpriteCandidate");
+    try {
+      const example = new URL("../../../../examples/ledge-room/", import.meta.url);
+      await mkdir(join(root, "src"));
+      await copyFile(new URL("src/room.blend", example), join(root, "src", "room.blend"));
+      const project = join(root, "blend65.json");
+      await copyFile(new URL("blend65.json", example), project);
+      const built = await buildProject({ project, optimization: "size" });
+      if (built.kind !== "success") throw new Error(JSON.stringify(built.diagnostics));
+
+      const candidates = trial.mock.results.flatMap((result) =>
+        result.type === "return" && result.value?.kind === "complete" ? [result.value.value] : [],
+      );
+      expect(candidates).toHaveLength(1);
+      const incumbent = candidates[0]!;
+      const { program, loadRange } = incumbent.shared.layout;
+      const restore = program.startup.blocks.find(({ label }) => label === "startup.restore");
+      if (restore?.origin === undefined)
+        throw new Error("The feasible candidate did not place restore code");
+
+      const restoreBytes = restore.instructions.reduce((bytes, { cost }) => bytes + cost.bytes, 0);
+      expect(restoreBytes).toBeGreaterThan(0);
+      expect(restore.origin).toBeGreaterThanOrEqual(loadRange.start);
+      expect(restore.origin + restoreBytes - 1).toBeLessThanOrEqual(loadRange.end);
+      expect(incumbent.cost.programBytes).toBe(loadRange.end - loadRange.start + 1);
+    } finally {
+      trial.mockRestore();
       await rm(root, { force: true, recursive: true });
     }
   }, 30_000);

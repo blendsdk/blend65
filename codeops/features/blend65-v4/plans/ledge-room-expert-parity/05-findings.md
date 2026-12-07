@@ -13,3 +13,8 @@ The independent machine-code and platform reviewers closed their bounded scopes
 against the selected 1,857 B artifact and its [ACME and serial VICE evidence](10-phase-3-dead-restore.md).
 The correctness reviewer independently inspected the source fixes. Diff scope
 and frozen oracle hashes were verified by the execution owner.
+
+The omitted Phase 2 test exposed an oracle conflict after the scoped checkpoint.
+[AR-9](00-ambiguity-register.md) records the exact user-approved correction.
+Independent correctness review cleared the two-site oracle edit and confirmed
+that the separate retained-code test inspects the actual feasible candidate.
