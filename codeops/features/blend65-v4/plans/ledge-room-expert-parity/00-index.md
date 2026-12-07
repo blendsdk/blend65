@@ -1,7 +1,7 @@
 # Ledge Room expert parity
 
 > **Feature**: Blend65 v4
-> **Status**: Phase 1 blocked on the [physical cadence decision](00-ambiguity-register.md)
+> **Status**: Executing Phase 1; cadence decision resolved, reference qualification pending
 > **Created**: 2026-12-07
 > **Implements**: blend65-v4/T-304
 > **CodeOps Artifact Schema**: 1

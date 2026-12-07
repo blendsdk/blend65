@@ -2,7 +2,7 @@
 
 > **Parent**: [Index](00-index.md)
 > **Progress**: 3/37 tasks (8%)
-> **Status**: Phase 1 blocked on the physical cadence decision ([AR-7](00-ambiguity-register.md)); compiler edits remain gated.
+> **Status**: Executing Phase 1 under the resolved cadence decision ([AR-7](00-ambiguity-register.md)); compiler edits remain gated.
 > **CodeOps Artifact Schema**: 1
 
 ## Implementation Phases
@@ -64,7 +64,7 @@ gate is not met.
 ### Session 1.2 — Reference fixture
 
 - [x] 1.2.1 Author `test/measurements/ledge-room-equivalent.asm` from the independent packet; record ACME report, symbols and complete bytes (reference design). ✅ (completed: 2026-12-07 16:17; Strict ACME emitted 756 B with pinned hash and labels. Candidate size is not a qualified ceiling.)
-- [!] 1.2.2 Measure calibrated unwrapped clocks and independent behavior/ordered-effects runs via `test/measurements/ledge-room-equivalent-vice.spec.test.ts` and bounded native monitor probe (ST-01–03). 🚫 (Blocked: Native PAL traces show stock IRQ covering line 251 in both artifacts; four polls take five physical frames. Reference startup also differs.; 2026-12-07 16:17)
+- [ ] 1.2.2 Measure calibrated unwrapped clocks and independent behavior/ordered-effects runs via `test/measurements/ledge-room-equivalent-vice.spec.test.ts` and bounded native monitor probe (ST-01–03, AR-7).
 
 ### Session 1.3 — Hardening and verification
 

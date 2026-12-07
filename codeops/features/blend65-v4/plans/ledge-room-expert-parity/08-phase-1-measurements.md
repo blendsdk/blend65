@@ -210,7 +210,15 @@ exact token-store count and terminal evidence wording. The serial suite passed 7
 after those changes. The terminal case establishes no re-entry into the named sampler;
 it does not certify every possible `$DC00` access after the win.
 
-**Disposition:** The best validated public `size` artifact is **2,375 B**. The qualification
-gap is **unknown** because neither draft establishes a ceiling. The public baseline and the
-revised candidate fail the strict physical cadence gate. The revised candidate still needs
+## Cadence ruling and recheck
+
+The strict gate failed on the traces above. [AR-7](00-ambiguity-register.md) authorizes
+the four actual waits with a narrow exception for proven stock IRQ obstruction.
+Independent platform review cleared the amended gate, including paired IRQ checkpoints,
+the active poll on both sides, the interval calculation and the negative controls.
+The historical traces explain the ruling; applying the amended predicate to complete traces
+is a separate qualification step.
+
+**Current baseline:** the best validated public `size` artifact is **2,375 B**. The qualification
+gap is **unknown** because neither draft establishes a ceiling. The candidate still needs
 qualified startup, effects and timing. There is no Phase 1 pin or ST-10 parity result.

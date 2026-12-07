@@ -63,11 +63,15 @@ sequence. Reset history does not give a no-hook program a new `$FE47` predecesso
    Identify actual accepting `$D012` reads, the first eligible line 251 occurrence after the
    off-line phase, and the room `$DC00` sample rather than firmware reads. Use unwrapped clock and
    raster phase to assign physical PAL frame IDs. Each sample follows its fourth accepting read
-   within that frame. After initial setup the accepting frame IDs must be consecutive, within each
-   set of four and across successive sets; successive sample frame IDs differ by exactly four.
-   A skipped or duplicate physical frame fails, even with four completed polls and the correct room
-   state. Compare from matched initial states; `size` need not match expert elapsed cycles exactly
-   within the valid deadline and cadence. A trace with inadequate clock or event coverage cannot pass.
+   within that frame. Check physical frame IDs within and across each set of four. A gap is
+   legal only for a frame where the next poll was already awaiting line 251, the calibrated trace
+   brackets the **entire** line with one stock KERNAL IRQ, and the same poll resumes afterward
+   without manufacturing a completion. Every other skipped frame, a duplicate, a late wait,
+   a missing read, or an unexplained gap fails even with four completed polls. The sample
+   interval is exactly four physical frames plus the count of these individually attributed
+   misses (AR-7). Compare matched initial states and report attributed misses and exact sample
+   clocks separately; this does not relax an applicable hard deadline or approve altered IRQ/NMI
+   scheduling. A trace with inadequate clock or event coverage cannot pass.
 3. Before trusting timing, use the native VICE
    [monitor stopwatch and checkpoint log](https://vice-emu.sourceforge.io/vice_12.html) with the
    pinned version; calibrate on a bounded instruction sequence and a span longer than a full PAL
