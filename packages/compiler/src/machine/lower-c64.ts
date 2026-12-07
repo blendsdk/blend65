@@ -33,6 +33,8 @@ export {
 
 /** Direct storage callback for a dynamic shared-register update. */
 export interface C64LoweringSupport {
+  /** Optimize fixed slots with live coordinates without changing direct-mode output. */
+  readonly specializeSpritePosition?: true;
   /** Unique active VIC screen relation, when the program proves one. */
   readonly activeScreen?: C64ActiveScreenFact;
   /**
@@ -240,8 +242,8 @@ function tableRead(
   );
 }
 
-/** Lower a runtime-selected shared bit while preserving every other bit in the register. */
-function lowerDynamicSharedBit(
+/** Replace one sprite bit while retaining the other seven register bits. */
+function lowerSpriteSharedBit(
   operation: PlatformOperation,
   values: ReadonlyMap<string, LoweredValue>,
   profile: TargetProfile,
@@ -250,9 +252,99 @@ function lowerDynamicSharedBit(
   selectedValue: LoweredValue,
   selectedOffset: number,
   suffix: string,
+  fixedSlot: number | null = null,
 ): C64Lowering {
   const source = operation.span;
   const index = argument(operation, values, 0);
+  if (fixedSlot !== null) {
+    const mask = 1 << fixedSlot;
+    const value = constant(selectedValue);
+    const instructions: MachineInstruction[] = [];
+    const readRegister = machineInstruction(
+      profile.cpu,
+      "lda",
+      "absolute",
+      Object.freeze({ kind: "absolute", value: targetAddress }),
+      [fixedEffect("read", targetAddress)],
+      source,
+    );
+    if (value !== null || fixedSlot === 0) {
+      // These short forms omit all shifts. Keep the original clear carry
+      // observable if a following status save is read by the source.
+      instructions.push(machineInstruction(profile.cpu, "clc", "implied", null, [], source));
+    }
+    if (value !== null) {
+      const set = ((value >> (selectedOffset * 8)) & 1) !== 0;
+      instructions.push(
+        readRegister,
+        machineInstruction(
+          profile.cpu,
+          set ? "ora" : "and",
+          "immediate",
+          Object.freeze({ kind: "immediate", value: set ? mask : 0xff ^ mask }),
+          [],
+          source,
+        ),
+      );
+    } else {
+      // Only the coordinate varies. Keep its one selected bit while reading
+      // the shared register, without an index or a mask table.
+      const scratch = support.requestScratch(suffix, 1, source, "Selected sprite bit");
+      const bit = Object.freeze({ kind: "storage" as const, requestId: scratch.id, offset: 0 });
+      loadA(instructions, profile, selectedValue, selectedOffset, source);
+      instructions.push(
+        machineInstruction(
+          profile.cpu,
+          "and",
+          "immediate",
+          Object.freeze({ kind: "immediate", value: 1 }),
+          [],
+          source,
+        ),
+      );
+      const shiftFromTop = fixedSlot > 4;
+      if (shiftFromTop) {
+        // The AND left only bit zero. Move it through carry to bit seven
+        // before shifting down, rather than doing up to seven ASLs.
+        instructions.push(
+          machineInstruction(profile.cpu, "lsr", "accumulator", null, [], source),
+          machineInstruction(profile.cpu, "ror", "accumulator", null, [], source),
+        );
+      }
+      const shifts = shiftFromTop ? 7 - fixedSlot : fixedSlot;
+      for (let shift = 0; shift < shifts; shift++) {
+        instructions.push(
+          machineInstruction(
+            profile.cpu,
+            shiftFromTop ? "lsr" : "asl",
+            "accumulator",
+            null,
+            [],
+            source,
+          ),
+        );
+      }
+      instructions.push(
+        machineInstruction(profile.cpu, "sta", "storage", bit, [], source),
+        readRegister,
+        machineInstruction(
+          profile.cpu,
+          "and",
+          "immediate",
+          Object.freeze({ kind: "immediate", value: 0xff ^ mask }),
+          [],
+          source,
+        ),
+        machineInstruction(profile.cpu, "ora", "storage", bit, [], source),
+      );
+    }
+    instructions.push(store(profile, targetAddress, source));
+    return Object.freeze({
+      instructions: Object.freeze(instructions),
+      result: null,
+      data: Object.freeze([]),
+    });
+  }
   const scratch = support.requestScratch(suffix, 2, source, "Selected sprite bit and table index");
   const instructions: MachineInstruction[] = [];
   loadA(instructions, profile, selectedValue, selectedOffset, source);
@@ -599,7 +691,7 @@ export function lowerC64Operation(
       });
     }
     if (enabled === null) {
-      return lowerDynamicSharedBit(
+      return lowerSpriteSharedBit(
         operation,
         values,
         profile,
@@ -685,26 +777,34 @@ export function lowerC64Operation(
     }
 
     const instructions: MachineInstruction[] = [];
-    loadSpriteIndexX(instructions, profile, indexValue, source);
-    instructions.push(
-      machineInstruction(cpu, "txa", "implied", null, [], source),
-      machineInstruction(cpu, "asl", "accumulator", null, [], source),
-      machineInstruction(cpu, "tax", "implied", null, [], source),
-    );
+    const positionSlot = support.specializeSpritePosition === true ? index : null;
+    if (positionSlot === null) {
+      loadSpriteIndexX(instructions, profile, indexValue, source);
+      instructions.push(
+        machineInstruction(cpu, "txa", "implied", null, [], source),
+        machineInstruction(cpu, "asl", "accumulator", null, [], source),
+        machineInstruction(cpu, "tax", "implied", null, [], source),
+      );
+    }
+    const xAddress = machine.spritePositionBase + 2 * (positionSlot ?? 0);
     loadA(instructions, profile, xValue, 0, source);
     instructions.push(
-      storeIndexed(profile, machine.spritePositionBase, "vic.sprite-x[index]", source),
+      positionSlot === null
+        ? storeIndexed(profile, xAddress, "vic.sprite-x[index]", source)
+        : store(profile, xAddress, source),
     );
     loadA(instructions, profile, yValue, 0, source);
     instructions.push(
-      storeIndexed(profile, machine.spritePositionBase + 1, "vic.sprite-y[index]", source),
+      positionSlot === null
+        ? storeIndexed(profile, xAddress + 1, "vic.sprite-y[index]", source)
+        : store(profile, xAddress + 1, source),
     );
     if (xValue.kind === "condition" || (xValue.bytes < 2 && x === null)) {
       throw new Error("Dynamic sprite X position does not retain its high byte");
     }
     const highBit =
       x === null
-        ? lowerDynamicSharedBit(
+        ? lowerSpriteSharedBit(
             operation,
             values,
             profile,
@@ -713,8 +813,9 @@ export function lowerC64Operation(
             xValue,
             1,
             "sprite-x-high-bit",
+            positionSlot,
           )
-        : lowerDynamicSharedBit(
+        : lowerSpriteSharedBit(
             operation,
             values,
             profile,
@@ -728,6 +829,7 @@ export function lowerC64Operation(
             }),
             0,
             "sprite-x-high-bit",
+            positionSlot,
           );
     instructions.push(...highBit.instructions);
     return Object.freeze({

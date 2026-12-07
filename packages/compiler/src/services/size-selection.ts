@@ -550,11 +550,13 @@ export function closeCanonicalStorage(
  * @param checked Direct storage closure, completed before the driver's cancellation checkpoint.
  * @param candidate A replacement tuple may lose placement proof; only an
  *   optimization candidate may also discard a malformed startup recipe.
+ * @param acceptPackedSprite Check additional size observers before choosing a packed sprite layout.
  * @returns A real physical reference or its exact failure and available partial facts.
  */
 export function closeCanonicalReference(
   checked: CanonicalPipeline,
   candidate: boolean | "startup-preference" = false,
+  acceptPackedSprite?: (shared: ClosedSizeCandidate["shared"]) => boolean,
 ): CanonicalReferenceOutcome {
   const { profile, resourceSpans, lowered } = checked;
   const stackCapacity =
@@ -603,6 +605,7 @@ export function closeCanonicalReference(
     (preferred) =>
       validateFinalRepresentation(checked.program, profile, preferred.layout, preferred.certificate)
         .kind === "valid" && startupVisibilityFailure(preferred, profile) === null,
+    acceptPackedSprite,
   );
   if (shared.kind === "resource-error")
     return rejected(
@@ -1041,7 +1044,19 @@ export function closeSizeCandidate(input: SizeCandidateInput): SizeCandidateResu
     machine,
     input.optimizationFacts?.deadHomes,
   );
-  const reference = closeCanonicalReference(pipeline, true);
+  const checkObservers = (shared: ClosedSizeCandidate["shared"]) =>
+    validateSizeObservers({
+      checked,
+      reference: input.reference,
+      candidate: { lowered: pipeline.lowered, shared },
+    });
+  let packedObservers: ClosedSizeCandidate["observers"] | undefined;
+  const reference = closeCanonicalReference(pipeline, true, (packed) => {
+    const result = checkObservers(packed);
+    if (result.kind !== "complete") return false;
+    packedObservers = result;
+    return true;
+  });
   if (reference.kind === "failure")
     return Object.freeze({ kind: "failure", plan, failure: reference.failure });
   if (reference.kind === "resource-rejected") {
@@ -1058,11 +1073,7 @@ export function closeSizeCandidate(input: SizeCandidateInput): SizeCandidateResu
     );
   }
   const settledPipeline = Object.freeze({ ...pipeline, diagnostics: reference.diagnostics });
-  const observers = validateSizeObservers({
-    checked,
-    reference: input.reference,
-    candidate: { lowered: settledPipeline.lowered, shared: reference.shared },
-  });
+  const observers = packedObservers ?? checkObservers(reference.shared);
   if (observers.kind !== "complete") {
     if (observers.kind === "error")
       return Object.freeze({

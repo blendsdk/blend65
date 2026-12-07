@@ -3,7 +3,7 @@ import {
   reorderC64RasterMain,
   shortenC64RasterDispatch,
 } from "../layout/c64-layout.js";
-import type { C64LayoutResult } from "../layout/c64-layout.js";
+import type { C64LayoutInput, C64LayoutResult } from "../layout/c64-layout.js";
 import { bindMachineProgram } from "../machine/bind.js";
 import { validLoweringProvenance } from "../machine/lower.js";
 import { machineProgramContent } from "../machine/lowering-provenance.js";
@@ -22,12 +22,13 @@ import type {
   StorageProfile,
 } from "../storage/storage-types.js";
 import type { TargetProfile } from "../target/profile.js";
-import { mergeVicFetchRanges } from "../target/vic-fetch.js";
+import { mergeVicFetchRanges, vicConsumerAlignment } from "../target/vic-fetch.js";
 import type { SourceSpan } from "../project/types.js";
 
 type ClosedStorage = Extract<StorageClosureResult, { readonly kind: "complete" }>;
 type BoundMachine = Extract<ReturnType<typeof bindMachineProgram>, { readonly kind: "complete" }>;
 type CompleteLayout = Extract<C64LayoutResult, { readonly kind: "complete" }>;
+type SpriteReservation = NonNullable<C64LayoutInput["spriteReservation"]>;
 
 /** Private output evidence cannot be copied onto another root and become producer authority. */
 const SHARED_EVIDENCE = Symbol("shared-storage-evidence");
@@ -206,14 +207,47 @@ function codeShape(fn: MachineFunction): unknown {
 }
 
 /**
- * Try a layout where both the original and following charset slots are visible.
- * The ordinary layout still decides acceptance if the stronger request cannot
- * close, or if the caller's final representation checks rule out its moved homes.
+ * Reserve one automatic immutable sprite sheet below character ROM when
+ * the ordinary output would load substantial padding up to its far side.
+ */
+function compactSpriteReservation(
+  layout: CompleteLayout,
+  profile: TargetProfile,
+): SpriteReservation | undefined {
+  const { characterRomStart, characterRomEnd, ownership } = profile.machine;
+  if (ownership !== "cooperative" || profile.packager.id !== "cbm-prg") return;
+  const padding = layout.intervals.find(
+    ({ kind, end }) => kind === "fill" && end === characterRomEnd,
+  );
+  if (padding === undefined || padding.start >= (characterRomStart + characterRomEnd) / 2) return;
+  const sheet = layout.intervals.find(({ start }) => start === characterRomEnd + 1);
+  const object = layout.program.data.find(({ id }) => id === sheet?.id);
+  if (
+    object?.kind !== "immutable" ||
+    object.placement?.at != null ||
+    object.vicFetch?.field !== "vic-sprite-block"
+  ) {
+    return;
+  }
+  const alignment = Math.max(
+    vicConsumerAlignment("vic-sprite-block"),
+    object.alignment,
+    object.placement?.align ?? 1,
+  );
+  const start = Math.floor((characterRomStart - object.bytes.length) / alignment) * alignment;
+  if (start < profile.packager.startupAddress) return;
+  return { id: object.id, start };
+}
+
+/**
+ * Try a preferred VIC layout when its full placement and final source checks
+ * close. The ordinary layout still decides acceptance otherwise.
  * @param symbolic Original lowered program with required and preferred placement facts.
  * @param binder Storage contract for the original symbolic program.
  * @param provisional Provisional closure before platform-owned RAM is placed.
  * @param profile Selected target facts.
  * @param acceptPreferred Optional final checks for the preferred placement only.
+ * @param acceptPackedSprite Additional observation checks for a packed optimizer candidate.
  * @returns A fully closed layout, or the ordinary placement failure.
  */
 export function closeSharedStorage(
@@ -222,6 +256,7 @@ export function closeSharedStorage(
   provisional: ClosedStorage,
   profile: TargetProfile,
   acceptPreferred?: (shared: CompleteSharedStorage) => boolean,
+  acceptPackedSprite?: (shared: CompleteSharedStorage) => boolean,
 ): SharedStorageResult {
   if (symbolic.data.some(({ vicFetch }) => vicFetch?.forwardCharsetRanges !== undefined)) {
     const data = Object.freeze(
@@ -240,7 +275,18 @@ export function closeSharedStorage(
     const preferred = closeSharedLayout(symbolic, binder, provisional, profile, data);
     if (preferred.kind === "complete" && (acceptPreferred?.(preferred) ?? true)) return preferred;
   }
-  return closeSharedLayout(symbolic, binder, provisional, profile);
+  const ordinary = closeSharedLayout(symbolic, binder, provisional, profile);
+  if (ordinary.kind !== "complete" || acceptPreferred === undefined) return ordinary;
+  const reservation = compactSpriteReservation(ordinary.layout, profile);
+  if (reservation === undefined) return ordinary;
+  const packed = closeSharedLayout(symbolic, binder, provisional, profile, undefined, reservation);
+  return packed.kind === "complete" &&
+    packed.layout.loadRange.end < ordinary.layout.loadRange.end &&
+    packed.layout.loadRange.end <= profile.machine.characterRomEnd &&
+    acceptPreferred(packed) &&
+    (acceptPackedSprite?.(packed) ?? true)
+    ? packed
+    : ordinary;
 }
 
 /**
@@ -254,6 +300,7 @@ function closeSharedLayout(
   provisional: ClosedStorage,
   profile: TargetProfile,
   layoutData?: readonly MachineDataObject[],
+  spriteReservation?: SpriteReservation,
 ): SharedStorageResult {
   // Geometric-only callers remain supported, but later restoration of changed
   // inputs must never turn their output into an authenticated lowering handoff.
@@ -271,6 +318,7 @@ function closeSharedLayout(
     certificate: provisional.certificate,
     profile,
     draftFunctionStorage: true,
+    ...(spriteReservation === undefined ? {} : { spriteReservation }),
   });
   if (draft.kind === "error") return draft;
   const storage = Object.freeze({
@@ -307,6 +355,7 @@ function closeSharedLayout(
     certificate: certificate.certificate,
     profile,
     ...(draft.bssOrder === undefined ? {} : { bssOrder: draft.bssOrder }),
+    ...(spriteReservation === undefined ? {} : { spriteReservation }),
   });
   if (layout.kind === "error") return layout;
   const shape = (selected: CompleteLayout): string =>

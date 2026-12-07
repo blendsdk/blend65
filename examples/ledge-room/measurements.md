@@ -72,3 +72,45 @@ at `0e2a6280ddf77e42252b7a50b85cf9ea3d732b15`, especially
 (`VIC-BAUER-2024`, `NINE-AKESSON`) and
 [evidence boundaries](../../.agents/skills/blend65-domain-expert/references/evidence-parity-and-recovery.md#evidence-ladder)
 (`VICE-310-MANUAL` and the ACME tool authority).
+
+## Two bounded compiler repairs
+
+The [ordinary source](src/room.blend) and [assembly twin](twin.asm) are unchanged.
+A disposable build with an explicit low sprite address first proved that the
+compiler could place code around the sheet. The automatic repair keeps this a
+preference: it tries one aligned slot below the VIC character-ROM window if
+ordinary cooperative PRG layout places an automatic immutable sprite sheet at
+the other end of a large gap. Draft and final allocation use the same slot.
+Any rejected preferred layout leaves the ordinary placement available.
+
+The optimized sprite position operation now writes directly to a known sprite
+slot even with live coordinates. It updates just that sprite's ninth X bit in
+one `$D010` read and one write; it does not allocate the generic mask tables
+for this operation. It preserves the original clear carry. The computed-slot
+path and direct-mode sprite lowering retain their previous form.
+
+| Metric | Optimized before | Optimized after | Expert assembly |
+|---|---:|---:|---:|
+| Complete PRG | 6,401 | 2,375 | 769 |
+| Padding | 4,183 | 229 | 11 |
+| Payload without padding or sprite data | 1,960 | 1,888 | 500 |
+| Raster-line distance, observed range | 11–16 | 9–15 | 2–5 |
+
+All three optimized modes emitted the same PRG
+(`f9da076f18d0a81951cb205d35fe9a5ebd4732bd45ee75ff983fb0db3622f2d1`).
+Direct mode with the placement fix also passed, at 2,335 bytes
+(`c89bd57c89eb43cb30837f80af589b4455280ed42ebb546b0903742ef7f32327`).
+The placement repair removed the large gap; it does not make `size` beat
+`none` on this layout. Neither result reaches expert parity. The fixed-slot
+lowering still uses one temporary for a live ninth bit; a carry branch can
+avoid it while keeping the register effects. The measured raster ranges are
+still modulo 312.
+
+Verification stayed targeted. The public packing check reproduces the gap and
+checks that an explicit sprite address still wins. The closure check rejects a
+valid-looking packed layout through its observer callback and requires the
+ordinary layout to survive. The fixed-slot replay checks position bytes and
+both ninth-bit outcomes for slots 0, 1, and 7, preserving the other bits in the
+shared register.
+The existing M1 placement oracle and the Ledge Room gameplay replay remain
+unchanged.

@@ -92,6 +92,7 @@ export function lowerPlatformOperation(
 ): readonly MachineInstruction[] {
   try {
     const lowered = lowerC64Operation(operation, state.values, state.input.profile, {
+      ...(state.input.optimizationFacts === undefined ? {} : { specializeSpritePosition: true }),
       ...(state.input.c64ActiveScreen === undefined
         ? {}
         : { activeScreen: state.input.c64ActiveScreen }),

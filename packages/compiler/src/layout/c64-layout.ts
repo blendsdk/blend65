@@ -52,6 +52,11 @@ export interface C64LayoutInput {
   readonly draftFunctionStorage?: boolean;
   /** Replay the draft's VIC-first BSS order against the final occupied map. */
   readonly bssOrder?: "vic-first";
+  /** One preferred immutable sprite slot, tested without changing source placement. */
+  readonly spriteReservation?: {
+    readonly id: string;
+    readonly start: number;
+  };
 }
 
 /** Conflict-free selected layout or a terminal resource error without partial output. */
@@ -343,6 +348,18 @@ export function layoutC64Program(input: C64LayoutInput): C64LayoutResult {
       start: placement!.at!,
       end: placement!.at! + (vicScreenRole === true ? 1024 : bytes.length) - 1,
     }));
+  const reservation = input.spriteReservation;
+  if (reservation !== undefined) {
+    const object = input.program.data.find(({ id }) => id === reservation.id);
+    if (
+      object?.kind !== "immutable" ||
+      object.placement?.at != null ||
+      object.vicFetch?.field !== "vic-sprite-block"
+    ) {
+      return Object.freeze({ kind: "error", reason: "source-placement", objectId: reservation.id });
+    }
+    fixedData.push({ ...reservation, end: reservation.start + object.bytes.length - 1 });
+  }
   const fixedFunctions = new Map<
     string,
     Extract<ReturnType<typeof repairMachineBranches>, { kind: "complete" }>
@@ -737,7 +754,17 @@ export function layoutC64Program(input: C64LayoutInput): C64LayoutResult {
       placementBytes > input.profile.packager.residentEnd - input.profile.packager.residentStart + 1
     )
       return Object.freeze({ kind: "error", reason: "resident-range", objectId: null });
-    const fixed = data.placement?.at != null;
+    const placement =
+      reservation?.id === data.id
+        ? {
+            align: data.alignment,
+            noCross: null,
+            region: null,
+            ...data.placement,
+            at: reservation.start,
+          }
+        : data.placement;
+    const fixed = placement?.at != null;
     const visible = data.vicVisible === true;
     const occupied: { readonly start: number; readonly end: number }[] = fixed
       ? [...intervals]
@@ -767,7 +794,7 @@ export function layoutC64Program(input: C64LayoutInput): C64LayoutResult {
       searchStart,
       placementBytes,
       data.alignment,
-      data.placement,
+      placement,
       occupied,
       input.profile,
       false,
