@@ -1,0 +1,86 @@
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { buildProject } from "@blend65/compiler";
+import { expect, it } from "vitest";
+import { spriteSuffixCostFixture } from "../../packages/compiler/test-support/sprite-suffix-cost-fixture.js";
+
+/** Reconcile the encoded instructions and mapped fill with each independently assembled PRG. */
+async function assemble(
+  root: string,
+  stem: string,
+  candidate: ReturnType<typeof spriteSuffixCostFixture>["ordinary"],
+) {
+  const asm = join(root, `${stem}.asm`);
+  const prg = join(root, `${stem}.prg`);
+  const report = join(root, `${stem}.report`);
+  await writeFile(asm, candidate.asm);
+  execFileSync("acme", ["--strict-segments", "-f", "cbm", "-o", prg, "-r", report, asm]);
+  const bytes = await readFile(prg);
+  const listing = await readFile(report, "utf8");
+  const instructions = /^[ \t]*\d+[ \t]+[a-f0-9]{4}[ \t]+([a-f0-9]{2,6})[ \t]+[a-z][^\n]*$/gmu;
+  const code = [...listing.matchAll(instructions)].reduce(
+    (total, [, encoded]) => total + encoded!.length / 2,
+    0,
+  );
+  // The BASIC stub and the immutable four-frame sheet are the only loaded data.
+  expect(bytes.length).toBe(2 + 12 + code + 256 + candidate.fill);
+  expect(bytes.length).toBe(candidate.programBytes + 2);
+  return { bytes, code, fill: candidate.fill };
+}
+
+it("publishes the closed winner when padding reverses the code-only ranking", async () => {
+  const example = new URL("../../examples/ledge-room/", import.meta.url);
+  const room = await readFile(new URL("src/room.blend", example), "utf8");
+  const contenders = spriteSuffixCostFixture(room);
+  const root = await mkdtemp(join(process.env.CODEOPS_TMPDIR ?? tmpdir(), "sprite-suffix-cost-"));
+  try {
+    const ordinary = await assemble(root, "ordinary-pointers", contenders.ordinary);
+    const packed = await assemble(root, "earlier-absolute", contenders.packed);
+    const winner = await assemble(root, "earlier-pointers", contenders.composed);
+    expect(ordinary.code).toBeLessThan(packed.code);
+    expect(ordinary.fill).toBeGreaterThan(packed.fill);
+    expect(ordinary.bytes.length).toBeGreaterThan(packed.bytes.length);
+    expect(winner.code).toBeLessThan(packed.code);
+    expect(winner.fill).toBeGreaterThan(packed.fill);
+    expect(winner.bytes.length).toBeLessThan(packed.bytes.length);
+
+    await mkdir(join(root, "src"));
+    await writeFile(join(root, "src/room.blend"), room);
+    const project = join(root, "blend65.json");
+    await writeFile(project, await readFile(new URL("blend65.json", example)));
+    const result = await buildProject({ project, optimization: "size" });
+    if (result.kind !== "success") throw new Error(JSON.stringify(result.diagnostics));
+    const { directory, primaryArtifact } = result.generation;
+    if (typeof primaryArtifact !== "string") throw new Error("Missing public PRG");
+    const published = await readFile(join(directory, primaryArtifact));
+    expect(published.length).toBe(winner.bytes.length);
+    expect(published.equals(winner.bytes)).toBe(true);
+    const costs: unknown = JSON.parse(await readFile(join(directory, ".costs.json"), "utf8"));
+    const entrant = (suffix: RegExp, prg: Buffer) =>
+      expect.objectContaining({
+        id: expect.stringMatching(suffix),
+        feasibility: expect.objectContaining({
+          kind: "feasible",
+          vector: expect.objectContaining({ programBytes: prg.length - 2 }),
+        }),
+      });
+    const selected = /:ordered-screen-fill:two-pointers:sprite-before-suffix$/u;
+    expect(costs).toMatchObject({
+      decisions: [
+        {
+          id: "size.whole-program",
+          selectedCandidateId: expect.stringMatching(selected),
+          candidates: expect.arrayContaining([
+            entrant(/:ordered-screen-fill:two-pointers$/u, ordinary.bytes),
+            entrant(/:ordered-screen-fill:sprite-before-suffix$/u, packed.bytes),
+            entrant(selected, winner.bytes),
+          ]),
+        },
+      ],
+    });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}, 60_000);

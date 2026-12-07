@@ -36,7 +36,11 @@ import {
 import { buildD64Image, encodeD64Name } from "../packaging/d64/index.js";
 import type { D64Image } from "../packaging/d64/index.js";
 import { startupVisibilityFailure, validateSizeObservers } from "./size-observers.js";
-import { closeSharedStorage, tryShorterRasterDispatch } from "./shared-storage.js";
+import {
+  closeSharedStorage,
+  suffixSpriteReservation,
+  tryShorterRasterDispatch,
+} from "./shared-storage.js";
 import { tryRetainedAddressFallback } from "./size-fallback-address.js";
 import type {
   SizeCostSourceSite,
@@ -65,6 +69,7 @@ import {
   sizeSelectionPlans,
   tryDeadRestoreCandidate,
   tryEarlierSpriteCandidate,
+  trySuffixSpriteCandidate,
 } from "./size-selection.js";
 import type {
   CanonicalPipeline,
@@ -676,7 +681,7 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
     }
     if (screenFills.length > 0 && fillBase !== undefined && reference.kind === "feasible") {
       if (isCancelled(options.signal)) return { kind: "failure", failure: cancelled() };
-      const fill = closeSizeCandidate({
+      const fillInput = {
         checked: source.value,
         reference,
         optimizationFacts: sizeFacts,
@@ -688,9 +693,56 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
             orderedScreenFills: screenFills,
           }),
         }),
-      });
+      };
+      const fill = closeSizeCandidate(fillInput);
       if (fill.kind === "failure") return { kind: "failure", failure: fill.failure };
       recordCandidate(fill);
+      const suffix =
+        fill.kind === "complete" && fill.value.observers.originalSpriteLayout
+          ? suffixSpriteReservation(fill.value.shared.layout, source.value.profile)
+          : undefined;
+      if (fill.kind === "complete" && suffix !== undefined) {
+        const packed = trySuffixSpriteCandidate(
+          fillInput,
+          fill.value,
+          suffix.reservation,
+          suffix.suffixId,
+        );
+        if (packed.kind === "failure") return { kind: "failure", failure: packed.failure };
+        recordCandidate(packed);
+        if (
+          packed.kind === "complete" &&
+          screenFills.length === 1 &&
+          screenFills[0]?.cells === 1000
+        ) {
+          if (isCancelled(options.signal)) return { kind: "failure", failure: cancelled() };
+          const pointersInput = {
+            ...fillInput,
+            plan: Object.freeze({
+              ...fillInput.plan,
+              id: `${fillInput.plan.id}:two-pointers`,
+              sourceFacts: Object.freeze({
+                ...fillInput.plan.sourceFacts,
+                orderedScreenFillUsesPointers: true as const,
+              }),
+            }),
+          };
+          const pointers = closeSizeCandidate(pointersInput);
+          if (pointers.kind === "failure") return { kind: "failure", failure: pointers.failure };
+          recordCandidate(pointers);
+          if (pointers.kind === "complete") {
+            const packedPointers = trySuffixSpriteCandidate(
+              pointersInput,
+              pointers.value,
+              suffix.reservation,
+              suffix.suffixId,
+            );
+            if (packedPointers.kind === "failure")
+              return { kind: "failure", failure: packedPointers.failure };
+            recordCandidate(packedPointers);
+          }
+        }
+      }
     }
     // An unsupported transformation must not reject otherwise legal source.
     // Reuse the exact canonical objects only after their final observer checks;

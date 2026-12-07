@@ -9,7 +9,7 @@ import { validateResidualEffects } from "./size-observer-effects.js";
 import { closeSizeCandidate, sizeSelectionPlans } from "./size-selection.js";
 
 /** Close the real recipe before substituting a machine-level counterexample. */
-function selected(source: string, pages: boolean) {
+function selected(source: string, pages: boolean, pointers = false) {
   const { checked, reference } = effectFixture(`module Game; function main(): void { ${source} }`);
   const [original] = sizeSelectionPlans({ checked });
   if (original === undefined) throw new Error("Missing original recipe");
@@ -17,7 +17,10 @@ function selected(source: string, pages: boolean) {
   const sourceFacts = {
     ...original.sourceFacts,
     ...(pages
-      ? { orderedScreenFills: orderedScreenFills(checked.program, loops) }
+      ? {
+          orderedScreenFills: orderedScreenFills(checked.program, loops),
+          ...(pointers ? { orderedScreenFillUsesPointers: true as const } : {}),
+        }
       : { rawOrdinalRows: rawOrdinalRows(loops) }),
   };
   const result = closeSizeCandidate({
@@ -178,6 +181,40 @@ describe("final ordered screen write evidence", () => {
     expect(result).toMatchObject({
       kind: "rejected",
       reason: "Raw loop reset must complete before any preheader branch",
+    });
+  });
+
+  it("rejects changing the color pointer's low byte on the page-advance edge", () => {
+    const verify = selected(
+      `let cell: word = 0;
+       while (cell < 1000) { poke($0400 + cell, 32); poke($D800 + cell, 1); cell = cell + 1; }`,
+      true,
+      true,
+    );
+    let replaced = false;
+    const result = verify((fn) => ({
+      ...fn,
+      blocks: fn.blocks.map((block) => ({
+        ...block,
+        instructions: block.instructions.map((instruction) => {
+          if (
+            instruction.opcode !== "inc" ||
+            instruction.mode !== "zero-page" ||
+            instruction.operand?.kind !== "absolute"
+          )
+            return instruction;
+          replaced = true;
+          return {
+            ...instruction,
+            operand: { ...instruction.operand, value: instruction.operand.value - 1 },
+          };
+        }),
+      })),
+    }));
+    expect(replaced).toBe(true);
+    expect(result).toMatchObject({
+      kind: "rejected",
+      reason: "Screen fill pointer setup, wrap or tail is not the selected fixed stream",
     });
   });
 });

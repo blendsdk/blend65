@@ -248,6 +248,26 @@ function compactSpriteReservation(
   return { id: object.id, start };
 }
 
+/** Locate the one already visible, automatic immutable sheet eligible for a reclosure. */
+function movableSpriteSheet(layout: CompleteLayout, profile: TargetProfile) {
+  const sheets = layout.program.data.filter(
+    (object) =>
+      object.kind === "immutable" &&
+      object.placement?.at == null &&
+      object.vicFetch?.field === "vic-sprite-block",
+  );
+  const [sheet] = sheets;
+  if (sheets.length !== 1 || sheet === undefined) return;
+  const occupied = layout.intervals.find(({ id }) => id === sheet.id);
+  if (occupied === undefined || occupied.end >= profile.machine.characterRomStart) return;
+  const alignment = Math.max(
+    vicConsumerAlignment("vic-sprite-block"),
+    sheet.alignment,
+    sheet.placement?.align ?? 1,
+  );
+  return { sheet, occupied, alignment };
+}
+
 /**
  * Offer the first aligned placement in the fill just before one already packed
  * sprite sheet. The sheet may occupy part of its current interval; other objects
@@ -260,27 +280,50 @@ export function earlierSpriteReservation(
   layout: CompleteLayout,
   profile: TargetProfile,
 ): SpriteReservation | undefined {
-  const sheets = layout.program.data.filter(
-    (object) =>
-      object.kind === "immutable" &&
-      object.placement?.at == null &&
-      object.vicFetch?.field === "vic-sprite-block",
-  );
-  const [sheet] = sheets;
-  if (sheets.length !== 1 || sheet === undefined) return;
-  const occupied = layout.intervals.find(({ id }) => id === sheet.id);
-  if (occupied === undefined || occupied.end >= profile.machine.characterRomStart) return;
+  const found = movableSpriteSheet(layout, profile);
+  if (found === undefined) return;
+  const { sheet, occupied, alignment } = found;
   const fill = layout.intervals.find(
     ({ kind, end }) => kind === "fill" && end === occupied.start - 1,
   );
   if (fill === undefined || fill.start < profile.packager.startupAddress) return;
-  const alignment = Math.max(
-    vicConsumerAlignment("vic-sprite-block"),
-    sheet.alignment,
-    sheet.placement?.align ?? 1,
-  );
   const start = Math.ceil(fill.start / alignment) * alignment;
   return start < occupied.start ? { id: sheet.id, start } : undefined;
+}
+
+/**
+ * Insert the same sheet at one earlier aligned helper boundary. Only an
+ * ordinary, unpinned suffix may move; the caller checks the protected prefix
+ * after the shared placer has repaired branches and closed storage again.
+ * @param layout Closed body and its actual padding and function origins.
+ * @param profile Selected target and visibility constraints.
+ * @returns One reservation and the first movable function, if padding can shrink.
+ */
+export function suffixSpriteReservation(layout: CompleteLayout, profile: TargetProfile) {
+  const found = movableSpriteSheet(layout, profile);
+  if (found === undefined) return;
+  const { sheet, occupied, alignment } = found;
+  const padding = layout.intervals.find(
+    ({ kind, end }) => kind === "fill" && end === occupied.start - 1,
+  );
+  if (padding === undefined) return;
+  let suffix: { id: string; origin: number } | undefined;
+  for (const fn of layout.program.functions) {
+    if (
+      fn.id === layout.program.c64Startup?.mainLabel ||
+      fn.placement?.at != null ||
+      fn.origin === undefined ||
+      fn.origin < profile.packager.startupAddress ||
+      Math.ceil(fn.origin / alignment) * alignment >= occupied.start
+    )
+      continue;
+    if (suffix === undefined || fn.origin > suffix.origin)
+      suffix = { id: fn.id, origin: fn.origin };
+  }
+  if (suffix === undefined) return;
+  const start = Math.ceil(suffix.origin / alignment) * alignment;
+  if (start - suffix.origin >= padding.end - padding.start + 1) return;
+  return { reservation: { id: sheet.id, start }, suffixId: suffix.id };
 }
 
 /**

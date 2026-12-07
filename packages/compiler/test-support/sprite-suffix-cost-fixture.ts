@@ -1,0 +1,98 @@
+import { serializeAcme } from "../src/artifacts/acme-serializer.js";
+import { deriveOptimizationFacts } from "../src/machine/optimization-facts.js";
+import { deriveFixedLoopFacts } from "../src/semantic/fixed-loop-facts.js";
+import { orderedScreenFills, rawOrdinalRows } from "../src/semantic/ordered-raw-writes.js";
+import type { TargetProfile } from "../src/target/profile.js";
+import { suffixSpriteReservation } from "../src/services/shared-storage.js";
+import {
+  closeCanonicalReference,
+  closeCanonicalStorage,
+  closeSizeCandidate,
+  sizeSelectionPlans,
+  trySuffixSpriteCandidate,
+} from "../src/services/size-selection.js";
+import type { SizeCandidateResult } from "../src/services/size-selection.js";
+import { effectFixture } from "./size-observer-effects-fixture.js";
+
+/** Unwrap the actual closure; a missing contender must fail before cost comparison. */
+function complete(result: SizeCandidateResult) {
+  if (result.kind !== "complete") throw new Error(JSON.stringify(result));
+  return result.value;
+}
+
+/** Provide the real serialized candidate and placement costs for independent assembly. */
+function serializedFixture(candidate: ReturnType<typeof complete>, profile: TargetProfile) {
+  const { layout, certificate } = candidate.shared;
+  const serialized = serializeAcme({ layout, certificate: certificate.certificate, profile });
+  if (serialized.kind !== "complete") throw new Error(serialized.diagnostic);
+  const fill = layout.intervals
+    .filter(({ kind }) => kind === "fill")
+    .reduce((total, { start, end }) => total + end - start + 1, 0);
+  return { asm: serialized.source, programBytes: candidate.cost.programBytes, fill };
+}
+
+/**
+ * Close real alternatives for one room source. Production publishes only the
+ * winner, so the integration test uses these assemblies to reconcile loser costs.
+ * @param room The unchanged room module supplied by the integration test.
+ * @returns Three closed assemblies, with no tool invocation or publication.
+ */
+export function spriteSuffixCostFixture(room: string) {
+  // The existing in-memory fixture expects Game; that name does not change the workload.
+  const { checked } = effectFixture(room.replace(/^module Room;/mu, "module Game;"));
+  const facts = deriveOptimizationFacts({ checked, mode: "size" });
+  const canonical = closeCanonicalStorage(checked, facts);
+  if (canonical.kind !== "complete") throw new Error("Missing canonical storage");
+  const reference = closeCanonicalReference(canonical.value);
+  if (reference.kind !== "feasible") throw new Error("Missing canonical layout");
+  const optimizationFacts = {
+    ...facts,
+    deadHomes: reference.checked.deadHomes,
+    unreadBytes: reference.checked.unreadBytes ?? new Set<string>(),
+  };
+  const base = sizeSelectionPlans({ checked }).find(
+    (plan) =>
+      plan.nonLoopBundle === "direct" &&
+      plan.loopPolicy === "original" &&
+      plan.startupPolicy === "full",
+  );
+  if (base === undefined) throw new Error("Missing Direct full-entry recipe");
+  const loops = deriveFixedLoopFacts(checked.program, checked.loopNesting, true);
+  const sourceFacts = {
+    ...base.sourceFacts,
+    omitDeadRestore: true as const,
+    spriteCoordinates: true as const,
+    spritePointers: true as const,
+    rawOrdinalRows: rawOrdinalRows(loops),
+    orderedScreenFills: orderedScreenFills(checked.program, loops),
+  };
+  const input = {
+    checked,
+    reference,
+    optimizationFacts,
+    plan: { ...base, id: "absolute", sourceFacts },
+  };
+  const absolute = complete(closeSizeCandidate(input));
+  const suffix = suffixSpriteReservation(absolute.shared.layout, checked.profile);
+  if (suffix === undefined) throw new Error("Missing earlier sprite reservation");
+  const pointersInput = {
+    ...input,
+    plan: {
+      ...input.plan,
+      id: "pointers",
+      sourceFacts: { ...sourceFacts, orderedScreenFillUsesPointers: true as const },
+    },
+  };
+  const pointers = complete(closeSizeCandidate(pointersInput));
+  const earlierAbsolute = complete(
+    trySuffixSpriteCandidate(input, absolute, suffix.reservation, suffix.suffixId),
+  );
+  const earlierPointers = complete(
+    trySuffixSpriteCandidate(pointersInput, pointers, suffix.reservation, suffix.suffixId),
+  );
+  return {
+    ordinary: serializedFixture(pointers, checked.profile),
+    packed: serializedFixture(earlierAbsolute, checked.profile),
+    composed: serializedFixture(earlierPointers, checked.profile),
+  };
+}

@@ -1,5 +1,7 @@
+import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import { asynchronousWritersPossible } from "../machine/fixed-loop-selection.js";
 import { machineSuccessors } from "../machine/lower-control.js";
+import { SCREEN_FILL_POINTERS } from "../machine/lower-pointer-screen-fill.js";
 import type { MachineBlock, MachineInstruction } from "../machine/machine-types.js";
 import { instructionAccessEnvelope } from "../machine/nmos6510-access.js";
 import { validFixedLoopFacts } from "../semantic/aggregate-place-proof.js";
@@ -46,6 +48,155 @@ function reachesLabel(
   return from === to;
 }
 
+/** Both selected store modes provisionally read the exact byte they write. */
+function sameStoreEnvelope(
+  access: ReturnType<typeof instructionAccessEnvelope>,
+  base: number,
+  maximum: number,
+): boolean {
+  const effects = access?.filter(({ role }) => role === "dummy" || role === "data") ?? [];
+  return (
+    effects.length === 2 &&
+    effects[0]?.kind === "read" &&
+    effects[0].role === "dummy" &&
+    effects[1]?.kind === "write" &&
+    effects[1].role === "data" &&
+    effects.every(
+      ({ ranges }) =>
+        ranges.length === 1 && ranges[0]?.start === base && ranges[0].end === base + maximum,
+    )
+  );
+}
+
+/**
+ * Validate the exact two-pointer setup, wrap and last-page limit. Both
+ * pointers' low bytes remain zero, so the certified page and Y intervals
+ * also determine every provisional NMOS read before the store.
+ */
+function pointerFillFailure(
+  input: FinalObserverInput,
+  fill: OrderedScreenFill,
+  setup: MachineBlock,
+  work: readonly MachineBlock[],
+  actual: ReadonlyMap<string, MachineBlock>,
+  exit: string,
+  covered: Set<MachineInstruction>,
+): string | null {
+  const [body, low, high, advance] = work;
+  const { certificate } = input.candidate.shared.certificate;
+  const owner = bindingIdentityKey(fill.loop.function.id);
+  const colorId = `machine:${owner}:${SCREEN_FILL_POINTERS.color}`;
+  const screenId = `machine:${owner}:${SCREEN_FILL_POINTERS.screen}`;
+  const home = (id: string) =>
+    certificate.homes.find(
+      (row) => row.requestId === id && row.region === "zero-page" && row.bytes === 2,
+    )?.address;
+  const screen = home(screenId);
+  const color = home(colorId);
+  const interference = certificate.interference.some(
+    ({ left, right }) =>
+      (left === screenId && right === colorId) || (left === colorId && right === screenId),
+  );
+  if (
+    fill.cells !== 1000 ||
+    screen === undefined ||
+    color === undefined ||
+    screen > 0xfe ||
+    color > 0xfe ||
+    Math.abs(screen - color) < 2 ||
+    !interference
+  )
+    return "Screen fill does not have two disjoint certified pointer pairs";
+  const zp = (instruction: MachineInstruction | undefined, opcode: string, address: number) =>
+    instruction?.opcode === opcode &&
+    instruction.mode === "zero-page" &&
+    instruction.operand?.kind === "absolute" &&
+    instruction.operand.value === address;
+  const implied = (instruction: MachineInstruction | undefined, opcode: string) =>
+    instruction?.opcode === opcode && instruction.mode === "implied";
+  const jumps = (block: MachineBlock, target: string) => {
+    const edge = block.terminator;
+    return (
+      (edge.kind === "jump" || edge.kind === "fallthrough") &&
+      reachesLabel(edge.target, target, actual)
+    );
+  };
+  const branch = (block: MachineBlock, opcode: string, taken: string, next: string) => {
+    const edge = block.terminator;
+    return (
+      edge.kind === "branch" &&
+      edge.opcode === opcode &&
+      reachesLabel(edge.target, taken, actual) &&
+      reachesLabel(edge.fallthrough, next, actual)
+    );
+  };
+  const [screenWrite, colorWrite] = fill.writes;
+  const [zero, screenLow, colorLow, seedScreen, screenPage, seedColor, colorPage] =
+    setup.instructions;
+  if (
+    work.length !== 4 ||
+    advance === undefined ||
+    body === undefined ||
+    low === undefined ||
+    high === undefined ||
+    setup.instructions.length !== 7 ||
+    !immediate(zero, "ldy", 0) ||
+    !zp(screenLow, "sty", screen) ||
+    !zp(colorLow, "sty", color) ||
+    !immediate(seedScreen, "ldx", screenWrite.base >> 8) ||
+    !zp(screenPage, "stx", screen + 1) ||
+    !immediate(seedColor, "lda", colorWrite.base >> 8) ||
+    !zp(colorPage, "sta", color + 1) ||
+    !jumps(setup, body.label) ||
+    advance.instructions.length !== 3 ||
+    !implied(advance.instructions[0], "inx") ||
+    !zp(advance.instructions[1], "stx", screen + 1) ||
+    !zp(advance.instructions[2], "inc", color + 1) ||
+    !jumps(advance, body.label) ||
+    body.origin === undefined ||
+    body.instructions.length !== 5 ||
+    !immediate(body.instructions[0], "lda", screenWrite.value) ||
+    !immediate(body.instructions[2], "lda", colorWrite.value) ||
+    !implied(body.instructions[4], "iny") ||
+    !branch(body, "beq", advance.label, low.label) ||
+    low.instructions.length !== 1 ||
+    !immediate(low.instructions[0], "cpy", fill.cells & 0xff) ||
+    !branch(low, "bne", body.label, high.label) ||
+    high.instructions.length !== 1 ||
+    !immediate(high.instructions[0], "cpx", (screenWrite.base + fill.cells) >> 8) ||
+    !branch(high, "bne", body.label, exit)
+  )
+    return "Screen fill pointer setup, wrap or tail is not the selected fixed stream";
+
+  for (const [instruction, write, address, offset] of [
+    [body.instructions[1], screenWrite, screen, 2],
+    [body.instructions[3], colorWrite, color, 6],
+  ] as const) {
+    if (
+      instruction?.opcode !== "sta" ||
+      instruction.mode !== "indirect-indexed-y" ||
+      instruction.operand?.kind !== "absolute" ||
+      instruction.operand.value !== address
+    )
+      return "Screen fill does not write through its closed pointer pair";
+    for (let page = 0; page < 4; page += 1) {
+      const base = write.base + page * 256;
+      const end = Math.min(256, fill.cells - page * 256) - 1;
+      const access = instructionAccessEnvelope({
+        cpu: input.checked.profile.cpu,
+        instruction,
+        pc: body.origin + offset,
+        index: { start: 0, end },
+        pointees: [{ start: base, end: base }],
+      });
+      if (!sameStoreEnvelope(access, base, end))
+        return "Screen fill pointer has a different discarded read or effective write";
+    }
+    covered.add(instruction);
+  }
+  return null;
+}
+
 /**
  * Validate the actual final page bodies against the source count and pair.
  * The original layout still goes through ordinary raw induction. In the new
@@ -61,6 +212,7 @@ export function validateScreenFills(
   const writes = new Set<MemoryWriteOperation>();
   const cpu = input.checked.profile.cpu;
   const facts = input.candidate.lowered.program.storageSelection?.sourceFacts;
+  const usePointers = facts?.orderedScreenFillUsesPointers === true;
   if (
     fills.length > 0 &&
     (facts?.loopPolicy !== "original" ||
@@ -118,8 +270,7 @@ export function validateScreenFills(
     const pages = source.get(loop.body) ?? [];
     const exit = source.get(loop.exit)?.[0];
     if (
-      setup?.instructions.length !== 1 ||
-      !immediate(setup.instructions[0], "ldx", 0) ||
+      setup === undefined ||
       (setup.terminator.kind !== "jump" && setup.terminator.kind !== "fallthrough") ||
       (entry?.kind !== "jump" && entry?.kind !== "fallthrough") ||
       !reachesLabel(entry.target, setup.label, actual) ||
@@ -147,6 +298,16 @@ export function validateScreenFills(
       )
         return unsupported("Screen fill can be entered without initializing its index");
     }
+    if (usePointers) {
+      const reason = pointerFillFailure(input, expected, setup, work, actual, exit, covered);
+      if (reason !== null) return unsupported(reason);
+      blocks.add(loop.header);
+      blocks.add(loop.body);
+      for (const write of expected.writes) writes.add(write.operation);
+      continue;
+    }
+    if (setup.instructions.length !== 1 || !immediate(setup.instructions[0], "ldx", 0))
+      return unsupported("Screen fill does not initialize its absolute index");
     for (const [page, block] of work.entries()) {
       const count = Math.min(256, fill.cells - 256 * page);
       const edge = block.terminator;
@@ -184,20 +345,7 @@ export function validateScreenFills(
           pc: block.origin + offset,
           index: { start: 0, end: count - 1 },
         });
-        const effects = access?.filter(({ role }) => role === "dummy" || role === "data") ?? [];
-        if (
-          effects.length !== 2 ||
-          effects[0]?.kind !== "read" ||
-          effects[0].role !== "dummy" ||
-          effects[1]?.kind !== "write" ||
-          effects[1].role !== "data" ||
-          effects.some(
-            ({ ranges }) =>
-              ranges.length !== 1 ||
-              ranges[0]?.start !== base ||
-              ranges[0].end !== base + count - 1,
-          )
-        )
+        if (!sameStoreEnvelope(access, base, count - 1))
           return unsupported("Screen fill has a different discarded read or effective write");
         covered.add(store);
       }

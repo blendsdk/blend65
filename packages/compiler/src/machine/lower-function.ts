@@ -72,6 +72,7 @@ import { selectSwitchDispatch } from "./switch-dispatch.js";
 import { lowerCheckedDivision } from "./lower-checked-division.js";
 import { lowerBoundsGuards, ordinalBoundsForFunction } from "./lower-bounds.js";
 import { lowerOrderedScreenFillBlock } from "./lower-ordered-screen-fill.js";
+import { lowerPointerScreenFillBlock } from "./lower-pointer-screen-fill.js";
 import { lowerAggregateReturn, lowerAggregateReturnLoop } from "./lower-aggregate-return.js";
 import {
   hasLargeAggregateMember,
@@ -657,7 +658,11 @@ export function lowerFunction(
     let currentLabel = block.id;
     const fill = screenFills.find(({ loop }) => loop.header === block || loop.body === block);
     const fillBlocks =
-      fill === undefined ? undefined : lowerOrderedScreenFillBlock(fill, block, input.profile.cpu);
+      fill === undefined
+        ? undefined
+        : input.sourceFacts?.orderedScreenFillUsesPointers === true
+          ? lowerPointerScreenFillBlock(fill, block, state)
+          : lowerOrderedScreenFillBlock(fill, block, input.profile.cpu);
     if (fillBlocks !== undefined) {
       loweredBlocks.push(...fillBlocks);
       finishFixedLoopBlock(loweredBlocks, occurrenceStart, state);

@@ -42,3 +42,18 @@ the exact stores and return transaction; it makes no inherited-DMA claim.
 
 [Phase evidence](12-phase-5-ordered-raw-writes.md) binds both reviewed
 endpoint traces, source guards and final costs to the 1,665 B artifact.
+
+## Phase 6 — Closed composition and placement
+
+| Finding | Disposition | Recheck |
+|---|---|---|
+| RV-001 / MC-002: minimum reported cost and a synthetic reversal did not independently verify the live alternatives. | Add a real ACME integration comparison of three closed layouts and identify each in the unchanged public build. | 1/1 green. In an isolated compiler copy, removing just the composed entrant publishes 1,631 B and fails the unchanged regression's 1,626 B equality. |
+| RV-002: the corrective test belongs in integration because it builds publicly and runs ACME. | Move the test to the root integration tier. Keep the fixture in package test support; it only closes and serializes the real layouts. | Independent tier recheck is clear. No frozen specification test, public API or runner changes. |
+| TP-001: equal probe length did not bind native evidence to the public bytes. | Reassemble and replay the exact 1,626 B publication against the Phase 5 incumbent, stock and latch 444. | Platform recheck clears the exact hash, timed entry, sprite frames, 2,164 effects and AR-7 cadence. |
+| MC-001: the indexed-loop shape oracle rejects the expert's wrap-only pointer writes. | Keep the local output and oracle limitation as owned debt. The measured 37 B alternative replaces four code bytes with four fill bytes, tying the 41 B form at 1,626 B. A still shorter 36 B variant is unqualified. | Machine recheck confirms the current exact 25,060-cycle instruction count and no branch page crossings. No demonstrated complete-image benefit is blocked; any oracle edit needs separate exact approval. |
+
+The independent storage review cleared both pointer homes, interference
+closure, private RMW accesses and final operand use. The semantics review
+cleared exact ordered effects and ordinary source acceptance separately.
+The [Phase 6 evidence](13-phase-6-composition.md) binds both reviews to the
+exact public artifact rather than the earlier equal-length probe.

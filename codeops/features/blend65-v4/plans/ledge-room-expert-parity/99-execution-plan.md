@@ -1,7 +1,7 @@
 # Execution Plan: T-304 Ledge Room expert parity
 
 > **Parent**: [Index](00-index.md)
-> **Progress**: 27/37 tasks (73%)
+> **Progress**: 36/37 tasks (97%)
 > **Status**: Phase 2 passes. Qualified `size` is 2,183 B against the pinned
 > 1,106 B ceiling. Phase 3 starts with the dead-restore specification tests.
 > **CodeOps Artifact Schema**: 1
@@ -161,20 +161,23 @@ and call-return VICE controls pass 6/6 in one serial run.
 ## Phase 6 — Closed cost and packing after lowering
 
 > **Reasoning**: xhigh — combined size, layout, timing and proof effects
+> **Phase baseline tree**: `bd81a730359358133fa6a6390daf0a9e783f78d3` (`aeffcd81`, clean)
+> **Scope**: strict. The additive public cost oracle, disposable closed layout comparisons,
+> existing packing and candidate seams only if a verified alternative wins, and phase records.
 
 ### Session 6.1 — Specification tests
 
-- [ ] 6.1.1 Author ST-07 public cost-reversal witness and pinned-placement/refusal controls. Record RED only for a demonstrated packing or candidate defect. If the incumbent already selects correctly, retain the passing comparator control.
+- [x] 6.1.1 Author ST-07 public cost-reversal witness and pinned-placement/refusal controls. Record RED only for a demonstrated packing or candidate defect. If the incumbent already selects correctly, retain the passing comparator control. ✅ (completed: 2026-12-07 23:56; Independent additive ST-07 final SHA-256 2b6b6a9e986c556830e6c9488d27da3b9e27d7f7a1aab6a42cecec12a1882491. Original baseline comparator 7/7; exact mode identifier refinement rechecked balanced/speed 2/2 on aeffcd81.)
 
 ### Session 6.2 — Implementation and bounded composition
 
-- [ ] 6.2.1 Measure the fully combined selected body against ordinary placement and one justified alternative if padding is limiting. Carry any bounded isolated local non-win into this check or demonstrate it cannot reverse at closure (design B.3–4 and E).
-- [ ] 6.2.2 Implement only the winning bounded placement/selection delta through existing closed optimized recipes. Preserve explicit placement and both fallback/failure semantics; keep `none` as a measured control.
+- [x] 6.2.1 Measure the fully combined selected body against ordinary placement and one justified alternative if padding is limiting. Carry any bounded isolated local non-win into this check or demonstrate it cannot reverse at closure (design B.3–4 and E). ✅ (completed: 2026-12-07 23:52; One map-derived $0CC0 reservation yields 1631 B absolute and 1626 B two-pointer after a 1665 B ordinary tie. Both exact disposable stock and latch-444 VICE traces retain 122+9 startup and 2164 effects with eight AR-7 groups. Challenge permits bounded existing suffix reclosure; production pointer proof still required.)
+- [x] 6.2.2 Implement only the winning bounded placement/selection delta through existing closed optimized recipes. Preserve explicit placement and both fallback/failure semantics; keep `none` as a measured control. ✅ (completed: 2026-12-08 00:16; Exact public composed artifact 1626 B 68bc8823… verified by ACME and stock/latch serial replay; absolute suffix and both ordinary alternatives retained; pinned, fallback and all four mode evidence preserved.)
 
 ### Session 6.3 — Hardening and verification
 
-- [ ] 6.3.1 GREEN ST-07 and ST-06 refusal/invariant controls; recheck ACME code/padding reversal, branch-page cost, unchanged mode logic and identity fallback.
-- [ ] 6.3.2 Verify the placement slice and serial Ledge case; review the final layout/effects separately from the instruction changes and record surviving PRG costs.
+- [x] 6.3.1 GREEN ST-07 and ST-06 refusal/invariant controls; recheck ACME code/padding reversal, branch-page cost, unchanged mode logic and identity fallback. ✅ (completed: 2026-12-08 00:20; 166 affected integration plus 1 real cost-reversal companion; frozen ST-07 7/7 and ST-06 terminal/no-publication and retained-restore controls passed. Exact ACME three-way ranking; dropping composed publication gives 1631 versus 1626. No extra loop branch page cost.)
+- [x] 6.3.2 Verify the placement slice and serial Ledge case; review the final layout/effects separately from the instruction changes and record surviving PRG costs. ✅ (completed: 2026-12-08 00:20; Affected gate: 2495 compiler + 2 skips, 166 integration plus the direct integration companion, 69 serial VICE across eight files. Last three VICE files completed separately after combined timeout. Exact public stock/latch trials fresh; independent correctness, SFA/ABI, platform, machine, semantics and host-cost reviews recorded.)
 
 ## Phase 7 — Close or stop with evidence
 
@@ -182,14 +185,14 @@ and call-return VICE controls pass 6/6 in one serial run.
 
 ### Session 7.1 — Specification gate
 
-- [ ] 7.1.1 Run the exact phase-1 ST-10 assertion against the current candidate before admitting the unchanged specification to normal discovery. A mismatch or missing pin blocks closeout.
+- [x] 7.1.1 Run the exact phase-1 ST-10 assertion against the current candidate before admitting the unchanged specification to normal discovery. A mismatch or missing pin blocks closeout. ✅ (completed: 2026-12-08 00:20; Frozen ST-10 verified unchanged SHA a48c1873… in isolated real integration tree. Every input/artifact pin passed; sole intended parity failure 1626 <= 1106. Ordinary discovery still excludes it.)
 
 ### Session 7.2 — Measurement, no new production change
 
-- [ ] 7.2.1 Build the four-mode public matrix and sum exact bytes, category deltas, resources, path timing and selected/rejected candidates. If any gate misses, reproduce and rank the residuals (design E).
-- [ ] 7.2.2 For residuals, use disposable matched startup, condition, movement or call probes and an independent challenger. Return the smallest supported next packet or the concrete architecture decision; no code or scope expansion in this phase.
+- [x] 7.2.1 Build the four-mode public matrix and sum exact bytes, category deltas, resources, path timing and selected/rejected candidates. If any gate misses, reproduce and rank the residuals (design E). ✅ (completed: 2026-12-08 00:20; Four public modes reconcile in Phase 7 evidence: three 1626 B optimized, none 2335 B separate. Remaining 520 B = 393 application + 79 drawing + 39 entry category + 9 fill. Whole-path timing unknown.)
+- [x] 7.2.2 For residuals, use disposable matched startup, condition, movement or call probes and an independent challenger. Return the smallest supported next packet or the concrete architecture decision; no code or scope expansion in this phase. ✅ (completed: 2026-12-08 00:20; Matched ACME contrasts: floor 24 vs22, atGate 59 vs22, Room explicit-arm probe 1626 to1601 B. Independent challenge recommends bounded optimized comparison-tailed && returns, preserving raw tails, ordinary fallback and none; no broader design yet justified.)
 
 ### Session 7.3 — Hardening and verification
 
-- [ ] 7.3.1 Verify final ST-10 and serial native paths, retained oracles, reproducibility, and checkpoint breadth per AR-6. Require independent machine, platform, ABI and semantics reviews to sign the same artifact.
-- [ ] 7.3.2 Close only on LR-1–5. Otherwise keep the owner open and record actual remaining bytes and blocked proof; no weaker acceptance, hidden debt or release claim.
+- [!] 7.3.1 Verify final ST-10 and serial native paths, retained oracles, reproducibility, and checkpoint breadth per AR-6. Require independent machine, platform, ABI and semantics reviews to sign the same artifact. 🚫 (Blocked: Frozen ST-10 still fails: exact public 1626 B exceeds qualified 1106 B by 520 B. Affected build, serial native/runtime and exact-artifact reviews pass within their bounded scope.; 2026-12-08 00:20)
+- [x] 7.3.2 Close only on LR-1–5. Otherwise keep the owner open and record actual remaining bytes and blocked proof; no weaker acceptance, hidden debt or release claim. ✅ (completed: 2026-12-08 00:20; Stop branch recorded: T-304 remains open with actual cost and failed gate. Final current artifact preserved; no weakened acceptance or expanded compiler work.)

@@ -1174,6 +1174,67 @@ function sameApplicationOrigins(
 }
 
 /**
+ * Close one separate art reservation before an unpinned helper. The exact
+ * prefix and every pinned body retain their origins; only the movable suffix
+ * can be placed around the sheet by the existing layout transaction.
+ * @param input Exact source and canonical comparison for this recipe.
+ * @param incumbent Completed unshifted version of the same lowering.
+ * @param reservation Earlier art origin derived from the absolute-indexed layout.
+ * @param suffixId First function whose origin may change.
+ * @returns Final cost entrant, classified refusal, or terminal compiler failure.
+ */
+export function trySuffixSpriteCandidate(
+  input: SizeCandidateInput,
+  incumbent: ClosedSizeCandidate,
+  reservation: SpriteReservation,
+  suffixId: string,
+): SizeCandidateResult {
+  const plan = Object.freeze({ ...input.plan, id: `${input.plan.id}:sprite-before-suffix` });
+  const pipeline = incumbent.pipeline;
+  const placed = closeCanonicalReference(pipeline, true, undefined, reservation);
+  // Run final visibility, storage and source observers before any optional
+  // placement guard can classify the trial as a refusal.
+  const result = finishSizeCandidate({ ...input, plan }, pipeline, placed);
+  if (result.kind !== "complete") return result;
+  const span = input.checked.program.semantic.main.span;
+  if (!result.value.observers.originalSpriteLayout)
+    return candidateRejected(
+      plan,
+      "layout",
+      "Sprite suffix proof is unavailable",
+      span,
+      reservation.id,
+    );
+
+  const before = incumbent.shared.layout.program.functions;
+  const after = new Map(result.value.shared.layout.program.functions.map((fn) => [fn.id, fn]));
+  const suffixOrigin = before.find((fn) => fn.id === suffixId)?.origin;
+  if (
+    suffixOrigin === undefined ||
+    before.some((fn) => {
+      if (fn.origin !== undefined && fn.origin >= suffixOrigin && fn.placement?.at == null)
+        return false;
+      const next = after.get(fn.id);
+      return (
+        next?.origin !== fn.origin ||
+        !isDeepStrictEqual(
+          fn.blocks.map(({ label, origin }) => [label, origin]),
+          next?.blocks.map(({ label, origin }) => [label, origin]),
+        )
+      );
+    })
+  )
+    return candidateRejected(
+      plan,
+      "layout",
+      "Sprite suffix placement moves a protected function",
+      span,
+      reservation.id,
+    );
+  return result;
+}
+
+/**
  * Rerun one admitted full-entry recipe with its independently proved dead
  * restore edge removed. The full incumbent remains feasible and selectable.
  * @param input Exact source and canonical reference already used for the incumbent.

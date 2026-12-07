@@ -169,6 +169,8 @@ export interface MachineSourceFacts {
   readonly rawOrdinalRows?: readonly FixedLoopFacts[];
   /** Trial page-specific indexed stores for a proved screen and Color RAM clear. */
   readonly orderedScreenFills?: readonly OrderedScreenFill[];
+  /** Use two closed zero-page streams for the exact full clear in the composed trial. */
+  readonly orderedScreenFillUsesPointers?: true;
   /** Object-only canonical ABI scope; never activates complement, loop or optimizer admission. */
   readonly objectOnly?: true;
   /** Immutable function keys avoid deriving or scanning source facts per machine variant. */
