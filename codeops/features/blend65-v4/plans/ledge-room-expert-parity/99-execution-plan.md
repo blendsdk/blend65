@@ -1,7 +1,7 @@
 # Execution Plan: T-304 Ledge Room expert parity
 
 > **Parent**: [Index](00-index.md)
-> **Progress**: 22/37 tasks (59%)
+> **Progress**: 27/37 tasks (73%)
 > **Status**: Phase 2 passes. Qualified `size` is 2,183 B against the pinned
 > 1,106 B ceiling. Phase 3 starts with the dead-restore specification tests.
 > **CodeOps Artifact Schema**: 1
@@ -139,20 +139,24 @@ and call-return VICE controls pass 6/6 in one serial run.
 ## Phase 5 — Ordered raw writes
 
 > **Reasoning**: xhigh — NMOS bus effects, phased loop facts and zero-page interference
+> **Phase baseline tree**: `f91847a414816cadd3dca5096e930d657739c2eb` (`40f1a952`, clean)
+> **Scope**: strict. The two ordered-fill oracles, existing raw ordinal/loop lowering and
+> candidate observers, focused ordered-fill lowering and proof, and phase evidence,
+> progress and file-size records. The public Room source and existing oracles are frozen.
 
 ### Session 5.1 — Specification tests
 
-- [ ] 5.1.1 Author ST-09; public RED on address reconstruction, staged cases for row and page-plus-tail, with write order, canary and dummy-read controls.
+- [x] 5.1.1 Author ST-09; public RED on address reconstruction, staged cases for row and page-plus-tail, with write order, canary and dummy-read controls. ✅ (completed: 2026-12-07 23:11; Independent ST-09: eight isolated address-reconstruction REDs on 40f1a952, passing parser and refusal controls; all 23 native controls pass after typed row stimulus calibration (21 unchanged plus the two matching row reruns). Combined Room lexical loop attribution is being corrected independently before its final freeze.)
 
 ### Session 5.2 — Implementation
 
-- [ ] 5.2.1 Deliver the B-proved `<40` and reset/`<=15` use-site ranges through existing ordinal and memory seams; prove both rows and their exact exit values (design D).
-- [ ] 5.2.2 Close the bounded page/tail alternative through the existing loop selection and final observers; compare real costs including additional pointer homes and borrowed ZP capture.
+- [x] 5.2.1 Deliver the B-proved `<40` and reset/`<=15` use-site ranges through existing ordinal and memory seams; prove both rows and their exact exit values (design D). ✅ (completed: 2026-12-07 23:14; Both independent host row sites green and CIA refusal preserved. VICE validates exact row writes and live 40/16 in none and actual selected size row build. The closed Room trial is feasible at the same 1729 B, with 4 B less resident storage; composition retains it.)
+- [x] 5.2.2 Close the bounded page/tail alternative through the existing loop selection and final observers; compare real costs including additional pointer homes and borrowed ZP capture. ✅ (completed: 2026-12-07 23:39; Public host ST-09 21/21. Exact absolute 1665 B, 56 B fill, 36 B padding. Disposable alternative closes two disjoint ZP pairs at $02/$04 and same 410 B entry/capture set; 37 B fill ties at 1665 B under ordinary and packed layout (55 B padding), with more nominal fill cycles. Keep absolute; timed gates pending.)
 
 ### Session 5.3 — Hardening and verification
 
-- [ ] 5.3.1 GREEN ST-09 on the actual selected output; recheck every boundary and late fallback, certificate disjointness and MMIO order.
-- [ ] 5.3.2 Run Raw write slice and Ledge serial replay; machine, ABI and platform review before selecting a winning candidate and committing.
+- [x] 5.3.1 GREEN ST-09 on the actual selected output; recheck every boundary and late fallback, certificate disjointness and MMIO order. ✅ (completed: 2026-12-07 23:43; Exact ST-09 native stimuli activate pages for 1,255,256,257,768,1000; live row recipe observes 40/16, CIA pending bit and zero-trip preserved. Three final proof-gap mutations reject exact invalid operands or edges.)
+- [x] 5.3.2 Run Raw write slice and Ledge serial replay; machine, ABI and platform review before selecting a winning candidate and committing. ✅ (completed: 2026-12-07 23:43; 3038+2 existing skips / 89 / 48 affected before guard; final build/typecheck, 22 public, 28 serial plus exact stock/latch 122+9 startup and 2164 effects, eight four-wait groups. 1665 B all optimized, exact ACME hash in Phase 5 evidence; independent scoped findings clear.)
 
 ## Phase 6 — Closed cost and packing after lowering
 

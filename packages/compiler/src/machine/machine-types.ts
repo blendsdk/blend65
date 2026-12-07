@@ -20,6 +20,7 @@ import type { StoragePlacement } from "../storage/storage-types.js";
 import type { C64StartupInput, C64StartupPolicy } from "../layout/startup.js";
 import type { ClosedObjectFacts } from "../semantic/closed-object-facts.js";
 import type { FixedLoopFacts } from "../semantic/fixed-loop-facts.js";
+import type { OrderedScreenFill } from "../semantic/ordered-raw-writes.js";
 import type {
   SemanticFunction,
   SemanticBlock,
@@ -164,6 +165,10 @@ export interface MachineSourceFacts {
   readonly spriteCoordinates?: true;
   /** Trial delivering a fresh accumulator byte directly to a fixed sprite pointer. */
   readonly spritePointers?: true;
+  /** Use the proved counter interval at each selected ordinary-RAM row store. */
+  readonly rawOrdinalRows?: readonly FixedLoopFacts[];
+  /** Trial page-specific indexed stores for a proved screen and Color RAM clear. */
+  readonly orderedScreenFills?: readonly OrderedScreenFill[];
   /** Object-only canonical ABI scope; never activates complement, loop or optimizer admission. */
   readonly objectOnly?: true;
   /** Immutable function keys avoid deriving or scanning source facts per machine variant. */

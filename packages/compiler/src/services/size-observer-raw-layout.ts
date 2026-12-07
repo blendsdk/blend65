@@ -32,6 +32,8 @@ export interface RawSite {
   readonly ranges: readonly StorageRange[];
   /** Lowest source counter value when the actual access uses its declared index base. */
   readonly indexMinimum?: number;
+  /** Word counter that owns the low-byte index of this newly selected row store. */
+  readonly ordinalRow?: FixedLoopFacts;
   /** Exact source block; final layout order is not source execution order. */
   readonly block: SemanticBlock;
 }
@@ -373,6 +375,7 @@ export function checkLayout(
   sites: readonly RawSite[],
   covered: Set<MachineInstruction>,
   ownedWord?: { readonly operation: RawOperation; readonly id: string },
+  pagedWrites: ReadonlySet<RawOperation> = new Set(),
 ): ResidualFailure | null {
   const program = shared.layout.program;
   const labels = layoutLabels(program, shared.layout.intervals);
@@ -449,11 +452,13 @@ export function checkLayout(
   const owned = coverage(shared.layout.intervals);
   const ownedData = coverage(data);
   for (const site of sites) {
-    const key = site.block;
-    const entries = expected.get(key) ?? [];
-    for (let byte = 0; byte < site.operation.width; byte += 1)
-      entries.push({ operation: site.operation, byte });
-    expected.set(key, entries);
+    if (!pagedWrites.has(site.operation)) {
+      const key = site.block;
+      const entries = expected.get(key) ?? [];
+      for (let byte = 0; byte < site.operation.width; byte += 1)
+        entries.push({ operation: site.operation, byte });
+      expected.set(key, entries);
+    }
     for (let byte = 0; byte < site.operation.width; byte += 1) {
       const range = byteRanges(site, byte).find((range) => owned.intersects(range));
       if (
@@ -538,6 +543,30 @@ export function checkLayout(
               origin.operation.span,
             );
           if (origin.recipe === "raw-indexed") {
+            if (site.ordinalRow !== undefined && origin.byte === null) {
+              const counter = site.ordinalRow.counter;
+              const requests = shared.certificate.inventory.requests.filter(
+                (request) =>
+                  request.binding !== null &&
+                  bindingIdentityKey(request.binding) === bindingIdentityKey(counter) &&
+                  bindingIdentityKey(request.owner) === bindingIdentityKey(site.owner) &&
+                  (request.domain === undefined || request.domain === "main") &&
+                  request.activationRoot === undefined,
+              );
+              const home = requests.length === 1 ? homes.get(requests[0]!.id) : undefined;
+              if (
+                home?.bytes !== 2 ||
+                instruction.opcode !== "ldx" ||
+                (instruction.mode !== "absolute" && instruction.mode !== "zero-page") ||
+                instruction.operand?.kind !== "absolute" ||
+                instruction.operand.value !== home.address
+              )
+                return failure(
+                  "rejected",
+                  "Raw row does not load the certified low byte of its word counter",
+                  origin.operation.span,
+                );
+            }
             if (!indexedBases.has(site.operation)) {
               if (
                 fn.executionContext?.domain !== "main" ||
@@ -710,6 +739,7 @@ export function checkLayout(
       }
     }
   for (const site of sites) {
+    if (pagedWrites.has(site.operation)) continue;
     const sequence = positions.get(site.operation);
     if (sequence === undefined)
       return failure(

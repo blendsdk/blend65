@@ -21,6 +21,7 @@ import {
   placeMayEscapeRoot,
 } from "../semantic/aggregate-place-proof.js";
 import type { SemanticOperation, SemanticBlock, SemanticFunction } from "../semantic/operations.js";
+import { counterByteWrites } from "../semantic/ordered-raw-writes.js";
 import {
   admittedRawRam,
   byteRanges,
@@ -44,6 +45,7 @@ import { validateOriginalCallSites } from "./size-observer-original-call-sites.j
 import { originalCallGuardBounds } from "./size-observer-original-call-guards.js";
 import { isOriginalByteShiftCycle } from "./size-observer-original-shifts.js";
 import { isOriginalSharedByteReturn } from "./size-observer-original-returns.js";
+import { validateScreenFills } from "./size-observer-screen-fill.js";
 import {
   rawReadCycle,
   rawReadCycleOwnedWord,
@@ -80,6 +82,8 @@ function loopRepresentation(
   loop: FixedLoopFacts,
   shared: FinalObserverInput["candidate"]["shared"],
   protectLoopLifetime = false,
+  retainResetPrefix = false,
+  pagedBlocks?: ReadonlySet<SemanticBlock>,
 ): ResidualFailure | null {
   const functions = shared.layout.program.functions.filter(
     (fn) => fn.sourceFunction === loop.function.id,
@@ -268,6 +272,7 @@ function loopRepresentation(
         ),
     );
   const writes = new Map<SemanticOperation, number[]>();
+  const resetPrefix = retainResetPrefix ? rawResetPrefix(loop) : [];
   const labels = new Map(shared.layout.intervals.map(({ id, start }) => [id, start]));
   for (const source of loop.function.blocks) {
     const selected = mapping.get(source);
@@ -277,6 +282,14 @@ function loopRepresentation(
         "Original source block has no emitted continuation",
         loop.comparison.span,
       );
+    if (pagedBlocks?.has(source)) {
+      for (const label of selected) {
+        if (seen.has(label))
+          return failure("error", "Screen fill block also belongs to an ordinary source block");
+        seen.add(label);
+      }
+      continue;
+    }
     const ranks = new Map(selected.map((label, index) => [label, index]));
     const edge = source.terminator;
     const expected =
@@ -463,6 +476,14 @@ function loopRepresentation(
             if (access.kind === "write" && access.role === "data") {
               for (const range of access.ranges)
                 if (range.start < home.address + 2 && range.end >= home.address) {
+                  // A source assignment before the dominating reset is still
+                  // emitted, but it does not establish the loop's starting value.
+                  if (
+                    source === loop.preheader &&
+                    !writes.has(loop.initialization) &&
+                    resetPrefix.some((operation) => operation.span === instruction.source)
+                  )
+                    continue;
                   const store =
                     source === loop.preheader
                       ? loop.initialization
@@ -482,6 +503,12 @@ function loopRepresentation(
                       instruction.source,
                       home.requestId,
                     );
+                  if (retainResetPrefix && store === loop.initialization && label !== selected[0])
+                    return failure(
+                      "rejected",
+                      "Raw loop reset must complete before any preheader branch",
+                      store.span,
+                    );
                   const bytes = writes.get(store) ?? [];
                   bytes.push(range.start);
                   writes.set(store, bytes);
@@ -494,7 +521,12 @@ function loopRepresentation(
     if (exits.length !== delivered.size || exits.some((labels) => !delivered.has(labels)))
       return failure("error", "Original source successors are not preserved", loop.comparison.span);
   }
-  for (const store of [loop.initialization, loop.updateStore]) {
+  // The page proof owns the selected index updates. The original source
+  // initializer and every ordinary successor still have to be checked here.
+  const stores = pagedBlocks?.has(loop.body)
+    ? [loop.initialization]
+    : [loop.initialization, loop.updateStore];
+  for (const store of stores) {
     const bytes = writes.get(store);
     // Each matched NMOS INC writes the original byte before the final byte.
     // These are not extra source assignments or spare writes to a device.
@@ -513,6 +545,19 @@ function loopRepresentation(
       );
   }
   return null;
+}
+
+/** Earlier writes in the same preheader cannot bypass its final reset. */
+function rawResetPrefix(loop: FixedLoopFacts): readonly SemanticOperation[] {
+  const operations = loop.preheader.operations;
+  return operations
+    .slice(0, operations.indexOf(loop.initialization))
+    .filter(
+      (operation) =>
+        operation.kind === "store" &&
+        operation.place.path.length === 0 &&
+        bindingIdentityKey(operation.place.root) === bindingIdentityKey(loop.counter),
+    );
 }
 
 /**
@@ -681,6 +726,8 @@ function originalInduction(
 function validateOriginalRawLoops(
   input: FinalObserverInput,
   loops: readonly FixedLoopFacts[],
+  retainOutsideReads = false,
+  pagedBlocks?: ReadonlySet<SemanticBlock>,
 ): ResidualFailure | null {
   if (input.reference.kind !== "feasible")
     return failure("rejected", "Original raw loops require both actual layouts");
@@ -690,6 +737,7 @@ function validateOriginalRawLoops(
     const key = bindingIdentityKey(loop.counter);
     const permitted = uses.get(key) ?? new Set();
     permitted.add(loop.initialization);
+    if (retainOutsideReads) for (const operation of rawResetPrefix(loop)) permitted.add(operation);
     for (const block of [
       loop.header,
       ...loop.function.blocks.filter(({ id }) => loop.members.has(id)),
@@ -704,7 +752,9 @@ function validateOriginalRawLoops(
       loop.bodyDomain === null ||
       !initialized(loop, loopSet) ||
       loop.outsideAccesses.some(
-        (operation) => !uses.get(bindingIdentityKey(loop.counter))!.has(operation),
+        (operation) =>
+          !uses.get(bindingIdentityKey(loop.counter))!.has(operation) &&
+          !(retainOutsideReads && operation.kind === "load" && operation.place.path.length === 0),
       )
     )
       return failure(
@@ -712,9 +762,22 @@ function validateOriginalRawLoops(
         "Original raw counter lacks a private initialized loop",
         loop.comparison.span,
       );
-    const before = loopRepresentation(input, loop, input.reference.shared, true);
+    const before = loopRepresentation(
+      input,
+      loop,
+      input.reference.shared,
+      true,
+      retainOutsideReads,
+    );
     if (before !== null) return before;
-    const after = loopRepresentation(input, loop, input.candidate.shared, true);
+    const after = loopRepresentation(
+      input,
+      loop,
+      input.candidate.shared,
+      true,
+      retainOutsideReads,
+      pagedBlocks,
+    );
     if (after !== null) return after;
   }
   return null;
@@ -1020,11 +1083,19 @@ export function validateResidualEffects(input: FinalObserverInput): ResidualEffe
     program.roots.every(({ kind }) => kind !== "interrupt" && kind !== "callable");
   const stockScreenPointers =
     fixedSpriteEffects && facts?.spritePointers === true && !originalSpriteEffects;
+  const fills = facts?.orderedScreenFills ?? [];
+  const paged = validateScreenFills(input, fills, covered);
+  if ("kind" in paged) return paged;
   const rawLoops = originalSpriteEffects
     ? deriveFixedLoopFacts(program, input.checked.loopNesting, true)
-    : [];
+    : [...(facts?.rawOrdinalRows ?? []), ...fills.map(({ loop }) => loop)];
   if (rawLoops.length > 0) {
-    const rawInduction = validateOriginalRawLoops(input, rawLoops);
+    const rawInduction = validateOriginalRawLoops(
+      input,
+      rawLoops,
+      facts?.rawOrdinalRows !== undefined || fills.length > 0,
+      paged.blocks,
+    );
     if (rawInduction !== null) return rawInduction;
   }
   const loops = new Set(
@@ -1183,6 +1254,11 @@ export function validateResidualEffects(input: FinalObserverInput): ResidualEffe
       "Raw indirect calls, control flow, platform or asynchronous observations remain unproved",
     );
   const sites: RawSite[] = [];
+  const ordinalRows = new Map(
+    (facts?.rawOrdinalRows ?? []).flatMap((loop) =>
+      counterByteWrites(loop).map(({ operation }) => [operation, loop] as const),
+    ),
+  );
   const queries = new Map(
     bodies.map((body) => {
       const definitions = valueDefinitions(body.blocks);
@@ -1267,6 +1343,8 @@ export function validateResidualEffects(input: FinalObserverInput): ResidualEffe
     literal: (value: string) => bigint | undefined,
   ): boolean => {
     if (admittedRawRam(range)) return true;
+    if (c64ColorRam(range) && operation.kind === "memory-write" && paged.writes.has(operation))
+      return true;
     if (fixedSpriteEffects && !originalSpriteEffects)
       return (
         stockScreenPointers &&
@@ -1348,6 +1426,9 @@ export function validateResidualEffects(input: FinalObserverInput): ResidualEffe
       owner: body.id,
       ranges,
       block,
+      ...(operation.kind === "memory-write" && ordinalRows.has(operation)
+        ? { ordinalRow: ordinalRows.get(operation)! }
+        : {}),
       ...(ranges === base ? {} : { indexMinimum }),
     };
     for (let byte = 0; byte < operation.width; byte += 1) {
@@ -1409,6 +1490,7 @@ export function validateResidualEffects(input: FinalObserverInput): ResidualEffe
     sites,
     covered,
     ownedWord,
+    paged.writes,
   );
   if (after !== null) return after;
   const before = checkLayout(
@@ -1448,7 +1530,9 @@ export function validateResidualEffects(input: FinalObserverInput): ResidualEffe
     bounds,
     originalCallGuards,
     originalAccessGuards,
-    ...(rawLoops.length > 0 ? { originalSpriteLayout: true as const } : {}),
+    ...(originalSpriteEffects && rawLoops.length > 0
+      ? { originalSpriteLayout: true as const }
+      : {}),
     ...(composition === null ? {} : { lowByteComposition: composition }),
   });
 }

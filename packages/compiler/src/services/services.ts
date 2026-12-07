@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { serializeAcme } from "../artifacts/acme-serializer.js";
 import type { AcmeSerializationResult } from "../artifacts/acme-serializer.js";
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
+import { asynchronousWritersPossible } from "../machine/fixed-loop-selection.js";
 import { deriveOptimizationFacts } from "../machine/optimization-facts.js";
 import {
   compareOptimizationCosts,
@@ -20,7 +21,8 @@ import { publishGeneration } from "../publication/publication.js";
 import type { GenerationPin, PublishedGeneration } from "../publication/publication.js";
 import { buildSemanticProgram } from "../semantic/lower.js";
 import { closeWholeProgram } from "../semantic/whole-program.js";
-import { collectSourceLoopNesting } from "../semantic/fixed-loop-facts.js";
+import { collectSourceLoopNesting, deriveFixedLoopFacts } from "../semantic/fixed-loop-facts.js";
+import { orderedScreenFills, rawOrdinalRows } from "../semantic/ordered-raw-writes.js";
 import { selectTargetProfile } from "../target/profile.js";
 import { runAcme } from "../tools/acme.js";
 import { discoverAcme } from "../tools/discovery.js";
@@ -504,21 +506,37 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
           (op) => op.kind === "platform" && op.capability === "c64.vic.setSpritePointer",
         ),
     );
-    const considerSprite = considerSpriteCoordinates || considerSpritePointers;
-    let spriteTrial: ClosedSizeCandidate | undefined;
-    let spriteFallback: SizeCandidateInput["plan"] | undefined;
+    const rawLoops =
+      !asynchronousWritersPossible(source.value.program) &&
+      spriteBlocks.some(
+        ({ operations }) =>
+          operations.some(({ kind }) => kind === "memory-write") &&
+          operations.some(({ kind }) => kind === "store"),
+      )
+        ? deriveFixedLoopFacts(source.value.program, source.value.loopNesting, true)
+        : [];
+    const rowLoops = rawOrdinalRows(rawLoops);
+    const screenFills =
+      rawLoops.length > 0 ? orderedScreenFills(source.value.program, rawLoops) : [];
+    const considerFullTrial =
+      considerSpriteCoordinates ||
+      considerSpritePointers ||
+      rowLoops.length > 0 ||
+      screenFills.length > 0;
+    let fullTrial: ClosedSizeCandidate | undefined;
+    let fullFallback: SizeCandidateInput["plan"] | undefined;
     /** Retain one closed cost or refusal under the exact recipe reported by its owner. */
     const recordCandidate = (candidate: Exclude<SizeCandidateResult, { kind: "failure" }>) => {
       if (candidate.kind === "complete") {
         const { plan } = candidate.value;
         if (
-          considerSprite &&
+          considerFullTrial &&
           plan.loopPolicy === "original" &&
           plan.startupPolicy === "full" &&
-          (spriteTrial === undefined ||
-            candidate.value.cost.programBytes < spriteTrial.cost.programBytes)
+          (fullTrial === undefined ||
+            candidate.value.cost.programBytes < fullTrial.cost.programBytes)
         )
-          spriteTrial = candidate.value;
+          fullTrial = candidate.value;
         evidenceCandidates.push(
           Object.freeze({
             id: plan.id,
@@ -540,7 +558,9 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
           plan.startupPolicy === "full" &&
           plan.sourceFacts.omitDeadRestore !== true &&
           plan.sourceFacts.spriteCoordinates !== true &&
-          plan.sourceFacts.spritePointers !== true
+          plan.sourceFacts.spritePointers !== true &&
+          plan.sourceFacts.rawOrdinalRows === undefined &&
+          plan.sourceFacts.orderedScreenFills === undefined
         )
           baselineRecipe = plan.id;
       } else {
@@ -564,12 +584,12 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
     for (const plan of sizeSelectionPlans({ checked: source.value })) {
       if (isCancelled(options.signal)) return { kind: "failure", failure: cancelled() };
       if (
-        considerSprite &&
+        considerFullTrial &&
         plan.loopPolicy === "original" &&
         plan.startupPolicy === "full" &&
         plan.nonLoopBundle === "direct"
       )
-        spriteFallback = plan;
+        fullFallback = plan;
       const input = {
         checked: source.value,
         reference,
@@ -620,7 +640,7 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
       [considerSpriteCoordinates, "spriteCoordinates", "sprite-coordinates"],
       [considerSpritePointers, "spritePointers", "sprite-pointers"],
     ] as const) {
-      const base = spriteTrial?.plan ?? spriteFallback;
+      const base = fullTrial?.plan ?? fullFallback;
       if (!eligible || base === undefined || reference.kind !== "feasible") continue;
       if (isCancelled(options.signal)) return { kind: "failure", failure: cancelled() };
       const projected = closeSizeCandidate({
@@ -635,6 +655,42 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
       });
       if (projected.kind === "failure") return { kind: "failure", failure: projected.failure };
       recordCandidate(projected);
+    }
+    const rowBase = fullTrial?.plan ?? fullFallback;
+    let fillBase = rowBase;
+    if (rowLoops.length > 0 && rowBase !== undefined && reference.kind === "feasible") {
+      if (isCancelled(options.signal)) return { kind: "failure", failure: cancelled() };
+      const rows = closeSizeCandidate({
+        checked: source.value,
+        reference,
+        optimizationFacts: sizeFacts,
+        plan: Object.freeze({
+          ...rowBase,
+          id: `${rowBase.id}:raw-ordinal-rows`,
+          sourceFacts: Object.freeze({ ...rowBase.sourceFacts, rawOrdinalRows: rowLoops }),
+        }),
+      });
+      if (rows.kind === "failure") return { kind: "failure", failure: rows.failure };
+      recordCandidate(rows);
+      if (rows.kind === "complete") fillBase = rows.value.plan;
+    }
+    if (screenFills.length > 0 && fillBase !== undefined && reference.kind === "feasible") {
+      if (isCancelled(options.signal)) return { kind: "failure", failure: cancelled() };
+      const fill = closeSizeCandidate({
+        checked: source.value,
+        reference,
+        optimizationFacts: sizeFacts,
+        plan: Object.freeze({
+          ...fillBase,
+          id: `${fillBase.id}:ordered-screen-fill`,
+          sourceFacts: Object.freeze({
+            ...fillBase.sourceFacts,
+            orderedScreenFills: screenFills,
+          }),
+        }),
+      });
+      if (fill.kind === "failure") return { kind: "failure", failure: fill.failure };
+      recordCandidate(fill);
     }
     // An unsupported transformation must not reject otherwise legal source.
     // Reuse the exact canonical objects only after their final observer checks;

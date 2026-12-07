@@ -11,10 +11,12 @@ import {
   ordinalBoundResolver,
   placeUses,
   rawMayObserve,
+  validFixedLoopFacts,
   valueDefinitions,
 } from "../semantic/aggregate-place-proof.js";
 import { guardedOrdinalBounds } from "../semantic/guarded-place-proof.js";
 import type { FixedLoopFacts } from "../semantic/fixed-loop-facts.js";
+import { counterByteWrites } from "../semantic/ordered-raw-writes.js";
 import { selectedStoragePlace } from "../storage/selection.js";
 import { canUseFixedCounterIndex } from "./lower-aggregate.js";
 import {
@@ -597,6 +599,20 @@ export function ordinalBoundsForFunction(
       const previous = sourceBounds.get(value);
       if (previous === undefined || maximum < previous) sourceBounds.set(value, maximum);
     }
+  const rowOrdinals = new Map<SemanticOperation, { index: string; maximum: bigint }>();
+  const sourceFacts = input.sourceFacts;
+  for (const loop of sourceFacts?.rawOrdinalRows ?? []) {
+    if (!blocks.includes(loop.body)) continue;
+    if (!validFixedLoopFacts(loop) || loop.program !== sourceFacts?.program)
+      throw loweringFailure(
+        "Raw row interval does not belong to this checked source",
+        loop.comparison.span,
+      );
+    const domain = loop.bodyDomain;
+    if (domain === null) continue;
+    for (const write of counterByteWrites(loop))
+      rowOrdinals.set(write.operation, { index: write.index, maximum: BigInt(domain.maximum) });
+  }
   /**
    * Both answers bound this exact value at its use. A general byte maximum from
    * a loop must not hide a tighter mask or dominating guard. Without loop facts,
@@ -631,6 +647,7 @@ export function ordinalBoundsForFunction(
         (operation.kind === "memory-read" || operation.kind === "memory-write") &&
         operation.width === 1
       ) {
+        const row = rowOrdinals.get(operation);
         const address = definitions.get(operation.address);
         if (
           address?.kind === "binary" &&
@@ -645,6 +662,7 @@ export function ordinalBoundsForFunction(
             const definition = definitions.get(ordinal);
             const source = definition?.kind === "convert" ? definition.operand : ordinal;
             const maximum =
+              (row?.index === ordinal ? row.maximum : undefined) ??
               maximumAt(operation, source) ??
               sourceBounds.get(source) ??
               maximumAt(operation, ordinal) ??

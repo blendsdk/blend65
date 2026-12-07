@@ -71,6 +71,7 @@ import { selectRetainedByteCapture } from "./lower-retained-byte.js";
 import { selectSwitchDispatch } from "./switch-dispatch.js";
 import { lowerCheckedDivision } from "./lower-checked-division.js";
 import { lowerBoundsGuards, ordinalBoundsForFunction } from "./lower-bounds.js";
+import { lowerOrderedScreenFillBlock } from "./lower-ordered-screen-fill.js";
 import { lowerAggregateReturn, lowerAggregateReturnLoop } from "./lower-aggregate-return.js";
 import {
   hasLargeAggregateMember,
@@ -601,6 +602,9 @@ export function lowerFunction(
   if (complements !== undefined && complementFree !== undefined)
     state.byteComplements = prepareByteComplements(complements, state, blocks, complementFree);
   const loweredBlocks: MachineBlock[] = [];
+  const screenFills = (input.sourceFacts?.orderedScreenFills ?? []).filter(
+    (fill) => fill.loop.function === sourceFunction,
+  );
   // Read once for the whole function: the unit-step selection needs the addend's definition, and
   // a constant may be produced in a different block from the arithmetic that consumes it.
   const unitStepDefinitions = valueDefinitions(blocks);
@@ -651,6 +655,19 @@ export function lowerFunction(
       state.aggregateAddressCache = state.aggregateInduction.cache;
     }
     let currentLabel = block.id;
+    const fill = screenFills.find(({ loop }) => loop.header === block || loop.body === block);
+    const fillBlocks =
+      fill === undefined ? undefined : lowerOrderedScreenFillBlock(fill, block, input.profile.cpu);
+    if (fillBlocks !== undefined) {
+      loweredBlocks.push(...fillBlocks);
+      finishFixedLoopBlock(loweredBlocks, occurrenceStart, state);
+      semanticExitLabels.set(block.id, fillBlocks.at(-1)!.label);
+      aggregateAddressCacheAtExit.set(block.id, null);
+      if (fill?.loop.body === block) {
+        for (const { operation } of fill.writes) instructionSites?.add(operation);
+      }
+      continue;
+    }
     let currentInstructions: MachineInstruction[] = [];
     let constructionLiteral: number | null = null;
     let waitIndex = 0;
