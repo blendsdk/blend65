@@ -1,0 +1,176 @@
+# Execution Plan: T-304 Ledge Room expert parity
+
+> **Parent**: [Index](00-index.md)
+> **Progress**: 0/37 tasks (0%)
+> **Status**: Planning only; no implementation authorized by this request (AR-6)
+> **CodeOps Artifact Schema**: 1
+
+## Implementation Phases
+
+| Phase | Deliverable                                                          | Depends on                                                        | Tasks |
+| ----- | -------------------------------------------------------------------- | ----------------------------------------------------------------- | ----: |
+| 1     | Pinned independently reviewed expert and baseline evidence           | Plan preflight and execution authorization                        |     6 |
+| 2     | Proof-only admission of the room's existing raw and platform effects | 1                                                                 |     6 |
+| 3     | Bounded multi-helper dead restore                                    | 2                                                                 |     5 |
+| 4     | Equivalent sprite arithmetic and delivery                            | 2 and 3 green                                                     |     5 |
+| 5     | Equivalent ordered indexed write loops                               | 2 and 3; use the last green artifact if 4 is held for composition |     5 |
+| 6     | Final cost and composed placement                                    | 3–5; includes any validated non-win held for composition          |     5 |
+| 7     | Full parity verdict or a measured stop                               | 1–6                                                               |     5 |
+
+> These task checkboxes are the sole progress authority. Mark `[~]` before work and `[x]` only
+> after the stated proof passes; use `[!]` with the concrete blocker. Update the progress header
+> and derive roadmap status at each coherent green checkpoint. Resume at the first unclosed task
+> from the last recorded validated artifact. No execute or source/oracle edits while preflight
+> findings, a material ambiguity or required evidence remain open. After authorization follow
+> specification → RED → implementation → GREEN → hardening. The exact verification slices live
+> in [the strategy](07-testing-strategy.md#verification). Use the `git-commit` skill at green local
+> checkpoints; do not push. Estimated bounded work: 65–100 owner hours plus serial machine runs;
+> a measured architecture blocker is outside the estimate and requires a separate plan.
+
+**Verify (gate)**: [Impact checkpoint and exact test slices](07-testing-strategy.md#verification).
+
+**Early stop:** At any phase, record the best validated public `size` PRG and exact remaining byte
+gap when a ceiling exists. If it does not, say which obligation or observation is unproved.
+Include the largest demonstrated remainder, blocking proof or oracle, available fallback, and
+smallest further probe. Keep T-304 open; this evidence does not require reaching Phase 7.
+
+**Bounded composition exception:** If a locally smaller candidate in phases 3–5 passes all
+correctness checks but loses on the publicly closed cost because of padding, keep the incumbent
+unchanged and the failed selection task open. Keep a reproducible candidate diff and closed
+measurements outside production; record the hold as a local non-win only. An independent lane can
+proceed on the last green compiler if it does not depend on the held change. This is the only
+unclosed-task exception: a proof failure or other required dependency is a hard stop, not a local
+non-win. **6.2.1** may run early as a disposable, non-publishing probe and may receive the held
+candidate even though its phase has not completed. No repair credit attaches to the probe. Any
+production composition must first have the ST-07 specification/RED controls and then pass both
+phases' public, serial VICE and review gates on the same winning artifact. If the combined
+candidate still loses, leave it out, record the measured non-win, and keep T-304 open if a parity
+gate is not met.
+
+## Phase 1 — Reference before repair
+
+> **Reasoning**: xhigh — equal effects, measured timing, independent reference and authors
+
+### Session 1.1 — Specification evidence
+
+- [ ] 1.1.1 Assign independent behavior and assembly authors and freeze inputs, fixtures and observation contract (ST-01–03; reference design).
+- [ ] 1.1.2 Run baseline public four-mode and historical twin characterization; pin baseline hashes/resources, actual rejections, control results, and auditable negative checks (ST-01–03).
+
+### Session 1.2 — Reference fixture
+
+- [ ] 1.2.1 Author `test/measurements/ledge-room-equivalent.asm` from the independent packet; record ACME report, symbols and complete bytes (reference design).
+- [ ] 1.2.2 Measure calibrated unwrapped clocks and independent behavior/ordered-effects runs via `test/measurements/ledge-room-equivalent-vice.spec.test.ts` and bounded native monitor probe (ST-01–03).
+
+### Session 1.3 — Hardening and verification
+
+- [ ] 1.3.1 Obtain independent semantics, target, SFA and machine-code reviews of equivalence/realism. Challenge effect-order, extra-frame and same-final-state false positives.
+- [ ] 1.3.2 Pin reviewed ceiling, raw evidence identities, active obligations/path limits and a reconciled residual ledger in this plan folder. Run and freeze the exact ST-10 public byte assertion in isolation against the unchanged compiler (LR-1–2). Stop until complete; no production edit.
+
+## Phase 2 — Proof-only candidate admission
+
+> **Reasoning**: xhigh — source effects, loop envelopes, closed identities and publication failures
+
+### Session 2.1 — Specification tests
+
+- [ ] 2.1.1 Author ST-06 in `vic-sprite-candidate-closure.spec.test.ts`; record unchanged-room public RED, individual rejection causes from minimal fixtures, and typed terminal/fallback controls. Include an existing ordered-effects shape before changing emission.
+
+### Session 2.2 — Implementation
+
+- [ ] 2.2.1 Close exact pure-field acceptance in the borrow observer with symbolic identities and final effective offsets on both layouts (design B.1).
+- [ ] 2.2.2 Prove bounded source loop and device effects for the existing raw and typed operations of the actual room in the existing observer owners. Do not select new loop instructions in this phase; stop if the authenticated unchanged-effects path cannot reach comparison (design B.2).
+- [ ] 2.2.3 Preserve the preferred-layout handoff's acceptance/rejection/terminal outcomes through publication and scope the distinction to the affected path (design B).
+
+### Session 2.3 — Hardening and verification
+
+- [ ] 2.3.1 GREEN ST-06 with public authenticated non-identical final tuples and ST-02 pointer trace; challenge late rejection, stale selector, invariant failure and actual ordinary fallback.
+- [ ] 2.3.2 Run candidate-admission slice and serial VICE cases; require independent correctness, ABI and platform review before accepting the prerequisite for phase 3.
+
+## Phase 3 — Dead restore
+
+> **Reasoning**: xhigh — exact reachability and caller/device restoration
+
+### Session 3.1 — Specification tests
+
+- [ ] 3.1.1 Author ST-04–05 in the two declared public test files; run public RED for multi-helper dead restore and green for returning/raw, singleton and canonical fallback controls.
+
+### Session 3.2 — Implementation
+
+- [ ] 3.2.1 Extend `machine/lower-startup.ts` using exact closed call/initializer facts and selected-machine reachability (design A).
+- [ ] 3.2.2 Wire candidate-only selection via `machine/lower.ts` and existing candidate and final observer consumers. Keep the exact selectable full-restore optimized incumbent under its own ID, canonical proof/fallback, and all selected helpers; no singleton raster rewrite on the new path.
+
+### Session 3.3 — Hardening and verification
+
+- [ ] 3.3.1 GREEN ST-04–05; mutation-test omitted return edge, unknown transfer, stale fact, singleton rewrite and raw observer fallback; compare entry and caller state.
+- [ ] 3.3.2 Run Restore slice and changed Ledge replay serially; independent artifact/ABI/platform review and local checkpoint with actual PRG delta.
+
+## Phase 4 — Sprite arithmetic and delivery
+
+> **Reasoning**: xhigh — bit demand, flags across MMIO and static homes
+
+### Session 4.1 — Specification tests
+
+- [ ] 4.1.1 Author separate behavior and assembly/cost checks for ST-08; public RED for both named-local wide paths and independently for pointer reload. Characterize literal versus runtime provenance; preserve full-use and exact device-effect controls.
+
+### Session 4.2 — Implementation
+
+- [ ] 4.2.1 Select bounded demand/projection before static allocation and verify status-safe delivery through existing `machine/lower-function.ts` and `machine/lower-c64.ts` paths (design C).
+- [ ] 4.2.2 Remove the proved redundant pointer delivery using the existing selected address/store facts; price each alternative in the final artifact. Leave unrelated call or register changes out of this diff.
+
+### Session 4.3 — Hardening and verification
+
+- [ ] 4.3.1 GREEN ST-08 including terminal carry, live P/window, dynamic slot and mixed-consumer controls; verify final homes/clobbers against both equal-work oracles.
+- [ ] 4.3.2 Run Sprite slice and Ledge VICE; review independently and commit only against actual assembled and closed deltas.
+
+## Phase 5 — Ordered raw writes
+
+> **Reasoning**: xhigh — NMOS bus effects, phased loop facts and zero-page interference
+
+### Session 5.1 — Specification tests
+
+- [ ] 5.1.1 Author ST-09; public RED on address reconstruction, staged cases for row and page-plus-tail, with write order, canary and dummy-read controls.
+
+### Session 5.2 — Implementation
+
+- [ ] 5.2.1 Deliver the B-proved `<40` and reset/`<=15` use-site ranges through existing ordinal and memory seams; prove both rows and their exact exit values (design D).
+- [ ] 5.2.2 Close the bounded page/tail alternative through the existing loop selection and final observers; compare real costs including additional pointer homes and borrowed ZP capture.
+
+### Session 5.3 — Hardening and verification
+
+- [ ] 5.3.1 GREEN ST-09 on the actual selected output; recheck every boundary and late fallback, certificate disjointness and MMIO order.
+- [ ] 5.3.2 Run Raw write slice and Ledge serial replay; machine, ABI and platform review before selecting a winning candidate and committing.
+
+## Phase 6 — Closed cost and packing after lowering
+
+> **Reasoning**: xhigh — combined size, layout, timing and proof effects
+
+### Session 6.1 — Specification tests
+
+- [ ] 6.1.1 Author ST-07 public cost-reversal witness and pinned-placement/refusal controls. Record RED only for a demonstrated packing or candidate defect. If the incumbent already selects correctly, retain the passing comparator control.
+
+### Session 6.2 — Implementation and bounded composition
+
+- [ ] 6.2.1 Measure the fully combined selected body against ordinary placement and one justified alternative if padding is limiting. Carry any bounded isolated local non-win into this check or demonstrate it cannot reverse at closure (design B.3–4 and E).
+- [ ] 6.2.2 Implement only the winning bounded placement/selection delta through existing closed optimized recipes. Preserve explicit placement and both fallback/failure semantics; keep `none` as a measured control.
+
+### Session 6.3 — Hardening and verification
+
+- [ ] 6.3.1 GREEN ST-07 and ST-06 refusal/invariant controls; recheck ACME code/padding reversal, branch-page cost, unchanged mode logic and identity fallback.
+- [ ] 6.3.2 Verify the placement slice and serial Ledge case; review the final layout/effects separately from the instruction changes and record surviving PRG costs.
+
+## Phase 7 — Close or stop with evidence
+
+> **Reasoning**: xhigh — full artifact and contract reconciliation
+
+### Session 7.1 — Specification gate
+
+- [ ] 7.1.1 Run the exact phase-1 ST-10 assertion against the current candidate before admitting the unchanged specification to normal discovery. A mismatch or missing pin blocks closeout.
+
+### Session 7.2 — Measurement, no new production change
+
+- [ ] 7.2.1 Build the four-mode public matrix and sum exact bytes, category deltas, resources, path timing and selected/rejected candidates. If any gate misses, reproduce and rank the residuals (design E).
+- [ ] 7.2.2 For residuals, use disposable matched startup, condition, movement or call probes and an independent challenger. Return the smallest supported next packet or the concrete architecture decision; no code or scope expansion in this phase.
+
+### Session 7.3 — Hardening and verification
+
+- [ ] 7.3.1 Verify final ST-10 and serial native paths, retained oracles, reproducibility, and checkpoint breadth per AR-6. Require independent machine, platform, ABI and semantics reviews to sign the same artifact.
+- [ ] 7.3.2 Close only on LR-1–5. Otherwise keep the owner open and record actual remaining bytes and blocked proof; no weaker acceptance, hidden debt or release claim.
