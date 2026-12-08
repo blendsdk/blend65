@@ -39,6 +39,7 @@ it("publishes the closed winner when padding reverses the code-only ranking", as
     const ordinary = await assemble(root, "ordinary-pointers", contenders.ordinary);
     const packed = await assemble(root, "earlier-absolute", contenders.packed);
     const winner = await assemble(root, "earlier-pointers", contenders.composed);
+    const comparison = await assemble(root, "earlier-comparison-tail", contenders.comparison);
     expect(ordinary.code).toBeLessThan(packed.code);
     expect(ordinary.fill).toBeGreaterThan(packed.fill);
     expect(ordinary.bytes.length).toBeGreaterThan(packed.bytes.length);
@@ -55,8 +56,8 @@ it("publishes the closed winner when padding reverses the code-only ranking", as
     const { directory, primaryArtifact } = result.generation;
     if (typeof primaryArtifact !== "string") throw new Error("Missing public PRG");
     const published = await readFile(join(directory, primaryArtifact));
-    expect(published.length).toBe(winner.bytes.length);
-    expect(published.equals(winner.bytes)).toBe(true);
+    expect(published.length).toBeLessThan(winner.bytes.length);
+    expect(published.equals(comparison.bytes)).toBe(true);
     const costs: unknown = JSON.parse(await readFile(join(directory, ".costs.json"), "utf8"));
     const entrant = (suffix: RegExp, prg: Buffer) =>
       expect.objectContaining({
@@ -66,7 +67,9 @@ it("publishes the closed winner when padding reverses the code-only ranking", as
           vector: expect.objectContaining({ programBytes: prg.length - 2 }),
         }),
       });
-    const selected = /:ordered-screen-fill:two-pointers:sprite-before-suffix$/u;
+    const incumbent = /:ordered-screen-fill:two-pointers:sprite-before-suffix$/u;
+    const selected =
+      /:ordered-screen-fill:two-pointers:comparison-tail-return:sprite-before-suffix$/u;
     expect(costs).toMatchObject({
       decisions: [
         {
@@ -75,7 +78,8 @@ it("publishes the closed winner when padding reverses the code-only ranking", as
           candidates: expect.arrayContaining([
             entrant(/:ordered-screen-fill:two-pointers$/u, ordinary.bytes),
             entrant(/:ordered-screen-fill:sprite-before-suffix$/u, packed.bytes),
-            entrant(selected, winner.bytes),
+            entrant(incumbent, winner.bytes),
+            entrant(selected, comparison.bytes),
           ]),
         },
       ],

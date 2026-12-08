@@ -46,6 +46,7 @@ import { lowerOperation } from "./lower-operation.js";
 import { lowerBooleanBranch } from "./lower-boolean-branch.js";
 import { lowerMaskedComparison } from "./lower-mask-branch.js";
 import { appendMergeCopies } from "./lower-merge-copies.js";
+import { comparisonTailReturnSchedule } from "./comparison-tail-return.js";
 import { appendImmediateByteBitwise, appendScalarPrefix } from "./lower-scalar.js";
 import {
   canOmitComparisonCaptureReload,
@@ -344,7 +345,7 @@ function blockIndexFoldValues(
 export function lowerFunction(
   id: string,
   owner: BindingId,
-  blocks: readonly SemanticBlock[],
+  originalBlocks: readonly SemanticBlock[],
   input: MachineLoweringInput,
   requests: StorageRequest[],
   generatedData: Map<string, MachineDataObject>,
@@ -359,13 +360,21 @@ export function lowerFunction(
   interruptDepth: InterruptExecutionContext = { domain: "main", irq: 0, nmi: 0 },
   instructionSites?: Set<SemanticOperation | SemanticTerminator>,
 ): MachineFunction {
+  const sourceFunction = input.program.semantic.functions.find(
+    (candidate) => bindingIdentityKey(candidate.id) === bindingIdentityKey(owner),
+  );
+  const blocks =
+    sourceFunction !== undefined &&
+    originalBlocks === sourceFunction.blocks &&
+    interruptDepth.domain === "main" &&
+    !returnsToStartup &&
+    input.sourceFacts?.comparisonTailReturns?.includes(sourceFunction)
+      ? (comparisonTailReturnSchedule(sourceFunction)?.blocks ?? originalBlocks)
+      : originalBlocks;
   const fixedLoops = prepareFixedLoops(blocks, input, owner, interruptDepth.domain);
   const { blockIndexes, predecessors, positions } = fixedLoops;
   const { materializedValues, singleUseValues, retainedAggregateResults, addressValues } =
     functionValueUses(blocks);
-  const sourceFunction = input.program.semantic.functions.find(
-    (candidate) => bindingIdentityKey(candidate.id) === bindingIdentityKey(owner),
-  );
   const spriteCoordinates = selectSpriteCoordinates(input, sourceFunction, blocks, singleUseValues);
   const sourceFacts =
     sourceFunction === undefined ? undefined : input.sourceFacts?.functions.get(sourceFunction);

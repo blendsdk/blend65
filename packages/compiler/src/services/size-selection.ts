@@ -1,4 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
+import { deriveBooleanExitFacts } from "../machine/boolean-exit-facts.js";
+import { comparisonTailEdgesMatch } from "./size-observer-comparison-return.js";
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import { C64_STARTUP_STATE_ID, type C64StartupPolicy } from "../layout/startup.js";
 import { deriveC64ActiveScreen } from "../machine/active-screen.js";
@@ -1024,8 +1026,19 @@ export function closeSizeCandidate(input: SizeCandidateInput): SizeCandidateResu
     divisionZeroCheck: checked.snapshot.manifest.divisionZeroCheck,
     sourceText: checked.sourceText,
   });
-  if (lowered.kind === "error")
+  if (lowered.kind === "error") {
+    // The branch recipe uses ordinary lowering. An unsupported final proof
+    // can decline later, but malformed lowering cannot publish an incumbent.
+    if (plan.sourceFacts.comparisonTailReturns !== undefined)
+      return Object.freeze({
+        kind: "failure",
+        plan,
+        failure: terminal("compiler", [
+          projectDiagnostic("COMPILER_INCOMPLETE", lowered.reason, lowered.source),
+        ]).failure,
+      });
     return candidateRejected(plan, "semantics", lowered.reason, lowered.source);
+  }
   if (
     plan.sourceFacts.omitDeadRestore === true &&
     lowered.program.c64Startup?.restoreRequired !== false
@@ -1279,6 +1292,41 @@ export function tryDeadRestoreCandidate(
   return result;
 }
 
+/**
+ * An incumbent can carry an already proved dead restore. Reuse it only when
+ * the replacement leaves the entry and its storage contract intact. Decline
+ * called initializers: the new application body may run during entry and
+ * would need a separate execution and placement proof.
+ * @param incumbent Original closed placement, including the proved startup.
+ * @param result Closed comparison-return placement or its original failure.
+ * @returns The original result unless the replacement changes startup.
+ */
+export function validateComparisonTailStartup(
+  incumbent: ClosedSizeCandidate["shared"],
+  result: SizeCandidateResult,
+): SizeCandidateResult {
+  if (result.kind !== "complete" || result.value.plan.sourceFacts.omitDeadRestore !== true)
+    return result;
+  const before = incumbent.layout.program;
+  const after = result.value.shared.layout.program;
+  const startup = before.c64Startup;
+  if (
+    startup?.restoreRequired === false &&
+    after.c64Startup?.restoreRequired === false &&
+    !startup.initializers?.some(({ kind }) => kind === "call") &&
+    isDeepStrictEqual(startup.initializers, after.c64Startup.initializers) &&
+    isDeepStrictEqual(startup.borrowedZeroPage, after.c64Startup.borrowedZeroPage) &&
+    isDeepStrictEqual(before.startup.blocks[0], after.startup.blocks[0])
+  )
+    return result;
+  return candidateRejected(
+    result.value.plan,
+    "layout",
+    "Comparison-tail selection cannot reuse the proved startup entry",
+    result.value.plan.sourceFacts.program.semantic.main.span,
+  );
+}
+
 /** Apply the same diagnostics, final observers and cost closure to either placement. */
 function finishSizeCandidate(
   input: SizeCandidateInput,
@@ -1326,6 +1374,24 @@ function finishSizeCandidate(
       observers.source,
       observers.objectId,
     );
+  }
+  for (const source of plan.sourceFacts.comparisonTailReturns ?? []) {
+    const functions = reference.shared.layout.program.functions.filter(
+      (fn) => fn.sourceFunction === source.id,
+    );
+    const [fn] = functions;
+    if (
+      fn === undefined ||
+      functions.length !== 1 ||
+      !comparisonTailEdgesMatch(source, fn, reference.shared.layout.intervals) ||
+      deriveBooleanExitFacts(fn) === null
+    )
+      return candidateRejected(
+        plan,
+        "semantics",
+        "The comparison-tail construction has no proved Boolean return routing",
+        source.source,
+      );
   }
   return Object.freeze({
     kind: "complete",

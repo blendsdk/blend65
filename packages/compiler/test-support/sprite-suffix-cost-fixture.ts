@@ -35,7 +35,7 @@ function serializedFixture(candidate: ReturnType<typeof complete>, profile: Targ
  * Close real alternatives for one room source. Production publishes only the
  * winner, so the integration test uses these assemblies to reconcile loser costs.
  * @param room The unchanged room module supplied by the integration test.
- * @returns Three closed assemblies, with no tool invocation or publication.
+ * @returns Four closed assemblies, with no tool invocation or publication.
  */
 export function spriteSuffixCostFixture(room: string) {
   // The existing in-memory fixture expects Game; that name does not change the workload.
@@ -90,9 +90,34 @@ export function spriteSuffixCostFixture(room: string) {
   const earlierPointers = complete(
     trySuffixSpriteCandidate(pointersInput, pointers, suffix.reservation, suffix.suffixId),
   );
+  // Price this specific recipe directly, without using the public winner selector.
+  const playFrame = checked.program.semantic.functions.find(
+    ({ name }) => name === "Game.playFrame",
+  );
+  if (playFrame === undefined) throw new Error("Missing Room frame update");
+  const comparisonInput = {
+    ...pointersInput,
+    plan: {
+      ...pointersInput.plan,
+      id: "pointers-comparison-tail",
+      sourceFacts: { ...pointersInput.plan.sourceFacts, comparisonTailReturns: [playFrame] },
+    },
+  };
+  const comparison = complete(closeSizeCandidate(comparisonInput));
+  const comparisonSuffix = suffixSpriteReservation(comparison.shared.layout, checked.profile);
+  if (comparisonSuffix === undefined) throw new Error("Missing comparison-tail sprite reservation");
+  const earlierComparison = complete(
+    trySuffixSpriteCandidate(
+      comparisonInput,
+      comparison,
+      comparisonSuffix.reservation,
+      comparisonSuffix.suffixId,
+    ),
+  );
   return {
     ordinary: serializedFixture(pointers, checked.profile),
     packed: serializedFixture(earlierAbsolute, checked.profile),
     composed: serializedFixture(earlierPointers, checked.profile),
+    comparison: serializedFixture(earlierComparison, checked.profile),
   };
 }

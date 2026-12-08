@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { serializeAcme } from "../artifacts/acme-serializer.js";
 import type { AcmeSerializationResult } from "../artifacts/acme-serializer.js";
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
+import { comparisonTailReturnSchedule } from "../machine/comparison-tail-return.js";
 import { asynchronousWritersPossible } from "../machine/fixed-loop-selection.js";
 import { deriveOptimizationFacts } from "../machine/optimization-facts.js";
 import {
@@ -70,6 +71,7 @@ import {
   tryDeadRestoreCandidate,
   tryEarlierSpriteCandidate,
   trySuffixSpriteCandidate,
+  validateComparisonTailStartup,
 } from "./size-selection.js";
 import type {
   CanonicalPipeline,
@@ -384,6 +386,26 @@ function tryRasterDispatchPublication(
   return encoded.kind === "complete" ? { layout, serialization: encoded } : fallback;
 }
 
+/** Find ordinary lexical-loop-free owners without a reachable status observer. */
+function comparisonTailOwners(checked: CheckedSourceInput) {
+  const { program, loopNesting } = checked;
+  if (loopNesting === undefined || asynchronousWritersPossible(program)) return [];
+  const reached = new Set(program.reachableFunctions.map(bindingIdentityKey));
+  const functions = program.semantic.functions.filter((fn) =>
+    reached.has(bindingIdentityKey(fn.id)),
+  );
+  const loops = new Set(loopNesting.loops.map((loop) => loop.function));
+  if (
+    [...functions, ...program.semantic.globals].some(({ blocks }) =>
+      blocks.some(({ operations }) =>
+        operations.some((op) => op.kind === "cpu-control" && op.control === "asm_php"),
+      ),
+    )
+  )
+    return [];
+  return functions.filter((fn) => !loops.has(fn) && comparisonTailReturnSchedule(fn) !== undefined);
+}
+
 /** Compile, assemble, reconcile and publish one fresh generation. */
 async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<PreparedBuildResult> {
   const source = await checkSource(options);
@@ -468,6 +490,7 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
         readonly shared: ClosedSizeCandidate["shared"];
         readonly diagnostics: readonly ProjectDiagnostic[];
         readonly cost: SizeCostVector;
+        readonly plan?: SizeCandidateInput["plan"];
       }
     >();
     if (reference.kind !== "feasible") evidenceCandidates.push(referenceRejection(reference));
@@ -496,6 +519,7 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
       source.value.profile.id === "c64-pal-prg-kernal-6581" && reference.kind === "feasible"
         ? source.value.program.semantic.functions.flatMap(({ blocks }) => blocks)
         : [];
+    const comparisonTailReturns = spriteBlocks.length > 0 ? comparisonTailOwners(source.value) : [];
     const considerSpriteCoordinates = spriteBlocks.some(
       ({ operations }) =>
         operations.some(({ kind }) => kind === "convert") &&
@@ -556,6 +580,7 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
           shared: candidate.value.shared,
           diagnostics: candidate.value.pipeline.diagnostics,
           cost: candidate.value.cost,
+          plan,
         });
         if (
           plan.nonLoopBundle === "closed" &&
@@ -565,7 +590,8 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
           plan.sourceFacts.spriteCoordinates !== true &&
           plan.sourceFacts.spritePointers !== true &&
           plan.sourceFacts.rawOrdinalRows === undefined &&
-          plan.sourceFacts.orderedScreenFills === undefined
+          plan.sourceFacts.orderedScreenFills === undefined &&
+          plan.sourceFacts.comparisonTailReturns === undefined
         )
           baselineRecipe = plan.id;
       } else {
@@ -589,7 +615,7 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
     for (const plan of sizeSelectionPlans({ checked: source.value })) {
       if (isCancelled(options.signal)) return { kind: "failure", failure: cancelled() };
       if (
-        considerFullTrial &&
+        (considerFullTrial || comparisonTailReturns.length > 0) &&
         plan.loopPolicy === "original" &&
         plan.startupPolicy === "full" &&
         plan.nonLoopBundle === "direct"
@@ -811,7 +837,7 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
     // it is a validated candidate, so the default mode never publishes a larger
     // canonical recipe merely because the canonical shape is a Pareto tradeoff.
     // Size itself still compares against the Closed Original/full canonical.
-    const sizeWinnerId = [...feasible.entries()].sort(([leftId, left], [rightId, right]) => {
+    let sizeWinnerId = [...feasible.entries()].sort(([leftId, left], [rightId, right]) => {
       const bytes = left.cost.programBytes - right.cost.programBytes;
       if (bytes !== 0) return bytes;
       for (let index = 0; index < left.cost.resources.length; index += 1) {
@@ -820,6 +846,75 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
       }
       return Buffer.compare(Buffer.from(leftId), Buffer.from(rightId));
     })[0]![0];
+    const incumbent = feasible.get(sizeWinnerId)!;
+    const returnBase = incumbent.plan ?? fullFallback;
+    if (
+      comparisonTailReturns.length > 0 &&
+      returnBase?.loopPolicy === "original" &&
+      !returnBase.id.split(":").includes("earlier-sprite")
+    ) {
+      if (isCancelled(options.signal)) return { kind: "failure", failure: cancelled() };
+      // Reclose the body through ordinary placement; the earlier packed tuple
+      // remains a separately selectable incumbent at its actual cost.
+      const returnInput = {
+        checked: source.value,
+        reference,
+        optimizationFacts: sizeFacts,
+        plan: Object.freeze({
+          ...returnBase,
+          id: `${returnBase.id.replace(/:sprite-before-suffix$/u, "")}:comparison-tail-return`,
+          sourceFacts: Object.freeze({
+            ...returnBase.sourceFacts,
+            comparisonTailReturns: Object.freeze(comparisonTailReturns),
+          }),
+        }),
+      };
+      /** Admit each placement against the same incumbent, then rank admitted peers by size policy. */
+      const recordReturnTrial = (candidate: Exclude<SizeCandidateResult, { kind: "failure" }>) => {
+        if (candidate.kind === "rejected") {
+          recordCandidate(candidate);
+          return;
+        }
+        const { plan, cost } = candidate.value;
+        if (cost.programBytes >= incumbent.cost.programBytes) return;
+        recordCandidate(candidate);
+        const comparison = compareOptimizationCosts("size", cost, feasible.get(sizeWinnerId)!.cost);
+        if (
+          comparison.kind === "less" ||
+          ((comparison.kind === "equal" || comparison.kind === "incomparable") &&
+            Buffer.compare(Buffer.from(plan.id), Buffer.from(sizeWinnerId)) < 0)
+        )
+          sizeWinnerId = plan.id;
+      };
+      const alternate = validateComparisonTailStartup(
+        incumbent.shared,
+        closeSizeCandidate(returnInput),
+      );
+      if (alternate.kind === "failure") return { kind: "failure", failure: alternate.failure };
+      recordReturnTrial(alternate);
+      if (alternate.kind === "complete") {
+        // A shorter return can still leave loaded fill. Reprice the existing
+        // bounded suffix alternative when the original winner used one.
+        const suffix =
+          returnBase.id.endsWith(":sprite-before-suffix") &&
+          alternate.value.observers.originalSpriteLayout
+            ? suffixSpriteReservation(alternate.value.shared.layout, source.value.profile)
+            : undefined;
+        if (suffix !== undefined) {
+          const packed = validateComparisonTailStartup(
+            incumbent.shared,
+            trySuffixSpriteCandidate(
+              returnInput,
+              alternate.value,
+              suffix.reservation,
+              suffix.suffixId,
+            ),
+          );
+          if (packed.kind === "failure") return { kind: "failure", failure: packed.failure };
+          recordReturnTrial(packed);
+        }
+      }
+    }
     const selectionBaselineId = mode === "size" ? baselineId : sizeWinnerId;
     const baselineEntry = feasible.get(selectionBaselineId)!;
     // The evidence baseline is the actual canonical reference shape for size.

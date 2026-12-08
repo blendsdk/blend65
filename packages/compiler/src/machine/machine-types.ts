@@ -171,6 +171,8 @@ export interface MachineSourceFacts {
   readonly orderedScreenFills?: readonly OrderedScreenFill[];
   /** Use two closed zero-page streams for the exact full clear in the composed trial. */
   readonly orderedScreenFillUsesPointers?: true;
+  /** Exact source functions offered the comparison-only short-circuit return selection. */
+  readonly comparisonTailReturns?: readonly SemanticFunction[];
   /** Object-only canonical ABI scope; never activates complement, loop or optimizer admission. */
   readonly objectOnly?: true;
   /** Immutable function keys avoid deriving or scanning source facts per machine variant. */

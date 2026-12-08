@@ -46,6 +46,7 @@ import { originalCallGuardBounds } from "./size-observer-original-call-guards.js
 import { isOriginalByteShiftCycle } from "./size-observer-original-shifts.js";
 import { isOriginalSharedByteReturn } from "./size-observer-original-returns.js";
 import { validateScreenFills } from "./size-observer-screen-fill.js";
+import { comparisonTailRawReads } from "./size-observer-comparison-return.js";
 import {
   rawReadCycle,
   rawReadCycleOwnedWord,
@@ -1190,6 +1191,9 @@ export function validateResidualEffects(input: FinalObserverInput): ResidualEffe
       "Raw observation of unavailable original homes still needs an envelope proof",
     );
   const cycle = rawReadCycle(input, borrows, raw);
+  const comparisonReadOwners = new Set(
+    (facts?.comparisonTailReturns ?? []).filter(comparisonTailRawReads).map(({ id }) => id),
+  );
   // Every reachable body contributes its raw envelope, so an ordinary direct
   // caller cannot hide a callee's observations. Existing final storage closure
   // covers argument/result lifetimes, and the atomic consumer checks internal
@@ -1229,6 +1233,7 @@ export function validateResidualEffects(input: FinalObserverInput): ResidualEffe
         (!originalSpriteEffects &&
           !bounds.has(body.id) &&
           !admittedByteLoops.has(body.id) &&
+          !comparisonReadOwners.has(body.id) &&
           cycle?.main !== body &&
           body.blocks.some((block) =>
             block.operations.some(
