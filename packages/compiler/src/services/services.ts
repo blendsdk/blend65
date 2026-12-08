@@ -6,6 +6,7 @@ import type { AcmeSerializationResult } from "../artifacts/acme-serializer.js";
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import { comparisonTailReturnSchedule } from "../machine/comparison-tail-return.js";
 import { asynchronousWritersPossible } from "../machine/fixed-loop-selection.js";
+import { inputGuardShape } from "../machine/input-guard-shape.js";
 import { deriveOptimizationFacts } from "../machine/optimization-facts.js";
 import {
   compareOptimizationCosts,
@@ -591,6 +592,7 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
           plan.sourceFacts.spritePointers !== true &&
           plan.sourceFacts.rawOrdinalRows === undefined &&
           plan.sourceFacts.heldRawRows === undefined &&
+          plan.sourceFacts.inputGuardFunctions === undefined &&
           plan.sourceFacts.orderedScreenFills === undefined &&
           plan.sourceFacts.comparisonTailReturns === undefined
         )
@@ -918,6 +920,7 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
     }
     if (mode === "size") {
       const rowIncumbent = feasible.get(sizeWinnerId)!;
+      let heldRowWinner: ClosedSizeCandidate | undefined;
       const plan = rowIncumbent.plan;
       const fills = plan?.sourceFacts.orderedScreenFills ?? [];
       const rows = heldRawRows(
@@ -964,8 +967,64 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
             if (
               packed.kind === "rejected" ||
               packed.value.cost.programBytes < rowIncumbent.cost.programBytes
-            )
+            ) {
               recordCandidate(packed);
+              if (packed.kind === "complete") heldRowWinner = packed.value;
+            }
+          }
+        }
+      }
+      if (heldRowWinner !== undefined) {
+        const base = heldRowWinner;
+        const guards = source.value.program.semantic.functions.filter(
+          (fn) => inputGuardShape(fn) !== undefined,
+        );
+        if (guards.length > 0) {
+          if (isCancelled(options.signal)) return { kind: "failure", failure: cancelled() };
+          const guardInput = {
+            checked: source.value,
+            reference,
+            optimizationFacts: sizeFacts,
+            plan: Object.freeze({
+              ...base.plan,
+              id: `${base.plan.id.replace(/:sprite-before-suffix$/u, "")}:saved-input-guards`,
+              sourceFacts: Object.freeze({
+                ...base.plan.sourceFacts,
+                inputGuardFunctions: Object.freeze(guards),
+              }),
+            }),
+          };
+          const winner = (result: Exclude<SizeCandidateResult, { kind: "failure" }>) => {
+            if (
+              result.kind === "rejected" ||
+              result.value.cost.programBytes < base.cost.programBytes
+            )
+              recordCandidate(result);
+          };
+          const ordinary = validateApplicationCandidateStartup(
+            base.shared,
+            closeSizeCandidate(guardInput),
+          );
+          if (ordinary.kind === "failure") return { kind: "failure", failure: ordinary.failure };
+          winner(ordinary);
+          if (ordinary.kind === "complete" && ordinary.value.observers.originalSpriteLayout) {
+            const suffix = suffixSpriteReservation(
+              ordinary.value.shared.layout,
+              source.value.profile,
+            );
+            if (suffix !== undefined) {
+              const packed = validateApplicationCandidateStartup(
+                base.shared,
+                trySuffixSpriteCandidate(
+                  guardInput,
+                  ordinary.value,
+                  suffix.reservation,
+                  suffix.suffixId,
+                ),
+              );
+              if (packed.kind === "failure") return { kind: "failure", failure: packed.failure };
+              winner(packed);
+            }
           }
         }
       }

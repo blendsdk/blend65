@@ -29,6 +29,8 @@ import type {
 import { helperLiveRequestQuery } from "../storage/interference.js";
 import { storageInventoryHash } from "../storage/closure.js";
 import { foldShiftHome } from "./optimization-shift-home.js";
+import { inputGuardShape } from "./input-guard-shape.js";
+import { lowerInputGuardDelivery, supportTrueLabel } from "./lower-input-guard-delivery.js";
 import { retainFixedHighAddress } from "./fixed-address-retention.js";
 import { hasHandlerSideIrqInstall } from "../storage/inventory.js";
 import { logicalStorageForLowering, projectMachineStorage } from "../storage/selection.js";
@@ -647,6 +649,30 @@ function lowerMachineProgramBody(input: MachineLoweringInput): MachineLoweringRe
         input.profile.cpu,
         bindingIdentityKey(input.program.semantic.main),
       );
+
+    const guardSources = input.sourceFacts?.inputGuardFunctions;
+    if (guardSources !== undefined)
+      optimizedFunctions = optimizedFunctions.map((fn) => {
+        const source = guardSources.find(({ id }) => id === fn.sourceFunction);
+        if (
+          source === undefined ||
+          fn.id === mainLabel ||
+          fn.observerBlocks === undefined ||
+          fn.executionContext?.domain !== "main" ||
+          fn.executionContext.activationRoot !== undefined
+        )
+          return fn;
+        const shape = inputGuardShape(source);
+        if (shape === undefined) return fn;
+        const blocks = lowerInputGuardDelivery(shape, fn.blocks, input.profile.cpu);
+        if (blocks === undefined) return fn;
+        const observerBlocks = fn.observerBlocks.map(([block, labels]) =>
+          block === shape.captureBlock
+            ? ([block, Object.freeze([...labels, supportTrueLabel(shape)])] as const)
+            : ([block, labels] as const),
+        );
+        return Object.freeze({ ...fn, blocks, observerBlocks: Object.freeze(observerBlocks) });
+      });
 
     const uniqueRequests = new Map<string, StorageRequest>();
     for (const request of requests) {

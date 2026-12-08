@@ -1,0 +1,334 @@
+import { bindingIdentityKey } from "../frontend/semantic-types.js";
+import type { BindingId } from "../frontend/semantic-types.js";
+import { asynchronousWritersPossible } from "../machine/fixed-loop-selection.js";
+import { inputGuardShape } from "../machine/input-guard-shape.js";
+import {
+  BYTE_WINDOW_CHANGED,
+  byteContinuationQuery,
+  machineSuccessors,
+} from "../machine/lower-control.js";
+import { supportTrueLabel } from "../machine/lower-input-guard-delivery.js";
+import type { MachineBlock, MachineInstruction } from "../machine/machine-types.js";
+import type { SourceSpan } from "../project/types.js";
+import type { SemanticBlock } from "../semantic/operations.js";
+import { admittedRawRam, failure } from "./size-observer-raw-layout.js";
+import type { ResidualFailure } from "./size-observer-raw-layout.js";
+import type { FinalObserverInput } from "./size-observers.js";
+
+/** Match timestamps in the certified lifetime without depending on span object reuse. */
+function sameSpan(left: SourceSpan, right: SourceSpan): boolean {
+  return left.sourceId === right.sourceId && left.start === right.start && left.end === right.end;
+}
+
+/** After physical placement an empty control label may have been bypassed. */
+function reaches(blocks: ReadonlyMap<string, MachineBlock>, from: string, target: string): boolean {
+  const seen = new Set<string>();
+  while (from !== target && !seen.has(from)) {
+    seen.add(from);
+    const block = blocks.get(from);
+    const edge = block?.terminator;
+    if (block?.instructions.length !== 0 || (edge?.kind !== "jump" && edge?.kind !== "fallthrough"))
+      return false;
+    from = edge.target;
+  }
+  return from === target;
+}
+
+/** The placed branch may be inverted to make its taken path fall through. */
+function branchTo(
+  blocks: ReadonlyMap<string, MachineBlock>,
+  block: MachineBlock,
+  opcode: "bne" | "bcc" | "bcs",
+  yes: string,
+  no: string,
+): boolean {
+  const inverse = { bne: "beq", bcc: "bcs", bcs: "bcc" };
+  const edge = block.terminator;
+  if (edge.kind !== "branch") return false;
+  if (edge.opcode === inverse[opcode]) [yes, no] = [no, yes];
+  else if (edge.opcode !== opcode) return false;
+  return reaches(blocks, edge.target, yes) && reaches(blocks, edge.fallthrough, no);
+}
+
+/** Check one transfer, allowing only instruction-free aliases on the route. */
+function transfersTo(
+  blocks: ReadonlyMap<string, MachineBlock>,
+  block: MachineBlock,
+  target: string,
+): boolean {
+  const edge = block.terminator;
+  return (
+    (edge.kind === "jump" || edge.kind === "fallthrough") && reaches(blocks, edge.target, target)
+  );
+}
+
+/** Compute actual executable incoming edges; unused empty source labels do not enter the window. */
+function livePredecessors(entry: string, blocks: ReadonlyMap<string, MachineBlock>) {
+  const pending = [entry];
+  const seen = new Set<string>();
+  const parents = new Map<string, Set<string>>();
+  while (pending.length > 0) {
+    const label = pending.pop()!;
+    if (seen.has(label)) continue;
+    seen.add(label);
+    const block = blocks.get(label);
+    if (block === undefined) return;
+    for (const target of machineSuccessors(block)) {
+      const predecessors = parents.get(target) ?? new Set<string>();
+      predecessors.add(label);
+      parents.set(target, predecessors);
+      pending.push(target);
+    }
+  }
+  return parents;
+}
+
+/** Authenticate the captured comparison and both saved-sample guards in the final placement. */
+export function validateInputGuardDelivery(input: FinalObserverInput): ResidualFailure | null {
+  const { checked, candidate } = input;
+  const facts = candidate.lowered.program.storageSelection?.sourceFacts;
+  const sources = facts?.inputGuardFunctions ?? [];
+  if (sources.length === 0) return null;
+  const { program } = checked;
+  if (
+    facts?.program !== program ||
+    new Set(sources).size !== sources.length ||
+    sources.some((fn) => !program.semantic.functions.includes(fn))
+  )
+    return failure("error", "Saved-input guard source evidence is stale or duplicated");
+  if (
+    input.reference.kind !== "feasible" ||
+    facts.loopPolicy !== "original" ||
+    checked.profile.id !== "c64-pal-prg-kernal-6581" ||
+    asynchronousWritersPossible(program)
+  )
+    return failure("rejected", "Saved-input guards require the ordinary C64 mainline construction");
+
+  const { layout, certificate } = candidate.shared;
+  const requests = certificate.inventory.requests;
+  const homes = new Map(
+    certificate.certificate.homes.map(({ address, requestId }) => [requestId, address]),
+  );
+  const labels = new Map(layout.intervals.map(({ id, start }) => [id, start]));
+  for (const fn of layout.program.functions)
+    if (fn.origin !== undefined) labels.set(fn.id, fn.origin);
+  const physical = (instruction: MachineInstruction | undefined) => {
+    const operand = instruction?.operand;
+    if (operand?.kind === "absolute") return operand.value;
+    if (
+      operand?.kind === "label" &&
+      operand.transform === undefined &&
+      operand.addressByte === undefined &&
+      (operand.offset ?? 0) === 0
+    )
+      return labels.get(operand.label);
+  };
+  const absolute = (
+    instruction: MachineInstruction | undefined,
+    opcode: string,
+    address: number | undefined,
+  ) =>
+    address !== undefined &&
+    instruction?.opcode === opcode &&
+    (instruction.mode === "absolute" || instruction.mode === "zero-page") &&
+    physical(instruction) === address;
+  const immediate = (instruction: MachineInstruction | undefined, opcode: string, value: number) =>
+    instruction?.opcode === opcode &&
+    instruction.mode === "immediate" &&
+    instruction.operand?.kind === "immediate" &&
+    instruction.operand.value === value;
+  const bindingHome = (binding: BindingId, owner: BindingId, local = false) => {
+    const key = bindingIdentityKey(binding);
+    const request = requests.find(
+      (row) =>
+        row.owner === owner &&
+        row.binding !== null &&
+        bindingIdentityKey(row.binding) === key &&
+        row.bytes === 1 &&
+        (row.domain === undefined || row.domain === "main") &&
+        row.activationRoot === undefined,
+    );
+    return request === undefined
+      ? local
+        ? undefined
+        : labels.get(`global.${key}`)
+      : homes.get(request.id);
+  };
+
+  for (const source of sources) {
+    const refuse = (reason: string) => failure("rejected", reason, source.source);
+    const shape = inputGuardShape(source);
+    const [fn, ...others] = layout.program.functions.filter(
+      (row) => row.sourceFunction === source.id,
+    );
+    if (
+      shape === undefined ||
+      fn?.executionContext?.domain !== "main" ||
+      fn.executionContext.activationRoot !== undefined ||
+      others.length !== 0
+    )
+      return refuse("Saved-input guards have no exact final source instance");
+    const blocks = new Map(fn.blocks.map((block) => [block.label, block]));
+    const sourceBlocks = new Map(fn.observerBlocks ?? []);
+    const at = (block: SemanticBlock) => sourceBlocks.get(block)?.[0];
+    const placed = (block: SemanticBlock) => blocks.get(at(block) ?? "");
+    const entry = placed(shape.entry);
+    const callBlock = placed(shape.captureBlock);
+    const bypass = placed(shape.bypass);
+    const yes = blocks.get(supportTrueLabel(shape));
+    const join = placed(shape.leftGuard.test);
+    if (
+      entry === undefined ||
+      callBlock === undefined ||
+      bypass === undefined ||
+      yes === undefined ||
+      join === undefined
+    )
+      return refuse("Saved-input guard placement lost a source edge");
+
+    const gate = shape.entry.operations[0];
+    const [, firstArgument, secondArgument] = shape.captureBlock.operations;
+    const [callee, ...extraCallees] = layout.program.functions.filter(
+      ({ sourceFunction }) => sourceFunction === shape.call.callee,
+    );
+    const called = program.semantic.functions.find(({ id }) => id === shape.call.callee);
+    const [first, second] = called?.parameters ?? [];
+    const snapshot = requests.find(
+      (request) =>
+        request.owner === source.id &&
+        request.value === shape.capture.result &&
+        request.bytes === 1 &&
+        request.lifetime.callsCrossed.some((span) => sameSpan(span, shape.call.span)),
+    );
+    const captured = snapshot === undefined ? undefined : homes.get(snapshot.id);
+    const support = bindingHome(shape.supportStore.place.root, source.id, true);
+    if (
+      gate?.kind !== "load" ||
+      firstArgument?.kind !== "load" ||
+      secondArgument?.kind !== "load" ||
+      first === undefined ||
+      second === undefined ||
+      callee === undefined ||
+      extraCallees.length !== 0 ||
+      entry.instructions.length !== 1 ||
+      !absolute(entry.instructions[0], "lda", bindingHome(gate.place.root, source.id)) ||
+      !branchTo(blocks, entry, "bne", bypass.label, callBlock.label) ||
+      callBlock.instructions.length !== 8 ||
+      !absolute(
+        callBlock.instructions[0],
+        "lda",
+        bindingHome(shape.capture.place.root, source.id),
+      ) ||
+      !absolute(callBlock.instructions[1], "sta", captured) ||
+      !absolute(
+        callBlock.instructions[2],
+        "lda",
+        bindingHome(firstArgument.place.root, source.id),
+      ) ||
+      !absolute(callBlock.instructions[3], "sta", bindingHome(first.id, called!.id, true)) ||
+      !absolute(
+        callBlock.instructions[4],
+        "lda",
+        bindingHome(secondArgument.place.root, source.id),
+      ) ||
+      !absolute(callBlock.instructions[5], "sta", bindingHome(second.id, called!.id, true)) ||
+      !absolute(callBlock.instructions[6], "jsr", callee.origin) ||
+      !absolute(callBlock.instructions[7], "cmp", captured) ||
+      !branchTo(blocks, callBlock, "bne", bypass.label, yes.label) ||
+      bypass.instructions.length !== 1 ||
+      !immediate(bypass.instructions[0], "lda", 0) ||
+      !transfersTo(blocks, bypass, join.label) ||
+      yes.instructions.length !== 1 ||
+      !immediate(yes.instructions[0], "lda", 1) ||
+      !(
+        transfersTo(blocks, yes, join.label) ||
+        branchTo(blocks, yes, "bne", join.label, bypass.label)
+      ) ||
+      !absolute(join.instructions[0], "sta", support)
+    )
+      return refuse("Saved-input support no longer preserves the exact caller capture and call");
+
+    const right = placed(shape.rightGuard.test);
+    const leftBound = placed(shape.leftGuard.bound);
+    const rightBound = placed(shape.rightGuard.bound);
+    const leftUpdate = placed(shape.leftGuard.update);
+    const rightUpdate = placed(shape.rightGuard.update);
+    const next = placed(shape.rightGuard.next);
+    if (
+      right === undefined ||
+      leftBound === undefined ||
+      rightBound === undefined ||
+      leftUpdate === undefined ||
+      rightUpdate === undefined ||
+      next === undefined
+    )
+      return refuse("Saved-input guards lack a final bound, update or continuation");
+    const column = bindingHome(shape.leftGuard.column, source.id);
+    const sample = bindingHome(source.parameters[0]!.id, source.id, true);
+    const [sampleLoad, mask, leftTest] = join.instructions.slice(-3);
+    const fire = bindingHome(shape.fireStore.place.root, source.id, true);
+    if (
+      column === undefined ||
+      !admittedRawRam({ start: column, end: column }) ||
+      bindingHome(shape.leftStore.place.root, source.id, true) === undefined ||
+      bindingHome(shape.rightStore.place.root, source.id, true) === undefined ||
+      join.instructions.length !== 11 ||
+      !absolute(join.instructions[1], "lda", sample) ||
+      !immediate(join.instructions[2], "and", 16) ||
+      !immediate(join.instructions[3], "cmp", 1) ||
+      !immediate(join.instructions[4], "lda", 0) ||
+      !immediate(join.instructions[5], "adc", 0) ||
+      !immediate(join.instructions[6], "eor", 1) ||
+      !absolute(join.instructions[7], "sta", fire) ||
+      !absolute(sampleLoad, "lda", sample) ||
+      !immediate(mask, "and", 12) ||
+      !immediate(leftTest, "cmp", 8) ||
+      !branchTo(blocks, join, "bne", right.label, leftBound.label) ||
+      right.instructions.length !== 1 ||
+      !immediate(right.instructions[0], "cmp", 4) ||
+      !branchTo(blocks, right, "bne", next.label, rightBound.label) ||
+      leftBound.instructions.length !== 2 ||
+      !absolute(leftBound.instructions[0], "lda", column) ||
+      !immediate(leftBound.instructions[1], "cmp", shape.leftGuard.limit + 1) ||
+      !branchTo(blocks, leftBound, "bcc", next.label, leftUpdate.label) ||
+      rightBound.instructions.length !== 2 ||
+      !absolute(rightBound.instructions[0], "lda", column) ||
+      !immediate(rightBound.instructions[1], "cmp", shape.rightGuard.limit) ||
+      !branchTo(blocks, rightBound, "bcs", next.label, rightUpdate.label) ||
+      leftUpdate.instructions.length !== 2 ||
+      !immediate(leftUpdate.instructions[0], "sbc", 1) ||
+      !absolute(leftUpdate.instructions[1], "sta", column) ||
+      !transfersTo(blocks, leftUpdate, next.label) ||
+      rightUpdate.instructions.length !== 2 ||
+      !immediate(rightUpdate.instructions[0], "adc", 1) ||
+      !absolute(rightUpdate.instructions[1], "sta", column) ||
+      !transfersTo(blocks, rightUpdate, next.label)
+    )
+      return refuse("Saved-input guard changes its saved sample, bound, update or branch");
+    const incoming = livePredecessors(entry.label, blocks);
+    const internalEdges = [
+      [callBlock, [entry]],
+      [bypass, [entry, callBlock, yes]],
+      [yes, [callBlock]],
+      [join, [bypass, yes]],
+      [right, [join]],
+      [leftBound, [join]],
+      [rightBound, [right]],
+      [leftUpdate, [leftBound]],
+      [rightUpdate, [rightBound]],
+    ] as const;
+    if (
+      incoming === undefined ||
+      internalEdges.some(([to, from]) =>
+        [...(incoming.get(to.label) ?? [])].some(
+          (actual) => !from.some((expected) => expected.label === actual),
+        ),
+      )
+    )
+      return refuse("Saved-input guard can be reached without its original producer");
+    const { a, n, z, c } = BYTE_WINDOW_CHANGED;
+    if (!byteContinuationQuery(blocks, { registers: [], flags: [] })(next.label, 0, a | n | z | c))
+      return refuse("Saved-input guard leaves an observable register or status change");
+  }
+  return null;
+}

@@ -175,6 +175,8 @@ export interface MachineSourceFacts {
   readonly orderedScreenFillUsesPointers?: true;
   /** Exact source functions offered the comparison-only short-circuit return selection. */
   readonly comparisonTailReturns?: readonly SemanticFunction[];
+  /** Exact functions offered the paired sample and captured comparison delivery. */
+  readonly inputGuardFunctions?: readonly SemanticFunction[];
   /** Object-only canonical ABI scope; never activates complement, loop or optimizer admission. */
   readonly objectOnly?: true;
   /** Immutable function keys avoid deriving or scanning source facts per machine variant. */

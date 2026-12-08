@@ -8,11 +8,13 @@ import {
 } from "./debug-machine-ranges.js";
 import {
   capturedByteLocations,
+  guardMaterializationStart,
   privateHomeAvailability,
   retainedByteCaptureLocations,
   retainedIndexDebugStarts,
 } from "./debug-storage-locations.js";
 import { c64InterruptEntryLabel } from "../machine/lower-c64-interrupt.js";
+import { inputGuardShape } from "../machine/input-guard-shape.js";
 import { acmeLabelName, acmeLabelNames } from "../artifacts/acme-labels.js";
 import type { EvidenceRecord } from "../artifacts/evidence-types.js";
 import type { ResidentAsset, ScalarAsset } from "../assets/asset-types.js";
@@ -664,12 +666,39 @@ export function deriveDebugRecords(input: DebugDerivationInput): DerivedDebugRec
     input.certificate.helperCalls.flatMap(({ helperRequestIds }) => helperRequestIds),
   );
   const selectedFacts = input.layout.program.storageSelection?.sourceFacts;
-  const registerCounters = new Set(
+  const unmaterializedBindings = new Set(
     [
       ...(selectedFacts?.heldRawRows ?? []),
       ...(selectedFacts?.orderedScreenFills ?? []).map(({ loop }) => loop),
     ].map(({ counter }) => bindingIdentityKey(counter)),
   );
+  const unmaterializedValues = new Set<string>();
+  const guardBindingStores = new Map<string, SourceSpan>();
+  const guardCaptureStores = new Map<string, SourceSpan>();
+  for (const source of selectedFacts?.inputGuardFunctions ?? []) {
+    const shape = inputGuardShape(source);
+    if (shape === undefined) continue;
+    unmaterializedBindings.add(bindingIdentityKey(shape.leftStore.place.root));
+    unmaterializedBindings.add(bindingIdentityKey(shape.rightStore.place.root));
+    guardBindingStores.set(
+      bindingIdentityKey(shape.supportStore.place.root),
+      shape.supportStore.span,
+    );
+    guardBindingStores.set(bindingIdentityKey(shape.fireStore.place.root), shape.fireStore.span);
+    guardCaptureStores.set(shape.capture.result, shape.capture.span);
+    for (const value of [
+      shape.supportStore.value,
+      shape.call.result,
+      shape.compare.result,
+      shape.leftStore.value,
+      shape.rightStore.value,
+      shape.leftGuard.ownLoad.result,
+      shape.leftGuard.otherLoad.result,
+      shape.rightGuard.ownLoad.result,
+      shape.rightGuard.otherLoad.result,
+    ])
+      if (value !== null) unmaterializedValues.add(value);
+  }
   for (const request of input.inventory.requests) {
     // A handler-local predecessor has a selected installation lifetime, not a
     // source-variable live range. Its physical home remains in the memory ledger.
@@ -740,12 +769,13 @@ export function deriveDebugRecords(input: DebugDerivationInput): DerivedDebugRec
         liveRangeIndexes.push(functionRanges[0]!);
       }
       const machine = machineFunctions.get(sourceFunction.machineIds[variantIndex]!);
-      // The reserved word may hold an old value after X or Y takes over.
-      // A RAM reservation still belongs in the memory ledger, not the debug location.
-      const registerCounter =
-        request.binding !== null &&
+      // An index or predicate can survive without a write to its old home.
+      // The RAM reservation still belongs in the memory ledger.
+      const notMaterialized =
         machine?.executionContext?.domain === "main" &&
-        registerCounters.has(bindingIdentityKey(request.binding));
+        ((request.binding !== null &&
+          unmaterializedBindings.has(bindingIdentityKey(request.binding))) ||
+          (request.value !== null && unmaterializedValues.has(request.value)));
       const retainedCapture =
         machine === undefined ? null : retainedByteCaptureLocations(machine, request);
       let entryNotRepresentable = false;
@@ -768,7 +798,7 @@ export function deriveDebugRecords(input: DebugDerivationInput): DerivedDebugRec
       // A zero-byte declaration emits no instruction and owns no live bytes.
       // Keep its source/context marker without inventing a machine range.
       if (
-        !registerCounter &&
+        !notMaterialized &&
         retainedCapture === null &&
         home.bytes > 0 &&
         liveRangeIndexes.length === 0
@@ -794,14 +824,40 @@ export function deriveDebugRecords(input: DebugDerivationInput): DerivedDebugRec
         availability:
           home.bytes === 0
             ? Object.freeze({ kind: "optimizedAway", rule: "zero-byte position marker" })
-            : registerCounter
+            : notMaterialized
               ? Object.freeze({ kind: "unavailable", reason: "notMaterialized" })
               : entryNotRepresentable
                 ? Object.freeze({ kind: "unavailable", reason: "notRepresentable" })
                 : privateHomeAvailability(home),
       };
+      const initialization =
+        request.binding !== null
+          ? guardBindingStores.get(bindingIdentityKey(request.binding))
+          : request.value === null
+            ? undefined
+            : guardCaptureStores.get(request.value);
+      if (initialization !== undefined && machine?.executionContext?.domain === "main") {
+        const materializedAt = guardMaterializationStart(machine, initialization, home.address);
+        if (materializedAt === undefined)
+          throw new Error("Saved-input guard has no final debug materialization");
+        const before = liveRangeIndexes.filter(
+          (index) => rangeDrafts[index]!.start < materializedAt,
+        );
+        const after = liveRangeIndexes.filter(
+          (index) => rangeDrafts[index]!.start >= materializedAt,
+        );
+        if (before.length > 0)
+          symbolDrafts.push({
+            ...draft,
+            liveRangeIndexes: Object.freeze(before),
+            availability: Object.freeze({ kind: "unavailable", reason: "notMaterialized" }),
+          });
+        if (after.length > 0)
+          symbolDrafts.push({ ...draft, liveRangeIndexes: Object.freeze(after) });
+        continue;
+      }
       const capture =
-        registerCounter || machine === undefined
+        notMaterialized || machine === undefined
           ? null
           : (retainedCapture ?? capturedByteLocations(machine, sourceFunction.body, request, home));
       if (capture === null) symbolDrafts.push(draft);

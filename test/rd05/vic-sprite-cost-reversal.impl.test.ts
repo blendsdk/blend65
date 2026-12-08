@@ -41,6 +41,7 @@ it("publishes the closed winner when padding reverses the code-only ranking", as
     const winner = await assemble(root, "earlier-pointers", contenders.composed);
     const comparison = await assemble(root, "earlier-comparison-tail", contenders.comparison);
     const rows = await assemble(root, "earlier-held-rows", contenders.rows);
+    const guards = await assemble(root, "earlier-saved-input-guards", contenders.guards);
     expect(ordinary.code).toBeLessThan(packed.code);
     expect(ordinary.fill).toBeGreaterThan(packed.fill);
     expect(ordinary.bytes.length).toBeGreaterThan(packed.bytes.length);
@@ -59,7 +60,8 @@ it("publishes the closed winner when padding reverses the code-only ranking", as
     const published = await readFile(join(directory, primaryArtifact));
     expect(published.length).toBeLessThan(winner.bytes.length);
     expect(published.length).toBeLessThan(comparison.bytes.length);
-    expect(published.equals(rows.bytes)).toBe(true);
+    expect(published.length).toBeLessThan(rows.bytes.length);
+    expect(published.equals(guards.bytes)).toBe(true);
     const costs: unknown = JSON.parse(await readFile(join(directory, ".costs.json"), "utf8"));
     const entrant = (suffix: RegExp, prg: Buffer) =>
       expect.objectContaining({
@@ -72,7 +74,9 @@ it("publishes the closed winner when padding reverses the code-only ranking", as
     const incumbent = /:ordered-screen-fill:two-pointers:sprite-before-suffix$/u;
     const comparisonIncumbent =
       /:ordered-screen-fill:two-pointers:comparison-tail-return:sprite-before-suffix$/u;
-    const selected = /:comparison-tail-return:held-raw-rows:sprite-before-suffix$/u;
+    const rowIncumbent = /:comparison-tail-return:held-raw-rows:sprite-before-suffix$/u;
+    const selected =
+      /:comparison-tail-return:held-raw-rows:saved-input-guards:sprite-before-suffix$/u;
     expect(costs).toMatchObject({
       decisions: [
         {
@@ -83,7 +87,8 @@ it("publishes the closed winner when padding reverses the code-only ranking", as
             entrant(/:ordered-screen-fill:sprite-before-suffix$/u, packed.bytes),
             entrant(incumbent, winner.bytes),
             entrant(comparisonIncumbent, comparison.bytes),
-            entrant(selected, rows.bytes),
+            entrant(rowIncumbent, rows.bytes),
+            entrant(selected, guards.bytes),
           ]),
         },
       ],

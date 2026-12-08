@@ -1,5 +1,6 @@
 import { serializeAcme } from "../src/artifacts/acme-serializer.js";
 import { deriveOptimizationFacts } from "../src/machine/optimization-facts.js";
+import { inputGuardShape } from "../src/machine/input-guard-shape.js";
 import { deriveFixedLoopFacts } from "../src/semantic/fixed-loop-facts.js";
 import {
   heldRawRows,
@@ -39,7 +40,7 @@ function serializedFixture(candidate: ReturnType<typeof complete>, profile: Targ
  * Close real alternatives for one room source. Production publishes only the
  * winner, so the integration test uses these assemblies to reconcile loser costs.
  * @param room The unchanged room module supplied by the integration test.
- * @returns Five closed assemblies, with no tool invocation or publication.
+ * @returns Six closed assemblies, with no tool invocation or publication.
  */
 export function spriteSuffixCostFixture(room: string) {
   // The existing in-memory fixture expects Game; that name does not change the workload.
@@ -135,11 +136,31 @@ export function spriteSuffixCostFixture(room: string) {
   const earlierRows = complete(
     trySuffixSpriteCandidate(rowsInput, rows, rowSuffix.reservation, rowSuffix.suffixId),
   );
+  const guardInput = {
+    ...rowsInput,
+    plan: {
+      ...rowsInput.plan,
+      id: "pointers-comparison-tail-held-rows-saved-input",
+      sourceFacts: {
+        ...rowsInput.plan.sourceFacts,
+        inputGuardFunctions: checked.program.semantic.functions.filter(
+          (fn) => inputGuardShape(fn) !== undefined,
+        ),
+      },
+    },
+  };
+  const guards = complete(closeSizeCandidate(guardInput));
+  const guardSuffix = suffixSpriteReservation(guards.shared.layout, checked.profile);
+  if (guardSuffix === undefined) throw new Error("Missing saved-input sprite reservation");
+  const earlierGuards = complete(
+    trySuffixSpriteCandidate(guardInput, guards, guardSuffix.reservation, guardSuffix.suffixId),
+  );
   return {
     ordinary: serializedFixture(pointers, checked.profile),
     packed: serializedFixture(earlierAbsolute, checked.profile),
     composed: serializedFixture(earlierPointers, checked.profile),
     comparison: serializedFixture(earlierComparison, checked.profile),
     rows: serializedFixture(earlierRows, checked.profile),
+    guards: serializedFixture(earlierGuards, checked.profile),
   };
 }

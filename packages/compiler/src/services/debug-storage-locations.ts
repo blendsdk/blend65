@@ -1,6 +1,7 @@
 import type { CompleteC64Layout } from "../artifacts/acme-validate.js";
 import type { EvidenceRecord } from "../artifacts/evidence-types.js";
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
+import type { SourceSpan } from "../project/types.js";
 import type { SemanticFunction } from "../semantic/operations.js";
 import type { StorageHome, StorageRequest } from "../storage/storage-types.js";
 import { machineFunctionSegments, sameSpan } from "./debug-machine-ranges.js";
@@ -269,4 +270,25 @@ export function capturedByteLocations(
       availability: privateHomeAvailability(home),
     }),
   ]);
+}
+/** Find the end of one exact placed byte store before advertising its memory value. */
+export function guardMaterializationStart(
+  machine: CompleteC64Layout["program"]["functions"][number],
+  source: SourceSpan,
+  address: number,
+): number | undefined {
+  for (const block of machine.blocks) {
+    if (block.origin === undefined) continue;
+    let end = block.origin;
+    for (const instruction of block.instructions) {
+      end += instruction.cost.bytes;
+      if (
+        instruction.opcode === "sta" &&
+        instruction.operand?.kind === "absolute" &&
+        instruction.operand.value === address &&
+        sameSpan(instruction.source, source)
+      )
+        return end;
+    }
+  }
 }
