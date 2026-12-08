@@ -72,7 +72,7 @@ import { selectRetainedByteCapture } from "./lower-retained-byte.js";
 import { selectSwitchDispatch } from "./switch-dispatch.js";
 import { lowerCheckedDivision } from "./lower-checked-division.js";
 import { lowerBoundsGuards, ordinalBoundsForFunction } from "./lower-bounds.js";
-import { lowerOrderedScreenFillBlock } from "./lower-ordered-screen-fill.js";
+import { lowerHeldRawRowBlock, lowerOrderedScreenFillBlock } from "./lower-ordered-screen-fill.js";
 import { lowerPointerScreenFillBlock } from "./lower-pointer-screen-fill.js";
 import { lowerAggregateReturn, lowerAggregateReturnLoop } from "./lower-aggregate-return.js";
 import {
@@ -615,6 +615,9 @@ export function lowerFunction(
   const screenFills = (input.sourceFacts?.orderedScreenFills ?? []).filter(
     (fill) => fill.loop.function === sourceFunction,
   );
+  const heldRows = (input.sourceFacts?.heldRawRows ?? []).filter(
+    (row) => row.function === sourceFunction && interruptDepth.domain === "main",
+  );
   // Read once for the whole function: the unit-step selection needs the addend's definition, and
   // a constant may be produced in a different block from the arithmetic that consumes it.
   const unitStepDefinitions = valueDefinitions(blocks);
@@ -665,21 +668,29 @@ export function lowerFunction(
       state.aggregateAddressCache = state.aggregateInduction.cache;
     }
     let currentLabel = block.id;
+    const row = heldRows.find(
+      ({ preheader, header, body }) => preheader === block || header === block || body === block,
+    );
     const fill = screenFills.find(({ loop }) => loop.header === block || loop.body === block);
-    const fillBlocks =
-      fill === undefined
-        ? undefined
-        : input.sourceFacts?.orderedScreenFillUsesPointers === true
-          ? lowerPointerScreenFillBlock(fill, block, state)
-          : lowerOrderedScreenFillBlock(fill, block, input.profile.cpu);
-    if (fillBlocks !== undefined) {
-      loweredBlocks.push(...fillBlocks);
+    const orderedBlocks =
+      row !== undefined
+        ? lowerHeldRawRowBlock(row, block, input.profile.cpu)
+        : fill === undefined
+          ? undefined
+          : input.sourceFacts?.orderedScreenFillUsesPointers === true
+            ? lowerPointerScreenFillBlock(fill, block, state)
+            : lowerOrderedScreenFillBlock(fill, block, input.profile.cpu);
+    if (orderedBlocks !== undefined) {
+      loweredBlocks.push(...orderedBlocks);
       finishFixedLoopBlock(loweredBlocks, occurrenceStart, state);
-      semanticExitLabels.set(block.id, fillBlocks.at(-1)!.label);
+      semanticExitLabels.set(block.id, orderedBlocks.at(-1)!.label);
       aggregateAddressCacheAtExit.set(block.id, null);
       if (fill?.loop.body === block) {
         for (const { operation } of fill.writes) instructionSites?.add(operation);
       }
+      if (row?.body === block)
+        for (const operation of block.operations)
+          if (operation.kind === "memory-write") instructionSites?.add(operation);
       continue;
     }
     let currentInstructions: MachineInstruction[] = [];

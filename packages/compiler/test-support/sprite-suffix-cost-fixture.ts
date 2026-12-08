@@ -1,7 +1,11 @@
 import { serializeAcme } from "../src/artifacts/acme-serializer.js";
 import { deriveOptimizationFacts } from "../src/machine/optimization-facts.js";
 import { deriveFixedLoopFacts } from "../src/semantic/fixed-loop-facts.js";
-import { orderedScreenFills, rawOrdinalRows } from "../src/semantic/ordered-raw-writes.js";
+import {
+  heldRawRows,
+  orderedScreenFills,
+  rawOrdinalRows,
+} from "../src/semantic/ordered-raw-writes.js";
 import type { TargetProfile } from "../src/target/profile.js";
 import { suffixSpriteReservation } from "../src/services/shared-storage.js";
 import {
@@ -35,7 +39,7 @@ function serializedFixture(candidate: ReturnType<typeof complete>, profile: Targ
  * Close real alternatives for one room source. Production publishes only the
  * winner, so the integration test uses these assemblies to reconcile loser costs.
  * @param room The unchanged room module supplied by the integration test.
- * @returns Four closed assemblies, with no tool invocation or publication.
+ * @returns Five closed assemblies, with no tool invocation or publication.
  */
 export function spriteSuffixCostFixture(room: string) {
   // The existing in-memory fixture expects Game; that name does not change the workload.
@@ -114,10 +118,28 @@ export function spriteSuffixCostFixture(room: string) {
       comparisonSuffix.suffixId,
     ),
   );
+  const rowsInput = {
+    ...comparisonInput,
+    plan: {
+      ...comparisonInput.plan,
+      id: "pointers-comparison-tail-held-rows",
+      sourceFacts: {
+        ...comparisonInput.plan.sourceFacts,
+        heldRawRows: heldRawRows(sourceFacts.rawOrdinalRows),
+      },
+    },
+  };
+  const rows = complete(closeSizeCandidate(rowsInput));
+  const rowSuffix = suffixSpriteReservation(rows.shared.layout, checked.profile);
+  if (rowSuffix === undefined) throw new Error("Missing held-row sprite reservation");
+  const earlierRows = complete(
+    trySuffixSpriteCandidate(rowsInput, rows, rowSuffix.reservation, rowSuffix.suffixId),
+  );
   return {
     ordinary: serializedFixture(pointers, checked.profile),
     packed: serializedFixture(earlierAbsolute, checked.profile),
     composed: serializedFixture(earlierPointers, checked.profile),
     comparison: serializedFixture(earlierComparison, checked.profile),
+    rows: serializedFixture(earlierRows, checked.profile),
   };
 }

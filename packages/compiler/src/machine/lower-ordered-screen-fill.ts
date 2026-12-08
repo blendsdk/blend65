@@ -1,6 +1,8 @@
 import type { CpuFacts } from "../target/nmos6510.js";
 import type { SemanticBlock } from "../semantic/operations.js";
 import type { OrderedScreenFill } from "../semantic/ordered-raw-writes.js";
+import { counterByteWrites } from "../semantic/ordered-raw-writes.js";
+import type { FixedLoopFacts } from "../semantic/fixed-loop-facts.js";
 import { machineCost, machineInstruction, machineState } from "./lower-control.js";
 import { absoluteEffect } from "./lower-memory.js";
 import type { MachineBlock } from "./machine-types.js";
@@ -67,4 +69,74 @@ export function lowerOrderedScreenFillBlock(
       },
     };
   });
+}
+
+/**
+ * Keep the tile and ordinal live across a short row. The validated first
+ * iteration lets the equality test sit at the back edge, after the store.
+ * @param row Exact checked private row; the observer still owns final proof.
+ * @param block Checked reset, header or body to emit.
+ * @param cpu Selected processor.
+ * @returns Replacement body or undefined for the ordinary dispatcher.
+ */
+export function lowerHeldRawRowBlock(
+  row: FixedLoopFacts,
+  block: SemanticBlock,
+  cpu: CpuFacts,
+): readonly MachineBlock[] | undefined {
+  const [write] = counterByteWrites(row);
+  if (write === undefined || row.initial.kind !== "constant") return undefined;
+  const immediate = (opcode: string, value: number) =>
+    machineInstruction(
+      cpu,
+      opcode,
+      "immediate",
+      { kind: "immediate", value },
+      [],
+      row.comparison.span,
+    );
+  // Keep the setup at the source reset, which can also be the previous
+  // loop's exit. The old header becomes an instruction-free transfer.
+  if (block === row.preheader || block === row.header)
+    return [
+      {
+        label: block.id,
+        instructions:
+          block === row.preheader
+            ? [immediate("ldx", row.initial.value), immediate("lda", write.value)]
+            : [],
+        terminator: {
+          kind: "jump",
+          opcode: "jmp",
+          target: block === row.preheader ? row.header.id : row.body.id,
+          cost: machineCost(cpu, "jmp", "absolute"),
+        },
+      },
+    ];
+  if (block !== row.body) return undefined;
+  return [
+    {
+      label: block.id,
+      instructions: [
+        machineInstruction(
+          cpu,
+          "sta",
+          "absolute-x",
+          { kind: "absolute", value: write.base },
+          [absoluteEffect("write", write.base, 0)],
+          write.operation.span,
+        ),
+        machineInstruction(cpu, "inx", "implied", null, [], row.increment.span),
+        immediate("cpx", row.bound),
+      ],
+      terminator: {
+        kind: "branch",
+        opcode: "bne",
+        target: block.id,
+        fallthrough: row.exit.id,
+        uses: machineState([], ["z"]),
+        cost: machineCost(cpu, "bne", "relative"),
+      },
+    },
+  ];
 }

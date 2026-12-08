@@ -1029,7 +1029,10 @@ export function closeSizeCandidate(input: SizeCandidateInput): SizeCandidateResu
   if (lowered.kind === "error") {
     // The branch recipe uses ordinary lowering. An unsupported final proof
     // can decline later, but malformed lowering cannot publish an incumbent.
-    if (plan.sourceFacts.comparisonTailReturns !== undefined)
+    if (
+      plan.sourceFacts.comparisonTailReturns !== undefined ||
+      plan.sourceFacts.heldRawRows !== undefined
+    )
       return Object.freeze({
         kind: "failure",
         plan,
@@ -1298,10 +1301,10 @@ export function tryDeadRestoreCandidate(
  * called initializers: the new application body may run during entry and
  * would need a separate execution and placement proof.
  * @param incumbent Original closed placement, including the proved startup.
- * @param result Closed comparison-return placement or its original failure.
+ * @param result Closed application placement or its original failure.
  * @returns The original result unless the replacement changes startup.
  */
-export function validateComparisonTailStartup(
+export function validateApplicationCandidateStartup(
   incumbent: ClosedSizeCandidate["shared"],
   result: SizeCandidateResult,
 ): SizeCandidateResult {
@@ -1322,7 +1325,7 @@ export function validateComparisonTailStartup(
   return candidateRejected(
     result.value.plan,
     "layout",
-    "Comparison-tail selection cannot reuse the proved startup entry",
+    "Application selection cannot reuse the proved startup entry",
     result.value.plan.sourceFacts.program.semantic.main.span,
   );
 }

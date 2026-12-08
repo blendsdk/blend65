@@ -92,6 +92,84 @@ export function rawOrdinalRows(loops: readonly FixedLoopFacts[]): readonly Fixed
   });
 }
 
+/**
+ * Find short, straight rows whose word counter is private to the selected
+ * loops and their resets. In a reused counter, each reset starts a new
+ * range; a read between rows or after the last row makes the group ineligible.
+ * @param rows The exact raw ordinal facts for the checked construction.
+ * @returns Rows that can hold X without materializing the source word.
+ */
+export function heldRawRows(rows: readonly FixedLoopFacts[]): readonly FixedLoopFacts[] {
+  const possible = rawOrdinalRows(rows).filter((loop) => {
+    const [write] = counterByteWrites(loop);
+    if (
+      write === undefined ||
+      loop.initial.kind !== "constant" ||
+      loop.bound > 255 ||
+      loop.initial.value >= loop.bound ||
+      (write.base & 0xff) + loop.bound - 1 > 255 ||
+      loop.preheader.terminator.kind !== "jump" ||
+      loop.preheader.terminator.target !== loop.header.id ||
+      loop.header.terminator.kind !== "branch" ||
+      loop.header.terminator.condition !== loop.comparison.result ||
+      loop.header.terminator.whenTrue !== loop.body.id ||
+      loop.header.terminator.whenFalse !== loop.exit.id ||
+      loop.body.terminator.kind !== "jump" ||
+      loop.body.terminator.target !== loop.header.id
+    )
+      return false;
+    const literal = literalResolver(valueDefinitions(loop.function.blocks));
+    const counter = bindingIdentityKey(loop.counter);
+    const pureOperand = (op: SemanticOperation) =>
+      op.kind === "constant" ||
+      (op.kind === "convert" && literal(op.result) !== undefined) ||
+      (op.kind === "load" &&
+        op.place.path.length === 0 &&
+        bindingIdentityKey(op.place.root) === counter);
+    return (
+      loop.preheader.operations.every(
+        (op) =>
+          op === loop.initialization ||
+          op.kind === "constant" ||
+          (op.kind === "convert" && literal(op.result) !== undefined),
+      ) &&
+      loop.header.operations.every((op) => op === loop.comparison || pureOperand(op)) &&
+      loop.body.operations.every(
+        (op) =>
+          op === write.operation ||
+          op === loop.updateStore ||
+          (op.kind === "binary" && op.operator === "+") ||
+          pureOperand(op),
+      )
+    );
+  });
+  const groups = new Map<string, FixedLoopFacts[]>();
+  for (const loop of possible) {
+    const key = bindingIdentityKey(loop.counter);
+    const group = groups.get(key);
+    if (group === undefined) groups.set(key, [loop]);
+    else group.push(loop);
+  }
+  const admitted = new Set<FixedLoopFacts>();
+  for (const group of groups.values()) {
+    const owned = new Set(
+      group.flatMap((peer) => [
+        peer.initialization,
+        ...peer.header.operations,
+        ...peer.body.operations,
+      ]),
+    );
+    if (
+      group.every(
+        (peer) =>
+          peer.function === group[0]!.function && peer.outsideAccesses.every((op) => owned.has(op)),
+      )
+    )
+      for (const loop of group) admitted.add(loop);
+  }
+  return possible.filter((loop) => admitted.has(loop));
+}
+
 /** Fixed screen/Color RAM stores repeated in that order over whole pages and one tail. */
 export interface OrderedScreenFill {
   /** Source loop and unchanged entry/exit boundaries. */

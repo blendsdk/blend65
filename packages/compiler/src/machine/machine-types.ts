@@ -167,6 +167,8 @@ export interface MachineSourceFacts {
   readonly spritePointers?: true;
   /** Use the proved counter interval at each selected ordinary-RAM row store. */
   readonly rawOrdinalRows?: readonly FixedLoopFacts[];
+  /** Private source rows offered a register-held byte induction. */
+  readonly heldRawRows?: readonly FixedLoopFacts[];
   /** Trial page-specific indexed stores for a proved screen and Color RAM clear. */
   readonly orderedScreenFills?: readonly OrderedScreenFill[];
   /** Use two closed zero-page streams for the exact full clear in the composed trial. */

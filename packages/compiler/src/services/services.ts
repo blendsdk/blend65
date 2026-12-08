@@ -23,7 +23,7 @@ import type { GenerationPin, PublishedGeneration } from "../publication/publicat
 import { buildSemanticProgram } from "../semantic/lower.js";
 import { closeWholeProgram } from "../semantic/whole-program.js";
 import { collectSourceLoopNesting, deriveFixedLoopFacts } from "../semantic/fixed-loop-facts.js";
-import { orderedScreenFills, rawOrdinalRows } from "../semantic/ordered-raw-writes.js";
+import { heldRawRows, orderedScreenFills, rawOrdinalRows } from "../semantic/ordered-raw-writes.js";
 import { selectTargetProfile } from "../target/profile.js";
 import { runAcme } from "../tools/acme.js";
 import { discoverAcme } from "../tools/discovery.js";
@@ -71,7 +71,7 @@ import {
   tryDeadRestoreCandidate,
   tryEarlierSpriteCandidate,
   trySuffixSpriteCandidate,
-  validateComparisonTailStartup,
+  validateApplicationCandidateStartup,
 } from "./size-selection.js";
 import type {
   CanonicalPipeline,
@@ -590,6 +590,7 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
           plan.sourceFacts.spriteCoordinates !== true &&
           plan.sourceFacts.spritePointers !== true &&
           plan.sourceFacts.rawOrdinalRows === undefined &&
+          plan.sourceFacts.heldRawRows === undefined &&
           plan.sourceFacts.orderedScreenFills === undefined &&
           plan.sourceFacts.comparisonTailReturns === undefined
         )
@@ -886,7 +887,7 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
         )
           sizeWinnerId = plan.id;
       };
-      const alternate = validateComparisonTailStartup(
+      const alternate = validateApplicationCandidateStartup(
         incumbent.shared,
         closeSizeCandidate(returnInput),
       );
@@ -901,7 +902,7 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
             ? suffixSpriteReservation(alternate.value.shared.layout, source.value.profile)
             : undefined;
         if (suffix !== undefined) {
-          const packed = validateComparisonTailStartup(
+          const packed = validateApplicationCandidateStartup(
             incumbent.shared,
             trySuffixSpriteCandidate(
               returnInput,
@@ -912,6 +913,60 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
           );
           if (packed.kind === "failure") return { kind: "failure", failure: packed.failure };
           recordReturnTrial(packed);
+        }
+      }
+    }
+    if (mode === "size") {
+      const rowIncumbent = feasible.get(sizeWinnerId)!;
+      const plan = rowIncumbent.plan;
+      const fills = plan?.sourceFacts.orderedScreenFills ?? [];
+      const rows = heldRawRows(
+        rowLoops.filter((row) => fills.some(({ loop }) => loop.function === row.function)),
+      );
+      if (rows.length > 0 && plan?.id.endsWith(":sprite-before-suffix")) {
+        if (isCancelled(options.signal)) return { kind: "failure", failure: cancelled() };
+        const rowInput = {
+          checked: source.value,
+          reference,
+          optimizationFacts: sizeFacts,
+          plan: Object.freeze({
+            ...plan,
+            id: `${plan.id.replace(/:sprite-before-suffix$/u, "")}:held-raw-rows`,
+            sourceFacts: Object.freeze({ ...plan.sourceFacts, heldRawRows: Object.freeze(rows) }),
+          }),
+        };
+        const ordinary = validateApplicationCandidateStartup(
+          rowIncumbent.shared,
+          closeSizeCandidate(rowInput),
+        );
+        if (ordinary.kind === "failure") return { kind: "failure", failure: ordinary.failure };
+        if (
+          ordinary.kind === "rejected" ||
+          ordinary.value.cost.programBytes < rowIncumbent.cost.programBytes
+        )
+          recordCandidate(ordinary);
+        if (ordinary.kind === "complete" && ordinary.value.observers.originalSpriteLayout) {
+          const suffix = suffixSpriteReservation(
+            ordinary.value.shared.layout,
+            source.value.profile,
+          );
+          if (suffix !== undefined) {
+            const packed = validateApplicationCandidateStartup(
+              rowIncumbent.shared,
+              trySuffixSpriteCandidate(
+                rowInput,
+                ordinary.value,
+                suffix.reservation,
+                suffix.suffixId,
+              ),
+            );
+            if (packed.kind === "failure") return { kind: "failure", failure: packed.failure };
+            if (
+              packed.kind === "rejected" ||
+              packed.value.cost.programBytes < rowIncumbent.cost.programBytes
+            )
+              recordCandidate(packed);
+          }
         }
       }
     }

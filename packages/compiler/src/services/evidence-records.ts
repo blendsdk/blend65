@@ -663,6 +663,13 @@ export function deriveDebugRecords(input: DebugDerivationInput): DerivedDebugRec
   const helperScratchIds = new Set(
     input.certificate.helperCalls.flatMap(({ helperRequestIds }) => helperRequestIds),
   );
+  const selectedFacts = input.layout.program.storageSelection?.sourceFacts;
+  const registerCounters = new Set(
+    [
+      ...(selectedFacts?.heldRawRows ?? []),
+      ...(selectedFacts?.orderedScreenFills ?? []).map(({ loop }) => loop),
+    ].map(({ counter }) => bindingIdentityKey(counter)),
+  );
   for (const request of input.inventory.requests) {
     // A handler-local predecessor has a selected installation lifetime, not a
     // source-variable live range. Its physical home remains in the memory ledger.
@@ -733,6 +740,12 @@ export function deriveDebugRecords(input: DebugDerivationInput): DerivedDebugRec
         liveRangeIndexes.push(functionRanges[0]!);
       }
       const machine = machineFunctions.get(sourceFunction.machineIds[variantIndex]!);
+      // The reserved word may hold an old value after X or Y takes over.
+      // A RAM reservation still belongs in the memory ledger, not the debug location.
+      const registerCounter =
+        request.binding !== null &&
+        machine?.executionContext?.domain === "main" &&
+        registerCounters.has(bindingIdentityKey(request.binding));
       const retainedCapture =
         machine === undefined ? null : retainedByteCaptureLocations(machine, request);
       let entryNotRepresentable = false;
@@ -754,7 +767,12 @@ export function deriveDebugRecords(input: DebugDerivationInput): DerivedDebugRec
       }
       // A zero-byte declaration emits no instruction and owns no live bytes.
       // Keep its source/context marker without inventing a machine range.
-      if (retainedCapture === null && home.bytes > 0 && liveRangeIndexes.length === 0) {
+      if (
+        !registerCounter &&
+        retainedCapture === null &&
+        home.bytes > 0 &&
+        liveRangeIndexes.length === 0
+      ) {
         throw new Error("Storage request lifetime has no final machine range");
       }
       const draft = {
@@ -776,15 +794,16 @@ export function deriveDebugRecords(input: DebugDerivationInput): DerivedDebugRec
         availability:
           home.bytes === 0
             ? Object.freeze({ kind: "optimizedAway", rule: "zero-byte position marker" })
-            : entryNotRepresentable
-              ? Object.freeze({ kind: "unavailable", reason: "notRepresentable" })
-              : privateHomeAvailability(home),
+            : registerCounter
+              ? Object.freeze({ kind: "unavailable", reason: "notMaterialized" })
+              : entryNotRepresentable
+                ? Object.freeze({ kind: "unavailable", reason: "notRepresentable" })
+                : privateHomeAvailability(home),
       };
       const capture =
-        retainedCapture ??
-        (machine === undefined
+        registerCounter || machine === undefined
           ? null
-          : capturedByteLocations(machine, sourceFunction.body, request, home));
+          : (retainedCapture ?? capturedByteLocations(machine, sourceFunction.body, request, home));
       if (capture === null) symbolDrafts.push(draft);
       else
         for (const location of capture) {

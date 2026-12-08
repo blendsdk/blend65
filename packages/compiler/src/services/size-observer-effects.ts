@@ -45,7 +45,7 @@ import { validateOriginalCallSites } from "./size-observer-original-call-sites.j
 import { originalCallGuardBounds } from "./size-observer-original-call-guards.js";
 import { isOriginalByteShiftCycle } from "./size-observer-original-shifts.js";
 import { isOriginalSharedByteReturn } from "./size-observer-original-returns.js";
-import { validateScreenFills } from "./size-observer-screen-fill.js";
+import { validateHeldRawRows, validateScreenFills } from "./size-observer-screen-fill.js";
 import { comparisonTailRawReads } from "./size-observer-comparison-return.js";
 import {
   rawReadCycle,
@@ -85,6 +85,8 @@ function loopRepresentation(
   protectLoopLifetime = false,
   retainResetPrefix = false,
   pagedBlocks?: ReadonlySet<SemanticBlock>,
+  heldResets?: ReadonlySet<SemanticOperation>,
+  proveResetValue = false,
 ): ResidualFailure | null {
   const functions = shared.layout.program.functions.filter(
     (fn) => fn.sourceFunction === loop.function.id,
@@ -425,9 +427,14 @@ function loopRepresentation(
         }
       }
       let pc = block.origin!;
+      // The reference reset must establish its own literal within this
+      // block. Do not infer a register value from an incoming path.
+      const reset = proveResetValue && source === loop.preheader ? loop.initial : undefined;
+      let accumulator: number | undefined;
       for (const instruction of block.instructions) {
         if (instruction.opcode === "jsr") {
           // Correspondence is closed for every caller block; physical gates still run.
+          accumulator = undefined;
           pc += instruction.cost.bytes;
           continue;
         }
@@ -510,11 +517,28 @@ function loopRepresentation(
                       "Raw loop reset must complete before any preheader branch",
                       store.span,
                     );
+                  if (reset?.kind === "constant" && store === loop.initialization) {
+                    const expected = (reset.value >>> (8 * (range.start - home.address))) & 0xff;
+                    if (instruction.opcode !== "sta" || accumulator !== expected)
+                      return failure(
+                        "rejected",
+                        "Original counter reset does not write its checked literal",
+                        store.span,
+                      );
+                  }
                   const bytes = writes.get(store) ?? [];
                   bytes.push(range.start);
                   writes.set(store, bytes);
                 }
             }
+        }
+        if (reset !== undefined && instruction.defines.registers.includes("a")) {
+          accumulator =
+            instruction.opcode === "lda" &&
+            instruction.mode === "immediate" &&
+            instruction.operand?.kind === "immediate"
+              ? instruction.operand.value
+              : undefined;
         }
         pc += instruction.cost.bytes;
       }
@@ -524,9 +548,11 @@ function loopRepresentation(
   }
   // The page proof owns the selected index updates. The original source
   // initializer and every ordinary successor still have to be checked here.
-  const stores = pagedBlocks?.has(loop.body)
-    ? [loop.initialization]
-    : [loop.initialization, loop.updateStore];
+  const stores = heldResets?.has(loop.initialization)
+    ? []
+    : pagedBlocks?.has(loop.body)
+      ? [loop.initialization]
+      : [loop.initialization, loop.updateStore];
   for (const store of stores) {
     const bytes = writes.get(store);
     // Each matched NMOS INC writes the original byte before the final byte.
@@ -729,6 +755,7 @@ function validateOriginalRawLoops(
   loops: readonly FixedLoopFacts[],
   retainOutsideReads = false,
   pagedBlocks?: ReadonlySet<SemanticBlock>,
+  heldResets?: ReadonlySet<SemanticOperation>,
 ): ResidualFailure | null {
   if (input.reference.kind !== "feasible")
     return failure("rejected", "Original raw loops require both actual layouts");
@@ -769,6 +796,9 @@ function validateOriginalRawLoops(
       input.reference.shared,
       true,
       retainOutsideReads,
+      undefined,
+      undefined,
+      heldResets?.has(loop.initialization),
     );
     if (before !== null) return before;
     const after = loopRepresentation(
@@ -778,6 +808,7 @@ function validateOriginalRawLoops(
       true,
       retainOutsideReads,
       pagedBlocks,
+      heldResets,
     );
     if (after !== null) return after;
   }
@@ -1087,6 +1118,10 @@ export function validateResidualEffects(input: FinalObserverInput): ResidualEffe
   const fills = facts?.orderedScreenFills ?? [];
   const paged = validateScreenFills(input, fills, covered);
   if ("kind" in paged) return paged;
+  const held = validateHeldRawRows(input, facts?.heldRawRows ?? [], covered);
+  if ("kind" in held) return held;
+  const replacedBlocks = new Set([...paged.blocks, ...held.blocks]);
+  const replacedWrites = new Set([...paged.writes, ...held.writes]);
   const rawLoops = originalSpriteEffects
     ? deriveFixedLoopFacts(program, input.checked.loopNesting, true)
     : [...(facts?.rawOrdinalRows ?? []), ...fills.map(({ loop }) => loop)];
@@ -1095,7 +1130,10 @@ export function validateResidualEffects(input: FinalObserverInput): ResidualEffe
       input,
       rawLoops,
       facts?.rawOrdinalRows !== undefined || fills.length > 0,
-      paged.blocks,
+      replacedBlocks,
+      // This observer may rederive the loop facts. Their source reset
+      // operations still identify the exact same checked construction.
+      new Set((facts?.heldRawRows ?? []).map(({ initialization }) => initialization)),
     );
     if (rawInduction !== null) return rawInduction;
   }
@@ -1495,7 +1533,7 @@ export function validateResidualEffects(input: FinalObserverInput): ResidualEffe
     sites,
     covered,
     ownedWord,
-    paged.writes,
+    replacedWrites,
   );
   if (after !== null) return after;
   const before = checkLayout(

@@ -5,8 +5,13 @@ import { SCREEN_FILL_POINTERS } from "../machine/lower-pointer-screen-fill.js";
 import type { MachineBlock, MachineInstruction } from "../machine/machine-types.js";
 import { instructionAccessEnvelope } from "../machine/nmos6510-access.js";
 import { validFixedLoopFacts } from "../semantic/aggregate-place-proof.js";
+import type { FixedLoopFacts } from "../semantic/fixed-loop-facts.js";
 import type { MemoryWriteOperation, SemanticBlock } from "../semantic/operations.js";
-import { orderedScreenFills } from "../semantic/ordered-raw-writes.js";
+import {
+  counterByteWrites,
+  heldRawRows,
+  orderedScreenFills,
+} from "../semantic/ordered-raw-writes.js";
 import type { OrderedScreenFill } from "../semantic/ordered-raw-writes.js";
 import { failure } from "./size-observer-raw-layout.js";
 import type { ResidualFailure } from "./size-observer-raw-layout.js";
@@ -353,6 +358,132 @@ export function validateScreenFills(
     blocks.add(loop.header);
     blocks.add(loop.body);
     for (const write of expected.writes) writes.add(write.operation);
+  }
+  return { blocks, writes };
+}
+
+/**
+ * Check the final single-store row before excluding its old memory-based
+ * counter steps. The surrounding raw proof still checks both actual layouts,
+ * including the same destination range against every allocated object.
+ * @param input Canonical source and final candidate placement.
+ * @param rows The exact pending row facts offered to lowering.
+ * @param covered Receives only physical stores whose access envelopes close.
+ * @returns The independently decoded bodies and writes, or a refusal.
+ */
+export function validateHeldRawRows(
+  input: FinalObserverInput,
+  rows: readonly FixedLoopFacts[],
+  covered: Set<MachineInstruction>,
+): ScreenFillProof | ResidualFailure {
+  const blocks = new Set<SemanticBlock>();
+  const writes = new Set<MemoryWriteOperation>();
+  if (rows.length === 0) return { blocks, writes };
+  const { checked, candidate } = input;
+  const facts = candidate.lowered.program.storageSelection?.sourceFacts;
+  if (
+    new Set(rows.map(({ initialization }) => initialization)).size !== rows.length ||
+    rows.some((row) => row.program !== checked.program || !validFixedLoopFacts(row))
+  )
+    return failure("error", "Held row source evidence is stale or duplicated");
+  if (
+    facts?.loopPolicy !== "original" ||
+    facts.startupPolicy !== "full" ||
+    checked.profile.id !== "c64-pal-prg-kernal-6581" ||
+    asynchronousWritersPossible(checked.program) ||
+    rows.some(
+      (row) => !facts.orderedScreenFills?.some(({ loop }) => loop.function === row.function),
+    )
+  )
+    return failure("rejected", "Held rows require the ordinary mainline screen construction");
+  if (heldRawRows(rows).length !== rows.length)
+    return failure("rejected", "Held rows do not own every use of their counters");
+
+  for (const row of rows) {
+    const decline = (reason: string) => failure("rejected", reason, row.comparison.span);
+    const [write] = counterByteWrites(row);
+    const [fn, ...other] = candidate.shared.layout.program.functions.filter(
+      ({ sourceFunction }) => sourceFunction === row.function.id,
+    );
+    if (
+      write === undefined ||
+      row.initial.kind !== "constant" ||
+      fn?.executionContext?.domain !== "main" ||
+      fn.executionContext.activationRoot !== undefined ||
+      other.length !== 0 ||
+      blocks.has(row.header) ||
+      blocks.has(row.body)
+    )
+      return decline("Held row does not have one exact mainline body");
+    const actual = new Map(fn.blocks.map((block) => [block.label, block]));
+    const source = new Map(fn.observerBlocks ?? []);
+    const placed = (block: SemanticBlock) => {
+      const labels = source.get(block);
+      return labels?.length === 1 ? actual.get(labels[0]!) : undefined;
+    };
+    const setup = placed(row.preheader);
+    const header = placed(row.header);
+    const body = placed(row.body);
+    const exit = source.get(row.exit)?.[0];
+    if (
+      setup === undefined ||
+      header === undefined ||
+      body?.origin === undefined ||
+      exit === undefined ||
+      header.instructions.length !== 0 ||
+      !reachesLabel(header.label, body.label, actual) ||
+      (setup.terminator.kind !== "jump" && setup.terminator.kind !== "fallthrough") ||
+      !reachesLabel(setup.terminator.target, body.label, actual) ||
+      setup.instructions.length !== 2 ||
+      !immediate(setup.instructions[0], "ldx", row.initial.value) ||
+      !immediate(setup.instructions[1], "lda", write.value)
+    )
+      return decline("Held row has no exact X and tile setup");
+
+    // Nothing may enter the store using registers left by another source path.
+    if (
+      fn.blocks.some(
+        (block) =>
+          block !== setup &&
+          block !== header &&
+          block !== body &&
+          machineSuccessors(block).some((label) => reachesLabel(label, body.label, actual)),
+      )
+    )
+      return decline("Held row store can bypass its register setup");
+
+    const [store, step, limit] = body.instructions;
+    const edge = body.terminator;
+    if (
+      body.instructions.length !== 3 ||
+      store?.opcode !== "sta" ||
+      store.mode !== "absolute-x" ||
+      store.operand?.kind !== "absolute" ||
+      store.operand.value !== write.base ||
+      store.source !== write.operation.span ||
+      step?.opcode !== "inx" ||
+      step.mode !== "implied" ||
+      !immediate(limit, "cpx", row.bound) ||
+      edge.kind !== "branch" ||
+      edge.opcode !== "bne" ||
+      edge.target !== body.label ||
+      !reachesLabel(edge.fallthrough, exit, actual)
+    )
+      return decline("Held row changes its store, step or exit");
+    const access = instructionAccessEnvelope({
+      cpu: checked.profile.cpu,
+      instruction: store,
+      pc: body.origin,
+      index: { start: row.initial.value, end: row.bound - 1 },
+    });
+    if (
+      !sameStoreEnvelope(access, write.base + row.initial.value, row.bound - 1 - row.initial.value)
+    )
+      return decline("Held row changes a discarded read or effective write");
+    covered.add(store);
+    blocks.add(row.header);
+    blocks.add(row.body);
+    writes.add(write.operation);
   }
   return { blocks, writes };
 }
