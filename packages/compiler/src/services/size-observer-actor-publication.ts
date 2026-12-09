@@ -1,0 +1,139 @@
+import { isDeepStrictEqual } from "node:util";
+import { actorEnemyCapture, actorPublicationShape } from "../machine/actor-publication-shape.js";
+import { asynchronousWritersPossible } from "../machine/fixed-loop-selection.js";
+import { actorPublicationBlocks } from "../machine/lower-actor-publication.js";
+import { bindingLabel } from "../machine/lower-control.js";
+import type { MachineInstruction } from "../machine/machine-types.js";
+import { vicFieldValue } from "../machine/vic-fields.js";
+import { actorCallersIgnoreState } from "./size-observer-actor-callers.js";
+import { admittedRawRam, failure } from "./size-observer-raw-layout.js";
+import type { ResidualFailure } from "./size-observer-raw-layout.js";
+import type { FinalObserverInput } from "./size-observers.js";
+
+/** Close the ordinary inputs, exact output arithmetic, and actual caller obligations. */
+export function validateActorPublication(input: FinalObserverInput): ResidualFailure | null {
+  const { checked, candidate, reference } = input;
+  const facts = candidate.lowered.program.storageSelection?.sourceFacts;
+  const source = facts?.actorPublication;
+  if (facts === undefined || source === undefined) return null;
+  const { program, profile } = checked;
+  if (facts.program !== program || !program.semantic.functions.includes(source))
+    return failure("error", "Sprite publication source evidence is stale");
+
+  const refuse = (reason: string) => failure("rejected", reason, source.source);
+  const shape = actorPublicationShape(program, source);
+  if (
+    shape === undefined ||
+    reference.kind !== "feasible" ||
+    facts.loopPolicy !== "original" ||
+    facts.startupPolicy !== "full" ||
+    profile.id !== "c64-pal-prg-kernal-6581" ||
+    asynchronousWritersPossible(program)
+  )
+    return refuse("Direct sprite publication needs a closed ordinary PAL mainline body");
+
+  const { layout, certificate } = candidate.shared;
+  const capture = actorEnemyCapture(shape, certificate.inventory);
+  const captureHome = certificate.certificate.homes.find(
+    ({ requestId }) => requestId === capture?.id,
+  );
+  if (capture === undefined || captureHome === undefined || captureHome.bytes !== 2)
+    return refuse("Direct sprite publication lacks the original private coordinate home");
+  const label = bindingLabel("global", shape.address.place.root);
+  const art = layout.intervals.find(
+    (interval) => interval.id === label && interval.kind === "immutable",
+  );
+  if (art === undefined) return refuse("Direct sprite publication lacks a placed art sheet");
+  const blockValue = vicFieldValue(
+    "vic-sprite-block",
+    art.start,
+    profile.machine.vicBankStart,
+    profile.machine.characterRomStart,
+    profile.machine.characterRomEnd,
+  );
+  if (blockValue === null || blockValue > 252)
+    return refuse("Direct sprite publication lacks a visible non-wrapping four-frame base");
+
+  // The standard observer proves the fixed screen and the device transactions.
+  // The replacement retains both animation reads and never depends on which
+  // retained NMI handler was present at entry.
+  for (const { layout: placed } of [reference.shared, candidate.shared]) {
+    for (const { place } of shape.inputs) {
+      const id = bindingLabel("global", place.root);
+      const home = placed.intervals.find(
+        (interval) => interval.id === id && interval.kind === "bss",
+      );
+      if (
+        home === undefined ||
+        home.end !== home.start ||
+        !admittedRawRam(home) ||
+        home.start < profile.machine.spritePointerBase + 8
+      )
+        return refuse(
+          "Direct sprite publication inputs are not ordinary RAM outside the stock screen",
+        );
+    }
+  }
+
+  const functions = layout.program.functions.filter(
+    ({ sourceFunction }) => sourceFunction === source.id,
+  );
+  if (functions.length !== 1) return refuse("Direct sprite publication has no unique final body");
+  const [fn] = functions;
+  const expected = actorPublicationBlocks(shape, profile, capture.id);
+  const matches = (actual: MachineInstruction, model: MachineInstruction): boolean => {
+    const operand = model.operand;
+    const relocated = operand?.kind === "label" && operand.transform === "vic-sprite-block";
+    if (operand?.kind === "storage")
+      return (
+        actual.opcode === model.opcode &&
+        (actual.mode === "absolute" || actual.mode === "zero-page") &&
+        actual.operand?.kind === "absolute" &&
+        actual.operand.value === captureHome.address &&
+        actual.source === model.source
+      );
+    return (
+      actual.opcode === model.opcode &&
+      actual.mode === model.mode &&
+      (relocated
+        ? actual.foldedVicField === true &&
+          actual.operand?.kind === "immediate" &&
+          actual.operand.value === blockValue
+        : isDeepStrictEqual(actual.operand, operand)) &&
+      actual.source === model.source
+    );
+  };
+  if (
+    fn!.executionContext?.domain !== "main" ||
+    fn!.executionContext.activationRoot !== undefined ||
+    fn!.observerBodies !== undefined ||
+    fn!.blocks.length !== expected.length ||
+    fn!.blocks.some((actual, index) => {
+      const model = expected[index]!;
+      return (
+        actual.label !== model.label ||
+        actual.instructions.length !== model.instructions.length ||
+        actual.instructions.some(
+          (instruction, at) => !matches(instruction, model.instructions[at]!),
+        )
+      );
+    })
+  )
+    return refuse("Direct sprite publication no longer has the proved final instructions");
+  const [entry, set, commit] = fn!.blocks;
+  const edge = entry!.terminator;
+  const next = set!.terminator;
+  if (
+    edge.kind !== "branch" ||
+    edge.opcode !== "bcc" ||
+    edge.target !== commit!.label ||
+    edge.fallthrough !== set!.label ||
+    next.kind !== "fallthrough" ||
+    next.target !== commit!.label ||
+    commit!.terminator.kind !== "return"
+  )
+    return refuse("Direct sprite publication no longer has its proved carry paths");
+  if (!actorCallersIgnoreState(layout.program, fn!))
+    return refuse("A caller can observe the machine state changed by direct sprite publication");
+  return null;
+}

@@ -48,6 +48,7 @@ import {
 import { sizeCostVector, type SizeCostVector } from "./evidence.js";
 import { machineBindingDiagnostic, projectInputSpan } from "./machine-binding-diagnostic.js";
 import { validateFinalRepresentation } from "./final-representation-proof.js";
+import { validateActorPublication } from "./size-observer-actor-publication.js";
 import { validateInputGuardDelivery } from "./size-observer-input-guards.js";
 import { startupVisibilityFailure, validateSizeObservers } from "./size-observers.js";
 import type { ObserverValidation } from "./size-observers.js";
@@ -1033,7 +1034,8 @@ export function closeSizeCandidate(input: SizeCandidateInput): SizeCandidateResu
     if (
       plan.sourceFacts.comparisonTailReturns !== undefined ||
       plan.sourceFacts.heldRawRows !== undefined ||
-      plan.sourceFacts.inputGuardFunctions !== undefined
+      plan.sourceFacts.inputGuardFunctions !== undefined ||
+      plan.sourceFacts.actorPublication !== undefined
     )
       return Object.freeze({
         kind: "failure",
@@ -1417,6 +1419,29 @@ function finishSizeCandidate(
         plan,
         "layout",
         issue?.reason ?? "Saved-input guards lack a closed original effect comparison",
+        issue?.source ?? checked.program.semantic.main.span,
+        issue?.objectId ?? null,
+      );
+  }
+  if (plan.sourceFacts.actorPublication !== undefined) {
+    const issue = validateActorPublication({
+      checked,
+      reference: input.reference,
+      candidate: { lowered: pipeline.lowered, shared: reference.shared },
+    });
+    if (issue?.kind === "error")
+      return Object.freeze({
+        kind: "failure",
+        plan,
+        failure: terminal("compiler", [
+          projectDiagnostic("COMPILER_INCOMPLETE", issue.reason, issue.source),
+        ]).failure,
+      });
+    if (issue !== null || observers.originalSpriteLayout !== true)
+      return candidateRejected(
+        plan,
+        "layout",
+        issue?.reason ?? "Direct sprite publication lacks a closed original effect comparison",
         issue?.source ?? checked.program.semantic.main.span,
         issue?.objectId ?? null,
       );

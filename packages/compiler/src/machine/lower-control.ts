@@ -189,7 +189,7 @@ export function machineSuccessors(block: MachineBlock): readonly string[] {
 export const BYTE_WINDOW_CHANGED = Object.freeze({ a: 1, n: 2, c: 4, x: 8, z: 16, v: 32, y: 64 });
 
 /** Reduce existing CPU effects to the state components relevant to bounded byte windows. */
-function stateMask(state: MachineStateUse): number {
+export function byteWindowStateMask(state: MachineStateUse): number {
   return (
     (state.registers.includes("a") ? BYTE_WINDOW_CHANGED.a : 0) |
     (state.flags.includes("n") ? BYTE_WINDOW_CHANGED.n : 0) |
@@ -220,7 +220,7 @@ export function byteContinuationQuery(
   returnUses: MachineStateUse = { registers: ["a", "x"], flags: ["n"] },
 ) {
   const memo = new Map<string, boolean>();
-  const returnState = stateMask(returnUses);
+  const returnState = byteWindowStateMask(returnUses);
   const key = (state: PrefixState) => `${state.block}\0${state.start}\0${state.changed}`;
   return (block: string, start: number, changed: number): boolean => {
     const initial: PrefixState = { block, start, changed };
@@ -252,12 +252,12 @@ export function byteContinuationQuery(
           if (
             instruction.opcode === "jsr" ||
             instruction.opcode === "jmp" ||
-            (stateMask(instruction.uses) & different) !== 0
+            (byteWindowStateMask(instruction.uses) & different) !== 0
           ) {
             rejected = true;
             break;
           }
-          different &= ~stateMask(instruction.defines);
+          different &= ~byteWindowStateMask(instruction.defines);
         }
         if (rejected || different === 0) {
           finish(state, !rejected);
@@ -270,7 +270,7 @@ export function byteContinuationQuery(
         }
         if (
           (terminal.kind === "branch" || terminal.kind === "long-branch") &&
-          (stateMask(terminal.uses) & different) !== 0
+          (byteWindowStateMask(terminal.uses) & different) !== 0
         ) {
           finish(state, false);
           continue;

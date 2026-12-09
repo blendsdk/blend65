@@ -29,6 +29,8 @@ import type {
 import { helperLiveRequestQuery } from "../storage/interference.js";
 import { storageInventoryHash } from "../storage/closure.js";
 import { foldShiftHome } from "./optimization-shift-home.js";
+import { actorEnemyCapture, actorPublicationShape } from "./actor-publication-shape.js";
+import { lowerActorPublication } from "./lower-actor-publication.js";
 import { inputGuardShape } from "./input-guard-shape.js";
 import { lowerInputGuardDelivery, supportTrueLabel } from "./lower-input-guard-delivery.js";
 import { retainFixedHighAddress } from "./fixed-address-retention.js";
@@ -565,6 +567,24 @@ function lowerMachineProgramBody(input: MachineLoweringInput): MachineLoweringRe
     }
     const nmiEntries = createC64NmiEntries(pendingNmiEntries, machineFunctions, input.profile);
     machineFunctions.push(...nmiEntries.functions);
+    const publication = input.sourceFacts?.actorPublication;
+    if (publication !== undefined && input.metadataOnly !== true) {
+      const shape = actorPublicationShape(input.program, publication);
+      const capture = shape === undefined ? undefined : actorEnemyCapture(shape, initialInventory);
+      const index = machineFunctions.findIndex(
+        ({ sourceFunction, executionContext }) =>
+          sourceFunction === publication.id && executionContext?.domain === "main",
+      );
+      if (shape !== undefined && capture !== undefined && index >= 0) {
+        const selected = lowerActorPublication(
+          shape,
+          machineFunctions[index]!,
+          input.profile,
+          capture.id,
+        );
+        if (selected !== undefined) machineFunctions[index] = selected;
+      }
+    }
     const selectedFunctions =
       input.sourceFacts?.nonLoopBundle === "closed"
         ? selectBooleanCallFlags(machineFunctions, booleanOwners, input.profile.cpu, requests)

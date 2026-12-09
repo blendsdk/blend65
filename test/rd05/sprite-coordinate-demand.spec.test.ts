@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { buildProject } from "@blend65/compiler";
 import { describe, expect, it } from "vitest";
+import { spriteSuffixCostFixture } from "../../packages/compiler/test-support/sprite-suffix-cost-fixture.js";
 import {
   buildProfileSource,
   profileRecord,
@@ -69,9 +70,9 @@ function positionStores(code: Instruction[]): void {
 /** Bound the two independent producers before their next source read/effect. */
 function coordinateWindows(code: Instruction[], room: boolean): Instruction[][] {
   positionStores(code);
-  const first = readIndex(code, room ? /^b65_room_playercolumn_\w+$/u : /^\$c100$/u);
-  const feet = readIndex(code, room ? /^b65_room_feet_\w+$/u : /^\$c102$/u);
-  const second = readIndex(code, room ? /^b65_room_enemycolumn_\w+$/u : /^\$c101$/u);
+  const first = readIndex(code, room ? /^b65_game_playercolumn_\w+$/u : /^\$c100$/u);
+  const feet = readIndex(code, room ? /^b65_game_feet_\w+$/u : /^\$c102$/u);
+  const second = readIndex(code, room ? /^b65_game_enemycolumn_\w+$/u : /^\$c101$/u);
   const publication = code.findIndex((i) => i.operation === "sta" && address(i.operand) === 0xd000);
   expect(first).toBeLessThan(feet);
   expect(feet).toBeLessThan(second);
@@ -176,6 +177,7 @@ function main(): void {
 
 /** Share real builds without coupling the independent assertion outcomes. */
 let roomPromise: Promise<Artifacts> | undefined;
+let incumbentRoomAssembly: Promise<string> | undefined;
 let coordinatePromise: Promise<Artifacts> | undefined;
 let pointerPromise: Promise<Artifacts> | undefined;
 
@@ -183,8 +185,11 @@ describe("selected public sprite coordinate demand", () => {
   it.each([0, 1])(
     "projects Room coordinate producer %i without repeated high-byte work",
     async (site) => {
-      const artifacts = await (roomPromise ??= buildRoom());
-      const windows = coordinateWindows(routine(artifacts.assembly, "Room.publishActors"), true);
+      const assembly = await (incumbentRoomAssembly ??= readFile(
+        new URL("../../examples/ledge-room/src/room.blend", import.meta.url),
+        "utf8",
+      ).then((source) => spriteSuffixCostFixture(source).guards.asm));
+      const windows = coordinateWindows(routine(assembly, "Game.publishActors"), true);
       expectProjectedCoordinate(windows[site]!);
     },
   );

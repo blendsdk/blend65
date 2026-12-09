@@ -1,4 +1,5 @@
 import { serializeAcme } from "../src/artifacts/acme-serializer.js";
+import { actorPublicationShape } from "../src/machine/actor-publication-shape.js";
 import { deriveOptimizationFacts } from "../src/machine/optimization-facts.js";
 import { inputGuardShape } from "../src/machine/input-guard-shape.js";
 import { deriveFixedLoopFacts } from "../src/semantic/fixed-loop-facts.js";
@@ -40,7 +41,7 @@ function serializedFixture(candidate: ReturnType<typeof complete>, profile: Targ
  * Close real alternatives for one room source. Production publishes only the
  * winner, so the integration test uses these assemblies to reconcile loser costs.
  * @param room The unchanged room module supplied by the integration test.
- * @returns Six closed assemblies, with no tool invocation or publication.
+ * @returns Seven closed assemblies, with no tool invocation or publication.
  */
 export function spriteSuffixCostFixture(room: string) {
   // The existing in-memory fixture expects Game; that name does not change the workload.
@@ -155,6 +156,19 @@ export function spriteSuffixCostFixture(room: string) {
   const earlierGuards = complete(
     trySuffixSpriteCandidate(guardInput, guards, guardSuffix.reservation, guardSuffix.suffixId),
   );
+  const actorPublication = checked.program.semantic.functions.find(
+    (fn) => actorPublicationShape(checked.program, fn) !== undefined,
+  );
+  if (actorPublication === undefined) throw new Error("Missing the checked sprite publication");
+  const actorInput = {
+    ...guardInput,
+    plan: {
+      ...guardInput.plan,
+      id: `${guardInput.plan.id}:direct-actor-publication`,
+      sourceFacts: { ...guardInput.plan.sourceFacts, actorPublication },
+    },
+  };
+  const actors = complete(closeSizeCandidate(actorInput));
   return {
     ordinary: serializedFixture(pointers, checked.profile),
     packed: serializedFixture(earlierAbsolute, checked.profile),
@@ -162,5 +176,6 @@ export function spriteSuffixCostFixture(room: string) {
     comparison: serializedFixture(earlierComparison, checked.profile),
     rows: serializedFixture(earlierRows, checked.profile),
     guards: serializedFixture(earlierGuards, checked.profile),
+    actors: serializedFixture(actors, checked.profile),
   };
 }

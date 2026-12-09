@@ -42,6 +42,7 @@ it("publishes the closed winner when padding reverses the code-only ranking", as
     const comparison = await assemble(root, "earlier-comparison-tail", contenders.comparison);
     const rows = await assemble(root, "earlier-held-rows", contenders.rows);
     const guards = await assemble(root, "earlier-saved-input-guards", contenders.guards);
+    const actors = await assemble(root, "direct-actor-publication", contenders.actors);
     expect(ordinary.code).toBeLessThan(packed.code);
     expect(ordinary.fill).toBeGreaterThan(packed.fill);
     expect(ordinary.bytes.length).toBeGreaterThan(packed.bytes.length);
@@ -61,7 +62,8 @@ it("publishes the closed winner when padding reverses the code-only ranking", as
     expect(published.length).toBeLessThan(winner.bytes.length);
     expect(published.length).toBeLessThan(comparison.bytes.length);
     expect(published.length).toBeLessThan(rows.bytes.length);
-    expect(published.equals(guards.bytes)).toBe(true);
+    expect(published.length).toBeLessThan(guards.bytes.length);
+    expect(published.equals(actors.bytes)).toBe(true);
     const costs: unknown = JSON.parse(await readFile(join(directory, ".costs.json"), "utf8"));
     const entrant = (suffix: RegExp, prg: Buffer) =>
       expect.objectContaining({
@@ -75,8 +77,10 @@ it("publishes the closed winner when padding reverses the code-only ranking", as
     const comparisonIncumbent =
       /:ordered-screen-fill:two-pointers:comparison-tail-return:sprite-before-suffix$/u;
     const rowIncumbent = /:comparison-tail-return:held-raw-rows:sprite-before-suffix$/u;
-    const selected =
+    const guardIncumbent =
       /:comparison-tail-return:held-raw-rows:saved-input-guards:sprite-before-suffix$/u;
+    const selected =
+      /:comparison-tail-return:held-raw-rows:saved-input-guards:direct-actor-publication$/u;
     expect(costs).toMatchObject({
       decisions: [
         {
@@ -88,7 +92,8 @@ it("publishes the closed winner when padding reverses the code-only ranking", as
             entrant(incumbent, winner.bytes),
             entrant(comparisonIncumbent, comparison.bytes),
             entrant(rowIncumbent, rows.bytes),
-            entrant(selected, guards.bytes),
+            entrant(guardIncumbent, guards.bytes),
+            entrant(selected, actors.bytes),
           ]),
         },
       ],

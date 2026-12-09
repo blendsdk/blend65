@@ -44,6 +44,7 @@ import {
   tryShorterRasterDispatch,
 } from "./shared-storage.js";
 import { tryRetainedAddressFallback } from "./size-fallback-address.js";
+import { tryActorPublicationCandidates } from "./size-actor-publication.js";
 import type {
   SizeCostSourceSite,
   SizeCostVector,
@@ -593,6 +594,7 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
           plan.sourceFacts.rawOrdinalRows === undefined &&
           plan.sourceFacts.heldRawRows === undefined &&
           plan.sourceFacts.inputGuardFunctions === undefined &&
+          plan.sourceFacts.actorPublication === undefined &&
           plan.sourceFacts.orderedScreenFills === undefined &&
           plan.sourceFacts.comparisonTailReturns === undefined
         )
@@ -921,6 +923,7 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
     if (mode === "size") {
       const rowIncumbent = feasible.get(sizeWinnerId)!;
       let heldRowWinner: ClosedSizeCandidate | undefined;
+      let savedGuardWinner: ClosedSizeCandidate | undefined;
       const plan = rowIncumbent.plan;
       const fills = plan?.sourceFacts.orderedScreenFills ?? [];
       const rows = heldRawRows(
@@ -1024,8 +1027,34 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
               );
               if (packed.kind === "failure") return { kind: "failure", failure: packed.failure };
               winner(packed);
+              if (
+                packed.kind === "complete" &&
+                packed.value.cost.programBytes < ordinary.value.cost.programBytes &&
+                [...feasible.entries()].every(
+                  ([id, entry]) =>
+                    id === packed.value.plan.id ||
+                    packed.value.cost.programBytes < entry.cost.programBytes,
+                )
+              )
+                savedGuardWinner = packed.value;
             }
           }
+        }
+      }
+      if (savedGuardWinner !== undefined) {
+        if (isCancelled(options.signal)) return { kind: "failure", failure: cancelled() };
+        for (const result of tryActorPublicationCandidates(
+          savedGuardWinner,
+          source.value,
+          reference,
+          sizeFacts,
+        )) {
+          if (result.kind === "failure") return { kind: "failure", failure: result.failure };
+          if (
+            result.kind === "rejected" ||
+            result.value.cost.programBytes < savedGuardWinner.cost.programBytes
+          )
+            recordCandidate(result);
         }
       }
     }

@@ -14,6 +14,7 @@ import {
   retainedIndexDebugStarts,
 } from "./debug-storage-locations.js";
 import { c64InterruptEntryLabel } from "../machine/lower-c64-interrupt.js";
+import { actorPublicationShape } from "../machine/actor-publication-shape.js";
 import { inputGuardShape } from "../machine/input-guard-shape.js";
 import { acmeLabelName, acmeLabelNames } from "../artifacts/acme-labels.js";
 import type { EvidenceRecord } from "../artifacts/evidence-types.js";
@@ -379,8 +380,18 @@ export function deriveDebugRecords(input: DebugDerivationInput): DerivedDebugRec
       outputRangeIndexes: new Set(rangeIndexes),
     });
   };
+  const selectedFacts = input.layout.program.storageSelection?.sourceFacts;
+  const publication = selectedFacts?.actorPublication;
+  const publicationShape =
+    publication === undefined ? undefined : actorPublicationShape(input.program, publication);
   if (input.snapshot.manifest.optimization !== "none")
     for (const fn of input.layout.program.functions) {
+      if (publicationShape !== undefined && fn.sourceFunction === publication?.id)
+        addOptimization(
+          "direct-actor-publication",
+          publicationShape.outputs.map(({ span }) => span),
+          fn.id,
+        );
       for (const proof of fn.fixedLoopProofs ?? [])
         addOptimization(`fixed-loop:${proof.policy}`, [proof.loop.comparison.span], proof.context);
       for (const proof of fn.fixedCounterProofs ?? [])
@@ -665,7 +676,6 @@ export function deriveDebugRecords(input: DebugDerivationInput): DerivedDebugRec
   const helperScratchIds = new Set(
     input.certificate.helperCalls.flatMap(({ helperRequestIds }) => helperRequestIds),
   );
-  const selectedFacts = input.layout.program.storageSelection?.sourceFacts;
   const unmaterializedBindings = new Set(
     [
       ...(selectedFacts?.heldRawRows ?? []),
@@ -675,6 +685,13 @@ export function deriveDebugRecords(input: DebugDerivationInput): DerivedDebugRec
   const unmaterializedValues = new Set<string>();
   const guardBindingStores = new Map<string, SourceSpan>();
   const guardCaptureStores = new Map<string, SourceSpan>();
+  if (publicationShape !== undefined) {
+    for (const { place } of publicationShape.locals)
+      unmaterializedBindings.add(bindingIdentityKey(place.root));
+    for (const operation of publicationShape.block.operations)
+      if ("result" in operation && operation.result !== null)
+        unmaterializedValues.add(operation.result);
+  }
   for (const source of selectedFacts?.inputGuardFunctions ?? []) {
     const shape = inputGuardShape(source);
     if (shape === undefined) continue;

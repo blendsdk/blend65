@@ -177,6 +177,8 @@ export interface MachineSourceFacts {
   readonly comparisonTailReturns?: readonly SemanticFunction[];
   /** Exact functions offered the paired sample and captured comparison delivery. */
   readonly inputGuardFunctions?: readonly SemanticFunction[];
+  /** A closed straight-line body offered direct paired sprite publication. */
+  readonly actorPublication?: SemanticFunction;
   /** Object-only canonical ABI scope; never activates complement, loop or optimizer admission. */
   readonly objectOnly?: true;
   /** Immutable function keys avoid deriving or scanning source facts per machine variant. */
