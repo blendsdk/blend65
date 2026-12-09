@@ -93,7 +93,7 @@ Revised after the independent challenge (see the reconciliation below).
 |---|---|---|---:|
 | S1 | Placement by subset sum, plus NMOS `INC`/`DEC` for the five unit updates | `< 1333` | about 1,314 B |
 | S2 | Call-first comparison: done, −17 B. Guarded evaluation of `supported` (about −9 B) waits for its debug-oracle authority (PA-004) | `< S1` | 1,297 B |
-| S3 | Zero page residency of hot globals in already-borrowed bytes (33 non-initializer accesses: `feet` 11, `playerColumn` 11, `enemyColumn` 6, `jumpSteps` 5) | `< S2` | about 1,264 B |
+| S3 | Zero page residency of hot globals in already-borrowed bytes (33 non-initializer accesses: `feet` 11, `playerColumn` 11, `enemyColumn` 6, `jumpSteps` 5). Hand probe 1,264 B, VICE-identical; the compiler shape trips the stop rule and awaits a user decision ([spike](25-zero-page-spike.md)) | `< S2` | 1,264 B probed |
 | S4 | Actor publication forms (MC-002, about −16 B), local forms (about −10 B) and `main` falling into `finishRoom` (about −3 B) | `< S3` | about 1,235 B |
 | S5 | Private call contracts, re-measured after S4: a guarded private specialization of `floorAt` that reads the globals both callers pass (MC-003, about −16 B after S3), then flag returns if still worthwhile | `< S4` | measured then |
 | S6 | Plain state held in registers across calls, separately designed | `< S5` | about 1,205 B |
