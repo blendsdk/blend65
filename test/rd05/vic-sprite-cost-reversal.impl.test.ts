@@ -46,6 +46,7 @@ it("publishes the closed winner when padding reverses the code-only ranking", as
     const byteUpdates = await assemble(root, "packed-byte-unit-updates", contenders.byteUpdates());
     const frame = await assemble(root, "compact-frame-prefix", contenders.frameDelivery());
     const registers = await assemble(root, "frame-register-state", contenders.frameRegisters());
+    const sheet = await assemble(root, "earlier-sheet-tight-bodies", contenders.sheetPlacement());
     expect(ordinary.code).toBeLessThan(packed.code);
     expect(ordinary.fill).toBeGreaterThan(packed.fill);
     expect(ordinary.bytes.length).toBeGreaterThan(packed.bytes.length);
@@ -72,7 +73,9 @@ it("publishes the closed winner when padding reverses the code-only ranking", as
     expect(published.length).toBeLessThan(byteUpdates.bytes.length);
     expect(frame.bytes).toHaveLength(1371);
     expect(published.length).toBeLessThan(frame.bytes.length);
-    expect(published.equals(registers.bytes)).toBe(true);
+    expect(registers.bytes).toHaveLength(1345);
+    expect(published.length).toBeLessThan(registers.bytes.length);
+    expect(published.equals(sheet.bytes)).toBe(true);
     const costs: unknown = JSON.parse(await readFile(join(directory, ".costs.json"), "utf8"));
     const entrant = (suffix: RegExp, prg: Buffer) =>
       expect.objectContaining({
@@ -94,8 +97,10 @@ it("publishes the closed winner when padding reverses the code-only ranking", as
       /:comparison-tail-return:held-raw-rows:saved-input-guards:direct-actor-publication:byte-unit-updates:sprite-before-suffix$/u;
     const frameIncumbent =
       /:comparison-tail-return:held-raw-rows:saved-input-guards:direct-actor-publication:byte-unit-updates:frame-compact-prefix:sprite-before-suffix$/u;
-    const selected =
+    const registerIncumbent =
       /:comparison-tail-return:held-raw-rows:saved-input-guards:direct-actor-publication:byte-unit-updates:frame-register-state$/u;
+    const selected =
+      /:comparison-tail-return:held-raw-rows:saved-input-guards:direct-actor-publication:byte-unit-updates:frame-register-state:tight-bodies:sprite-before-suffix$/u;
     expect(costs).toMatchObject({
       decisions: [
         {
@@ -111,7 +116,8 @@ it("publishes the closed winner when padding reverses the code-only ranking", as
             entrant(actorIncumbent, actors.bytes),
             entrant(updateIncumbent, byteUpdates.bytes),
             entrant(frameIncumbent, frame.bytes),
-            entrant(selected, registers.bytes),
+            entrant(registerIncumbent, registers.bytes),
+            entrant(selected, sheet.bytes),
           ]),
         },
       ],
@@ -119,4 +125,4 @@ it("publishes the closed winner when padding reverses the code-only ranking", as
   } finally {
     await rm(root, { recursive: true, force: true });
   }
-}, 60_000);
+}, 120_000);

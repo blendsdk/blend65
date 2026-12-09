@@ -1,7 +1,15 @@
+import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import { repairMachineBranches } from "./block-layout.js";
-import { BYTE_WINDOW_CHANGED, byteWindowStateMask } from "./lower-control.js";
-import type { MachineBlock, MachineFunction, MachineInstruction } from "./machine-types.js";
+import { BYTE_WINDOW_CHANGED, byteWindowStateMask, machineCost } from "./lower-control.js";
+import type {
+  MachineBlock,
+  MachineFunction,
+  MachineInstruction,
+  MachineProgram,
+} from "./machine-types.js";
 import { reachablePredecessors } from "./register-carries.js";
+import type { StorageInventory } from "../storage/storage-types.js";
+import type { CpuFacts } from "../target/nmos6510.js";
 
 /** Match an immediate instruction with no bus access or source association. */
 export function plainImmediate(
@@ -123,4 +131,162 @@ export function tightenReturns(fn: MachineFunction): MachineFunction {
     if (placedBytes(trial) < placedBytes(current)) current = trial;
   }
   return current;
+}
+
+/**
+ * Let a returning block fall into a shared bare return instead of ending in
+ * its own RTS, one site at a time, and keep a change only when the placed
+ * body gets smaller. Both paths execute the same single RTS, so registers,
+ * flags, stack and cycles on every path stay the same.
+ */
+export function shareReturns(fn: MachineFunction, cpu: CpuFacts): MachineFunction {
+  let current = fn;
+  for (const { label } of fn.blocks) {
+    const block = current.blocks.find((other) => other.label === label);
+    if (block?.terminator.kind !== "return" || block.instructions.length === 0) continue;
+    const shared = current.blocks.find(
+      (other) =>
+        other !== block &&
+        other !== current.blocks[0] &&
+        other.instructions.length === 0 &&
+        other.terminator.kind === "return",
+    );
+    if (shared === undefined) continue;
+    const trial = Object.freeze({
+      ...current,
+      blocks: Object.freeze(
+        current.blocks.map((other) =>
+          other === block
+            ? Object.freeze({
+                ...block,
+                terminator: Object.freeze({
+                  kind: "jump" as const,
+                  opcode: "jmp",
+                  target: shared.label,
+                  cost: machineCost(cpu, "jmp", "absolute"),
+                }),
+              })
+            : other,
+        ),
+      ),
+    });
+    if (placedBytes(trial) < placedBytes(current)) current = trial;
+  }
+  return current;
+}
+
+/** Return the home written by a plain direct store with no attributed effect. */
+function plainHomeStore({ opcode, mode, operand, memory, observerOrigins }: MachineInstruction) {
+  return ["sta", "stx", "sty"].includes(opcode) &&
+    mode === "storage" &&
+    operand?.kind === "storage" &&
+    operand.addressByte === undefined &&
+    memory.length === 0 &&
+    observerOrigins === undefined
+    ? operand.requestId
+    : undefined;
+}
+
+/** Every request named by an instruction operand, whatever the addressing mode. */
+function mentionedRequest({ operand }: MachineInstruction) {
+  return operand?.kind === "storage" || operand?.kind === "indirect-y"
+    ? operand.requestId
+    : undefined;
+}
+
+/** Any recorded observer, retention or proof could depend on a home's contents. */
+function carriesHomeEvidence(fn: MachineFunction): boolean {
+  return (
+    [
+      fn.observerCaptures,
+      fn.byteAvailabilityProofs,
+      fn.nativeStoreProofs,
+      fn.byteComplementProofs,
+      fn.booleanCallProofs,
+      fn.fixedLoopProofs,
+      fn.fixedCounterProofs,
+    ].some((items) => (items?.length ?? 0) > 0) ||
+    fn.retainedIndexLocal !== undefined ||
+    fn.retainedByteCapture !== undefined
+  );
+}
+
+/**
+ * Drop stores to function-private locals that nothing ever reads. A home
+ * qualifies only when every mention in the whole program is a plain store
+ * from its owner, and the owner records no evidence that could inspect it.
+ * The certified slot stays reserved; only its writes go. Blocks in `keep`
+ * hold proved positions and are never shortened.
+ * @returns Rewritten bodies; each lists the homes that no longer receive values.
+ */
+export function dropUnreadHomeStores(
+  program: Pick<MachineProgram, "functions" | "startup">,
+  inventory: Pick<StorageInventory, "requests">,
+  keep: ReadonlySet<string>,
+) {
+  const bodies = [...program.functions, program.startup];
+  const mentions = new Map<string, MachineInstruction[]>();
+  for (const { blocks } of bodies)
+    for (const { instructions } of blocks)
+      for (const instruction of instructions) {
+        const id = mentionedRequest(instruction);
+        if (id !== undefined) mentions.set(id, [...(mentions.get(id) ?? []), instruction]);
+      }
+  return program.functions.map((fn) => {
+    if (fn.sourceFunction === undefined || carriesHomeEvidence(fn)) return fn;
+    const owner = bindingIdentityKey(fn.sourceFunction);
+    const own = new Set(fn.blocks.flatMap(({ instructions }) => instructions));
+    const unread = (id: string) => {
+      const request = inventory.requests.find((row) => row.id === id);
+      return (
+        request !== undefined &&
+        bindingIdentityKey(request.owner) === owner &&
+        request.storageClass === "local" &&
+        request.persistent !== true &&
+        fn.unmaterializedHomes?.includes(id) !== true &&
+        (mentions.get(id) ?? []).every(
+          (instruction) => own.has(instruction) && plainHomeStore(instruction) === id,
+        )
+      );
+    };
+    const homes = new Set<string>();
+    const blocks = fn.blocks.map((block) => {
+      if (keep.has(block.label)) return block;
+      const instructions = block.instructions.filter((instruction) => {
+        const id = plainHomeStore(instruction);
+        if (id === undefined || !unread(id)) return true;
+        homes.add(id);
+        return false;
+      });
+      return instructions.length === block.instructions.length
+        ? block
+        : Object.freeze({ ...block, instructions: Object.freeze(instructions) });
+    });
+    if (homes.size === 0) return fn;
+    return Object.freeze({
+      ...fn,
+      blocks: Object.freeze(blocks),
+      unmaterializedHomes: Object.freeze([...(fn.unmaterializedHomes ?? []), ...homes]),
+    });
+  });
+}
+
+/**
+ * Drop unread private home stores, then share bare returns, in every body.
+ * The same inputs always give the same bodies, so the selection can rebuild
+ * the expected program independently of lowering.
+ * @param program Bodies after the register-held frame state.
+ * @param inventory Storage requests of the closed source program.
+ * @param cpu Selected CPU facts for the jump that reaches a shared return.
+ * @param keep Labels of blocks that hold proved register positions.
+ */
+export function tightenBodies(
+  program: Pick<MachineProgram, "functions" | "startup">,
+  inventory: Pick<StorageInventory, "requests">,
+  cpu: CpuFacts,
+  keep: ReadonlySet<string>,
+): readonly MachineFunction[] {
+  return Object.freeze(
+    dropUnreadHomeStores(program, inventory, keep).map((fn) => shareReturns(fn, cpu)),
+  );
 }

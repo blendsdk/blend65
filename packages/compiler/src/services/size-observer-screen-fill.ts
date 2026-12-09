@@ -1,8 +1,9 @@
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
+import type { BindingId } from "../frontend/semantic-types.js";
 import { asynchronousWritersPossible } from "../machine/fixed-loop-selection.js";
 import { machineSuccessors } from "../machine/lower-control.js";
 import { SCREEN_FILL_POINTERS } from "../machine/lower-pointer-screen-fill.js";
-import type { MachineBlock, MachineInstruction } from "../machine/machine-types.js";
+import type { MachineBlock, MachineInstruction, MachineProgram } from "../machine/machine-types.js";
 import { instructionAccessEnvelope } from "../machine/nmos6510-access.js";
 import { validFixedLoopFacts } from "../semantic/aggregate-place-proof.js";
 import type { FixedLoopFacts } from "../semantic/fixed-loop-facts.js";
@@ -15,6 +16,7 @@ import {
 import type { OrderedScreenFill } from "../semantic/ordered-raw-writes.js";
 import { failure } from "./size-observer-raw-layout.js";
 import type { ResidualFailure } from "./size-observer-raw-layout.js";
+import type { StorageInventory } from "../storage/storage-types.js";
 import type { FinalObserverInput } from "./size-observers.js";
 
 /** Source obligations discharged by the independently decoded page chain. */
@@ -513,4 +515,78 @@ export function validateHeldRawRows(
     writes.add(write.operation);
   }
   return { blocks, writes };
+}
+
+/** The certified storage facts a counter-home proof reads from one candidate. */
+export interface CounterHomeClosure {
+  /** Certified storage inventory of the candidate. */
+  readonly certificate: { readonly inventory: Pick<StorageInventory, "requests"> };
+}
+
+/** The loop identities a counter-home proof reads. */
+export interface CounterLoop {
+  /** Private word binding updated by the loop. */
+  readonly counter: BindingId;
+  /** Source function that owns the loop. */
+  readonly function: { readonly id: BindingId };
+}
+
+/** Certified homes of a loop's own mainline word counter. */
+export function counterHomeRequests(shared: CounterHomeClosure, loop: CounterLoop) {
+  return shared.certificate.inventory.requests.filter(
+    (request) =>
+      request.binding !== null &&
+      bindingIdentityKey(request.binding) === bindingIdentityKey(loop.counter) &&
+      bindingIdentityKey(request.owner) === bindingIdentityKey(loop.function.id) &&
+      (request.domain === undefined || request.domain === "main") &&
+      request.activationRoot === undefined,
+  );
+}
+
+/**
+ * Screen fill resets that the candidate may omit. The admitted fill has no
+ * counter access outside its loop, and its paged lowering never reads the
+ * counter. When no instruction anywhere names the counter home and the
+ * function reports it unmaterialized, no code can observe the reset. Binding
+ * turns every home into a plain address that overlapping homes share, so the
+ * proof reads the candidate's symbolic instructions, which keep each request.
+ * @param shared Certified storage of the candidate.
+ * @param symbolic The candidate's selected instructions before binding.
+ * @param fills Admitted ordered screen fills.
+ * @param paged Source loop bodies replaced by paged fill lowering.
+ * @returns The source resets the candidate does not have to write.
+ */
+export function unmaterializedFillResets<Block, Reset>(
+  shared: CounterHomeClosure,
+  symbolic: Pick<MachineProgram, "functions" | "startup">,
+  fills: readonly {
+    readonly loop: CounterLoop & {
+      readonly body: Block;
+      readonly outsideAccesses: readonly unknown[];
+      readonly initialization: Reset;
+    };
+  }[],
+  paged: ReadonlySet<Block>,
+): Reset[] {
+  const mentioned = new Set(
+    [...symbolic.functions, symbolic.startup].flatMap(({ blocks }) =>
+      blocks.flatMap(({ instructions }) =>
+        instructions.flatMap(({ operand }) =>
+          operand?.kind === "storage" || operand?.kind === "indirect-y" ? [operand.requestId] : [],
+        ),
+      ),
+    ),
+  );
+  return fills.flatMap(({ loop }) => {
+    const requests = counterHomeRequests(shared, loop);
+    const owner = symbolic.functions.filter((fn) => fn.sourceFunction === loop.function.id);
+    return paged.has(loop.body) &&
+      loop.outsideAccesses.length === 0 &&
+      requests.length === 1 &&
+      owner.length === 1 &&
+      owner[0]!.unmaterializedHomes?.includes(requests[0]!.id) === true &&
+      !mentioned.has(requests[0]!.id)
+      ? [loop.initialization]
+      : [];
+  });
 }

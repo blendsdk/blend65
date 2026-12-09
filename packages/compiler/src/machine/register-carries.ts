@@ -30,6 +30,23 @@ export interface RegisterStart extends RegisterPosition {
   readonly changed: number;
 }
 
+/**
+ * Labels of every block that holds a carried value's definition, use, end or
+ * call, or a point from which a difference is followed. Instruction indexes
+ * in these blocks must not move.
+ */
+export function provedPositionLabels(
+  carries: readonly YCarry[],
+  starts: readonly RegisterPosition[],
+): ReadonlySet<string> {
+  return new Set([
+    ...carries.flatMap(({ from, uses, ends, calls }) =>
+      [from, ...uses, ...ends, ...calls].map(({ label }) => label),
+    ),
+    ...starts.map(({ label }) => label),
+  ]);
+}
+
 const Y = BYTE_WINDOW_CHANGED.y;
 const key = ({ label, index }: RegisterPosition) => `${label}\0${index}`;
 

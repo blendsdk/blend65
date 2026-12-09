@@ -190,6 +190,11 @@ export interface MachineSourceFacts {
     | "compact-prefix-in-source-order"
     | "compact-prefix"
     | "register-state";
+  /**
+   * With the register-held frame state, also drop stores to private homes
+   * that nothing reads and let returns fall into a shared bare return.
+   */
+  readonly tightBodies?: true;
   /** Object-only canonical ABI scope; never activates complement, loop or optimizer admission. */
   readonly objectOnly?: true;
   /** Immutable function keys avoid deriving or scanning source facts per machine variant. */

@@ -45,7 +45,12 @@ import { validateOriginalCallSites } from "./size-observer-original-call-sites.j
 import { originalCallGuardBounds } from "./size-observer-original-call-guards.js";
 import { isOriginalByteShiftCycle } from "./size-observer-original-shifts.js";
 import { isOriginalSharedByteReturn } from "./size-observer-original-returns.js";
-import { validateHeldRawRows, validateScreenFills } from "./size-observer-screen-fill.js";
+import {
+  counterHomeRequests,
+  unmaterializedFillResets,
+  validateHeldRawRows,
+  validateScreenFills,
+} from "./size-observer-screen-fill.js";
 import { comparisonTailRawReads } from "./size-observer-comparison-return.js";
 import {
   rawReadCycle,
@@ -102,14 +107,7 @@ function loopRepresentation(
       loop.comparison.span,
     );
   const fn = functions[0]!;
-  const requests = shared.certificate.inventory.requests.filter(
-    (request) =>
-      request.binding !== null &&
-      bindingIdentityKey(request.binding) === bindingIdentityKey(loop.counter) &&
-      bindingIdentityKey(request.owner) === bindingIdentityKey(loop.function.id) &&
-      (request.domain === undefined || request.domain === "main") &&
-      request.activationRoot === undefined,
-  );
+  const requests = counterHomeRequests(shared, loop);
   const home =
     requests.length === 1
       ? shared.certificate.certificate.homes.find((home) => home.requestId === requests[0]!.id)
@@ -749,6 +747,8 @@ function originalInduction(
  * Close the existing word counter forms without passing new lowering facts.
  * A reused counter can enter a second loop only through that loop's own reset;
  * all other reads outside the proved loop ranges retain the existing fallback.
+ * Resets in `candidateResets` need no write in the candidate, because a
+ * separate proof shows their home is never read there.
  */
 function validateOriginalRawLoops(
   input: FinalObserverInput,
@@ -756,6 +756,7 @@ function validateOriginalRawLoops(
   retainOutsideReads = false,
   pagedBlocks?: ReadonlySet<SemanticBlock>,
   heldResets?: ReadonlySet<SemanticOperation>,
+  candidateResets = heldResets,
 ): ResidualFailure | null {
   if (input.reference.kind !== "feasible")
     return failure("rejected", "Original raw loops require both actual layouts");
@@ -808,7 +809,7 @@ function validateOriginalRawLoops(
       true,
       retainOutsideReads,
       pagedBlocks,
-      heldResets,
+      candidateResets,
     );
     if (after !== null) return after;
   }
@@ -1126,14 +1127,26 @@ export function validateResidualEffects(input: FinalObserverInput): ResidualEffe
     ? deriveFixedLoopFacts(program, input.checked.loopNesting, true)
     : [...(facts?.rawOrdinalRows ?? []), ...fills.map(({ loop }) => loop)];
   if (rawLoops.length > 0) {
+    // This observer may rederive the loop facts. Their source reset
+    // operations still identify the exact same checked construction.
+    const heldResets = new Set(
+      (facts?.heldRawRows ?? []).map(({ initialization }) => initialization),
+    );
     const rawInduction = validateOriginalRawLoops(
       input,
       rawLoops,
       facts?.rawOrdinalRows !== undefined || fills.length > 0,
       replacedBlocks,
-      // This observer may rederive the loop facts. Their source reset
-      // operations still identify the exact same checked construction.
-      new Set((facts?.heldRawRows ?? []).map(({ initialization }) => initialization)),
+      heldResets,
+      new Set([
+        ...heldResets,
+        ...unmaterializedFillResets(
+          input.candidate.shared,
+          input.candidate.lowered.program,
+          fills,
+          paged.blocks,
+        ),
+      ]),
     );
     if (rawInduction !== null) return rawInduction;
   }

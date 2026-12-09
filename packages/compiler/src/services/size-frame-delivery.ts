@@ -3,7 +3,8 @@ import { continuationsIgnoreState } from "../machine/byte-update-continuations.j
 import { byteUnitContinuationsClose, selectByteUnitUpdates } from "../machine/byte-unit-updates.js";
 import { compactFramePrefix } from "../machine/frame-prefix.js";
 import { holdFrameRegisters } from "../machine/frame-registers.js";
-import { registerObligationsClose } from "../machine/register-carries.js";
+import { tightenBodies } from "../machine/block-tightening.js";
+import { provedPositionLabels, registerObligationsClose } from "../machine/register-carries.js";
 import { selectFrameSampleDelivery } from "../machine/frame-sample-delivery.js";
 import type { MachineInstruction, MachineSourceFacts } from "../machine/machine-types.js";
 import { suffixSpriteReservation } from "./shared-storage.js";
@@ -91,16 +92,36 @@ export function tryFrameDeliveryCandidates(
           inventory,
           checked.profile.cpu,
         );
+  const tight =
+    registers === undefined || originalOrder === undefined
+      ? undefined
+      : tightenBodies(
+          { functions: registers.functions, startup: program.startup },
+          inventory,
+          checked.profile.cpu,
+          provedPositionLabels(registers.carries, [
+            ...registers.starts,
+            ...[...originalOrder.starts, delivery.continuation].map(({ block, index }) => ({
+              label: block.label,
+              index,
+            })),
+          ]),
+        );
   const buildInput = (
     recipe: NonNullable<MachineSourceFacts["frameDelivery"]>,
+    tightBodies = false,
   ): SizeCandidateInput => ({
     checked,
     reference,
     optimizationFacts,
     plan: Object.freeze({
       ...base.plan,
-      id: `${base.plan.id.replace(/:sprite-before-suffix$/u, "")}:frame-${recipe}`,
-      sourceFacts: Object.freeze({ ...base.plan.sourceFacts, frameDelivery: recipe }),
+      id: `${base.plan.id.replace(/:sprite-before-suffix$/u, "")}:frame-${recipe}${tightBodies ? ":tight-bodies" : ""}`,
+      sourceFacts: Object.freeze({
+        ...base.plan.sourceFacts,
+        frameDelivery: recipe,
+        ...(tightBodies ? { tightBodies: true as const } : {}),
+      }),
     }),
   });
 
@@ -117,9 +138,11 @@ export function tryFrameDeliveryCandidates(
           ? originalOrder
           : undefined;
     const expected =
-      recipe === "register-state"
-        ? registers?.functions
-        : (prefix?.functions ?? delivery.functions);
+      recipe !== "register-state"
+        ? (prefix?.functions ?? delivery.functions)
+        : plan.sourceFacts.tightBodies === true
+          ? tight
+          : registers?.functions;
     const final = shared.layout.program;
     const block = final.functions.find(({ id }) => id === delivery.frame)?.blocks[0];
     const [sample, feet, capture, parameter, call] = block?.instructions ?? [];
@@ -212,5 +235,18 @@ export function tryFrameDeliveryCandidates(
   const swapped = closePlacements(buildInput("compact-prefix"));
   if (registers === undefined || swapped.some(({ kind }) => kind === "failure"))
     return [...sample, ...ordinary, ...swapped];
-  return [...sample, ...ordinary, ...swapped, ...closePlacements(buildInput("register-state"))];
+  const held = closePlacements(buildInput("register-state"));
+  if (
+    tight === undefined ||
+    isDeepStrictEqual(tight, registers.functions) ||
+    held.some(({ kind }) => kind === "failure")
+  )
+    return [...sample, ...ordinary, ...swapped, ...held];
+  return [
+    ...sample,
+    ...ordinary,
+    ...swapped,
+    ...held,
+    ...closePlacements(buildInput("register-state", true)),
+  ];
 }

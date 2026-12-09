@@ -35,6 +35,8 @@ import { byteUnitContinuationsClose, selectByteUnitUpdates } from "./byte-unit-u
 import { selectFrameSampleDelivery } from "./frame-sample-delivery.js";
 import { compactFramePrefix } from "./frame-prefix.js";
 import { holdFrameRegisters } from "./frame-registers.js";
+import { tightenBodies } from "./block-tightening.js";
+import { provedPositionLabels } from "./register-carries.js";
 import { continuationsIgnoreState } from "./byte-update-continuations.js";
 import { inputGuardShape } from "./input-guard-shape.js";
 import { lowerInputGuardDelivery, supportTrueLabel } from "./lower-input-guard-delivery.js";
@@ -742,7 +744,22 @@ function lowerMachineProgramBody(input: MachineLoweringInput): MachineLoweringRe
                 initialInventory,
                 input.profile.cpu,
               );
-              if (held !== undefined) optimizedFunctions = held.functions;
+              if (held !== undefined) {
+                optimizedFunctions = held.functions;
+                if (input.sourceFacts.tightBodies === true)
+                  optimizedFunctions = tightenBodies(
+                    { functions: optimizedFunctions, startup: startup.startup },
+                    initialInventory,
+                    input.profile.cpu,
+                    provedPositionLabels(held.carries, [
+                      ...held.starts,
+                      ...[...prefix.starts, delivery.continuation].map(({ block, index }) => ({
+                        label: block.label,
+                        index,
+                      })),
+                    ]),
+                  );
+              }
             }
           }
         }

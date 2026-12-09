@@ -216,5 +216,8 @@ export function spriteSuffixCostFixture(room: string) {
     frameRegisters() {
       return frameEntrant(":frame-register-state");
     },
+    sheetPlacement() {
+      return frameEntrant(":frame-register-state:tight-bodies:sprite-before-suffix");
+    },
   };
 }

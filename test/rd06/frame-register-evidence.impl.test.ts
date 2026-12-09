@@ -33,7 +33,7 @@ it("reports locals held only in Y as unavailable and the stored support after it
   const source = (await readFile(room, "utf8")).replace("module Room", "module Game");
   const { costs, debug } = await buildProfileSource(source, target, "size");
   expect(profileRecords(costs.decisions)[0]?.selectedCandidateId).toMatch(
-    /:frame-register-state$/u,
+    /:frame-register-state:tight-bodies:sprite-before-suffix$/u,
   );
   const unavailable = { kind: "unavailable", reason: "notMaterialized" };
   for (const [scope, declaration] of [
