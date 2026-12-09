@@ -1,7 +1,7 @@
 # Ledge Room remaining size levers: design
 
-> **Status**: Draft for independent challenge and preflight. No production code
-> until the user approves the design (AR-5, AR-12).
+> **Status**: Approved (AR-14); revised after independent challenge; in
+> preflight.
 > **Baseline**: public `size` 1,333 B at `3190fa3c`, SHA-256
 > `17f07c15fded04d896828bb0a8dc82e1caf813a17c6b6bc4b9fa677ed2e972e2`. Expert
 > reference 1,106 B. Gap **227 B**.
@@ -65,22 +65,37 @@ still exists. Choosing the subset after final body sizes therefore lets rows
 
 ## Sequencing
 
+Revised after the independent challenge (see the reconciliation below).
+
 | Step | Content | Witness | Expected |
 |---|---|---|---:|
-| S1 | Placement by subset sum, plus row 1 | `< 1333` | about 1,322 B |
-| S2 | Row 3, zero page residency of hot globals | `< S1` | about 1,280 B |
-| S3 | Rows 4 and 5 under AR-13 | `< S2` | about 1,245 B |
-| S4 | Row 2 contracts, re-measured after S3 | `< S3` | about 1,230 B |
-| S5 | Row 6, separately designed and approved | `< S4` | about 1,200 B |
-| S6 | Measure row 7 and bring the closure decision | ST-10 | — |
+| S1 | Placement by subset sum, plus NMOS `INC`/`DEC` for the five unit updates | `< 1333` | about 1,313 B |
+| S2 | Call-first comparison and guarded evaluation of `supported` | `< S1` | about 1,290 B |
+| S3 | Zero page residency of hot globals in already-borrowed bytes | `< S2` | about 1,255 B |
+| S4 | Local forms (row 1) and `main` falling into `finishRoom` | `< S3` | about 1,240 B |
+| S5 | Private flag returns, only if still worthwhile after S4 | `< S4` | measured then |
+| S6 | Plain state held in registers across calls, separately designed | `< S5` | about 1,215 B |
+| S7 | Measure row 7 and bring the closure decision | ST-10 | — |
 
 Every step ships as a new size candidate beside a byte-identical incumbent,
 keeps `none`, `balanced` and `speed` byte-identical, and follows the standing
 oracle authority (AR-10) and review access (AR-11).
 
+## Challenge reconciliation
+
+| Finding | Disposition |
+|---|---|
+| Placement alone saves nothing today; pair it with the largest low-risk saving. | Adopted: S1 is placement plus `INC`/`DEC` (4 B per site, five sites, all before the sheet). |
+| Use general, proof-gated capabilities rather than Ledge-Room-shaped matchers. | Adopted for the rewrite code. Candidate gates stay as they are; widening them is tracked separately, like #246. |
+| Naive lazy evaluation of `supported` is wrong: it reads the column before horizontal movement, and its use follows that movement. | Adopted: guarded evaluation tests the fire edge first, then computes support before movement, as the reference does. Required controls: fresh fire moving 11→10 and 10→11 at feet 17. |
+| An unmaterialized home is not a free byte. | Adopted: promoted globals own their bytes permanently before SFA closes again and never overlay a certified local home. Capture addresses, order and clocks stay identical; latch-444 replay is required. |
+| Keep absolute initializer stores at first; extend startup authentication narrowly. | Adopted for S3's first cut. |
+| The reference's 17 B `floor_at` uses a different contract (carry result, global feet, register column). | Noted: no direct 4 B there. Flag returns move to S5 and are re-measured. |
+| `main` falling into a non-returning callee extends the existing tail-transfer machinery; a non-adjacent `JMP` saves nothing. | Adopted for S4, with packing priced. |
+
 ## Seams
 
-### S1 placement
+### Placement
 
 Paths are under `packages/compiler/src/`.
 
@@ -104,7 +119,7 @@ check: every body keeps its internal block offsets, and every fixed body keeps
 its address. Only the top choice is closed, to keep closure count flat; the
 existing ordinary and suffix placements remain the feasible incumbents.
 
-### S2 zero page residency
+### Zero page residency
 
 | Fact | Evidence |
 |---|---|
@@ -136,7 +151,7 @@ a separate, later choice because it changes capture timing.
 Expected for Ledge Room: `feet`, `playerColumn`, `enemyColumn` and `jumpSteps`
 into `$06/$07/$09/$0B`, 42 accesses, about −42 B (initializer stores included).
 
-### S3 plain RAM under AR-13
+### Plain RAM under AR-13
 
 | Fact | Evidence |
 |---|---|
@@ -159,11 +174,14 @@ Shape:
   `g`, is not `opaque` and no interrupt domain writes `g`, evaluate the call
   first and compare against `g` with the mirrored predicate. This removes
   the pre-call copy and its temporary (MC-001, about −16 B).
-- **Lazy Boolean:** a local Boolean of pure plain-RAM reads and calls with no
-  write effects, used once as the last operand of `&&`, is evaluated at that
-  use. This removes the `supported` home and its stores (G5).
+- **Guarded Boolean:** a local Boolean of plain-RAM reads and calls without
+  write effects, used once as the last operand of an `&&` whose earlier
+  operands do not depend on it, is computed only when those operands hold.
+  The computation stays at its original program point relative to every
+  write of the values it reads; only the demand test moves ahead of it. This
+  removes the `supported` home and its stores (G5).
 
-### S4 private call contracts
+### Private call contracts
 
 No register-argument or flag-return ABI exists; every scalar argument is
 stored to its parameter home before `JSR` (`machine/lower-call.ts:154–163,
@@ -176,7 +194,7 @@ plus a proof that the callee never returns; the spec oracle's `finishRoom`
 label survives. Both are re-measured after S3 because the call-first
 comparison overlaps the flag return.
 
-### S5 state across calls
+### State across calls
 
 Retention across calls exists only for caller-owned, non-persistent homes
 (`machine/call-register-retention.ts:217–350`); globals always lower as labels
