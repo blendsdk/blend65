@@ -34,6 +34,7 @@ import { lowerActorPublication } from "./lower-actor-publication.js";
 import { byteUnitContinuationsClose, selectByteUnitUpdates } from "./byte-unit-updates.js";
 import { selectFrameSampleDelivery } from "./frame-sample-delivery.js";
 import { compactFramePrefix } from "./frame-prefix.js";
+import { holdFrameRegisters } from "./frame-registers.js";
 import { continuationsIgnoreState } from "./byte-update-continuations.js";
 import { inputGuardShape } from "./input-guard-shape.js";
 import { lowerInputGuardDelivery, supportTrueLabel } from "./lower-input-guard-delivery.js";
@@ -732,8 +733,18 @@ function lowerMachineProgramBody(input: MachineLoweringInput): MachineLoweringRe
               ...prefix.starts,
               delivery.continuation,
             ])
-          )
+          ) {
             optimizedFunctions = prefix.functions;
+            if (input.sourceFacts.frameDelivery === "register-state") {
+              const held = holdFrameRegisters(
+                { functions: optimizedFunctions, startup: startup.startup },
+                input.sourceFacts,
+                initialInventory,
+                input.profile.cpu,
+              );
+              if (held !== undefined) optimizedFunctions = held.functions;
+            }
+          }
         }
       }
     }

@@ -790,7 +790,7 @@ export function deriveDebugRecords(input: DebugDerivationInput): DerivedDebugRec
       // The RAM reservation still belongs in the memory ledger.
       const notMaterialized =
         machine?.executionContext?.domain === "main" &&
-        (machine.unmaterializedInputStage === request.id ||
+        (machine.unmaterializedHomes?.includes(request.id) === true ||
           (request.binding !== null &&
             unmaterializedBindings.has(bindingIdentityKey(request.binding))) ||
           (request.value !== null && unmaterializedValues.has(request.value)));
@@ -854,7 +854,12 @@ export function deriveDebugRecords(input: DebugDerivationInput): DerivedDebugRec
           : request.value === null
             ? undefined
             : guardCaptureStores.get(request.value);
-      if (initialization !== undefined && machine?.executionContext?.domain === "main") {
+      // A guard value kept only in a register never reaches its home.
+      if (
+        initialization !== undefined &&
+        !notMaterialized &&
+        machine?.executionContext?.domain === "main"
+      ) {
         const materializedAt = guardMaterializationStart(machine, initialization, home.address);
         if (materializedAt === undefined)
           throw new Error("Saved-input guard has no final debug materialization");

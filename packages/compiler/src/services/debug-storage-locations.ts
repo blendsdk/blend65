@@ -283,7 +283,7 @@ export function guardMaterializationStart(
     for (const instruction of block.instructions) {
       end += instruction.cost.bytes;
       if (
-        instruction.opcode === "sta" &&
+        ["sta", "stx", "sty"].includes(instruction.opcode) &&
         instruction.operand?.kind === "absolute" &&
         instruction.operand.value === address &&
         sameSpan(instruction.source, source)

@@ -212,6 +212,12 @@ export function validateInputGuardDelivery(input: FinalObserverInput): ResidualF
     );
     const captured = snapshot === undefined ? undefined : homes.get(snapshot.id);
     const support = bindingHome(shape.supportStore.place.root, source.id, true);
+    // The register form builds support in Y across the call and fire in Y
+    // until its source assignment; both still use the original sample bytes.
+    const registers = facts?.frameDelivery === "register-state";
+    const fireTrue = blocks.get(`${join.label}.boolean.fire.true`);
+    const leftTest = registers ? blocks.get(`${join.label}.boolean.fire.next`) : join;
+    const gateLoad = entry.instructions[registers ? 1 : 0];
     if (
       gate?.kind !== "load" ||
       firstArgument?.kind !== "load" ||
@@ -220,9 +226,11 @@ export function validateInputGuardDelivery(input: FinalObserverInput): ResidualF
       second === undefined ||
       callee === undefined ||
       extraCallees.length !== 0 ||
-      entry.instructions.length !== 1 ||
-      !absolute(entry.instructions[0], "lda", bindingHome(gate.place.root, source.id)) ||
-      !branchTo(blocks, entry, "bne", bypass.label, callBlock.label) ||
+      leftTest === undefined ||
+      entry.instructions.length !== (registers ? 2 : 1) ||
+      (registers && !immediate(entry.instructions[0], "ldy", 0)) ||
+      !absolute(gateLoad, "lda", bindingHome(gate.place.root, source.id)) ||
+      !branchTo(blocks, entry, "bne", registers ? join.label : bypass.label, callBlock.label) ||
       callBlock.instructions.length !== 8 ||
       !absolute(
         callBlock.instructions[0],
@@ -244,17 +252,21 @@ export function validateInputGuardDelivery(input: FinalObserverInput): ResidualF
       !absolute(callBlock.instructions[5], "sta", bindingHome(second.id, called!.id, true)) ||
       !absolute(callBlock.instructions[6], "jsr", callee.origin) ||
       !absolute(callBlock.instructions[7], "cmp", captured) ||
-      !branchTo(blocks, callBlock, "bne", bypass.label, yes.label) ||
-      bypass.instructions.length !== 1 ||
-      !immediate(bypass.instructions[0], "lda", 0) ||
-      !transfersTo(blocks, bypass, join.label) ||
-      yes.instructions.length !== 1 ||
-      !immediate(yes.instructions[0], "lda", 1) ||
-      !(
-        transfersTo(blocks, yes, join.label) ||
-        branchTo(blocks, yes, "bne", join.label, bypass.label)
-      ) ||
-      !absolute(join.instructions[0], "sta", support)
+      !(registers
+        ? branchTo(blocks, callBlock, "bne", join.label, yes.label) &&
+          yes.instructions.length === 1 &&
+          yes.instructions[0]?.opcode === "iny" &&
+          transfersTo(blocks, yes, join.label) &&
+          absolute(join.instructions[0], "sty", support)
+        : branchTo(blocks, callBlock, "bne", bypass.label, yes.label) &&
+          bypass.instructions.length === 1 &&
+          immediate(bypass.instructions[0], "lda", 0) &&
+          transfersTo(blocks, bypass, join.label) &&
+          yes.instructions.length === 1 &&
+          immediate(yes.instructions[0], "lda", 1) &&
+          (transfersTo(blocks, yes, join.label) ||
+            branchTo(blocks, yes, "bne", join.label, bypass.label)) &&
+          absolute(join.instructions[0], "sta", support))
     )
       return refuse("Saved-input support no longer preserves the exact caller capture and call");
 
@@ -275,25 +287,36 @@ export function validateInputGuardDelivery(input: FinalObserverInput): ResidualF
       return refuse("Saved-input guards lack a final bound, update or continuation");
     const column = bindingHome(shape.leftGuard.column, source.id);
     const sample = bindingHome(source.parameters[0]!.id, source.id, true);
-    const [sampleLoad, mask, leftTest] = join.instructions.slice(-3);
+    const [sampleLoad, mask, leftCompare] = leftTest.instructions.slice(-3);
     const fire = bindingHome(shape.fireStore.place.root, source.id, true);
     if (
       column === undefined ||
       !admittedRawRam({ start: column, end: column }) ||
       bindingHome(shape.leftStore.place.root, source.id, true) === undefined ||
       bindingHome(shape.rightStore.place.root, source.id, true) === undefined ||
-      join.instructions.length !== 11 ||
-      !absolute(join.instructions[1], "lda", sample) ||
-      !immediate(join.instructions[2], "and", 16) ||
-      !immediate(join.instructions[3], "cmp", 1) ||
-      !immediate(join.instructions[4], "lda", 0) ||
-      !immediate(join.instructions[5], "adc", 0) ||
-      !immediate(join.instructions[6], "eor", 1) ||
-      !absolute(join.instructions[7], "sta", fire) ||
+      !(registers
+        ? join.instructions.length === 4 &&
+          immediate(join.instructions[1], "ldy", 0) &&
+          absolute(join.instructions[2], "lda", sample) &&
+          immediate(join.instructions[3], "and", 16) &&
+          fireTrue !== undefined &&
+          branchTo(blocks, join, "bne", leftTest.label, fireTrue.label) &&
+          fireTrue.instructions.length === 1 &&
+          fireTrue.instructions[0]?.opcode === "iny" &&
+          transfersTo(blocks, fireTrue, leftTest.label) &&
+          leftTest.instructions.length === 3
+        : join.instructions.length === 11 &&
+          absolute(join.instructions[1], "lda", sample) &&
+          immediate(join.instructions[2], "and", 16) &&
+          immediate(join.instructions[3], "cmp", 1) &&
+          immediate(join.instructions[4], "lda", 0) &&
+          immediate(join.instructions[5], "adc", 0) &&
+          immediate(join.instructions[6], "eor", 1) &&
+          absolute(join.instructions[7], "sta", fire)) ||
       !absolute(sampleLoad, "lda", sample) ||
       !immediate(mask, "and", 12) ||
-      !immediate(leftTest, "cmp", 8) ||
-      !branchTo(blocks, join, "bne", right.label, leftBound.label) ||
+      !immediate(leftCompare, "cmp", 8) ||
+      !branchTo(blocks, leftTest, "bne", right.label, leftBound.label) ||
       right.instructions.length !== 1 ||
       !immediate(right.instructions[0], "cmp", 4) ||
       !branchTo(blocks, right, "bne", next.label, rightBound.label) ||
@@ -316,17 +339,26 @@ export function validateInputGuardDelivery(input: FinalObserverInput): ResidualF
     )
       return refuse("Saved-input guard changes its saved sample, bound, update or branch");
     const incoming = livePredecessors(entry.label, blocks);
-    const internalEdges = [
+    const internalEdges: readonly (readonly [MachineBlock, readonly MachineBlock[]])[] = [
       [callBlock, [entry]],
-      [bypass, [entry, callBlock, yes]],
-      [yes, [callBlock]],
-      [join, [bypass, yes]],
-      [right, [join]],
-      [leftBound, [join]],
+      ...(registers && fireTrue !== undefined
+        ? ([
+            [yes, [callBlock]],
+            [join, [entry, callBlock, yes]],
+            [fireTrue, [join]],
+            [leftTest, [join, fireTrue]],
+          ] as const)
+        : ([
+            [bypass, [entry, callBlock, yes]],
+            [yes, [callBlock]],
+            [join, [bypass, yes]],
+          ] as const)),
+      [right, [leftTest]],
+      [leftBound, [leftTest]],
       [rightBound, [right]],
       [leftUpdate, [leftBound]],
       [rightUpdate, [rightBound]],
-    ] as const;
+    ];
     if (
       incoming === undefined ||
       internalEdges.some(([to, from]) =>

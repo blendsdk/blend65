@@ -165,7 +165,7 @@ export function selectFrameSampleDelivery(
   const updated: MachineFunction = Object.freeze({
     ...frame,
     blocks: Object.freeze([block, ...frame.blocks.slice(1)]),
-    unmaterializedInputStage: stageId,
+    unmaterializedHomes: Object.freeze([...(frame.unmaterializedHomes ?? []), stageId]),
   });
   const functions = Object.freeze(program.functions.map((fn) => (fn === frame ? updated : fn)));
   const { a, y, n, z } = BYTE_WINDOW_CHANGED;

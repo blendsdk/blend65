@@ -43,7 +43,7 @@ function serializedFixture(candidate: ReturnType<typeof complete>, profile: Targ
  * Close real alternatives for one room source. Production publishes only the
  * winner, so the integration test uses these assemblies to reconcile loser costs.
  * @param room The unchanged room module supplied by the integration test.
- * @returns Nine closed assemblies, with no tool invocation or publication.
+ * @returns Ten closed assemblies, with no tool invocation or publication.
  */
 export function spriteSuffixCostFixture(room: string) {
   // The existing in-memory fixture expects Game; that name does not change the workload.
@@ -183,6 +183,22 @@ export function spriteSuffixCostFixture(room: string) {
     return complete(updates);
   };
   let updates: ReturnType<typeof closeUpdates> | undefined;
+  let frames: ReturnType<typeof tryFrameDeliveryCandidates> | undefined;
+  /** Close the frame alternatives once and select one exact entrant by recipe suffix. */
+  const frameEntrant = (suffix: string) => {
+    frames ??= tryFrameDeliveryCandidates(
+      (updates ??= closeUpdates()),
+      actors,
+      checked,
+      reference,
+      optimizationFacts,
+    );
+    const selected = frames.find((trial) =>
+      (trial.kind === "complete" ? trial.value.plan : trial.plan).id.endsWith(suffix),
+    );
+    if (selected === undefined) throw new Error(`Missing frame entrant ${suffix}`);
+    return serializedFixture(complete(selected), checked.profile);
+  };
   return {
     ordinary: serializedFixture(pointers, checked.profile),
     packed: serializedFixture(earlierAbsolute, checked.profile),
@@ -195,19 +211,10 @@ export function spriteSuffixCostFixture(room: string) {
       return serializedFixture((updates ??= closeUpdates()), checked.profile);
     },
     frameDelivery() {
-      const selected = tryFrameDeliveryCandidates(
-        (updates ??= closeUpdates()),
-        actors,
-        checked,
-        reference,
-        optimizationFacts,
-      ).find((trial) =>
-        (trial.kind === "complete" ? trial.value.plan : trial.plan).id.endsWith(
-          ":frame-compact-prefix:sprite-before-suffix",
-        ),
-      );
-      if (selected === undefined) throw new Error("Missing compact frame prefix");
-      return serializedFixture(complete(selected), checked.profile);
+      return frameEntrant(":frame-compact-prefix:sprite-before-suffix");
+    },
+    frameRegisters() {
+      return frameEntrant(":frame-register-state");
     },
   };
 }

@@ -2,6 +2,8 @@ import { isDeepStrictEqual } from "node:util";
 import { continuationsIgnoreState } from "../machine/byte-update-continuations.js";
 import { byteUnitContinuationsClose, selectByteUnitUpdates } from "../machine/byte-unit-updates.js";
 import { compactFramePrefix } from "../machine/frame-prefix.js";
+import { holdFrameRegisters } from "../machine/frame-registers.js";
+import { registerObligationsClose } from "../machine/register-carries.js";
 import { selectFrameSampleDelivery } from "../machine/frame-sample-delivery.js";
 import type { MachineInstruction, MachineSourceFacts } from "../machine/machine-types.js";
 import { suffixSpriteReservation } from "./shared-storage.js";
@@ -16,7 +18,11 @@ import type {
   SizeCandidateResult,
 } from "./size-selection.js";
 
-/** Reclose direct sample delivery against the independently feasible byte-update winner. */
+/**
+ * Reclose direct sample delivery, the compact prefix in both body orders and
+ * the register-held frame state against the independently feasible
+ * byte-update winner.
+ */
 export function tryFrameDeliveryCandidates(
   base: ClosedSizeCandidate,
   beforeUpdates: ClosedSizeCandidate,
@@ -76,6 +82,15 @@ export function tryFrameDeliveryCandidates(
     );
   const originalOrder = compact(false);
   const swappedOrder = compact(true);
+  const registers =
+    originalOrder === undefined
+      ? undefined
+      : holdFrameRegisters(
+          { functions: originalOrder.functions, startup: program.startup },
+          base.plan.sourceFacts,
+          inventory,
+          checked.profile.cpu,
+        );
   const buildInput = (
     recipe: NonNullable<MachineSourceFacts["frameDelivery"]>,
   ): SizeCandidateInput => ({
@@ -94,13 +109,17 @@ export function tryFrameDeliveryCandidates(
     const result = validateApplicationCandidateStartup(base.shared, trial);
     if (result.kind !== "complete") return result;
     const { plan, pipeline, shared, observers } = result.value;
+    const recipe = plan.sourceFacts.frameDelivery;
     const prefix =
-      plan.sourceFacts.frameDelivery === "compact-prefix"
+      recipe === "compact-prefix"
         ? swappedOrder
-        : plan.sourceFacts.frameDelivery === "compact-prefix-in-source-order"
+        : recipe === "compact-prefix-in-source-order" || recipe === "register-state"
           ? originalOrder
           : undefined;
-    const expected = prefix?.functions ?? delivery.functions;
+    const expected =
+      recipe === "register-state"
+        ? registers?.functions
+        : (prefix?.functions ?? delivery.functions);
     const final = shared.layout.program;
     const block = final.functions.find(({ id }) => id === delivery.frame)?.blocks[0];
     const [sample, feet, capture, parameter, call] = block?.instructions ?? [];
@@ -121,16 +140,25 @@ export function tryFrameDeliveryCandidates(
     const blocks = new Map(
       final.functions.flatMap(({ blocks }) => blocks.map((block) => [block.label, block] as const)),
     );
+    // A difference after a block's last instruction stays there when a later
+    // register rewrite shortens the same block's earlier instructions.
     const starts = expectedStarts.flatMap((position) => {
       const placed = blocks.get(position.block.label);
-      return placed?.instructions.length !== position.block.instructions.length
-        ? []
-        : [{ ...position, block: placed }];
+      const atEnd = position.index === position.block.instructions.length;
+      if (
+        placed === undefined ||
+        (!atEnd && placed.instructions.length !== position.block.instructions.length)
+      )
+        return [];
+      return [
+        { ...position, block: placed, index: atEnd ? placed.instructions.length : position.index },
+      ];
     });
     // The closed original-sprite observer excludes raw and typed accesses to
     // this part of zero page. A different home would need its own observer proof.
     if (
       observers.originalSpriteLayout &&
+      expected !== undefined &&
       isDeepStrictEqual(pipeline.lowered.program.functions, expected) &&
       isDeepStrictEqual(pipeline.lowered.program.requiredStorage, program.requiredStorage) &&
       block !== undefined &&
@@ -147,7 +175,9 @@ export function tryFrameDeliveryCandidates(
       boundByte(parameter, "sty", argument.address) &&
       starts.length === expectedStarts.length &&
       byteUnitContinuationsClose(final, updates.sites) &&
-      continuationsIgnoreState(final, starts)
+      continuationsIgnoreState(final, starts) &&
+      (recipe !== "register-state" ||
+        (registers !== undefined && registerObligationsClose(final, registers)))
     )
       return result;
     return Object.freeze({
@@ -179,5 +209,8 @@ export function tryFrameDeliveryCandidates(
   const ordinary = closePlacements(buildInput("compact-prefix-in-source-order"));
   if (swappedOrder === undefined || ordinary.some(({ kind }) => kind === "failure"))
     return [...sample, ...ordinary];
-  return [...sample, ...ordinary, ...closePlacements(buildInput("compact-prefix"))];
+  const swapped = closePlacements(buildInput("compact-prefix"));
+  if (registers === undefined || swapped.some(({ kind }) => kind === "failure"))
+    return [...sample, ...ordinary, ...swapped];
+  return [...sample, ...ordinary, ...swapped, ...closePlacements(buildInput("register-state"))];
 }
