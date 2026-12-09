@@ -27,7 +27,7 @@ Serial VICE 3.10 against S2:
 | Run | Result |
 |---|---|
 | Fixed 28-update win | Pass; largest raster span 9 lines (S2: 10) |
-| Nine globals at 30 frame entries and the win; screen; Color RAM | Identical to S1 and S2 |
+| Nine globals at 28 frame entries and the win; screen; Color RAM | Identical to S1 and S2 |
 | Ordered device, capture and screen differential | Identical, including the startup capture reads of the four bytes |
 | Matched entry, stock and retained latch-444 NMI | Identical: DDRA `$84`, handler `$87`, ICR `$81` |
 
@@ -55,6 +55,24 @@ under `packages/compiler/src/`.
 The alternative of keeping the homes reserved and overlaying the globals on
 them is the case the challenge ruled out ("an unmaterialized home is not a
 free byte").
+
+## Observed: the existing `zeropage` route
+
+Scratch copies of the room declare globals in a Spec 4.0 `zeropage { }`
+block, the only existing zero page route, and build `size`:
+
+| Source change | `size` | Selected |
+|---|---|---|
+| none | 1,297 B | full recipe chain |
+| one initialized global (`enemyColumn` or `feet`) | 2,380 B | `canonical`: every size candidate fails startup authentication |
+| all four hot globals, initialized | 2,395 B | `canonical` |
+| `jumpSteps` without an initializer | 1,473 B | loses `two-pointers`, `direct-actor-publication`, `byte-unit-updates` and the frame recipes |
+
+The uninitialized variant passes startup, which isolates the initializer
+store as the startup cause. The idiomatic source form therefore costs 176 to
+1,098 B today. This is a defect independent of automatic promotion, filed as
+[#249](https://github.com/blendsdk/blend65/issues/249) with the measured path
+to the win.
 
 ## Decision rule outcome
 

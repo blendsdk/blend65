@@ -65,7 +65,7 @@ Serial VICE 3.10 on the exact image:
 |---|---|
 | Fixed 28-update win, incumbent and selected | Both pass; largest raster span 10 lines in both |
 | Ordered effect differential | Every device, capture, screen and Color RAM event identical in order; plain game RAM events 1,050 → 904 (the removed copies, AR-13) |
-| Plain RAM values, 1,333 B baseline, S1 and selected | All nine globals identical at each of the 30 frame entries and at the win; visible screen and Color RAM identical; sprite pointers differ only by the sheet move (`$2f/$31` → `$2b/$2d`) |
+| Plain RAM values, 1,333 B baseline, S1 and selected | All nine globals identical at each of the 28 frame entries and at the win; visible screen and Color RAM identical; sprite pointers differ only by the sheet move (`$2f/$31` → `$2b/$2d`) |
 | Matched entry, stock and retained latch-444 NMI | Identical: stock DDRA `$A4`; latch-444 handled once, application `$84`, handler `$87`, ICR `$81` |
 
 The status is **VICE-verified / hardware-unverified**.
