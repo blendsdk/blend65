@@ -32,6 +32,9 @@ import { foldShiftHome } from "./optimization-shift-home.js";
 import { actorEnemyCapture, actorPublicationShape } from "./actor-publication-shape.js";
 import { lowerActorPublication } from "./lower-actor-publication.js";
 import { byteUnitContinuationsClose, selectByteUnitUpdates } from "./byte-unit-updates.js";
+import { selectFrameSampleDelivery } from "./frame-sample-delivery.js";
+import { compactFramePrefix } from "./frame-prefix.js";
+import { continuationsIgnoreState } from "./byte-update-continuations.js";
 import { inputGuardShape } from "./input-guard-shape.js";
 import { lowerInputGuardDelivery, supportTrueLabel } from "./lower-input-guard-delivery.js";
 import { retainFixedHighAddress } from "./fixed-address-retention.js";
@@ -704,6 +707,35 @@ function lowerMachineProgramBody(input: MachineLoweringInput): MachineLoweringRe
         )
       )
         optimizedFunctions = updates.functions;
+    }
+
+    if (input.sourceFacts?.frameDelivery !== undefined) {
+      const delivery = selectFrameSampleDelivery(
+        { functions: optimizedFunctions, startup: startup.startup },
+        input.sourceFacts,
+        initialInventory,
+        input.profile,
+      );
+      if (delivery !== undefined) {
+        optimizedFunctions = delivery.functions;
+        if (input.sourceFacts.frameDelivery !== "sample") {
+          const prefix = compactFramePrefix(
+            { functions: optimizedFunctions, startup: startup.startup },
+            delivery.frame,
+            input.sourceFacts,
+            input.profile.cpu,
+            input.sourceFacts.frameDelivery === "compact-prefix",
+          );
+          if (
+            prefix !== undefined &&
+            continuationsIgnoreState({ functions: prefix.functions, startup: startup.startup }, [
+              ...prefix.starts,
+              delivery.continuation,
+            ])
+          )
+            optimizedFunctions = prefix.functions;
+        }
+      }
     }
 
     const uniqueRequests = new Map<string, StorageRequest>();

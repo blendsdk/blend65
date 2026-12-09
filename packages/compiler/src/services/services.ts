@@ -46,6 +46,7 @@ import {
 import { tryRetainedAddressFallback } from "./size-fallback-address.js";
 import { tryActorPublicationCandidates } from "./size-actor-publication.js";
 import { tryByteUnitUpdateCandidates } from "./size-byte-unit-updates.js";
+import { tryFrameDeliveryCandidates } from "./size-frame-delivery.js";
 import type {
   SizeCostSourceSite,
   SizeCostVector,
@@ -1068,6 +1069,7 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
         }
         if (actorWinner !== undefined) {
           if (isCancelled(options.signal)) return { kind: "failure", failure: cancelled() };
+          let updateWinner: ClosedSizeCandidate | undefined;
           for (const result of tryByteUnitUpdateCandidates(
             actorWinner,
             source.value,
@@ -1078,8 +1080,32 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
             if (
               result.kind === "rejected" ||
               result.value.cost.programBytes < actorWinner.cost.programBytes
-            )
+            ) {
               recordCandidate(result);
+              if (
+                result.kind === "complete" &&
+                (updateWinner === undefined ||
+                  result.value.cost.programBytes < updateWinner.cost.programBytes)
+              )
+                updateWinner = result.value;
+            }
+          }
+          if (updateWinner !== undefined) {
+            if (isCancelled(options.signal)) return { kind: "failure", failure: cancelled() };
+            for (const result of tryFrameDeliveryCandidates(
+              updateWinner,
+              actorWinner,
+              source.value,
+              reference,
+              sizeFacts,
+            )) {
+              if (result.kind === "failure") return { kind: "failure", failure: result.failure };
+              if (
+                result.kind === "rejected" ||
+                result.value.cost.programBytes < updateWinner.cost.programBytes
+              )
+                recordCandidate(result);
+            }
           }
         }
       }

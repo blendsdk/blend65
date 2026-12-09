@@ -1,5 +1,6 @@
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import type { BindingId } from "../frontend/semantic-types.js";
+import { continuationsIgnoreState } from "../machine/byte-update-continuations.js";
 import { asynchronousWritersPossible } from "../machine/fixed-loop-selection.js";
 import { inputGuardShape } from "../machine/input-guard-shape.js";
 import {
@@ -8,7 +9,7 @@ import {
   machineSuccessors,
 } from "../machine/lower-control.js";
 import { supportTrueLabel } from "../machine/lower-input-guard-delivery.js";
-import type { MachineBlock, MachineInstruction } from "../machine/machine-types.js";
+import type { MachineBlock, MachineInstruction, MachineProgram } from "../machine/machine-types.js";
 import type { SourceSpan } from "../project/types.js";
 import type { SemanticBlock } from "../semantic/operations.js";
 import { admittedRawRam, failure } from "./size-observer-raw-layout.js";
@@ -18,6 +19,15 @@ import type { FinalObserverInput } from "./size-observers.js";
 /** Match timestamps in the certified lifetime without depending on span object reuse. */
 function sameSpan(left: SourceSpan, right: SourceSpan): boolean {
   return left.sourceId === right.sourceId && left.start === right.start && left.end === right.end;
+}
+
+/** Recheck saved-guard state through the actual calls and returns in a frame recipe. */
+export function frameGuardContinuationCloses(
+  program: Pick<MachineProgram, "functions" | "startup">,
+  next: MachineBlock,
+): boolean {
+  const { a, n, z, c } = BYTE_WINDOW_CHANGED;
+  return continuationsIgnoreState(program, [{ block: next, index: 0, changed: a | n | z | c }]);
 }
 
 /** After physical placement an empty control label may have been bypassed. */
@@ -327,8 +337,14 @@ export function validateInputGuardDelivery(input: FinalObserverInput): ResidualF
     )
       return refuse("Saved-input guard can be reached without its original producer");
     const { a, n, z, c } = BYTE_WINDOW_CHANGED;
-    if (!byteContinuationQuery(blocks, { registers: [], flags: [] })(next.label, 0, a | n | z | c))
-      return refuse("Saved-input guard leaves an observable register or status change");
+    const changed = a | n | z | c;
+    // The compact unsigned nonzero test no longer defines carry. Count the
+    // actual callees and returns if carry survives to a call or return edge.
+    const settled =
+      facts?.frameDelivery === undefined
+        ? byteContinuationQuery(blocks, { registers: [], flags: [] })(next.label, 0, changed)
+        : frameGuardContinuationCloses(layout.program, next);
+    if (!settled) return refuse("Saved-input guard leaves an observable register or status change");
   }
   return null;
 }

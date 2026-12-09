@@ -181,6 +181,8 @@ export interface MachineSourceFacts {
   readonly actorPublication?: SemanticFunction;
   /** Offer exact ordinary byte unit updates as a separate size construction. */
   readonly byteUnitUpdates?: true;
+  /** Offer direct input delivery alone or with a compact prefix in either body order. */
+  readonly frameDelivery?: "sample" | "compact-prefix-in-source-order" | "compact-prefix";
   /** Object-only canonical ABI scope; never activates complement, loop or optimizer admission. */
   readonly objectOnly?: true;
   /** Immutable function keys avoid deriving or scanning source facts per machine variant. */
@@ -674,6 +676,8 @@ export interface MachineFunction {
   readonly byteAvailabilityProofs?: readonly ByteAvailabilityProof[];
   /** One original byte local whose selected index and debugger range must be validated. */
   readonly retainedIndexLocal?: RetainedIndexLocal;
+  /** Private input staging whose certified RAM slot no longer receives the value. */
+  readonly unmaterializedInputStage?: string;
   /** One local held in A from the fixed read through two ordered byte writes. */
   readonly retainedByteCapture?: {
     /** The original source binding, whose reserved home no longer contains the value. */

@@ -81,6 +81,7 @@ function sameStoreEnvelope(
 function pointerFillFailure(
   input: FinalObserverInput,
   fill: OrderedScreenFill,
+  preheader: MachineBlock | undefined,
   setup: MachineBlock,
   work: readonly MachineBlock[],
   actual: ReadonlyMap<string, MachineBlock>,
@@ -138,6 +139,23 @@ function pointerFillFailure(
   const [screenWrite, colorWrite] = fill.writes;
   const [zero, screenLow, colorLow, seedScreen, screenPage, seedColor, colorPage] =
     setup.instructions;
+  // TAY is an exact zero seed only with one incoming edge and a zero
+  // accumulator at the end of that predecessor. Stores preserve A.
+  const carriesZero =
+    implied(zero, "tay") &&
+    preheader !== undefined &&
+    jumps(preheader, setup.label) &&
+    ![...actual.values()].some(
+      (block) =>
+        block !== preheader &&
+        block !== setup &&
+        machineSuccessors(block).some((label) => reachesLabel(label, setup.label, actual)),
+    ) &&
+    immediate(
+      preheader.instructions.findLast(({ opcode }) => opcode !== "sta"),
+      "lda",
+      0,
+    );
   if (
     work.length !== 4 ||
     advance === undefined ||
@@ -145,7 +163,7 @@ function pointerFillFailure(
     low === undefined ||
     high === undefined ||
     setup.instructions.length !== 7 ||
-    !immediate(zero, "ldy", 0) ||
+    (!immediate(zero, "ldy", 0) && !carriesZero) ||
     !zp(screenLow, "sty", screen) ||
     !zp(colorLow, "sty", color) ||
     !immediate(seedScreen, "ldx", screenWrite.base >> 8) ||
@@ -304,7 +322,16 @@ export function validateScreenFills(
         return unsupported("Screen fill can be entered without initializing its index");
     }
     if (usePointers) {
-      const reason = pointerFillFailure(input, expected, setup, work, actual, exit, covered);
+      const reason = pointerFillFailure(
+        input,
+        expected,
+        preheader === undefined ? undefined : actual.get(preheader),
+        setup,
+        work,
+        actual,
+        exit,
+        covered,
+      );
       if (reason !== null) return unsupported(reason);
       blocks.add(loop.header);
       blocks.add(loop.body);

@@ -34,7 +34,7 @@ it("clears the first pointer's carry before delivering the second pointer", asyn
         expect.objectContaining({
           id: "size.whole-program",
           selectedCandidateId: expect.stringMatching(
-            /:direct-actor-publication:byte-unit-updates:sprite-before-suffix$/u,
+            /:direct-actor-publication:byte-unit-updates:frame-compact-prefix:sprite-before-suffix$/u,
           ),
         }),
       ]),

@@ -790,8 +790,9 @@ export function deriveDebugRecords(input: DebugDerivationInput): DerivedDebugRec
       // The RAM reservation still belongs in the memory ledger.
       const notMaterialized =
         machine?.executionContext?.domain === "main" &&
-        ((request.binding !== null &&
-          unmaterializedBindings.has(bindingIdentityKey(request.binding))) ||
+        (machine.unmaterializedInputStage === request.id ||
+          (request.binding !== null &&
+            unmaterializedBindings.has(bindingIdentityKey(request.binding))) ||
           (request.value !== null && unmaterializedValues.has(request.value)));
       const retainedCapture =
         machine === undefined ? null : retainedByteCaptureLocations(machine, request);

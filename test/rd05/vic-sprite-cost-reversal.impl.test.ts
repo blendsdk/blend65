@@ -44,6 +44,7 @@ it("publishes the closed winner when padding reverses the code-only ranking", as
     const guards = await assemble(root, "earlier-saved-input-guards", contenders.guards);
     const actors = await assemble(root, "direct-actor-publication", contenders.actors);
     const byteUpdates = await assemble(root, "packed-byte-unit-updates", contenders.byteUpdates());
+    const frame = await assemble(root, "compact-frame-prefix", contenders.frameDelivery());
     expect(ordinary.code).toBeLessThan(packed.code);
     expect(ordinary.fill).toBeGreaterThan(packed.fill);
     expect(ordinary.bytes.length).toBeGreaterThan(packed.bytes.length);
@@ -66,7 +67,9 @@ it("publishes the closed winner when padding reverses the code-only ranking", as
     expect(published.length).toBeLessThan(guards.bytes.length);
     expect(actors.bytes).toHaveLength(1409);
     expect(published.length).toBeLessThan(actors.bytes.length);
-    expect(published.equals(byteUpdates.bytes)).toBe(true);
+    expect(byteUpdates.bytes).toHaveLength(1397);
+    expect(published.length).toBeLessThan(byteUpdates.bytes.length);
+    expect(published.equals(frame.bytes)).toBe(true);
     const costs: unknown = JSON.parse(await readFile(join(directory, ".costs.json"), "utf8"));
     const entrant = (suffix: RegExp, prg: Buffer) =>
       expect.objectContaining({
@@ -84,8 +87,10 @@ it("publishes the closed winner when padding reverses the code-only ranking", as
       /:comparison-tail-return:held-raw-rows:saved-input-guards:sprite-before-suffix$/u;
     const actorIncumbent =
       /:comparison-tail-return:held-raw-rows:saved-input-guards:direct-actor-publication$/u;
-    const selected =
+    const updateIncumbent =
       /:comparison-tail-return:held-raw-rows:saved-input-guards:direct-actor-publication:byte-unit-updates:sprite-before-suffix$/u;
+    const selected =
+      /:comparison-tail-return:held-raw-rows:saved-input-guards:direct-actor-publication:byte-unit-updates:frame-compact-prefix:sprite-before-suffix$/u;
     expect(costs).toMatchObject({
       decisions: [
         {
@@ -99,7 +104,8 @@ it("publishes the closed winner when padding reverses the code-only ranking", as
             entrant(rowIncumbent, rows.bytes),
             entrant(guardIncumbent, guards.bytes),
             entrant(actorIncumbent, actors.bytes),
-            entrant(selected, byteUpdates.bytes),
+            entrant(updateIncumbent, byteUpdates.bytes),
+            entrant(selected, frame.bytes),
           ]),
         },
       ],

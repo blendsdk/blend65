@@ -325,6 +325,7 @@ export function validateMachineSourceFacts(input: MachineLoweringInput): void {
       facts.spritePointers !== undefined ||
       facts.actorPublication !== undefined ||
       facts.byteUnitUpdates !== undefined ||
+      facts.frameDelivery !== undefined ||
       ![...facts.functions.values()].some((entry) => entry.storage !== undefined) ||
       [...facts.functions.values()].some((entry) => entry.complements !== undefined))
   )
