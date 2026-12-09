@@ -34,8 +34,13 @@ function moduleByte(
     : undefined;
 }
 
-/** Ordinary module bytes and the plain main-domain void bodies whose unit updates may change form. */
-function unitUpdateScope(program: WholeProgram) {
+/**
+ * Ordinary module bytes and the plain main-domain void bodies whose code may
+ * change how it reads or updates them. Undefined when an interrupt route or an
+ * outside entry could write program storage between two instructions.
+ * @param program Checked source.
+ */
+export function ordinaryByteScope(program: WholeProgram) {
   if (asynchronousWritersPossible(program)) return;
   const bytes = new Set(
     program.semantic.globals
@@ -83,7 +88,7 @@ export function selectByteUnitUpdates(
   cpu: CpuFacts,
 ) {
   const sites: ByteUnitUpdate[] = [];
-  const scope = unitUpdateScope(program);
+  const scope = ordinaryByteScope(program);
   if (scope === undefined) return { functions, sites };
   const selected = functions.map((fn) => {
     if (!scope.owns(fn)) return fn;
@@ -221,7 +226,7 @@ export function memoryUnitUpdates(
   keep: ReadonlySet<string>,
 ) {
   const sites: ByteUnitUpdate[] = [];
-  const scope = unitUpdateScope(program);
+  const scope = ordinaryByteScope(program);
   if (scope === undefined) return { functions, sites };
   const selected = functions.map((fn) => {
     if (!scope.owns(fn)) return fn;

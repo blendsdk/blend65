@@ -2,6 +2,7 @@ import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import type { BindingId } from "../frontend/semantic-types.js";
 import { continuationsIgnoreState } from "../machine/byte-update-continuations.js";
 import { asynchronousWritersPossible } from "../machine/fixed-loop-selection.js";
+import { callLeavesGlobal } from "../machine/call-first-comparisons.js";
 import { inputGuardShape } from "../machine/input-guard-shape.js";
 import {
   BYTE_WINDOW_CHANGED,
@@ -211,6 +212,18 @@ export function validateInputGuardDelivery(input: FinalObserverInput): ResidualF
         request.lifetime.callsCrossed.some((span) => sameSpan(span, shape.call.span)),
     );
     const captured = snapshot === undefined ? undefined : homes.get(snapshot.id);
+    const capturedByte = bindingHome(shape.capture.place.root, source.id);
+    // The comparison may read the module byte itself after the call, but only
+    // when the source proves the arguments and the callee leave it unchanged;
+    // no interrupt route exists (checked above).
+    const callFirst = callBlock.instructions.length === 6;
+    const skip = callFirst ? 0 : 2;
+    const readAfterCall =
+      program.semantic.globals.some(
+        ({ id }) => bindingIdentityKey(id) === bindingIdentityKey(shape.capture.place.root),
+      ) &&
+      [firstArgument, secondArgument].every((argument) => argument?.kind === "load") &&
+      callLeavesGlobal(program, shape.call.callee, shape.capture.place.root);
     const support = bindingHome(shape.supportStore.place.root, source.id, true);
     // The register form builds support in Y across the call and fire in Y
     // until its source assignment; both still use the original sample bytes.
@@ -231,27 +244,29 @@ export function validateInputGuardDelivery(input: FinalObserverInput): ResidualF
       (registers && !immediate(entry.instructions[0], "ldy", 0)) ||
       !absolute(gateLoad, "lda", bindingHome(gate.place.root, source.id)) ||
       !branchTo(blocks, entry, "bne", registers ? join.label : bypass.label, callBlock.label) ||
-      callBlock.instructions.length !== 8 ||
+      !(callFirst
+        ? callBlock.instructions.length === 6 && readAfterCall
+        : callBlock.instructions.length === 8 &&
+          absolute(callBlock.instructions[0], "lda", capturedByte) &&
+          absolute(callBlock.instructions[1], "sta", captured)) ||
       !absolute(
-        callBlock.instructions[0],
-        "lda",
-        bindingHome(shape.capture.place.root, source.id),
-      ) ||
-      !absolute(callBlock.instructions[1], "sta", captured) ||
-      !absolute(
-        callBlock.instructions[2],
+        callBlock.instructions[skip],
         "lda",
         bindingHome(firstArgument.place.root, source.id),
       ) ||
-      !absolute(callBlock.instructions[3], "sta", bindingHome(first.id, called!.id, true)) ||
+      !absolute(callBlock.instructions[skip + 1], "sta", bindingHome(first.id, called!.id, true)) ||
       !absolute(
-        callBlock.instructions[4],
+        callBlock.instructions[skip + 2],
         "lda",
         bindingHome(secondArgument.place.root, source.id),
       ) ||
-      !absolute(callBlock.instructions[5], "sta", bindingHome(second.id, called!.id, true)) ||
-      !absolute(callBlock.instructions[6], "jsr", callee.origin) ||
-      !absolute(callBlock.instructions[7], "cmp", captured) ||
+      !absolute(
+        callBlock.instructions[skip + 3],
+        "sta",
+        bindingHome(second.id, called!.id, true),
+      ) ||
+      !absolute(callBlock.instructions[skip + 4], "jsr", callee.origin) ||
+      !absolute(callBlock.instructions[skip + 5], "cmp", callFirst ? capturedByte : captured) ||
       !(registers
         ? branchTo(blocks, callBlock, "bne", join.label, yes.label) &&
           yes.instructions.length === 1 &&

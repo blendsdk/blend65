@@ -224,5 +224,10 @@ export function spriteSuffixCostFixture(room: string) {
         ":frame-register-state:tight-bodies:memory-unit-updates:sprite-between-bodies",
       );
     },
+    callFirstPlacement() {
+      return frameEntrant(
+        ":frame-register-state:tight-bodies:memory-unit-updates:call-first-comparisons:sprite-between-bodies",
+      );
+    },
   };
 }

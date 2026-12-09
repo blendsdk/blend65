@@ -200,6 +200,11 @@ export interface MachineSourceFacts {
    * byte into one memory `INC` or `DEC`.
    */
   readonly memoryUnitUpdates?: true;
+  /**
+   * With memory unit updates, compare a plain module byte after a call that
+   * cannot change it instead of saving it before the call.
+   */
+  readonly callFirstComparisons?: true;
   /** Object-only canonical ABI scope; never activates complement, loop or optimizer admission. */
   readonly objectOnly?: true;
   /** Immutable function keys avoid deriving or scanning source facts per machine variant. */
