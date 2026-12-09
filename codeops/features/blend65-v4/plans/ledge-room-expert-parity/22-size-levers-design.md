@@ -1,7 +1,7 @@
 # Ledge Room remaining size levers: design
 
-> **Status**: Approved (AR-14); revised after independent challenge; in
-> preflight.
+> **Status**: Approved (AR-14); revised after independent challenge and
+> preflight (PA-001–PA-006 applied).
 > **Baseline**: public `size` 1,333 B at `3190fa3c`, SHA-256
 > `17f07c15fded04d896828bb0a8dc82e1caf813a17c6b6bc4b9fa677ed2e972e2`. Expert
 > reference 1,106 B. Gap **227 B**.
@@ -59,9 +59,11 @@ Code before the 64-byte-aligned sheet must total 25 (mod 64) bytes from
 `drawRoom`, `movePlayer`, `moveEnemy` or `publishActors` becomes fill. Over
 all 256 subsets of the eight bodies, 7 give zero fill today, for example
 `{floorAt, finishRoom}` (sheet at `$09C0`) or `{main, movePlayer, moveEnemy}`
-(`$0AC0`). After removing 10, 20 or 40 B from `movePlayer`, a zero-fill subset
-still exists. Choosing the subset after final body sizes therefore lets rows
-1–6 count byte for byte.
+(`$0AC0`). After removing 10, 20 or 40 B from `movePlayer` alone, a zero-fill subset
+still exists. Zero fill is not guaranteed in general: after S1's expected
+−12 B in `movePlayer` and −8 B in `moveEnemy`, the best subset with `main`
+leaves 1 B of fill (Inference). Placement therefore selects the minimum fill
+after final body sizes, and savings count byte for byte up to that residual.
 
 ## Sequencing
 
@@ -69,7 +71,7 @@ Revised after the independent challenge (see the reconciliation below).
 
 | Step | Content | Witness | Expected |
 |---|---|---|---:|
-| S1 | Placement by subset sum, plus NMOS `INC`/`DEC` for the five unit updates | `< 1333` | about 1,313 B |
+| S1 | Placement by subset sum, plus NMOS `INC`/`DEC` for the five unit updates | `< 1333` | about 1,314 B |
 | S2 | Call-first comparison and guarded evaluation of `supported` | `< S1` | about 1,290 B |
 | S3 | Zero page residency of hot globals in already-borrowed bytes | `< S2` | about 1,255 B |
 | S4 | Local forms (row 1) and `main` falling into `finishRoom` | `< S3` | about 1,240 B |
@@ -80,6 +82,21 @@ Revised after the independent challenge (see the reconciliation below).
 Every step ships as a new size candidate beside a byte-identical incumbent,
 keeps `none`, `balanced` and `speed` byte-identical, and follows the standing
 oracle authority (AR-10) and review access (AR-11).
+
+## S1 verification packet
+
+| Gate | Content |
+|---|---|
+| Specification RED | `test/rd06/body-placement-size.spec.test.ts` (SHA-256 `fb06fa5faba71a7660d45252e5bc8d1e836bae3e8ee6afc2366150264d64417f`), implementation-blind, RED at 1,333 B and 1,412 B resident RAM before any code. |
+| Behavior oracle | Spec 4.0 wrapping byte arithmetic: for every input byte 0–255, `x + 1` and `x − 1` give the wrapped result and N/Z of that result; A, C and V differences are dead at each continuation. |
+| Assembly and cost | Each site becomes exactly `INC m` / `DEC m` (3 B absolute, 6 cycles) in place of `LDX m; INX/DEX; STX m` (7 B, 10 cycles); the access model shows one read and two writes (old, new). |
+| Negative controls | Live A or C after the update keeps the old form; MMIO, `peek`/`poke` and interrupt-reachable bytes keep the old form; a fixed-placement body is never reordered; a refused placement keeps the incumbent; any closure failure publishes nothing. |
+| Placement | Minimum-fill subset with `main` anchored; sheet inside VIC bank 0 below character ROM; only the top proposal is closed; closure count and the cost-reversal duration are recorded. |
+| Directed tests | New implementation tests for the rewrite and the subset choice; existing byte-update, frame and layout tests. |
+| Integration | The 15-file Room integration set, run once in parallel on the final tree. |
+| Serial VICE | Ledge Room win replay, actor wrap, player guard and snapshot, ordered fill, equivalent reference; matched stock and latch-444 entry replay (entry bytes may relocate); value and state differential under AR-13. |
+| Identity | `none` 2,335 B `c89bd57c…`, `balanced` and `speed` 1,589 B `cc599d2c…` unchanged; the 1,333 B incumbent stays feasible and pinned. |
+| Frozen | ST-10 run once in isolation; `spec/`, source and twin untouched. |
 
 ## Challenge reconciliation
 
@@ -142,14 +159,16 @@ Shape: omit homes the late recipes proved unmaterialized at projection; close
 SFA; take the incumbent's borrowed set; assign the hottest eligible globals to
 its free bytes; re-close through the existing shared transaction. Eligible
 globals are ordinary, non-`zeropage`, not fixed by `place(...)`, one byte, and
-not address-taken in a way that needs an absolute operand. Initializers emit
-zero page stores; the startup authentication accepts them by the same
-initializer facts; byte unit updates and other absolute-only matchers either
+not address-taken in a way that needs an absolute operand. First cut: initializer
+stores stay absolute (`STA $00nn`), so the startup authentication changes
+only to accept a certified zero page destination; byte unit updates and other absolute-only matchers either
 accept zero page operands or decline that global. Growing the borrowed set is
 a separate, later choice because it changes capture timing.
 
 Expected for Ledge Room: `feet`, `playerColumn`, `enemyColumn` and `jumpSteps`
-into `$06/$07/$09/$0B`, 42 accesses, about −42 B (initializer stores included).
+into `$06/$07/$09/$0B`, about −38 B from 38 non-initializer accesses
+(initializer stores stay absolute in the first cut), less any accesses
+already removed by S1 and S2.
 
 ### Plain RAM under AR-13
 
@@ -165,21 +184,32 @@ into `$06/$07/$09/$0B`, 42 accesses, about −42 B (initializer stores included)
 Shape:
 
 - **`INC`/`DEC`:** a byte-update variant emits memory `INC`/`DEC` for the
-  same eligible globals (and, after S2, their zero page homes). It saves
+  same eligible globals (and, after S3, their zero page homes). It saves
   4 B absolute or 3 B zero page per site. The behavior oracle is the source's
   wrapping byte result and final N/Z; the changed A/X/C/V must be dead, as
   today. The RAM trace check becomes value and state equality (AR-13).
 - **Call-first comparison:** for `g == f(…)` or `g < f(…)` where `g` is a
-  plain byte global, the callee's transitive effect summary does not write
-  `g`, is not `opaque` and no interrupt domain writes `g`, evaluate the call
-  first and compare against `g` with the mirrored predicate. This removes
-  the pre-call copy and its temporary (MC-001, about −16 B).
-- **Guarded Boolean:** a local Boolean of plain-RAM reads and calls without
-  write effects, used once as the last operand of an `&&` whose earlier
-  operands do not depend on it, is computed only when those operands hold.
-  The computation stays at its original program point relative to every
-  write of the values it reads; only the demand test moves ahead of it. This
-  removes the `supported` home and its stores (G5).
+  plain byte global, move the read of `g` past the whole crossed region (all
+  argument evaluation and the call) only when no operation in that region
+  may write `g`: the transitive effects of the callee **and** of every
+  argument expression, no `opaque` effect, no alias, and no interrupt domain
+  writing `g`. Compare with the mirrored predicate. This removes the
+  pre-call copy and its temporary (MC-001, about −16 B). Refusal controls:
+  callee writes `g`, an argument expression writes `g` (`g == f(h())`), an
+  opaque call, and the existing changing-`feet` helper keeping its snapshot.
+- **Guarded Boolean:** a local Boolean used once as the last operand of an
+  `&&` whose earlier operands do not depend on it is computed only when those
+  operands hold. The skipped computation must be non-`opaque`, free of side
+  effects, unable to trap (no checked division or other safety stop) and
+  terminating (straight-line callees only); the moved demand test must read
+  the same values at its new position. The computation stays at its original
+  point relative to every write of the values it reads. This removes the
+  `supported` home and its stores (G5). Controls: fresh fire moving 11→10 and
+  10→11 at feet 17, a checked-division operand, and an effectful demand test.
+  **Stop boundary (PA-004):** `test/rd06/frame-register-evidence.impl.test.ts`
+  asserts an available debug location for `supported` after its store.
+  Removing the store needs exact authority for that assertion, or a truthful
+  debug form that keeps it, before implementation.
 
 ### Private call contracts
 
