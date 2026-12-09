@@ -1,7 +1,8 @@
 # S4 hand probes: local forms, fallthrough and actor publication
 
-> **Status**: Probed; S4a (local forms and fallthrough) is unblocked, the
-> publication forms need oracle authority.
+> **Status**: Probed and spiked; S4a is the `floorAt` comparison, the token
+> constant and the fallthrough (1,289 B expected). The publication forms need
+> oracle authority.
 > **Baseline**: public `size` 1,297 B, SHA-256
 > `cdf5c1196b7776b1c3b5a9fc654c69c15075021b42e46ee8b4dd9855efaf3011`.
 
@@ -40,6 +41,29 @@ startup capture and as plain storage afterwards (AR-13), because the
 The frozen `ledge-room-vice` specification reads the border from the
 register at the halt label, which the fallthrough keeps, and finds the
 counted raster wait by its label, which the poll form keeps.
+
+### Observed in the compiler
+
+An env-gated spike applied each form as a late machine edit after the
+call-first comparisons, in lowering and mirrored in the frame-delivery
+service, and read the candidate's rejection reason:
+
+| Form | Bytes | Result |
+|---|---:|---|
+| `floorAt` comparison | −2 | Passes every observer: 1,294 B |
+| Token constant in X | −2 | Passes every observer: 1,294 B; both together 1,292 B |
+| `main` falls into `finishRoom` | −3 | "A caller can observe the machine state changed by direct sprite publication": the caller-state walk refuses any edge into another body (`machine/byte-update-continuations.ts:97–104`) |
+| `JMP` → `BCC` in `movePlayer` | −1 | "Saved-input guard changes its saved sample, bound, update or branch" |
+| `JMP` → `BEQ` in `moveEnemy` | −1 | "Saved-input guard leaves an observable register or status change" |
+| Raster poll | −2 | "Raster wait has unproved final poll branches" |
+| Drawing reload | −2 | "Held row has no exact X and tile setup" |
+
+On top of the two free forms, the fallthrough reaches 1,289 B and the two
+jumps 1,290 B; the raster and drawing forms change nothing after placement.
+S4a therefore takes the two free forms plus one acceptance, the fallthrough:
+the caller-state walk follows a continuation into a body that cannot return.
+The jumps, raster poll and drawing reload each need their own observer
+acceptance and are recorded on #248.
 
 ## Actor publication (MC-002)
 
