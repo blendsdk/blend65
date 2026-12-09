@@ -51,11 +51,20 @@ Independent ACME 0.97 assembly reproduces the public image, SHA-256
 | Unreachable `RTS` after the endless `finishRoom` loop | −1 | No reachable predecessor. |
 
 The sheet now starts in block `$31`, so the actor tail stores `$31/$32` and
-`$33/$34`. It still reads `animationFrame` once per pointer. Zero page,
-resident RAM, generated stack and scratch stay closed. The `remaining` and
-`fire` homes remain reserved; the debug sidecar reports both as
+`$33/$34`. It still reads `animationFrame` once per pointer. The `remaining`
+and `fire` homes remain reserved; the debug sidecar reports both as
 `notMaterialized`. `supported` is reported as unavailable before its `STY`
 and available afterwards.
+
+| Public mode | Complete PRG | ZP / resident RAM / stack / scratch |
+|---|---:|---|
+| `size`, register-held frame state | 1,345 B | 10 / 1,424 / 6 / 0 B |
+| `size`, `b5667c10` incumbent | 1,371 B | 10 / 1,450 / 6 / 0 B |
+| `balanced` and `speed`, unchanged | 1,589 B | 10 / 1,670 / 6 / 0 B |
+| `none`, unchanged | 2,335 B | 2 / 2,424 / 6 / 0 B |
+
+Resident RAM falls by exactly the 26 PRG bytes. No zero-page, stack or
+scratch byte is added; the two reserved homes keep zero page at 10 B.
 
 ## Exact runtime
 
@@ -122,7 +131,8 @@ control instructions (SF-002). The public image stayed byte-identical.
 compiler cases, then 106 on the final tree, including carry, re-entry,
 shared-callee, return and reload controls; 44 integration cases in one
 parallel run on the final tree; 41 serial VICE cases plus a final-tree serial
-subset; six exact trace runs; eight directed controls; frozen ST-10 in
+subset; a post-commit sweep of every remaining Room consumer (6 compiler,
+32 integration and 32 serial VICE cases); six exact trace runs; eight directed controls; frozen ST-10 in
 isolation. A declined control whose loop body reads the counter still
 publishes without the recipe. The cost-reversal case took 54.4 s against its
 60 s limit in the final parallel run (29.6 s alone); an earlier, busier
