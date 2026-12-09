@@ -1,7 +1,7 @@
 # Ambiguity Register: Ledge Room expert parity
 
-> **Status**: ✅ GATE PASSED — nine items resolved
-> **Last Updated**: 2026-12-07
+> **Status**: ✅ GATE PASSED — twelve items resolved
+> **Last Updated**: 2026-12-09
 
 | ID   | Category                        | Decision                                                                                                                                                                                                                                                             | Status      |
 | ---- | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
@@ -14,6 +14,9 @@
 | AR-7 | Acceptance / platform (runtime) | Adopt the recommended narrow cadence gate: four actual line-251 waits, allowing a missed physical frame only when the calibrated trace proves the active wait was blocked by stock KERNAL IRQ for the entire observation window. Every unexplained miss still fails. | ✅ Resolved |
 | AR-8 | Technical scope (runtime) | Qualify one distinct optimized alternative that preserves the incumbent's executed startup sequence, then rerun the matched retained-NMI probe before comparing size. The incumbent and qualified reference remain fixed. | ✅ Resolved |
 | AR-9 | Frozen oracle authority (runtime) | User approved changing only the Phase 2 sprite-placement test title and selected-artifact restore assertion to expect zero restore. Preserve the remaining assertions and verify nonempty restore structurally on the separately feasible earlier-sprite candidate. | ✅ Resolved |
+| AR-10 | Standing oracle authority (runtime) | User chose **Standing approval** on 2026-12-09: for each successor in this plan that passes independent ACME assembly, serial VICE and independent review, append one cost-fixture entrant and update only the winner selectors in the cost-reversal, actor-wrap and two frame-evidence tests. All existing entrants and assertions stay; frozen ST-10, `spec/`, source and twin stay untouched; each checkpoint reports the edits. | ✅ Resolved |
+| AR-11 | Review permissions (runtime) | User chose **Standing read-only** on 2026-12-09: the four independent reviewers may read the same 15 frozen expert skill paths in every review round of this plan. No write access. | ✅ Resolved |
+| AR-12 | Technical scope / escalation (runtime) | User approved taking **sheet body placement** (#247) through independent challenge and preflight and asked the agent to check and choose among the other larger steps (`floorAt` flag return, `finishRoom` fallthrough). Each design returns for approval before code (AR-5). | ✅ Resolved |
 
 ## Coverage Map
 
