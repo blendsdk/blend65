@@ -1,6 +1,6 @@
 # Ambiguity Register: Ledge Room expert parity
 
-> **Status**: ✅ GATE PASSED — twelve items resolved
+> **Status**: ✅ GATE PASSED — thirteen items resolved
 > **Last Updated**: 2026-12-09
 
 | ID   | Category                        | Decision                                                                                                                                                                                                                                                             | Status      |
@@ -17,6 +17,7 @@
 | AR-10 | Standing oracle authority (runtime) | User chose **Standing approval** on 2026-12-09: for each successor in this plan that passes independent ACME assembly, serial VICE and independent review, append one cost-fixture entrant and update only the winner selectors in the cost-reversal, actor-wrap and two frame-evidence tests. All existing entrants and assertions stay; frozen ST-10, `spec/`, source and twin stay untouched; each checkpoint reports the edits. | ✅ Resolved |
 | AR-11 | Review permissions (runtime) | User chose **Standing read-only** on 2026-12-09: the four independent reviewers may read the same 15 frozen expert skill paths in every review round of this plan. No write access. | ✅ Resolved |
 | AR-12 | Technical scope / escalation (runtime) | User approved taking **sheet body placement** (#247) through independent challenge and preflight and asked the agent to check and choose among the other larger steps (`floorAt` flag return, `finishRoom` fallthrough). Each design returns for approval before code (AR-5). | ✅ Resolved |
+| AR-13 | Behavior / observability (runtime) | User chose **Follow Spec 4.0** on 2026-12-09: ordinary RAM that is not MMIO, not reached through `peek`/`poke` and not shared with an interrupt handler follows the as-if rule. Successors may use NMOS `INC`/`DEC`, reorder or skip such reads and hold such state in registers. This narrows AR-P1's source RAM order-and-count rule. Device effects, startup captures, joystick cadence and the independent behavior and VICE oracles stay exact; the matched game-RAM trace becomes a state and value check. Each use keeps its own proof and review. | ✅ Resolved |
 
 ## Coverage Map
 
