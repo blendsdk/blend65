@@ -5,6 +5,7 @@
 
 | Path | Verdict | Reason | Lines | Date |
 |------|---------|--------|-------|------|
+| packages/compiler/src/machine/call-first-comparisons.impl.test.ts | keep-whole | One concern: the call-first rewrite and its effect proof. Every case, including the register-position block, runs through the shared 170-line fixture; a split would only export it. | 358 | 2026-12-09 |
 | packages/compiler/src/machine/lower-bounds.ts | keep-whole | One bounded ordinal lowering concern: register uses, use-site maxima and check emission share current source operations and machine value/home facts. | 914 | 2026-12-07 |
 | packages/compiler/src/machine/lower-function.ts | keep-whole | One function-lowering transaction shares current block, exact source sites and SFA demands. Sprite proof and emission already live in focused modules outside the driver. | 1366 | 2026-12-07 |
 | packages/compiler/src/machine/lower-state.ts | keep-whole | One symbolic lowering-state owner. The new check only guards the same authenticated source packet; extraction would split validation from its types without isolating runtime or target logic. | 923 | 2026-12-09 |

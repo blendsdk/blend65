@@ -3,7 +3,11 @@ import { effectFixture } from "../../test-support/size-observer-effects-fixture.
 import type { SourceSpan } from "../project/types.js";
 import type { StorageRequest } from "../storage/storage-types.js";
 import { NMOS_6510 } from "../target/nmos6510.js";
-import { callFirstComparisons, remapRegisterObligations } from "./call-first-comparisons.js";
+import {
+  callFirstComparisons,
+  callLeavesGlobal,
+  remapRegisterObligations,
+} from "./call-first-comparisons.js";
 import { bindingLabel, machineInstruction } from "./lower-control.js";
 import type { MachineBlock, MachineFunction, MachineInstruction } from "./machine-types.js";
 import { yCarriesHold } from "./register-carries.js";
@@ -228,6 +232,39 @@ describe("comparisons that read a module byte after the call", () => {
       home("cmp", "copy"),
     ];
     expect(run(context, argumentWrites).sites).toEqual([]);
+  });
+
+  it("follows calls through function values to every proved target", () => {
+    const { checked } = effectFixture(`module Game;
+let g: byte = 0;
+let hook: fn(): void = &bump;
+function bump(): void { g = 3; }
+function quiet(): void {}
+function leaf(a: byte): byte { return a; }
+function through(action: fn(): void, a: byte): byte { action(); return a; }
+function viaHook(a: byte): byte { hook(); return a; }
+function calm(action: fn(): void, a: byte): byte { action(); return a; }
+function step(): void {
+  if (g == through(&bump, 1)) { g = 0; }
+  if (g == viaHook(2)) { g = 1; }
+  if (g == leaf(3)) { g = 2; }
+  if (g == calm(&quiet, 4)) { g = 5; }
+}
+function main(): void { for (;;) { step(); } }`);
+    const program = checked.program;
+    const g = program.semantic.globals.find(({ name }) => name === "g")!.id;
+    const leaves = (name: string) =>
+      callLeavesGlobal(
+        program,
+        program.semantic.functions.find((fn) => fn.name === `Game.${name}`)!.id,
+        g,
+      );
+    // Neither caller's own summary mentions g; the writer is reached only
+    // through the parameter or the stored function value.
+    expect(leaves("through")).toBe(false);
+    expect(leaves("viaHook")).toBe(false);
+    expect(leaves("leaf")).toBe(true);
+    expect(leaves("calm")).toBe(true);
   });
 
   it("keeps the copy when an argument or the call could use the A it loaded", () => {

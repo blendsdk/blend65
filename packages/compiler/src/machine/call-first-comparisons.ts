@@ -73,25 +73,47 @@ function argumentStep(instruction: MachineInstruction, capture: string): boolean
 
 /**
  * Whether a call to one source function leaves a module variable unchanged.
- * Its transitive effects must be known, free of volatile raw memory and
- * ordered platform operations, and must not write the variable.
- * @param program Checked source with transitive effects per reachable function.
+ * Every function the call can reach must have known effects, free of volatile
+ * raw memory and ordered platform operations, that do not write the variable.
+ *
+ * Effect summaries follow direct calls only: a call through a function value
+ * contributes nothing to its caller's summary. The call graph instead lists
+ * every proved target of such a call, and an unresolved one as a callee
+ * without a summary, so walking the graph covers both and refuses the unknown.
+ * @param program Checked source with effects and the reachable call graph.
  * @param callee Source function entered by the call.
  * @param global Declaration of the module variable.
  */
 export function callLeavesGlobal(
-  program: Pick<WholeProgram, "effects">,
+  program: Pick<WholeProgram, "effects" | "callGraph">,
   callee: BindingId,
   global: BindingId,
 ): boolean {
-  const key = bindingIdentityKey(callee);
-  const effect = program.effects.find(({ function: fn }) => bindingIdentityKey(fn) === key);
-  const target = bindingIdentityKey(global);
-  return (
-    effect !== undefined &&
-    !effect.opaque &&
-    effect.writes.every(({ binding }) => bindingIdentityKey(binding) !== target)
+  const effects = new Map(
+    program.effects.map((effect) => [bindingIdentityKey(effect.function), effect]),
   );
+  const callees = new Map(
+    program.callGraph.map((node) => [bindingIdentityKey(node.function), node.callees]),
+  );
+  const target = bindingIdentityKey(global);
+  const pending = [bindingIdentityKey(callee)];
+  const seen = new Set<string>();
+  while (pending.length > 0) {
+    const key = pending.pop()!;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const effect = effects.get(key);
+    const next = callees.get(key);
+    if (
+      effect === undefined ||
+      next === undefined ||
+      effect.opaque ||
+      effect.writes.some(({ binding }) => bindingIdentityKey(binding) === target)
+    )
+      return false;
+    pending.push(...next.map(bindingIdentityKey));
+  }
+  return true;
 }
 
 /** New index for each old position `0..length` of one block; `undefined` where none survives. */

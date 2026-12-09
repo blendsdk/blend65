@@ -23,8 +23,9 @@ therefore reads `feet` itself after the call.
 With the result in A, the carry after `CLC; SBC feet` is set exactly when
 the result exceeds `feet`, the opposite of the original carry, so the branch
 flips. A, N, Z, C and V are proved dead at both successors. The copy homes
-stop receiving values; the machine-created result home is released, and
-resident RAM falls from 1,393 to 1,376 B.
+stop receiving values and the machine-created result home is released.
+Resident RAM falls from 1,393 to 1,376 B, exactly the 17 code bytes: the
+released home does not change the closed RAM total.
 
 New candidate: `…:tight-bodies:memory-unit-updates:call-first-comparisons:sprite-between-bodies`.
 The 1,314 B S1 winner stays feasible and pinned, as do all earlier entrants.
@@ -64,6 +65,7 @@ Serial VICE 3.10 on the exact image:
 |---|---|
 | Fixed 28-update win, incumbent and selected | Both pass; largest raster span 10 lines in both |
 | Ordered effect differential | Every device, capture, screen and Color RAM event identical in order; plain game RAM events 1,050 → 904 (the removed copies, AR-13) |
+| Plain RAM values, 1,333 B baseline, S1 and selected | All nine globals identical at each of the 30 frame entries and at the win; visible screen and Color RAM identical; sprite pointers differ only by the sheet move (`$2f/$31` → `$2b/$2d`) |
 | Matched entry, stock and retained latch-444 NMI | Identical: stock DDRA `$A4`; latch-444 handled once, application `$84`, handler `$87`, ICR `$81` |
 
 The status is **VICE-verified / hardware-unverified**.
@@ -77,7 +79,7 @@ was RED at 1,314 B before the change and passes now.
 
 New implementation tests cover both rewrites, an exhaustive branch
 equivalence for `CLC; SBC`, refusals (callee writes the byte, opaque callee,
-an argument call writes it, the copy read elsewhere, a persistent home, an
+a writer reached through a function value, an argument call writes it, the copy read elsewhere, a persistent home, an
 interrupt route) and the Y carry moved across the shortened call block with a
 Y-clobbering callee as its negative. The saved-input observer accepts the
 call-first block only after recomputing the same source proof.
@@ -96,17 +98,36 @@ The platform audit found no issues. The emitted-code audit found no
 correctness issue, confirmed 17 B and 22 cycles when both sites run and a
 1 B minimum fill, and re-ranked the remaining 191 B (now in the design).
 
+After the commit, a function-value control found that effect summaries
+follow direct calls only: a callee that calls through a parameter or a
+stored function value summarized as writing nothing. The proof now walks the
+whole-program call graph, which lists every proved target of such a call and
+refuses an unresolved one. Ledge Room has no function values, so its bytes
+are unchanged. A source-level test with a mutation check covers a writer
+reached through a parameter and through a stored value, with a plain leaf
+and a no-op target as accepting controls. The other consumers of the
+summaries already walk proved indirect targets themselves. Every VICE-tier
+file that builds Ledge Room is among the seven suites run above.
+
 Earlier in this checkpoint, the host gate exposed two pre-existing failures,
 fixed with exact approvals in `9cd2dbed`: the rd08 raw-read spec's selected-ID
 suffix (AR-15) and three stale 30 s build budgets (AR-16).
 
-**Task verify:** `yarn build`, `yarn typecheck`, targeted Prettier; 18
-directed compiler files (168 cases); the 17-file Room integration set (79);
-serial public VICE suites 41/41 on the exact image, including the
-changing-helper snapshot control; the complete host checkpoint `yarn test`
-once on the final tree (7/7 workspace tasks, compiler 4,799 passed; root host
-tier 366 files, 6,825 tests); every other example's `size` bytes unchanged;
-frozen ST-10 once in isolation, failing only at `1297 <= 1106`.
+**Task verify (`bbc99e0c`):** `yarn build`, `yarn typecheck`, targeted
+Prettier; 18 directed compiler files (168 cases); the 17-file Room
+integration set (79); serial public VICE suites 41/41 on the exact image,
+including the changing-helper snapshot control; the complete host checkpoint
+`yarn test` once on that tree (7/7 workspace tasks, compiler 4,799 passed;
+root host tier 366 files, 6,825 tests); every other example's `size` bytes
+unchanged; frozen ST-10 once in isolation, failing only at `1297 <= 1106`.
+
+**Post-commit fix verify:** `yarn build`, `yarn typecheck`, targeted
+Prettier; the complete compiler package suite (297 files, 4,800 passed); every
+example's `size` bytes and Ledge Room's `none`, `balanced` and `speed` bytes
+unchanged from `bbc99e0c`; the call-first and player-guard specification
+witnesses. The fix only narrows the proof and changes no selected image, so
+the `bbc99e0c` root host and VICE results stand for the images. The serial
+VICE value comparison above ran on the 1,333 B, 1,314 B and 1,297 B images.
 
 Authority: frozen Specification 4.0; AR-10, AR-11, AR-13, AR-14; expert 2.0.4
 `0e2a6280ddf77e42252b7a50b85cf9ea3d732b15`; PAL 6510/6569/6581, VIC bank 0,
