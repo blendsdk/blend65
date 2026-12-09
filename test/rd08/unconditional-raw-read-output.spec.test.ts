@@ -13,6 +13,8 @@ import { libraryEntry } from "../rd05/source-library-fixture.js";
 const target = "c64-pal-prg-kernal-6581";
 const modes = ["balanced", "size"] as const;
 const fullSuffix = ":closed:original:full";
+// The full construction, or its successor that omits a restore the program never reaches.
+const fullSelection = /:closed:original:full(?::dead-restore)?$/u;
 const rowsAddress = 0x30fc;
 const inputLowAddress = 0x3200;
 const inputHighAddress = 0x3201;
@@ -257,7 +259,7 @@ for (const mode of modes) {
     it(`emits the compact direct row loop in ${mode} mode with ${name}`, async () => {
       const artifacts = await buildArtifacts(declaration, mode);
       const { selectedCandidateId } = wholeProgramDecision(artifacts, mode);
-      expect.soft(selectedCandidateId.endsWith(fullSuffix), selectedCandidateId).toBe(true);
+      expect.soft(fullSelection.test(selectedCandidateId), selectedCandidateId).toBe(true);
       expect
         .soft(artifacts.prg.length, "serialized PRG bytes, including load word")
         .toBeLessThanOrEqual(683);
@@ -272,7 +274,7 @@ for (const mode of modes) {
   it(`builds but rejects the full construction in ${mode} mode when only the high byte is owned`, async () => {
     const artifacts = await buildArtifacts("place(at: $3201) let partial: byte;", mode);
     const { decision, selectedCandidateId } = wholeProgramDecision(artifacts, mode);
-    expect.soft(selectedCandidateId.endsWith(fullSuffix), selectedCandidateId).toBe(false);
+    expect.soft(fullSelection.test(selectedCandidateId), selectedCandidateId).toBe(false);
     expect(fullCandidateLayoutRejections(decision)).toContain(
       "Raw observation overlaps an actual original or selected object",
     );

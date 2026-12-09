@@ -1,6 +1,6 @@
 # Ambiguity Register: Ledge Room expert parity
 
-> **Status**: ✅ GATE PASSED — fourteen items resolved
+> **Status**: ✅ GATE PASSED — sixteen items resolved
 > **Last Updated**: 2026-12-09
 
 | ID   | Category                        | Decision                                                                                                                                                                                                                                                             | Status      |
@@ -19,6 +19,8 @@
 | AR-12 | Technical scope / escalation (runtime) | User approved taking **sheet body placement** (#247) through independent challenge and preflight and asked the agent to check and choose among the other larger steps (`floorAt` flag return, `finishRoom` fallthrough). Each design returns for approval before code (AR-5). | ✅ Resolved |
 | AR-13 | Behavior / observability (runtime) | User chose **Follow Spec 4.0** on 2026-12-09: ordinary RAM that is not MMIO, not reached through `peek`/`poke` and not shared with an interrupt handler follows the as-if rule. Successors may use NMOS `INC`/`DEC`, reorder or skip such reads and hold such state in registers. This narrows AR-P1's source RAM order-and-count rule. Device effects, startup captures, joystick cadence and the independent behavior and VICE oracles stay exact; the matched game-RAM trace becomes a state and value check. Each use keeps its own proof and review. | ✅ Resolved |
 | AR-14 | Technical scope (runtime) | User replied "I approve" on 2026-12-09 to the [size-lever design](22-size-levers-design.md): S1 placement by subset sum with local forms, S2 zero page residency in already-borrowed bytes, S3 plain-RAM forms under AR-13, S4 private call contracts re-measured after S3. S5 needs its own design. Independent challenge or preflight findings that materially change a shape return to the user. | ✅ Resolved |
+| AR-15 | Frozen oracle authority (runtime) | User chose **Approve exact edit** on 2026-12-09. `test/rd08/unconditional-raw-read-output.spec.test.ts` had failed since `a64185fc` because its two selected-ID checks required the exact suffix `:closed:original:full`, while the proved `:dead-restore` successor wins (399 B; the full construction stays feasible at 681 B). Only those two checks now accept `/:closed:original:full(?::dead-restore)?$/`; the 683 B bound, row-leaf shape, main-loop walk, rejected-candidate lookup and negative case are unchanged. | ✅ Resolved |
+| AR-16 | Test budget authority (runtime) | User chose **Raise to 120 s** on 2026-12-09 for the three Ledge Room build cases in `packages/compiler/src/services/compact-sprite-layout.impl.test.ts` whose 30 s budgets timed out at 32–48 s under the parallel workspace run. Their assertions and the fourth case's 30 s budget are unchanged. | ✅ Resolved |
 
 ## Coverage Map
 
