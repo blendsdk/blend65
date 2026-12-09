@@ -37,11 +37,6 @@ export function plainEntryLabel(instruction: MachineInstruction): string | undef
     : undefined;
 }
 
-/** Whether one instruction is a plain direct call naming exactly one entry label. */
-function plainEntryCall(instruction: MachineInstruction, entry: string): boolean {
-  return plainEntryLabel(instruction) === entry;
-}
-
 /**
  * Whether one instruction names an entry label in any way other than calling it.
  *
@@ -50,12 +45,21 @@ function plainEntryCall(instruction: MachineInstruction, entry: string): boolean
  * by an enumeration of its direct calls. A memory effect carrying the label is
  * treated the same way.
  */
-function mentionsEntryOtherwise(instruction: MachineInstruction, entry: string): boolean {
+function mentionsEntryOtherwise(
+  instruction: MachineInstruction,
+  labels: ReadonlySet<string>,
+  entries: ReadonlySet<string>,
+  called: string | undefined,
+): boolean {
   const operand = instruction.operand;
-  const named = operand?.kind === "label" && operand.label === entry;
-  if (named && !plainEntryCall(instruction, entry)) return true;
+  if (
+    operand?.kind === "label" &&
+    labels.has(operand.label) &&
+    (called === undefined || !entries.has(called))
+  )
+    return true;
   return instruction.memory.some(
-    (effect) => effect.address.kind === "symbolic" && effect.address.label === entry,
+    (effect) => effect.address.kind === "symbolic" && labels.has(effect.address.label),
   );
 }
 
@@ -66,8 +70,13 @@ function mentionsEntryOtherwise(instruction: MachineInstruction, entry: string):
  * body returns to whoever called the dispatch block rather than to the transfer
  * itself. A jump naming a body is the same situation reached by a tail transfer.
  */
-function blockMentionsEntryOtherwise(block: MachineBlock, entry: string): boolean {
-  if (block.indirectTargets?.includes(entry) === true) return true;
+function blockMentionsEntryOtherwise(
+  block: MachineBlock,
+  labels: ReadonlySet<string>,
+  internal: boolean,
+): boolean {
+  if (block.indirectTargets?.some((label) => labels.has(label))) return true;
+  if (internal) return false;
   const edge = block.terminator;
   const targets =
     edge.kind === "jump" || edge.kind === "fallthrough"
@@ -77,7 +86,7 @@ function blockMentionsEntryOtherwise(block: MachineBlock, entry: string): boolea
         : edge.kind === "long-branch"
           ? [edge.jump.target, edge.fallthrough]
           : [];
-  return targets.includes(entry);
+  return targets.some((label) => labels.has(label));
 }
 
 /**
@@ -90,7 +99,8 @@ function blockMentionsEntryOtherwise(block: MachineBlock, entry: string): boolea
  * label does not identify what the scan assumed, which must not read as a
  * vacuously satisfied "every caller".
  * @param bodies Every body in the program, including platform startup.
- * @param entry The called body's own entry label.
+ * @param target Single entry label, or a full body whose entry aliases and interior
+ * targets must all be checked.
  * @returns Every direct call site, or `null` when they cannot be enumerated.
  * @example
  * const sites = directCallSites([startup, main, apply], apply.id);
@@ -98,16 +108,32 @@ function blockMentionsEntryOtherwise(block: MachineBlock, entry: string): boolea
  */
 export function directCallSites(
   bodies: readonly MachineFunction[],
-  entry: string,
+  target: string | MachineFunction,
 ): readonly DirectCallSite[] | null {
+  const entries = new Set([typeof target === "string" ? target : target.id]);
+  const first = typeof target === "string" ? undefined : target.blocks[0]?.label;
+  if (first !== undefined) entries.add(first);
+  const labels =
+    typeof target === "string"
+      ? entries
+      : new Set([...entries, ...target.blocks.map(({ label }) => label)]);
   const sites: DirectCallSite[] = [];
   for (const caller of bodies)
     for (const block of caller.blocks) {
-      if (blockMentionsEntryOtherwise(block, entry)) return null;
+      if (blockMentionsEntryOtherwise(block, labels, caller === target)) return null;
       for (let index = 0; index < block.instructions.length; index += 1) {
         const instruction = block.instructions[index]!;
-        if (mentionsEntryOtherwise(instruction, entry)) return null;
-        if (plainEntryCall(instruction, entry)) sites.push(Object.freeze({ caller, block, index }));
+        const label = plainEntryLabel(instruction);
+        // A body-wide query cannot count opaque raw transfers. Ordinary
+        // intra-body jumps use the structured terminator and are safe above.
+        if (
+          typeof target !== "string" &&
+          (instruction.opcode === "jmp" || (instruction.opcode === "jsr" && label === undefined))
+        )
+          return null;
+        if (mentionsEntryOtherwise(instruction, labels, entries, label)) return null;
+        if (label !== undefined && entries.has(label))
+          sites.push(Object.freeze({ caller, block, index }));
       }
     }
   return sites.length === 0 ? null : Object.freeze(sites);

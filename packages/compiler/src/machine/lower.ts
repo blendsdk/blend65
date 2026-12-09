@@ -31,6 +31,7 @@ import { storageInventoryHash } from "../storage/closure.js";
 import { foldShiftHome } from "./optimization-shift-home.js";
 import { actorEnemyCapture, actorPublicationShape } from "./actor-publication-shape.js";
 import { lowerActorPublication } from "./lower-actor-publication.js";
+import { byteUnitContinuationsClose, selectByteUnitUpdates } from "./byte-unit-updates.js";
 import { inputGuardShape } from "./input-guard-shape.js";
 import { lowerInputGuardDelivery, supportTrueLabel } from "./lower-input-guard-delivery.js";
 import { retainFixedHighAddress } from "./fixed-address-retention.js";
@@ -693,6 +694,17 @@ function lowerMachineProgramBody(input: MachineLoweringInput): MachineLoweringRe
         );
         return Object.freeze({ ...fn, blocks, observerBlocks: Object.freeze(observerBlocks) });
       });
+
+    if (input.sourceFacts?.byteUnitUpdates === true) {
+      const updates = selectByteUnitUpdates(input.program, optimizedFunctions, input.profile.cpu);
+      if (
+        byteUnitContinuationsClose(
+          { functions: updates.functions, startup: startup.startup },
+          updates.sites,
+        )
+      )
+        optimizedFunctions = updates.functions;
+    }
 
     const uniqueRequests = new Map<string, StorageRequest>();
     for (const request of requests) {

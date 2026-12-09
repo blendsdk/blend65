@@ -10,6 +10,7 @@ import {
 } from "../src/semantic/ordered-raw-writes.js";
 import type { TargetProfile } from "../src/target/profile.js";
 import { suffixSpriteReservation } from "../src/services/shared-storage.js";
+import { tryByteUnitUpdateCandidates } from "../src/services/size-byte-unit-updates.js";
 import {
   closeCanonicalReference,
   closeCanonicalStorage,
@@ -41,7 +42,7 @@ function serializedFixture(candidate: ReturnType<typeof complete>, profile: Targ
  * Close real alternatives for one room source. Production publishes only the
  * winner, so the integration test uses these assemblies to reconcile loser costs.
  * @param room The unchanged room module supplied by the integration test.
- * @returns Seven closed assemblies, with no tool invocation or publication.
+ * @returns Eight closed assemblies, with no tool invocation or publication.
  */
 export function spriteSuffixCostFixture(room: string) {
   // The existing in-memory fixture expects Game; that name does not change the workload.
@@ -177,5 +178,19 @@ export function spriteSuffixCostFixture(room: string) {
     rows: serializedFixture(earlierRows, checked.profile),
     guards: serializedFixture(earlierGuards, checked.profile),
     actors: serializedFixture(actors, checked.profile),
+    byteUpdates() {
+      const updates = tryByteUnitUpdateCandidates(
+        actors,
+        checked,
+        reference,
+        optimizationFacts,
+      ).find((trial) =>
+        (trial.kind === "complete" ? trial.value.plan : trial.plan).id.endsWith(
+          ":sprite-before-suffix",
+        ),
+      );
+      if (updates === undefined) throw new Error("Missing packed byte unit updates");
+      return serializedFixture(complete(updates), checked.profile);
+    },
   };
 }

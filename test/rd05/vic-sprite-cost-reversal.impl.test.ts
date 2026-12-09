@@ -43,6 +43,7 @@ it("publishes the closed winner when padding reverses the code-only ranking", as
     const rows = await assemble(root, "earlier-held-rows", contenders.rows);
     const guards = await assemble(root, "earlier-saved-input-guards", contenders.guards);
     const actors = await assemble(root, "direct-actor-publication", contenders.actors);
+    const byteUpdates = await assemble(root, "packed-byte-unit-updates", contenders.byteUpdates());
     expect(ordinary.code).toBeLessThan(packed.code);
     expect(ordinary.fill).toBeGreaterThan(packed.fill);
     expect(ordinary.bytes.length).toBeGreaterThan(packed.bytes.length);
@@ -63,7 +64,9 @@ it("publishes the closed winner when padding reverses the code-only ranking", as
     expect(published.length).toBeLessThan(comparison.bytes.length);
     expect(published.length).toBeLessThan(rows.bytes.length);
     expect(published.length).toBeLessThan(guards.bytes.length);
-    expect(published.equals(actors.bytes)).toBe(true);
+    expect(actors.bytes).toHaveLength(1409);
+    expect(published.length).toBeLessThan(actors.bytes.length);
+    expect(published.equals(byteUpdates.bytes)).toBe(true);
     const costs: unknown = JSON.parse(await readFile(join(directory, ".costs.json"), "utf8"));
     const entrant = (suffix: RegExp, prg: Buffer) =>
       expect.objectContaining({
@@ -79,8 +82,10 @@ it("publishes the closed winner when padding reverses the code-only ranking", as
     const rowIncumbent = /:comparison-tail-return:held-raw-rows:sprite-before-suffix$/u;
     const guardIncumbent =
       /:comparison-tail-return:held-raw-rows:saved-input-guards:sprite-before-suffix$/u;
-    const selected =
+    const actorIncumbent =
       /:comparison-tail-return:held-raw-rows:saved-input-guards:direct-actor-publication$/u;
+    const selected =
+      /:comparison-tail-return:held-raw-rows:saved-input-guards:direct-actor-publication:byte-unit-updates:sprite-before-suffix$/u;
     expect(costs).toMatchObject({
       decisions: [
         {
@@ -93,7 +98,8 @@ it("publishes the closed winner when padding reverses the code-only ranking", as
             entrant(comparisonIncumbent, comparison.bytes),
             entrant(rowIncumbent, rows.bytes),
             entrant(guardIncumbent, guards.bytes),
-            entrant(selected, actors.bytes),
+            entrant(actorIncumbent, actors.bytes),
+            entrant(selected, byteUpdates.bytes),
           ]),
         },
       ],

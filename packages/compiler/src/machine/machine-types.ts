@@ -179,6 +179,8 @@ export interface MachineSourceFacts {
   readonly inputGuardFunctions?: readonly SemanticFunction[];
   /** A closed straight-line body offered direct paired sprite publication. */
   readonly actorPublication?: SemanticFunction;
+  /** Offer exact ordinary byte unit updates as a separate size construction. */
+  readonly byteUnitUpdates?: true;
   /** Object-only canonical ABI scope; never activates complement, loop or optimizer admission. */
   readonly objectOnly?: true;
   /** Immutable function keys avoid deriving or scanning source facts per machine variant. */

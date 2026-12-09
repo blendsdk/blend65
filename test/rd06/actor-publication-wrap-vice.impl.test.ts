@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { buildProject } from "@blend65/compiler";
 import { expect, it } from "vitest";
 import { labels } from "../rd05/boing-ball-fixture.js";
-import { profileRecords, readProfileArtifacts } from "../rd05/profile-fixture.js";
+import { profileRecord, profileRecords, readProfileArtifacts } from "../rd05/profile-fixture.js";
 import { withLibraryVice } from "../rd05/source-library-fixture.js";
 
 /** Resolve the linked symbol; the expected instruction bytes use its actual placed address. */
@@ -33,15 +33,30 @@ it("clears the first pointer's carry before delivering the second pointer", asyn
       expect.arrayContaining([
         expect.objectContaining({
           id: "size.whole-program",
-          selectedCandidateId: expect.stringMatching(/:direct-actor-publication$/u),
+          selectedCandidateId: expect.stringMatching(
+            /:direct-actor-publication:byte-unit-updates:sprite-before-suffix$/u,
+          ),
         }),
       ]),
     );
     const symbols = labels(artifacts.labels);
     const publish = roomAddress(symbols, "publishActors");
-    const finish = roomAddress(symbols, "playFrame");
     const phase = roomAddress(symbols, "animationFrame");
     const spriteBlock = roomAddress(symbols, "SPRITES") / 64;
+    const qualifiedActor = "src/room.blend::Room.publishActors";
+    const body = profileRecords(artifacts.debug.functions).find(
+      ({ qualifiedName }) => qualifiedName === qualifiedActor,
+    );
+    expect(body?.rangeIndexes, "placed publication ranges").toEqual(expect.any(Array));
+    if (!Array.isArray(body?.rangeIndexes)) throw new Error("Missing placed publication ranges");
+    const ranges = profileRecords(artifacts.debug.ranges);
+    let finish = publish;
+    for (const index of body.rangeIndexes) {
+      const range = profileRecord(ranges[index]?.machine);
+      expect(range.start).toBe(finish);
+      if (typeof range.end !== "number") throw new Error("Missing placed publication range end");
+      finish = range.end;
+    }
     expect(finish - publish).toBe(90);
     const expected = Buffer.from([
       0xa2,
@@ -67,14 +82,9 @@ it("clears the first pointer's carry before delivering the second pointer", asyn
     ]);
     const end = finish - artifacts.prg.readUInt16LE(0) + 2;
     expect(artifacts.prg.subarray(end - expected.length, end)).toEqual(expected);
-    const qualifiedActor = "src/room.blend::Room.publishActors";
-    const body = profileRecords(artifacts.debug.functions).find(
-      ({ qualifiedName }) => qualifiedName === qualifiedActor,
-    );
     const rule = profileRecords(artifacts.debug.optimizations).find(
       ({ rule }) => rule === "direct-actor-publication",
     );
-    expect(body?.rangeIndexes, "placed publication ranges").toEqual(expect.any(Array));
     expect(rule?.outputRangeIndexes).toEqual(body?.rangeIndexes);
     const locals = profileRecords(artifacts.debug.symbols).flatMap(({ scope, kind }, index) =>
       scope === qualifiedActor && kind === "local" ? [index] : [],

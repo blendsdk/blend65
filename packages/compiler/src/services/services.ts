@@ -45,6 +45,7 @@ import {
 } from "./shared-storage.js";
 import { tryRetainedAddressFallback } from "./size-fallback-address.js";
 import { tryActorPublicationCandidates } from "./size-actor-publication.js";
+import { tryByteUnitUpdateCandidates } from "./size-byte-unit-updates.js";
 import type {
   SizeCostSourceSite,
   SizeCostVector,
@@ -595,6 +596,7 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
           plan.sourceFacts.heldRawRows === undefined &&
           plan.sourceFacts.inputGuardFunctions === undefined &&
           plan.sourceFacts.actorPublication === undefined &&
+          plan.sourceFacts.byteUnitUpdates === undefined &&
           plan.sourceFacts.orderedScreenFills === undefined &&
           plan.sourceFacts.comparisonTailReturns === undefined
         )
@@ -1043,6 +1045,7 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
       }
       if (savedGuardWinner !== undefined) {
         if (isCancelled(options.signal)) return { kind: "failure", failure: cancelled() };
+        let actorWinner: ClosedSizeCandidate | undefined;
         for (const result of tryActorPublicationCandidates(
           savedGuardWinner,
           source.value,
@@ -1053,8 +1056,31 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
           if (
             result.kind === "rejected" ||
             result.value.cost.programBytes < savedGuardWinner.cost.programBytes
-          )
+          ) {
             recordCandidate(result);
+            if (
+              result.kind === "complete" &&
+              (actorWinner === undefined ||
+                result.value.cost.programBytes < actorWinner.cost.programBytes)
+            )
+              actorWinner = result.value;
+          }
+        }
+        if (actorWinner !== undefined) {
+          if (isCancelled(options.signal)) return { kind: "failure", failure: cancelled() };
+          for (const result of tryByteUnitUpdateCandidates(
+            actorWinner,
+            source.value,
+            reference,
+            sizeFacts,
+          )) {
+            if (result.kind === "failure") return { kind: "failure", failure: result.failure };
+            if (
+              result.kind === "rejected" ||
+              result.value.cost.programBytes < actorWinner.cost.programBytes
+            )
+              recordCandidate(result);
+          }
         }
       }
     }
