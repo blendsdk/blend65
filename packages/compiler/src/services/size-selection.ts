@@ -52,7 +52,7 @@ import { validateActorPublication } from "./size-observer-actor-publication.js";
 import { validateInputGuardDelivery } from "./size-observer-input-guards.js";
 import { startupVisibilityFailure, validateSizeObservers } from "./size-observers.js";
 import type { ObserverValidation } from "./size-observers.js";
-import { closeSharedStorage, earlierSpriteReservation } from "./shared-storage.js";
+import { bodiesKeepShape, closeSharedStorage, earlierSpriteReservation } from "./shared-storage.js";
 import type {
   PackedLayoutVerdict,
   SharedStorageResult,
@@ -1248,6 +1248,52 @@ export function trySuffixSpriteCandidate(
       plan,
       "layout",
       "Sprite suffix placement moves a protected function",
+      span,
+      reservation.id,
+    );
+  return result;
+}
+
+/**
+ * Close one placement in which chosen bodies precede the sprite sheet at its
+ * new aligned address and the rest follow it. Lowering is reused unchanged.
+ * Every body keeps its own size and internal block offsets, and `main` and
+ * every fixed body keep their origins; only whole bodies move.
+ * @param input Exact source and canonical comparison for this recipe.
+ * @param incumbent Completed placement of the same lowering.
+ * @param reservation Sheet origin and the bodies offered the space before it.
+ * @returns Final cost entrant, classified refusal, or terminal compiler failure.
+ */
+export function tryBodySpriteCandidate(
+  input: SizeCandidateInput,
+  incumbent: ClosedSizeCandidate,
+  reservation: SpriteReservation,
+): SizeCandidateResult {
+  const plan = Object.freeze({ ...input.plan, id: `${input.plan.id}:sprite-between-bodies` });
+  const pipeline = incumbent.pipeline;
+  const placed = closeCanonicalReference(pipeline, true, undefined, reservation);
+  const result = finishSizeCandidate({ ...input, plan }, pipeline, placed);
+  if (result.kind !== "complete") return result;
+  const span = input.checked.program.semantic.main.span;
+  if (!result.value.observers.originalSpriteLayout)
+    return candidateRejected(
+      plan,
+      "layout",
+      "Sprite body placement proof is unavailable",
+      span,
+      reservation.id,
+    );
+  if (
+    !bodiesKeepShape(
+      incumbent.shared.layout.program.functions,
+      result.value.shared.layout.program.functions,
+      incumbent.shared.layout.program.c64Startup?.mainLabel,
+    )
+  )
+    return candidateRejected(
+      plan,
+      "layout",
+      "Sprite body placement changes a body or a fixed origin",
       span,
       reservation.id,
     );

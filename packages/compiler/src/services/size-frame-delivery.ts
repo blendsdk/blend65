@@ -1,15 +1,20 @@
 import { isDeepStrictEqual } from "node:util";
 import { continuationsIgnoreState } from "../machine/byte-update-continuations.js";
-import { byteUnitContinuationsClose, selectByteUnitUpdates } from "../machine/byte-unit-updates.js";
+import {
+  byteUnitContinuationsClose,
+  memoryUnitUpdates,
+  selectByteUnitUpdates,
+} from "../machine/byte-unit-updates.js";
 import { compactFramePrefix } from "../machine/frame-prefix.js";
 import { holdFrameRegisters } from "../machine/frame-registers.js";
 import { tightenBodies } from "../machine/block-tightening.js";
 import { provedPositionLabels, registerObligationsClose } from "../machine/register-carries.js";
 import { selectFrameSampleDelivery } from "../machine/frame-sample-delivery.js";
 import type { MachineInstruction, MachineSourceFacts } from "../machine/machine-types.js";
-import { suffixSpriteReservation } from "./shared-storage.js";
+import { bodySpriteReservation, suffixSpriteReservation } from "./shared-storage.js";
 import {
   closeSizeCandidate,
+  tryBodySpriteCandidate,
   trySuffixSpriteCandidate,
   validateApplicationCandidateStartup,
 } from "./size-selection.js";
@@ -92,35 +97,46 @@ export function tryFrameDeliveryCandidates(
           inventory,
           checked.profile.cpu,
         );
-  const tight =
+  const keep =
     registers === undefined || originalOrder === undefined
+      ? undefined
+      : provedPositionLabels(registers.carries, [
+          ...registers.starts,
+          ...[...originalOrder.starts, delivery.continuation].map(({ block, index }) => ({
+            label: block.label,
+            index,
+          })),
+        ]);
+  const tight =
+    registers === undefined || keep === undefined
       ? undefined
       : tightenBodies(
           { functions: registers.functions, startup: program.startup },
           inventory,
           checked.profile.cpu,
-          provedPositionLabels(registers.carries, [
-            ...registers.starts,
-            ...[...originalOrder.starts, delivery.continuation].map(({ block, index }) => ({
-              label: block.label,
-              index,
-            })),
-          ]),
+          keep,
         );
+  const memory =
+    tight === undefined || keep === undefined
+      ? undefined
+      : memoryUnitUpdates(checked.program, tight, checked.profile.cpu, keep);
+  const memoryLabels = new Set(memory?.sites.map(({ label }) => label));
   const buildInput = (
     recipe: NonNullable<MachineSourceFacts["frameDelivery"]>,
     tightBodies = false,
+    memoryUpdates = false,
   ): SizeCandidateInput => ({
     checked,
     reference,
     optimizationFacts,
     plan: Object.freeze({
       ...base.plan,
-      id: `${base.plan.id.replace(/:sprite-before-suffix$/u, "")}:frame-${recipe}${tightBodies ? ":tight-bodies" : ""}`,
+      id: `${base.plan.id.replace(/:sprite-before-suffix$/u, "")}:frame-${recipe}${tightBodies ? ":tight-bodies" : ""}${memoryUpdates ? ":memory-unit-updates" : ""}`,
       sourceFacts: Object.freeze({
         ...base.plan.sourceFacts,
         frameDelivery: recipe,
         ...(tightBodies ? { tightBodies: true as const } : {}),
+        ...(memoryUpdates ? { memoryUnitUpdates: true as const } : {}),
       }),
     }),
   });
@@ -140,9 +156,19 @@ export function tryFrameDeliveryCandidates(
     const expected =
       recipe !== "register-state"
         ? (prefix?.functions ?? delivery.functions)
-        : plan.sourceFacts.tightBodies === true
-          ? tight
-          : registers?.functions;
+        : plan.sourceFacts.memoryUnitUpdates === true
+          ? memory?.functions
+          : plan.sourceFacts.tightBodies === true
+            ? tight
+            : registers?.functions;
+    // Memory updates replace their register windows; the rest keep theirs.
+    const unitSites =
+      plan.sourceFacts.memoryUnitUpdates === true
+        ? [
+            ...(memory?.sites ?? []),
+            ...updates.sites.filter(({ label }) => !memoryLabels.has(label)),
+          ]
+        : updates.sites;
     const final = shared.layout.program;
     const block = final.functions.find(({ id }) => id === delivery.frame)?.blocks[0];
     const [sample, feet, capture, parameter, call] = block?.instructions ?? [];
@@ -197,7 +223,7 @@ export function tryFrameDeliveryCandidates(
       boundByte(capture, "sta", snapshot.address) &&
       boundByte(parameter, "sty", argument.address) &&
       starts.length === expectedStarts.length &&
-      byteUnitContinuationsClose(final, updates.sites) &&
+      byteUnitContinuationsClose(final, unitSites) &&
       continuationsIgnoreState(final, starts) &&
       (recipe !== "register-state" ||
         (registers !== undefined && registerObligationsClose(final, registers)))
@@ -215,16 +241,38 @@ export function tryFrameDeliveryCandidates(
   };
 
   /** Price the ordinary closure and one art reservation derived from its actual layout. */
-  const closePlacements = (input: SizeCandidateInput): readonly SizeCandidateResult[] => {
+  const closePlacements = (
+    input: SizeCandidateInput,
+    bodies = false,
+  ): readonly SizeCandidateResult[] => {
     const ordinary = validate(closeSizeCandidate(input));
     if (ordinary.kind !== "complete") return [ordinary];
     const suffix = suffixSpriteReservation(ordinary.value.shared.layout, checked.profile);
-    if (suffix === undefined) return [ordinary];
+    const placed =
+      suffix === undefined
+        ? []
+        : [
+            validate(
+              trySuffixSpriteCandidate(input, ordinary.value, suffix.reservation, suffix.suffixId),
+            ),
+          ];
+    if (!bodies || placed.some(({ kind }) => kind === "failure")) return [ordinary, ...placed];
+    // Close one reordered placement only when its arithmetic beats every
+    // placement already priced for this lowering.
+    const split = bodySpriteReservation(ordinary.value.shared.layout, checked.profile);
+    const predicted =
+      split === undefined
+        ? undefined
+        : ordinary.value.cost.programBytes - split.currentFill + split.fill;
+    const priced = [ordinary, ...placed].flatMap((result) =>
+      result.kind === "complete" ? [result.value.cost.programBytes] : [],
+    );
+    if (split === undefined || predicted === undefined || predicted >= Math.min(...priced))
+      return [ordinary, ...placed];
     return [
       ordinary,
-      validate(
-        trySuffixSpriteCandidate(input, ordinary.value, suffix.reservation, suffix.suffixId),
-      ),
+      ...placed,
+      validate(tryBodySpriteCandidate(input, ordinary.value, split.reservation)),
     ];
   };
   const sample = closePlacements(buildInput("sample"));
@@ -242,11 +290,19 @@ export function tryFrameDeliveryCandidates(
     held.some(({ kind }) => kind === "failure")
   )
     return [...sample, ...ordinary, ...swapped, ...held];
+  const tightened = closePlacements(buildInput("register-state", true));
+  if (
+    memory === undefined ||
+    memory.sites.length === 0 ||
+    tightened.some(({ kind }) => kind === "failure")
+  )
+    return [...sample, ...ordinary, ...swapped, ...held, ...tightened];
   return [
     ...sample,
     ...ordinary,
     ...swapped,
     ...held,
-    ...closePlacements(buildInput("register-state", true)),
+    ...tightened,
+    ...closePlacements(buildInput("register-state", true, true), true),
   ];
 }

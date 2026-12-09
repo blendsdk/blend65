@@ -56,6 +56,8 @@ export interface C64LayoutInput {
   readonly spriteReservation?: {
     readonly id: string;
     readonly start: number;
+    /** Ordinary bodies offered the space before the slot first, in this order, after `main`. */
+    readonly before?: readonly string[];
   };
 }
 
@@ -413,6 +415,7 @@ export function layoutC64Program(input: C64LayoutInput): C64LayoutResult {
   if (placedEntry === null) {
     return Object.freeze({ kind: "error", reason: "branch-layout", objectId: "startup.entry" });
   }
+  const preferred = new Map((reservation?.before ?? []).map((id, index) => [id, index]));
   const orderedFunctions = [...input.program.functions].sort((left, right) => {
     if (left.id === mainTarget) return -1;
     if (right.id === mainTarget) return 1;
@@ -420,7 +423,8 @@ export function layoutC64Program(input: C64LayoutInput): C64LayoutResult {
     // placement can occupy the alignment gap with real code instead of fill.
     if (left.nmiPublicationEntry === true && right.nmiPublicationEntry !== true) return -1;
     if (right.nmiPublicationEntry === true && left.nmiPublicationEntry !== true) return 1;
-    return 0;
+    // Bodies chosen to precede a reserved sprite slot are offered its space first.
+    return (preferred.get(left.id) ?? preferred.size) - (preferred.get(right.id) ?? preferred.size);
   });
   const codePieces: { start: number; end: number }[] = [
     {

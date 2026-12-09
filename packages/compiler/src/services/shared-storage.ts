@@ -1,9 +1,11 @@
+import { isDeepStrictEqual } from "node:util";
 import {
   layoutC64Program,
   reorderC64RasterMain,
   shortenC64RasterDispatch,
 } from "../layout/c64-layout.js";
 import type { C64LayoutInput, C64LayoutResult } from "../layout/c64-layout.js";
+import { functionBytes } from "../layout/c64-layout-objects.js";
 import { bindMachineProgram } from "../machine/bind.js";
 import { validLoweringProvenance } from "../machine/lower.js";
 import { machineProgramContent } from "../machine/lowering-provenance.js";
@@ -324,6 +326,119 @@ export function suffixSpriteReservation(layout: CompleteLayout, profile: TargetP
   const start = Math.ceil(suffix.origin / alignment) * alignment;
   if (start - suffix.origin >= padding.end - padding.start + 1) return;
   return { reservation: { id: sheet.id, start }, suffixId: suffix.id };
+}
+
+/**
+ * Choose which movable bodies precede one sprite sheet so that the aligned
+ * sheet needs the least fill. The sizes come from the actual closed layout;
+ * total code is unchanged, so only that fill can change the program size.
+ * `main` stays first after entry and every body keeps its own bytes. Only an
+ * ordinary layout qualifies: no fixed or NMI-entry body and nothing but code
+ * and fill between `main` and the sheet.
+ * @param layout Closed incumbent layout whose body sizes are final.
+ * @param profile Selected target and visibility constraints.
+ * @returns One reservation with its preceding bodies and fill, if fill shrinks.
+ */
+export function bodySpriteReservation(layout: CompleteLayout, profile: TargetProfile) {
+  const found = movableSpriteSheet(layout, profile);
+  if (found === undefined) return;
+  const { sheet, occupied, alignment } = found;
+  const functions = layout.program.functions;
+  const main = functions.find(({ id }) => id === layout.program.c64Startup?.mainLabel);
+  const mainBytes = main === undefined ? null : functionBytes(main);
+  if (
+    main?.origin === undefined ||
+    mainBytes === null ||
+    functions.some(
+      (fn) =>
+        fn.placement?.at != null || fn.nmiPublicationEntry === true || fn.origin === undefined,
+    )
+  )
+    return;
+  const start = main.origin + mainBytes;
+  if (
+    layout.intervals.some(
+      (interval) =>
+        interval.end >= start &&
+        interval.start < occupied.start &&
+        interval.kind !== "code" &&
+        interval.kind !== "fill",
+    )
+  )
+    return;
+  const current = layout.intervals.find(
+    ({ kind, end }) => kind === "fill" && end === occupied.start - 1,
+  );
+  const currentFill = current === undefined ? 0 : current.end - current.start + 1;
+  // The smallest total reaching each remainder, built in existing body order.
+  let reach = new Map<number, { total: number; ids: readonly string[] }>([
+    [0, { total: 0, ids: [] }],
+  ]);
+  for (const fn of functions) {
+    if (fn === main) continue;
+    const bytes = functionBytes(fn);
+    if (bytes === null) return;
+    const next = new Map(reach);
+    for (const { total, ids } of reach.values()) {
+      const sum = total + bytes;
+      const known = next.get(sum % alignment);
+      if (known === undefined || sum < known.total)
+        next.set(sum % alignment, { total: sum, ids: [...ids, fn.id] });
+    }
+    reach = next;
+  }
+  let best: { start: number; fill: number; ids: readonly string[] } | undefined;
+  for (const { total, ids } of reach.values()) {
+    const at = Math.ceil((start + total) / alignment) * alignment;
+    const fill = at - start - total;
+    if (at + sheet.bytes.length > profile.machine.characterRomStart) continue;
+    if (best === undefined || fill < best.fill || (fill === best.fill && at < best.start))
+      best = { start: at, fill, ids };
+  }
+  if (best === undefined || best.fill >= currentFill) return;
+  return {
+    reservation: Object.freeze({
+      id: sheet.id,
+      start: best.start,
+      before: Object.freeze([...best.ids]),
+    }),
+    fill: best.fill,
+    currentFill,
+  };
+}
+
+/**
+ * Whether a reordered placement moved only whole bodies: every body keeps its
+ * encoded size and the offsets of its blocks, and `main` and every body fixed
+ * at an address keep their origins.
+ * @param before Placed bodies of the incumbent.
+ * @param after Placed bodies of the reordered trial.
+ * @param mainLabel Identity of the entry body that must stay first.
+ */
+export function bodiesKeepShape(
+  before: readonly MachineFunction[],
+  after: readonly MachineFunction[],
+  mainLabel: string | undefined,
+): boolean {
+  const byId = new Map(after.map((fn) => [fn.id, fn]));
+  const shape = (fn: MachineFunction) => [
+    functionBytes(fn),
+    fn.blocks.map(({ label, origin }) => [
+      label,
+      origin === undefined || fn.origin === undefined ? null : origin - fn.origin,
+    ]),
+  ];
+  return (
+    before.length === after.length &&
+    before.every((fn) => {
+      const next = byId.get(fn.id);
+      return (
+        next !== undefined &&
+        ((fn.id !== mainLabel && fn.placement?.at == null) || next.origin === fn.origin) &&
+        isDeepStrictEqual(shape(fn), shape(next))
+      );
+    })
+  );
 }
 
 /**

@@ -1,7 +1,8 @@
 # Ledge Room remaining size levers: design
 
 > **Status**: Approved (AR-14); revised after independent challenge and
-> preflight (PA-001–PA-006 applied).
+> preflight (PA-001–PA-006 applied). S1 done (1,314 B); estimates below are
+> re-priced from the S1 emitted-code audit.
 > **Baseline**: public `size` 1,333 B at `3190fa3c`, SHA-256
 > `17f07c15fded04d896828bb0a8dc82e1caf813a17c6b6bc4b9fa677ed2e972e2`. Expert
 > reference 1,106 B. Gap **227 B**.
@@ -72,11 +73,11 @@ Revised after the independent challenge (see the reconciliation below).
 | Step | Content | Witness | Expected |
 |---|---|---|---:|
 | S1 | Placement by subset sum, plus NMOS `INC`/`DEC` for the five unit updates | `< 1333` | about 1,314 B |
-| S2 | Call-first comparison and guarded evaluation of `supported` | `< S1` | about 1,290 B |
-| S3 | Zero page residency of hot globals in already-borrowed bytes | `< S2` | about 1,255 B |
-| S4 | Local forms (row 1) and `main` falling into `finishRoom` | `< S3` | about 1,240 B |
+| S2 | Call-first comparison (about −16 B) and guarded evaluation of `supported` (about −9 B) | `< S1` | about 1,290 B |
+| S3 | Zero page residency of hot globals in already-borrowed bytes (33 non-initializer accesses after S1) | `< S2` | about 1,257 B |
+| S4 | Actor publication forms (MC-002, about −16 B), local forms (about −10 B) and `main` falling into `finishRoom` (about −3 B) | `< S3` | about 1,230 B |
 | S5 | Private flag returns, only if still worthwhile after S4 | `< S4` | measured then |
-| S6 | Plain state held in registers across calls, separately designed | `< S5` | about 1,215 B |
+| S6 | Plain state held in registers across calls, separately designed | `< S5` | about 1,205 B |
 | S7 | Measure row 7 and bring the closure decision | ST-10 | — |
 
 Every step ships as a new size candidate beside a byte-identical incumbent,
@@ -125,16 +126,19 @@ Paths are under `packages/compiler/src/`.
 | Sheet visibility and alignment are checked per fetch range and object. | `layout/c64-layout-placement.ts:8–71`; `layout/c64-layout.ts:772–808` |
 | Fill is the gap between loaded intervals and counts toward `programBytes`. | `layout/c64-layout.ts:923–930`; `services/evidence.ts:487–531` |
 
-Proposed shape: after the ordinary closure of a candidate, read the final body
-sizes, enumerate the subsets that contain `main` (at most 2^7 here), and keep
-the smallest fill. Ties prefer fewer taken-branch page crossings in loops,
-then the existing order. Emit one reordered function array (chosen subset in
-existing relative order, then the rest) and one reservation at the aligned
-address, then close that single trial through the existing shared-layout
-transaction. Its own validator replaces the suffix trial's protected-prefix
-check: every body keeps its internal block offsets, and every fixed body keeps
-its address. Only the top choice is closed, to keep closure count flat; the
-existing ordinary and suffix placements remain the feasible incumbents.
+Implemented shape: after the ordinary closure of a candidate, read the final
+body sizes and search the subsets of movable bodies that follow `main`. Fill
+depends only on the remainder of their total, so the search keeps the smallest
+total for each remainder; among equal fills the earliest sheet wins.
+Page-crossing tie breaks are deferred and tracked on #247; the platform and
+emitted-code audits check the actual winner's taken branches. The reservation
+carries the chosen bodies, and layout offers them the space after `main`
+first; the lowered function array is unchanged. One trial is closed through
+the existing shared-layout transaction, and only when its predicted size beats
+every placement already priced. Its own guard replaces the suffix trial's
+protected-prefix check: every body keeps its size and internal block offsets,
+and `main` and every fixed body keep their origins. The ordinary and suffix
+placements remain the feasible incumbents.
 
 ### Zero page residency
 

@@ -195,6 +195,11 @@ export interface MachineSourceFacts {
    * that nothing reads and let returns fall into a shared bare return.
    */
   readonly tightBodies?: true;
+  /**
+   * With tight bodies, fold each register unit update of an ordinary module
+   * byte into one memory `INC` or `DEC`.
+   */
+  readonly memoryUnitUpdates?: true;
   /** Object-only canonical ABI scope; never activates complement, loop or optimizer admission. */
   readonly objectOnly?: true;
   /** Immutable function keys avoid deriving or scanning source facts per machine variant. */

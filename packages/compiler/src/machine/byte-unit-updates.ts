@@ -34,20 +34,10 @@ function moduleByte(
     : undefined;
 }
 
-/**
- * Replace only complete binary in-place unit updates of ordinary module bytes.
- * The replacement still reads once and writes once, with the original spans.
- * It changes A/X/C/V at the exit; the final caller proof must discharge them
- * together for every window. The unchanged form remains independently feasible.
- */
-export function selectByteUnitUpdates(
-  program: WholeProgram,
-  functions: readonly MachineFunction[],
-  cpu: CpuFacts,
-) {
-  const sites: ByteUnitUpdate[] = [];
-  if (asynchronousWritersPossible(program)) return { functions, sites };
-  const ordinaryBytes = new Set(
+/** Ordinary module bytes and the plain main-domain void bodies whose unit updates may change form. */
+function unitUpdateScope(program: WholeProgram) {
+  if (asynchronousWritersPossible(program)) return;
+  const bytes = new Set(
     program.semantic.globals
       .filter(
         (global) =>
@@ -72,15 +62,31 @@ export function selectByteUnitUpdates(
       )
       .map(({ id }) => id),
   );
+  const owns = (fn: MachineFunction) =>
+    fn.sourceFunction !== undefined &&
+    voidBodies.has(fn.sourceFunction) &&
+    fn.executionContext?.domain === "main" &&
+    fn.executionContext.activationRoot === undefined &&
+    fn.observerBodies === undefined;
+  return { bytes, owns };
+}
+
+/**
+ * Replace only complete binary in-place unit updates of ordinary module bytes.
+ * The replacement still reads once and writes once, with the original spans.
+ * It changes A/X/C/V at the exit; the final caller proof must discharge them
+ * together for every window. The unchanged form remains independently feasible.
+ */
+export function selectByteUnitUpdates(
+  program: WholeProgram,
+  functions: readonly MachineFunction[],
+  cpu: CpuFacts,
+) {
+  const sites: ByteUnitUpdate[] = [];
+  const scope = unitUpdateScope(program);
+  if (scope === undefined) return { functions, sites };
   const selected = functions.map((fn) => {
-    if (
-      fn.sourceFunction === undefined ||
-      !voidBodies.has(fn.sourceFunction) ||
-      fn.executionContext?.domain !== "main" ||
-      fn.executionContext.activationRoot !== undefined ||
-      fn.observerBodies !== undefined
-    )
-      return fn;
+    if (!scope.owns(fn)) return fn;
     let replaced = false;
     const blocks = fn.blocks.map((block) => {
       const start = sites.length;
@@ -94,7 +100,7 @@ export function selectByteUnitUpdates(
         const subtract = step?.opcode === "sbc";
         if (
           operand === undefined ||
-          !ordinaryBytes.has(operand) ||
+          !scope.bytes.has(operand) ||
           carry?.opcode !== (subtract ? "sec" : "clc") ||
           carry.mode !== "implied" ||
           carry.operand !== null ||
@@ -187,4 +193,85 @@ export function byteUnitContinuationsClose(
     starts.push({ block, index: end, changed: a | x | c | v });
   }
   return starts.length > 0 && continuationsIgnoreState(program, starts);
+}
+
+/** An instruction that carries no observer association, so it may be folded away. */
+function plain(instruction: MachineInstruction | undefined) {
+  return instruction !== undefined && instruction.observerOrigins === undefined;
+}
+
+/**
+ * Fold each register unit update of an ordinary module byte into one memory
+ * `INC` or `DEC`. The NMOS read-modify-write reads the byte once and writes it
+ * twice, the old value and then the new one; ordinary RAM that no interrupt
+ * or device can read between those writes cannot tell them apart. N/Z still
+ * describe the result and A, C and V are untouched, but X keeps its old value
+ * instead of the result, so the final proof discharges the same A/X/C/V
+ * differences as the register form does.
+ * @param program Checked source, used only for the shared eligibility.
+ * @param functions Bodies that already carry the register form.
+ * @param cpu Selected CPU facts.
+ * @param keep Labels of blocks that hold proved instruction positions; never shortened.
+ * @returns Rewritten bodies and one window per memory update.
+ */
+export function memoryUnitUpdates(
+  program: WholeProgram,
+  functions: readonly MachineFunction[],
+  cpu: CpuFacts,
+  keep: ReadonlySet<string>,
+) {
+  const sites: ByteUnitUpdate[] = [];
+  const scope = unitUpdateScope(program);
+  if (scope === undefined) return { functions, sites };
+  const selected = functions.map((fn) => {
+    if (!scope.owns(fn)) return fn;
+    let replaced = false;
+    const blocks = fn.blocks.map((block) => {
+      if (keep.has(block.label)) return block;
+      const start = sites.length;
+      const instructions: MachineInstruction[] = [];
+      for (let index = 0; index < block.instructions.length; index += 1) {
+        const load = block.instructions[index]!;
+        const operand = moduleByte(load, "ldx");
+        const step = block.instructions[index + 1];
+        const store = block.instructions[index + 2];
+        if (
+          operand === undefined ||
+          !scope.bytes.has(operand) ||
+          !plain(load) ||
+          !plain(step) ||
+          (step?.opcode !== "inx" && step?.opcode !== "dex") ||
+          step.mode !== "implied" ||
+          step.memory.length !== 0 ||
+          !plain(store) ||
+          moduleByte(store, "stx") !== operand
+        ) {
+          instructions.push(load);
+          continue;
+        }
+        const update = machineInstruction(
+          cpu,
+          step.opcode === "inx" ? "inc" : "dec",
+          store!.mode,
+          store!.operand,
+          store!.memory,
+          store!.source,
+        );
+        sites.push({
+          owner: fn.id,
+          label: block.label,
+          index: instructions.length,
+          operand,
+          instructions: Object.freeze([update]),
+        });
+        instructions.push(update);
+        index += 2;
+      }
+      if (sites.length === start) return block;
+      replaced = true;
+      return Object.freeze({ ...block, instructions: Object.freeze(instructions) });
+    });
+    return replaced ? Object.freeze({ ...fn, blocks: Object.freeze(blocks) }) : fn;
+  });
+  return { functions: sites.length === 0 ? functions : Object.freeze(selected), sites };
 }

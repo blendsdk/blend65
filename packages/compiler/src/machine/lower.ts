@@ -31,7 +31,11 @@ import { storageInventoryHash } from "../storage/closure.js";
 import { foldShiftHome } from "./optimization-shift-home.js";
 import { actorEnemyCapture, actorPublicationShape } from "./actor-publication-shape.js";
 import { lowerActorPublication } from "./lower-actor-publication.js";
-import { byteUnitContinuationsClose, selectByteUnitUpdates } from "./byte-unit-updates.js";
+import {
+  byteUnitContinuationsClose,
+  memoryUnitUpdates,
+  selectByteUnitUpdates,
+} from "./byte-unit-updates.js";
 import { selectFrameSampleDelivery } from "./frame-sample-delivery.js";
 import { compactFramePrefix } from "./frame-prefix.js";
 import { holdFrameRegisters } from "./frame-registers.js";
@@ -746,19 +750,28 @@ function lowerMachineProgramBody(input: MachineLoweringInput): MachineLoweringRe
               );
               if (held !== undefined) {
                 optimizedFunctions = held.functions;
-                if (input.sourceFacts.tightBodies === true)
+                if (input.sourceFacts.tightBodies === true) {
+                  const keep = provedPositionLabels(held.carries, [
+                    ...held.starts,
+                    ...[...prefix.starts, delivery.continuation].map(({ block, index }) => ({
+                      label: block.label,
+                      index,
+                    })),
+                  ]);
                   optimizedFunctions = tightenBodies(
                     { functions: optimizedFunctions, startup: startup.startup },
                     initialInventory,
                     input.profile.cpu,
-                    provedPositionLabels(held.carries, [
-                      ...held.starts,
-                      ...[...prefix.starts, delivery.continuation].map(({ block, index }) => ({
-                        label: block.label,
-                        index,
-                      })),
-                    ]),
+                    keep,
                   );
+                  if (input.sourceFacts.memoryUnitUpdates === true)
+                    optimizedFunctions = memoryUnitUpdates(
+                      input.program,
+                      optimizedFunctions,
+                      input.profile.cpu,
+                      keep,
+                    ).functions;
+                }
               }
             }
           }

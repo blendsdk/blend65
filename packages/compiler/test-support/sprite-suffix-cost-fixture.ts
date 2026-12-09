@@ -219,5 +219,10 @@ export function spriteSuffixCostFixture(room: string) {
     sheetPlacement() {
       return frameEntrant(":frame-register-state:tight-bodies:sprite-before-suffix");
     },
+    bodyPlacement() {
+      return frameEntrant(
+        ":frame-register-state:tight-bodies:memory-unit-updates:sprite-between-bodies",
+      );
+    },
   };
 }
