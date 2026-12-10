@@ -75,10 +75,12 @@ grep suggests. The link runs after every recipe matcher:
   must choose them: dead homes from the base winner's own certificate, and
   globals that are plain module bytes (`plainModuleBytes`), ranked by access
   count. The rank must be checked with every resident at its placed address.
-- **Borrowed order.** Sorting is behavior-neutral, but it changes the capture
-  order for programs whose source `zeropage` bytes sit below SFA homes. The
-  alternative keeps the original order by giving residents their released
-  homes' slots.
+- **Borrowed order.** Decided by independent challenge: compare the borrowed
+  addresses as a set at the two candidate checks in `size-selection.ts` and
+  leave the producer unchanged. Captures already come from the deduplicated,
+  sorted `borrowedBasicBytes` (`layout/startup.ts:110–114`), so the array's
+  enumeration order never reaches execution. The array must not be sorted
+  after shared evidence is sealed, because machine fingerprints observe it.
 - **Restore.** The Room proves restoration unreachable. A returning program
   restores borrowed bytes after its globals are dead; this needs its own canary
   or an explicit restriction to programs without restore.
