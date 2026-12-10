@@ -251,5 +251,10 @@ export function spriteSuffixCostFixture(room: string) {
         ":frame-register-state:tight-bodies:memory-unit-updates:call-first-comparisons:actor-publication-reads:held-value-forms:zero-page-residents:sprite-between-bodies",
       );
     },
+    privateByteArgumentsPlacement() {
+      return frameEntrant(
+        ":frame-register-state:tight-bodies:memory-unit-updates:call-first-comparisons:actor-publication-reads:held-value-forms:zero-page-residents:private-byte-arguments:sprite-between-bodies",
+      );
+    },
   };
 }

@@ -221,6 +221,8 @@ export interface MachineSourceFacts {
    * this lowering releases. Their accesses become zero-page accesses.
    */
   readonly zeroPageResidents?: readonly ZeroPageResident[];
+  /** After resident addressing, deliver matching byte arguments directly in a private leaf. */
+  readonly privateByteArguments?: true;
   /** Object-only canonical ABI scope; never activates complement, loop or optimizer admission. */
   readonly objectOnly?: true;
   /** Immutable function keys avoid deriving or scanning source facts per machine variant. */

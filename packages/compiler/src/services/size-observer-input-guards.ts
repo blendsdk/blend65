@@ -156,9 +156,9 @@ export function validateInputGuardDelivery(input: FinalObserverInput): ResidualF
     instruction.mode === "immediate" &&
     instruction.operand?.kind === "immediate" &&
     instruction.operand.value === value;
-  const bindingHome = (binding: BindingId, owner: BindingId, local = false) => {
+  const bindingRequest = (binding: BindingId, owner: BindingId) => {
     const key = bindingIdentityKey(binding);
-    const request = requests.find(
+    return requests.find(
       (row) =>
         row.owner === owner &&
         row.binding !== null &&
@@ -167,10 +167,13 @@ export function validateInputGuardDelivery(input: FinalObserverInput): ResidualF
         (row.domain === undefined || row.domain === "main") &&
         row.activationRoot === undefined,
     );
+  };
+  const bindingHome = (binding: BindingId, owner: BindingId, local = false) => {
+    const request = bindingRequest(binding, owner);
     return request === undefined
       ? local
         ? undefined
-        : labels.get(`global.${key}`)
+        : labels.get(`global.${bindingIdentityKey(binding)}`)
       : homes.get(request.id);
   };
 
@@ -237,8 +240,23 @@ export function validateInputGuardDelivery(input: FinalObserverInput): ResidualF
     // The comparison may read the module byte itself after the call, but only
     // when the source proves the arguments and the callee leave it unchanged;
     // no interrupt route exists (checked above).
-    const callFirst = callBlock.instructions.length === 6;
+    // The private call recipe proves the exact replacement of every caller
+    // and both parameter homes on the symbolic resident program. Here the
+    // placed support window must still call that same body and compare its
+    // result with the same stable byte.
+    const privateCall =
+      facts.privateByteArguments === true &&
+      callBlock.instructions.length === 2 &&
+      [first, second].every((parameter) => {
+        const request =
+          parameter === undefined || called === undefined
+            ? undefined
+            : bindingRequest(parameter.id, called.id);
+        return request !== undefined && callee?.unmaterializedHomes?.includes(request.id) === true;
+      });
+    const callFirst = privateCall || callBlock.instructions.length === 6;
     const skip = callFirst ? 0 : 2;
+    const callIndex = privateCall ? 0 : skip + 4;
     const readAfterCall =
       program.semantic.globals.some(
         ({ id }) => bindingIdentityKey(id) === bindingIdentityKey(shape.capture.place.root),
@@ -266,28 +284,37 @@ export function validateInputGuardDelivery(input: FinalObserverInput): ResidualF
       !absolute(gateLoad, "lda", bindingHome(gate.place.root, source.id)) ||
       !branchTo(blocks, entry, "bne", registers ? join.label : bypass.label, callBlock.label) ||
       !(callFirst
-        ? callBlock.instructions.length === 6 && readAfterCall
+        ? readAfterCall
         : callBlock.instructions.length === 8 &&
           absolute(callBlock.instructions[0], "lda", capturedByte) &&
           absolute(callBlock.instructions[1], "sta", captured)) ||
+      (!privateCall &&
+        (!absolute(
+          callBlock.instructions[skip],
+          "lda",
+          bindingHome(firstArgument.place.root, source.id),
+        ) ||
+          !absolute(
+            callBlock.instructions[skip + 1],
+            "sta",
+            bindingHome(first.id, called!.id, true),
+          ) ||
+          !absolute(
+            callBlock.instructions[skip + 2],
+            "lda",
+            bindingHome(secondArgument.place.root, source.id),
+          ) ||
+          !absolute(
+            callBlock.instructions[skip + 3],
+            "sta",
+            bindingHome(second.id, called!.id, true),
+          ))) ||
+      !absolute(callBlock.instructions[callIndex], "jsr", callee.origin) ||
       !absolute(
-        callBlock.instructions[skip],
-        "lda",
-        bindingHome(firstArgument.place.root, source.id),
+        callBlock.instructions[callIndex + 1],
+        "cmp",
+        callFirst ? capturedByte : captured,
       ) ||
-      !absolute(callBlock.instructions[skip + 1], "sta", bindingHome(first.id, called!.id, true)) ||
-      !absolute(
-        callBlock.instructions[skip + 2],
-        "lda",
-        bindingHome(secondArgument.place.root, source.id),
-      ) ||
-      !absolute(
-        callBlock.instructions[skip + 3],
-        "sta",
-        bindingHome(second.id, called!.id, true),
-      ) ||
-      !absolute(callBlock.instructions[skip + 4], "jsr", callee.origin) ||
-      !absolute(callBlock.instructions[skip + 5], "cmp", callFirst ? capturedByte : captured) ||
       !(registers
         ? branchTo(blocks, callBlock, "bne", join.label, yes.label) &&
           yes.instructions.length === 1 &&

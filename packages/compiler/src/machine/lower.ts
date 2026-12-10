@@ -39,6 +39,7 @@ import {
 import { selectFrameSampleDelivery } from "./frame-sample-delivery.js";
 import { callFirstComparisons } from "./call-first-comparisons.js";
 import { heldValueForms } from "./held-value-forms.js";
+import { specializePrivateByteArguments } from "./private-byte-arguments.js";
 import { narrowResidentAccesses, residentLabels } from "./zero-page-residents.js";
 import { compactFramePrefix } from "./frame-prefix.js";
 import { holdFrameRegisters } from "./frame-registers.js";
@@ -806,14 +807,21 @@ function lowerMachineProgramBody(input: MachineLoweringInput): MachineLoweringRe
       }
     }
 
-    // Last link: module bytes moved into zero page are addressed there. Every
-    // earlier rewrite matched their absolute forms first.
-    if (input.sourceFacts?.zeroPageResidents !== undefined)
-      optimizedFunctions = narrowResidentAccesses(
-        optimizedFunctions,
-        residentLabels(input.sourceFacts.zeroPageResidents),
-        input.profile.cpu,
-      );
+    // The local rewrites matched absolute forms. The private call contract,
+    // if selected, uses the resulting direct zero-page accesses instead.
+    if (input.sourceFacts?.zeroPageResidents !== undefined) {
+      const residents = residentLabels(input.sourceFacts.zeroPageResidents);
+      optimizedFunctions = narrowResidentAccesses(optimizedFunctions, residents, input.profile.cpu);
+      if (input.sourceFacts.privateByteArguments === true)
+        optimizedFunctions =
+          specializePrivateByteArguments(
+            input.program,
+            { functions: optimizedFunctions, startup: startup.startup },
+            initialInventory,
+            residents,
+            input.profile.cpu,
+          )?.functions ?? optimizedFunctions;
+    }
 
     const uniqueRequests = new Map<string, StorageRequest>();
     for (const request of requests) {

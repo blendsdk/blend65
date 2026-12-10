@@ -11,6 +11,14 @@
 > model, Chapter 12 volatile intrinsics); AR-1–AR-13; expert 2.0.4
 > `0e2a6280ddf77e42252b7a50b85cf9ea3d732b15`.
 
+## After the private floor call: 125 B
+
+The private `floorAt` call saves the full 16 B after S3b and lands at
+1,231 B ([result](34-private-floor-call-result.md)). Guarded `supported`
+(AR-20) and zero-page initializer stores (#251) remain next. The existing
+placement issue #247 includes an equal-size ACME contrast that removes
+three taken `moveEnemy` page penalties.
+
 ## After S3b: 141 B
 
 S3b landed exactly as priced: 1,247 B, with publication at 75 B
