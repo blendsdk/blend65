@@ -229,5 +229,10 @@ export function spriteSuffixCostFixture(room: string) {
         ":frame-register-state:tight-bodies:memory-unit-updates:call-first-comparisons:sprite-between-bodies",
       );
     },
+    heldValuePlacement() {
+      return frameEntrant(
+        ":frame-register-state:tight-bodies:memory-unit-updates:call-first-comparisons:held-value-forms:sprite-between-bodies",
+      );
+    },
   };
 }

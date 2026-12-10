@@ -11,9 +11,11 @@ import {
   remapRegisterObligations,
 } from "../machine/call-first-comparisons.js";
 import { compactFramePrefix } from "../machine/frame-prefix.js";
+import { heldValueForms } from "../machine/held-value-forms.js";
 import { holdFrameRegisters } from "../machine/frame-registers.js";
 import { tightenBodies } from "../machine/block-tightening.js";
 import { provedPositionLabels, registerObligationsClose } from "../machine/register-carries.js";
+import type { RegisterPosition } from "../machine/register-carries.js";
 import { selectFrameSampleDelivery } from "../machine/frame-sample-delivery.js";
 import type { MachineInstruction, MachineSourceFacts } from "../machine/machine-types.js";
 import { bodySpriteReservation, suffixSpriteReservation } from "./shared-storage.js";
@@ -135,24 +137,33 @@ export function tryFrameDeliveryCandidates(
           inventory,
           checked.profile.cpu,
         );
+  const heldValues =
+    callFirst === undefined || callFirst.sites.length === 0
+      ? undefined
+      : heldValueForms(
+          { functions: callFirst.functions, startup: program.startup },
+          checked.profile.cpu,
+        );
   const buildInput = (
     recipe: NonNullable<MachineSourceFacts["frameDelivery"]>,
     tightBodies = false,
     memoryUpdates = false,
     callFirstReads = false,
+    heldForms = false,
   ): SizeCandidateInput => ({
     checked,
     reference,
     optimizationFacts,
     plan: Object.freeze({
       ...base.plan,
-      id: `${base.plan.id.replace(/:sprite-before-suffix$/u, "")}:frame-${recipe}${tightBodies ? ":tight-bodies" : ""}${memoryUpdates ? ":memory-unit-updates" : ""}${callFirstReads ? ":call-first-comparisons" : ""}`,
+      id: `${base.plan.id.replace(/:sprite-before-suffix$/u, "")}:frame-${recipe}${tightBodies ? ":tight-bodies" : ""}${memoryUpdates ? ":memory-unit-updates" : ""}${callFirstReads ? ":call-first-comparisons" : ""}${heldForms ? ":held-value-forms" : ""}`,
       sourceFacts: Object.freeze({
         ...base.plan.sourceFacts,
         frameDelivery: recipe,
         ...(tightBodies ? { tightBodies: true as const } : {}),
         ...(memoryUpdates ? { memoryUnitUpdates: true as const } : {}),
         ...(callFirstReads ? { callFirstComparisons: true as const } : {}),
+        ...(heldForms ? { heldValueForms: true as const } : {}),
       }),
     }),
   });
@@ -172,13 +183,15 @@ export function tryFrameDeliveryCandidates(
     const expected =
       recipe !== "register-state"
         ? (prefix?.functions ?? delivery.functions)
-        : plan.sourceFacts.callFirstComparisons === true
-          ? callFirst?.functions
-          : plan.sourceFacts.memoryUnitUpdates === true
-            ? memory?.functions
-            : plan.sourceFacts.tightBodies === true
-              ? tight
-              : registers?.functions;
+        : plan.sourceFacts.heldValueForms === true
+          ? heldValues?.functions
+          : plan.sourceFacts.callFirstComparisons === true
+            ? callFirst?.functions
+            : plan.sourceFacts.memoryUnitUpdates === true
+              ? memory?.functions
+              : plan.sourceFacts.tightBodies === true
+                ? tight
+                : registers?.functions;
     // Memory updates replace their register windows; the rest keep theirs.
     const ownSites =
       plan.sourceFacts.memoryUnitUpdates === true
@@ -190,14 +203,20 @@ export function tryFrameDeliveryCandidates(
     // Call-first comparisons shorten their blocks; every proved position in
     // them moves with the instructions, or the trial is refused.
     const moved = plan.sourceFacts.callFirstComparisons === true ? callFirst : undefined;
+    // Held-value forms shorten blocks the same way, after the comparisons.
+    const heldMoved = plan.sourceFacts.heldValueForms === true ? heldValues : undefined;
+    const remap = (position: RegisterPosition) => {
+      const first = moved === undefined ? position : moved.remap(position);
+      return first === undefined || heldMoved === undefined ? first : heldMoved.remap(first);
+    };
     const unitSites = ownSites.flatMap((site) => {
-      const position = moved === undefined ? site : moved.remap(site);
+      const position = remap(site);
       return position === undefined ? [] : [{ ...site, index: position.index }];
     });
     const obligations =
       registers === undefined || moved === undefined
         ? registers
-        : remapRegisterObligations(registers, moved.remap);
+        : remapRegisterObligations(registers, remap);
     const { a, n, z, c, v } = BYTE_WINDOW_CHANGED;
     // Machine-created homes the comparison no longer names leave the required storage.
     const requiredStorage =
@@ -231,6 +250,25 @@ export function tryFrameDeliveryCandidates(
       const placed = blocks.get(label);
       return placed === undefined ? [] : [{ block: placed, index: 0, changed: a | n | z | c | v }];
     });
+    // Each held-value form leaves its own difference at its recorded points.
+    const heldStarts = (heldMoved?.sites ?? []).flatMap(({ starts }) =>
+      starts.flatMap((start) => {
+        const placed = blocks.get(start.label);
+        return placed === undefined
+          ? []
+          : [
+              {
+                block: placed,
+                index: start.atEnd ? placed.instructions.length : 0,
+                changed: start.changed,
+              },
+            ];
+      }),
+    );
+    const heldStartCount = (heldMoved?.sites ?? []).reduce(
+      (count, { starts }) => count + starts.length,
+      0,
+    );
     // A difference after a block's last instruction stays there when a later
     // register rewrite shortens the same block's earlier instructions.
     const starts = expectedStarts.flatMap((position) => {
@@ -272,6 +310,11 @@ export function tryFrameDeliveryCandidates(
         (moved.sites.length > 0 &&
           comparisonStarts.length === successors.length &&
           continuationsIgnoreState(final, comparisonStarts))) &&
+      (plan.sourceFacts.heldValueForms !== true ||
+        (heldMoved !== undefined &&
+          heldMoved.sites.length > 0 &&
+          heldStarts.length === heldStartCount &&
+          continuationsIgnoreState(final, heldStarts))) &&
       (recipe !== "register-state" ||
         (obligations !== undefined && registerObligationsClose(final, obligations)))
     )
@@ -352,5 +395,16 @@ export function tryFrameDeliveryCandidates(
     folded.some(({ kind }) => kind === "failure")
   )
     return earlier;
-  return [...earlier, ...closePlacements(buildInput("register-state", true, true, true), true)];
+  const reads = closePlacements(buildInput("register-state", true, true, true), true);
+  if (
+    heldValues === undefined ||
+    heldValues.sites.length === 0 ||
+    reads.some(({ kind }) => kind === "failure")
+  )
+    return [...earlier, ...reads];
+  return [
+    ...earlier,
+    ...reads,
+    ...closePlacements(buildInput("register-state", true, true, true, true), true),
+  ];
 }

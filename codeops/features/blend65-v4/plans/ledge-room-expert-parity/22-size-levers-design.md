@@ -11,23 +11,28 @@
 > model, Chapter 12 volatile intrinsics); AR-1–AR-13; expert 2.0.4
 > `0e2a6280ddf77e42252b7a50b85cf9ea3d732b15`.
 
-## Where the 191 B are after S2
+## Where the 186 B are after S4a
 
-Disjoint attribution of the 1,297 B image against the equal-work reference,
-by the S2 emitted-code audit. Call boundaries and state representations
+Disjoint attribution of the 1,292 B image against the equal-work reference,
+by the S4a emitted-code audit. Call boundaries and state representations
 differ, so reference routines are not drop-in replacements. The matched
 startup prefix, sprite data, BASIC stub and header contribute nothing.
 
 | Attribution | Generated / reference | Gap |
 |---|---:|---:|
-| Player, frame and `main`/terminal control | 300 / 185 | +115 |
+| Player, frame and `main`/terminal control | 298 / 185 | +113 |
 | Actor publication | 90 / 64 | +26 |
 | Game-state initialization | 39 / 21 | +18 |
 | Enemy movement, including reference tables | 60 / 43 | +17 |
 | Drawing | 145 / 133 | +12 |
-| Floor helper | 21 / 17 | +4 |
-| Padding | 1 / 2 | −1 |
-| **Total** | | **191** |
+| Floor helper | 19 / 17 | +2 |
+| Padding | 0 / 2 | −2 |
+| **Total** | | **186** |
+
+Analytical re-pricing from 1,292 B: hot globals in zero page about 1,259 B;
+wrap-safe publication forms −12 B (1,280 B alone, about 1,247 B after S3);
+the private `floorAt` specialization −16 B after S3; guarded `supported`
+about −9 B. Together about 1,222 B, still about 116 B above the reference.
 
 ## Where the 227 B were at the baseline
 
@@ -94,7 +99,7 @@ Revised after the independent challenge (see the reconciliation below).
 | S1 | Placement by subset sum, plus NMOS `INC`/`DEC` for the five unit updates | `< 1333` | about 1,314 B |
 | S2 | Call-first comparison: done, −17 B. Guarded evaluation of `supported` (about −9 B) waits for its debug-oracle authority (PA-004) | `< S1` | 1,297 B |
 | S3 | Zero page residency of hot globals in already-borrowed bytes (33 non-initializer accesses: `feet` 11, `playerColumn` 11, `enemyColumn` 6, `jumpSteps` 5). Hand probe 1,264 B, VICE-identical; the compiler shape trips the stop rule and awaits a user decision ([spike](25-zero-page-spike.md)) | `< S2` | 1,264 B probed |
-| S4 | Actor publication forms (MC-002, about −16 B), local forms (about −10 B) and `main` falling into `finishRoom` (about −3 B) | `< S3` | about 1,235 B |
+| S4 | S4a done: held comparison and shared constant, −5 B to 1,292 B ([result](27-held-value-forms-result.md)). Actor publication forms (about −13 B) need oracle authority; the fallthrough, proved-flag jumps, raster poll and drawing reload each need an observer acceptance ([probes](26-s4-probes.md)) | `< S2` | 1,292 B |
 | S5 | Private call contracts, re-measured after S4: a guarded private specialization of `floorAt` that reads the globals both callers pass (MC-003, about −16 B after S3), then flag returns if still worthwhile | `< S4` | measured then |
 | S6 | Plain state held in registers across calls, separately designed | `< S5` | about 1,205 B |
 | S7 | Measure row 7 and bring the closure decision | ST-10 | — |

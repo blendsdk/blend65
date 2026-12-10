@@ -205,6 +205,12 @@ export interface MachineSourceFacts {
    * cannot change it instead of saving it before the call.
    */
   readonly callFirstComparisons?: true;
+  /**
+   * After call-first comparisons, use values the machine already holds:
+   * compare against an operand A still holds, and keep a repeated store
+   * constant in a free index register.
+   */
+  readonly heldValueForms?: true;
   /** Object-only canonical ABI scope; never activates complement, loop or optimizer admission. */
   readonly objectOnly?: true;
   /** Immutable function keys avoid deriving or scanning source facts per machine variant. */

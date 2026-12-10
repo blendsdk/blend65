@@ -38,6 +38,7 @@ import {
 } from "./byte-unit-updates.js";
 import { selectFrameSampleDelivery } from "./frame-sample-delivery.js";
 import { callFirstComparisons } from "./call-first-comparisons.js";
+import { heldValueForms } from "./held-value-forms.js";
 import { compactFramePrefix } from "./frame-prefix.js";
 import { holdFrameRegisters } from "./frame-registers.js";
 import { tightenBodies } from "./block-tightening.js";
@@ -772,13 +773,19 @@ function lowerMachineProgramBody(input: MachineLoweringInput): MachineLoweringRe
                       input.profile.cpu,
                       keep,
                     ).functions;
-                    if (input.sourceFacts.callFirstComparisons === true)
+                    if (input.sourceFacts.callFirstComparisons === true) {
                       optimizedFunctions = callFirstComparisons(
                         input.program,
                         { functions: optimizedFunctions, startup: startup.startup },
                         { requests: [...initialInventory.requests, ...requests] },
                         input.profile.cpu,
                       ).functions;
+                      if (input.sourceFacts.heldValueForms === true)
+                        optimizedFunctions = heldValueForms(
+                          { functions: optimizedFunctions, startup: startup.startup },
+                          input.profile.cpu,
+                        ).functions;
+                    }
                   }
                 }
               }

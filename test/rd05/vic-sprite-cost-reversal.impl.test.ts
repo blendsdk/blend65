@@ -53,6 +53,7 @@ it("publishes the closed winner when padding reverses the code-only ranking", as
       "call-first-comparisons",
       contenders.callFirstPlacement(),
     );
+    const heldValues = await assemble(root, "held-value-forms", contenders.heldValuePlacement());
     expect(ordinary.code).toBeLessThan(packed.code);
     expect(ordinary.fill).toBeGreaterThan(packed.fill);
     expect(ordinary.bytes.length).toBeGreaterThan(packed.bytes.length);
@@ -85,7 +86,9 @@ it("publishes the closed winner when padding reverses the code-only ranking", as
     expect(published.length).toBeLessThan(sheet.bytes.length);
     expect(bodies.bytes).toHaveLength(1314);
     expect(published.length).toBeLessThan(bodies.bytes.length);
-    expect(published.equals(callFirst.bytes)).toBe(true);
+    expect(callFirst.bytes).toHaveLength(1297);
+    expect(published.length).toBeLessThan(callFirst.bytes.length);
+    expect(published.equals(heldValues.bytes)).toBe(true);
     const costs: unknown = JSON.parse(await readFile(join(directory, ".costs.json"), "utf8"));
     const entrant = (suffix: RegExp, prg: Buffer) =>
       expect.objectContaining({
@@ -113,8 +116,10 @@ it("publishes the closed winner when padding reverses the code-only ranking", as
       /:comparison-tail-return:held-raw-rows:saved-input-guards:direct-actor-publication:byte-unit-updates:frame-register-state:tight-bodies:sprite-before-suffix$/u;
     const bodyIncumbent =
       /:comparison-tail-return:held-raw-rows:saved-input-guards:direct-actor-publication:byte-unit-updates:frame-register-state:tight-bodies:memory-unit-updates:sprite-between-bodies$/u;
-    const selected =
+    const callFirstIncumbent =
       /:comparison-tail-return:held-raw-rows:saved-input-guards:direct-actor-publication:byte-unit-updates:frame-register-state:tight-bodies:memory-unit-updates:call-first-comparisons:sprite-between-bodies$/u;
+    const selected =
+      /:comparison-tail-return:held-raw-rows:saved-input-guards:direct-actor-publication:byte-unit-updates:frame-register-state:tight-bodies:memory-unit-updates:call-first-comparisons:held-value-forms:sprite-between-bodies$/u;
     expect(costs).toMatchObject({
       decisions: [
         {
@@ -133,7 +138,8 @@ it("publishes the closed winner when padding reverses the code-only ranking", as
             entrant(registerIncumbent, registers.bytes),
             entrant(sheetIncumbent, sheet.bytes),
             entrant(bodyIncumbent, bodies.bytes),
-            entrant(selected, callFirst.bytes),
+            entrant(callFirstIncumbent, callFirst.bytes),
+            entrant(selected, heldValues.bytes),
           ]),
         },
       ],
