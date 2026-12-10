@@ -7,11 +7,13 @@ import type {
   PlatformOperation,
   SemanticBlock,
   SemanticFunction,
+  SemanticGlobal,
   SemanticOperation,
   StoreOperation,
 } from "../semantic/operations.js";
 import type { WholeProgram } from "../semantic/whole-program.js";
 import type { StorageInventory, StorageRequest } from "../storage/storage-types.js";
+import { plainModuleBytes } from "./plain-module-bytes.js";
 
 /** Source dependencies of the fixed slot pair. No display names or physical addresses select it. */
 export interface ActorPublicationShape {
@@ -36,6 +38,8 @@ export interface ActorPublicationShape {
   readonly locals: readonly [StoreOperation, StoreOperation, StoreOperation, StoreOperation];
   /** Constant Y coordinate of slot one. */
   readonly enemyY: number;
+  /** Binding identities of the inputs declared in zero page, read with zero-page operands. */
+  readonly zeroPageInputs: ReadonlySet<string>;
 }
 
 function scalar(type: SemanticType, name: "byte" | "word" | "void"): boolean {
@@ -48,10 +52,14 @@ const isLoad = (op: SemanticOperation | undefined): op is LoadOperation =>
 const isStore = (op: SemanticOperation | undefined): op is StoreOperation =>
   op?.kind === "store" && op.place.path.length === 0;
 
-/** Recognize the complete effect window; an extra call, raw access, or consumer makes it ineligible. */
+/**
+ * Recognize the complete effect window; an extra call, raw access, or consumer makes it ineligible.
+ * @param placedAt Address final layout gave a module byte, when known; see `plainModuleBytes`.
+ */
 export function actorPublicationShape(
   program: WholeProgram,
   source: SemanticFunction,
+  placedAt?: (global: SemanticGlobal) => number | undefined,
 ): ActorPublicationShape | undefined {
   const [block] = source.blocks;
   if (
@@ -211,23 +219,18 @@ export function actorPublicationShape(
   )
     return;
   const inputs = [player.load, height.load, enemy.load, phase] as const;
-  const globals = new Map(
-    program.semantic.globals.map((global) => [bindingIdentityKey(global.id), global]),
-  );
+  const plain = plainModuleBytes(program, placedAt);
   if (
     new Set(inputs.map(binding)).size !== inputs.length ||
-    inputs.some((input) => {
-      const global = globals.get(binding(input));
-      return (
-        global?.storage !== "module" ||
-        global.placement != null ||
-        global.zeropage === true ||
-        global.exported !== false ||
-        !scalar(global.type, "byte")
-      );
-    })
+    inputs.some((input) => !plain.has(binding(input)))
   )
     return;
+  const zeroPage = new Set(
+    program.semantic.globals
+      .filter(({ zeropage }) => zeropage === true)
+      .map(({ id }) => bindingIdentityKey(id)),
+  );
+  const zeroPageInputs = new Set(inputs.map(binding).filter((key) => zeroPage.has(key)));
   return {
     block,
     inputs,
@@ -237,6 +240,7 @@ export function actorPublicationShape(
     selector,
     locals,
     enemyY: Number(enemyY),
+    zeroPageInputs,
   };
 }
 

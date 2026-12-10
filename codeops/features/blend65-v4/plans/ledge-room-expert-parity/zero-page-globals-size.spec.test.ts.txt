@@ -1,0 +1,94 @@
+import { buildProject } from "@blend65/compiler";
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { expect, it } from "vitest";
+
+/** Move only the four selected declarations, preserving every other source line. */
+function withZeroPageGlobals(source: string): string {
+  const declarations = [
+    "let playerColumn: byte = START_COLUMN;",
+    "let feet: byte = GROUND;",
+    "let enemyColumn: byte = ENEMY_LEFT;",
+    "let jumpSteps: byte = 0;",
+  ];
+  const lines = source.split("\n");
+  for (const declaration of declarations) {
+    expect(
+      lines.filter((line) => line === declaration),
+      `the original source must contain exactly one line: ${declaration}`,
+    ).toHaveLength(1);
+  }
+
+  const insertionPrefix = "let enemyMovingRight";
+  expect(
+    lines.filter((line) => line.startsWith(insertionPrefix)),
+    "the original source must contain exactly one enemyMovingRight insertion line",
+  ).toHaveLength(1);
+
+  const zeroPageDeclaration =
+    "zeropage { playerColumn: byte = START_COLUMN; feet: byte = GROUND; enemyColumn: byte = ENEMY_LEFT; jumpSteps: byte = 0; }";
+  const remainingLines = lines.filter((line) => !declarations.includes(line));
+  const insertionIndex = remainingLines.findIndex((line) => line.startsWith(insertionPrefix));
+  remainingLines.splice(insertionIndex, 0, zeroPageDeclaration);
+  const transformed = remainingLines.join("\n");
+  expect(transformed, "the zero-page source must differ from the original source").not.toBe(source);
+  return transformed;
+}
+
+/** Build a real size-optimized PRG and measure its complete published file. */
+async function buildPrgLength(root: string, label: string): Promise<number> {
+  const result = await buildProject({
+    project: join(root, "blend65.json"),
+    optimization: "size",
+  });
+  if (result.kind !== "success") {
+    throw new Error(`${label}: ${JSON.stringify(result.diagnostics)}`);
+  }
+
+  const { directory, primaryArtifact } = result.generation;
+  expect(primaryArtifact.endsWith(".prg"), `${label} must publish a PRG`).toBe(true);
+  const prg = await readFile(join(directory, primaryArtifact));
+  expect([...prg.subarray(0, 2)], `${label} must load at $0801`).toEqual([0x01, 0x08]);
+  expect(prg.length, `${label} must contain payload after its load header`).toBeGreaterThan(2);
+  return prg.length;
+}
+
+it("makes the complete size-optimized Ledge Room PRG strictly smaller when its four hot module bytes use zeropage storage", async () => {
+  const example = fileURLToPath(new URL("../../examples/ledge-room/", import.meta.url));
+  const roots: string[] = [];
+
+  try {
+    const plainRoot = await mkdtemp(
+      join(process.env.CODEOPS_TMPDIR ?? tmpdir(), "ledge-room-plain-size-"),
+    );
+    roots.push(plainRoot);
+    const zeroPageRoot = await mkdtemp(
+      join(process.env.CODEOPS_TMPDIR ?? tmpdir(), "ledge-room-zero-page-size-"),
+    );
+    roots.push(zeroPageRoot);
+
+    // Independent projects prevent either build from reusing the other's published artifacts.
+    for (const root of roots) {
+      await mkdir(join(root, "src"), { recursive: true });
+      await copyFile(join(example, "blend65.json"), join(root, "blend65.json"));
+      await copyFile(join(example, "src", "room.blend"), join(root, "src", "room.blend"));
+    }
+
+    const original = await readFile(join(example, "src", "room.blend"), "utf8");
+    const transformed = withZeroPageGlobals(original);
+    await writeFile(join(zeroPageRoot, "src", "room.blend"), transformed, "utf8");
+
+    const plainLength = await buildPrgLength(plainRoot, "the plain program");
+    const zeroPageLength = await buildPrgLength(zeroPageRoot, "the zero-page program");
+
+    // Compare complete delivery costs so load headers and alignment fill cannot hide growth.
+    expect(
+      zeroPageLength,
+      `zero-page PRG (${zeroPageLength} bytes) must be smaller than plain PRG (${plainLength} bytes)`,
+    ).toBeLessThan(plainLength);
+  } finally {
+    await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
+  }
+}, 120_000);

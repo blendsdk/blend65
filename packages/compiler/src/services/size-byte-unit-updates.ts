@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { byteUnitContinuationsClose, selectByteUnitUpdates } from "../machine/byte-unit-updates.js";
 import { suffixSpriteReservation } from "./shared-storage.js";
-import { admittedRawRam } from "./size-observer-raw-layout.js";
+import { admittedRawRam, lentZeroPage } from "./size-observer-raw-layout.js";
 import {
   closeSizeCandidate,
   trySuffixSpriteCandidate,
@@ -27,7 +27,12 @@ export function tryByteUnitUpdateCandidates(
   )
     return [];
   const original = base.pipeline.lowered.program;
-  const updates = selectByteUnitUpdates(checked.program, original.functions, checked.profile.cpu);
+  // Lowering's program, where zero-page bytes already have their addresses.
+  const updates = selectByteUnitUpdates(
+    base.pipeline.program,
+    original.functions,
+    checked.profile.cpu,
+  );
   if (updates.sites.length === 0) return [];
   const owners = new Set(updates.sites.map(({ operand }) => operand));
   const input: SizeCandidateInput = {
@@ -45,6 +50,8 @@ export function tryByteUnitUpdateCandidates(
     const result = validateApplicationCandidateStartup(base.shared, trial);
     if (result.kind !== "complete") return result;
     const { plan, pipeline, shared } = result.value;
+    // Every owner is a plain module byte; it must also be placed in ordinary
+    // RAM above the stock screen or in the lent zero page.
     const ramIsOrdinary = [base.shared, shared].every(({ layout }) =>
       [...owners].every((id) =>
         layout.intervals.some(
@@ -52,8 +59,9 @@ export function tryByteUnitUpdateCandidates(
             interval.id === id &&
             interval.kind === "bss" &&
             interval.start === interval.end &&
-            interval.start >= checked.profile.machine.spritePointerBase + 8 &&
-            admittedRawRam(interval),
+            ((interval.start >= checked.profile.machine.spritePointerBase + 8 &&
+              admittedRawRam(interval)) ||
+              lentZeroPage(checked.profile.storage.zeroPage, interval)),
         ),
       ),
     );

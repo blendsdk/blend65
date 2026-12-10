@@ -47,8 +47,11 @@ export function tryFrameDeliveryCandidates(
   if (base.plan.sourceFacts.byteUnitUpdates !== true || !base.observers.originalSpriteLayout)
     return [];
   const { program, inventory } = base.pipeline.lowered;
+  // Mirror lowering on the program it received, where zero-page bytes already
+  // have their addresses.
+  const source = base.pipeline.program;
   const updates = selectByteUnitUpdates(
-    checked.program,
+    source,
     beforeUpdates.pipeline.lowered.program.functions,
     checked.profile.cpu,
   );
@@ -127,13 +130,13 @@ export function tryFrameDeliveryCandidates(
   const memory =
     tight === undefined || keep === undefined
       ? undefined
-      : memoryUnitUpdates(checked.program, tight, checked.profile.cpu, keep);
+      : memoryUnitUpdates(source, tight, checked.profile.cpu, keep);
   const memoryLabels = new Set(memory?.sites.map(({ label }) => label));
   const callFirst =
     memory === undefined
       ? undefined
       : callFirstComparisons(
-          checked.program,
+          source,
           { functions: memory.functions, startup: program.startup },
           inventory,
           checked.profile.cpu,
@@ -153,7 +156,7 @@ export function tryFrameDeliveryCandidates(
       ? undefined
       : publishWithDirectReads(
           callFirst.functions,
-          checked.program,
+          source,
           base.plan.sourceFacts.actorPublication,
           inventory,
           checked.profile,

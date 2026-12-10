@@ -6,7 +6,14 @@ import { bindingLabel } from "../machine/lower-control.js";
 import type { MachineInstruction } from "../machine/machine-types.js";
 import { vicFieldValue } from "../machine/vic-fields.js";
 import { actorCallersIgnoreState } from "./size-observer-actor-callers.js";
-import { admittedRawRam, failure } from "./size-observer-raw-layout.js";
+import { plainModuleBytes } from "../machine/plain-module-bytes.js";
+import {
+  admittedRawRam,
+  failure,
+  lentZeroPage,
+  placedGlobals,
+} from "./size-observer-raw-layout.js";
+import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import type { ResidualFailure } from "./size-observer-raw-layout.js";
 import type { FinalObserverInput } from "./size-observers.js";
 
@@ -21,7 +28,7 @@ export function validateActorPublication(input: FinalObserverInput): ResidualFai
     return failure("error", "Sprite publication source evidence is stale");
 
   const refuse = (reason: string) => failure("rejected", reason, source.source);
-  const shape = actorPublicationShape(program, source);
+  const shape = actorPublicationShape(program, source, placedGlobals(candidate.shared.layout));
   if (
     shape === undefined ||
     reference.kind !== "feasible" ||
@@ -61,20 +68,22 @@ export function validateActorPublication(input: FinalObserverInput): ResidualFai
 
   // The standard observer proves the fixed screen and the device transactions.
   // The replacement never depends on which retained NMI handler was present at
-  // entry. Its plain inputs are ordinary RAM outside the pointer table, so no
-  // store of this body can change one of them before it is read.
+  // entry. Its plain inputs are ordinary RAM outside the pointer table, or
+  // lent zero-page bytes the program reaches only by name, so no store of this
+  // body can change one of them before it is read.
   for (const { layout: placed } of [reference.shared, candidate.shared]) {
+    const plain = plainModuleBytes(program, placedGlobals(placed));
     for (const { place } of shape.inputs) {
       const id = bindingLabel("global", place.root);
       const home = placed.intervals.find(
         (interval) => interval.id === id && interval.kind === "bss",
       );
-      if (
-        home === undefined ||
-        home.end !== home.start ||
-        !admittedRawRam(home) ||
-        home.start < profile.machine.spritePointerBase + 8
-      )
+      const ordinary =
+        home !== undefined &&
+        plain.has(bindingIdentityKey(place.root)) &&
+        (lentZeroPage(profile.storage.zeroPage, home) ||
+          (admittedRawRam(home) && home.start >= profile.machine.spritePointerBase + 8));
+      if (home === undefined || home.end !== home.start || !ordinary)
         return refuse(
           "Direct sprite publication inputs are not ordinary RAM outside the stock screen",
         );

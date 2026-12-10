@@ -13,7 +13,13 @@ import { supportTrueLabel } from "../machine/lower-input-guard-delivery.js";
 import type { MachineBlock, MachineInstruction, MachineProgram } from "../machine/machine-types.js";
 import type { SourceSpan } from "../project/types.js";
 import type { SemanticBlock } from "../semantic/operations.js";
-import { admittedRawRam, failure } from "./size-observer-raw-layout.js";
+import { plainModuleBytes } from "../machine/plain-module-bytes.js";
+import {
+  admittedRawRam,
+  failure,
+  lentZeroPage,
+  placedGlobals,
+} from "./size-observer-raw-layout.js";
 import type { ResidualFailure } from "./size-observer-raw-layout.js";
 import type { FinalObserverInput } from "./size-observers.js";
 
@@ -117,6 +123,7 @@ export function validateInputGuardDelivery(input: FinalObserverInput): ResidualF
 
   const { layout, certificate } = candidate.shared;
   const requests = certificate.inventory.requests;
+  const plain = plainModuleBytes(program, placedGlobals(layout));
   const homes = new Map(
     certificate.certificate.homes.map(({ address, requestId }) => [requestId, address]),
   );
@@ -304,9 +311,15 @@ export function validateInputGuardDelivery(input: FinalObserverInput): ResidualF
     const sample = bindingHome(source.parameters[0]!.id, source.id, true);
     const [sampleLoad, mask, leftCompare] = leftTest.instructions.slice(-3);
     const fire = bindingHome(shape.fireStore.place.root, source.id, true);
+    // The column is ordinary RAM, or a plain module byte in the lent zero page.
+    const ordinaryColumn =
+      column !== undefined &&
+      (admittedRawRam({ start: column, end: column }) ||
+        (plain.has(bindingIdentityKey(shape.leftGuard.column)) &&
+          lentZeroPage(checked.profile.storage.zeroPage, { start: column, end: column })));
     if (
       column === undefined ||
-      !admittedRawRam({ start: column, end: column }) ||
+      !ordinaryColumn ||
       bindingHome(shape.leftStore.place.root, source.id, true) === undefined ||
       bindingHome(shape.rightStore.place.root, source.id, true) === undefined ||
       !(registers

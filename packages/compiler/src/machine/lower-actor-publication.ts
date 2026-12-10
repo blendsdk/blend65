@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import { bindingLabel, machineCost, machineInstruction, machineState } from "./lower-control.js";
 import { actorEnemyCapture, actorPublicationShape } from "./actor-publication-shape.js";
 import type { ActorPublicationShape } from "./actor-publication-shape.js";
@@ -121,11 +122,12 @@ export function actorPublicationBlocks(
     Object.freeze({ ...instruction, observerOrigins: Object.freeze([Object.freeze(origin)]) });
   const read = (opcode: "lda" | "ldx" | "adc", operation: LoadOperation) => {
     const label = bindingLabel("global", operation.place.root);
+    const zeroPage = shape.zeroPageInputs.has(bindingIdentityKey(operation.place.root));
     return observe(
       machineInstruction(
         cpu,
         opcode,
-        "absolute",
+        zeroPage ? "zero-page" : "absolute",
         { kind: "label", label },
         [
           {

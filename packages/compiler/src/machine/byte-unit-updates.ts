@@ -6,6 +6,8 @@ import type { CpuFacts } from "../target/nmos6510.js";
 import { isDeepStrictEqual } from "node:util";
 import { continuationsIgnoreState } from "./byte-update-continuations.js";
 import { directCallSites, plainEntryLabel } from "./call-site-facts.js";
+import { plainModuleBytes } from "./plain-module-bytes.js";
+import { bindingIdentityKey } from "../frontend/semantic-types.js";
 
 /** A complete selected window and its exact symbolic and continuation owners. */
 interface ByteUnitUpdate {
@@ -16,14 +18,14 @@ interface ByteUnitUpdate {
   readonly instructions: readonly MachineInstruction[];
 }
 
-/** Match an untransformed direct access to one complete module byte. */
+/** Match an untransformed direct access to one complete module byte, in either addressing mode. */
 function moduleByte(
   instruction: MachineInstruction | undefined,
   opcode: string,
 ): string | undefined {
   const operand = instruction?.operand;
   return instruction?.opcode === opcode &&
-    instruction.mode === "absolute" &&
+    (instruction.mode === "absolute" || instruction.mode === "zero-page") &&
     instruction.memory.length === 0 &&
     operand?.kind === "label" &&
     (operand.offset ?? 0) === 0 &&
@@ -42,18 +44,10 @@ function moduleByte(
  */
 export function ordinaryByteScope(program: WholeProgram) {
   if (asynchronousWritersPossible(program)) return;
+  const plain = plainModuleBytes(program);
   const bytes = new Set(
     program.semantic.globals
-      .filter(
-        (global) =>
-          global.storage === "module" &&
-          global.exported === false &&
-          global.placement == null &&
-          global.zeropage !== true &&
-          global.vicFetch == null &&
-          global.type.kind === "scalar" &&
-          global.type.name === "byte",
-      )
+      .filter(({ id }) => plain.has(bindingIdentityKey(id)))
       .map(({ id }) => bindingLabel("global", id)),
   );
   const voidBodies = new Set(

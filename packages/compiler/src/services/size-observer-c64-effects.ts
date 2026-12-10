@@ -6,18 +6,58 @@ import { literalResolver, valueDefinitions } from "../semantic/aggregate-place-p
 import type { PlatformOperation, SemanticOperation } from "../semantic/operations.js";
 import { reachableBlocks } from "../semantic/value-lifetimes.js";
 import type { TargetProfile } from "../target/profile.js";
-import { failure } from "./size-observer-raw-layout.js";
+import { failure, lentZeroPage } from "./size-observer-raw-layout.js";
 import type { ResidualFailure } from "./size-observer-raw-layout.js";
 import type { FinalObserverInput } from "./size-observers.js";
 
 type FinalLayout = FinalObserverInput["candidate"]["shared"]["layout"];
+type DataInterval = FinalLayout["intervals"][number];
+
+/** Ordinary CPU RAM that the startup may initialize without touching a port, stack or device. */
+function ordinaryStartupRam({ start, end }: DataInterval): boolean {
+  return start >= 0x0200 && end <= 0xcfff;
+}
+
+/**
+ * Whether no startup instruction after `index` can access `byte`. Startup reads
+ * every borrowed zero-page byte to capture it; a store to that byte is safe only
+ * once the capture is behind it and nothing reads or writes it again.
+ */
+function untouchedAfter(
+  layout: FinalLayout,
+  index: number,
+  byte: number,
+  profile: TargetProfile,
+): boolean {
+  const [block] = layout.program.startup.blocks;
+  if (block?.origin === undefined) return false;
+  const labels = new Map(layout.intervals.map(({ id, start }) => [id, start]));
+  let pc = block.origin;
+  for (const [at, instruction] of block.instructions.entries()) {
+    if (at > index) {
+      const envelope = instructionAccessEnvelope({ cpu: profile.cpu, instruction, pc, labels });
+      if (envelope === null) return false;
+      if (
+        envelope.some(
+          ({ role, ranges }) =>
+            role !== "fetch" && ranges.some(({ start, end }) => start <= byte && byte <= end),
+        )
+      )
+        return false;
+    }
+    pc += instruction.cost.bytes;
+  }
+  return true;
+}
 
 /**
  * Full startup has one straight-line entry block. Equal selected instructions at
  * the same PC keep interruptible capture boundaries intact. A symbolic absolute
- * data operand may move only as the same byte of the same ordinary-RAM object.
+ * data operand may move only as the same byte of the same object, in ordinary
+ * RAM or, for a store, in the zero-page window the profile lends to programs
+ * once no later startup instruction can touch that byte.
  */
-function sameFullEntry(before: FinalLayout, after: FinalLayout): boolean {
+function sameFullEntry(before: FinalLayout, after: FinalLayout, profile: TargetProfile): boolean {
   const [left] = before.program.startup.blocks;
   const [right] = after.program.startup.blocks;
   if (
@@ -35,7 +75,7 @@ function sameFullEntry(before: FinalLayout, after: FinalLayout): boolean {
     return false;
   const beforeData = new Map(before.intervals.map((interval) => [interval.id, interval]));
   const afterData = new Map(after.intervals.map((interval) => [interval.id, interval]));
-  return left.instructions.every(({ mode, opcode, operand }) => {
+  return left.instructions.every(({ mode, opcode, operand }, index) => {
     if (opcode === "jsr" || opcode === "jmp") return false;
     if (operand?.kind !== "label")
       return (
@@ -51,6 +91,12 @@ function sameFullEntry(before: FinalLayout, after: FinalLayout): boolean {
     const original = beforeData.get(operand.label);
     const relocated = afterData.get(operand.label);
     const offset = operand.offset ?? 0;
+    const store = opcode === "sta" || opcode === "stx" || opcode === "sty";
+    const initializable = (layout: FinalLayout, interval: DataInterval) =>
+      ordinaryStartupRam(interval) ||
+      (store &&
+        lentZeroPage(profile.storage.zeroPage, interval) &&
+        untouchedAfter(layout, index, interval.start + offset, profile));
     return (
       original?.kind === "bss" &&
       relocated?.kind === "bss" &&
@@ -58,10 +104,8 @@ function sameFullEntry(before: FinalLayout, after: FinalLayout): boolean {
       Number.isSafeInteger(offset) &&
       offset >= 0 &&
       offset <= original.end - original.start &&
-      original.start >= 0x0200 &&
-      relocated.start >= 0x0200 &&
-      original.end <= 0xcfff &&
-      relocated.end <= 0xcfff
+      initializable(before, original) &&
+      initializable(after, relocated)
     );
   });
 }
@@ -176,7 +220,13 @@ export function validateOriginalC64Effects(
 ): ResidualFailure | null {
   if (input.reference.kind !== "feasible")
     return failure("rejected", "Typed device effects require two actual layouts");
-  if (!sameFullEntry(input.reference.shared.layout, input.candidate.shared.layout))
+  if (
+    !sameFullEntry(
+      input.reference.shared.layout,
+      input.candidate.shared.layout,
+      input.checked.profile,
+    )
+  )
     return failure(
       "rejected",
       "The selected program changes the executed C64 startup",

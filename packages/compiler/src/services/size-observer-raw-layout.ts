@@ -7,8 +7,8 @@ import type {
 } from "../machine/machine-types.js";
 import { instructionAccessEnvelope, wrappedRange } from "../machine/nmos6510-access.js";
 import { valueDefinitions } from "../semantic/aggregate-place-proof.js";
-import { modeForValue, operandForValue } from "../machine/lower-control.js";
-import type { SemanticOperation } from "../semantic/operations.js";
+import { bindingLabel, modeForValue, operandForValue } from "../machine/lower-control.js";
+import type { SemanticGlobal, SemanticOperation } from "../semantic/operations.js";
 import type { SourceSpan } from "../project/types.js";
 import type { StorageRange, StorageHome } from "../storage/storage-types.js";
 import type { FinalObserverInput } from "./size-observers.js";
@@ -97,6 +97,29 @@ export function c64ColorRam(range: StorageRange): boolean {
 /** The first raw class excludes ports, page one, firmware vectors and every device window. */
 export function admittedRawRam(range: StorageRange): boolean {
   return range.start >= 0x0400 && range.end <= 0xcfff;
+}
+
+/**
+ * Bytes inside the zero-page window the selected profile lends to programs.
+ * Firmware does not use them while the program runs, so a module byte placed
+ * there is ordinary RAM to the program.
+ */
+export function lentZeroPage(
+  zeroPage: readonly StorageRange[],
+  { start, end }: StorageRange,
+): boolean {
+  return zeroPage.some((window) => window.start <= start && end <= window.end);
+}
+
+/**
+ * The address a final layout gave each module variable, so `plainModuleBytes`
+ * can check a zero-page byte where it actually lives.
+ */
+export function placedGlobals(
+  layout: FinalObserverInput["candidate"]["shared"]["layout"],
+): (global: SemanticGlobal) => number | undefined {
+  const starts = new Map(layout.intervals.map(({ id, start }) => [id, start]));
+  return (global) => starts.get(bindingLabel("global", global.id));
 }
 
 /** Source widths wrap independently, even when the resulting class must be rejected. */

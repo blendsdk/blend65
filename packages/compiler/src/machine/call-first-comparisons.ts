@@ -39,11 +39,11 @@ function homeAccess(instruction: MachineInstruction | undefined, opcode: string)
     : undefined;
 }
 
-/** A plain absolute load of one ordinary module byte, carrying no observer association. */
+/** A plain direct load of one ordinary module byte, carrying no observer association. */
 function byteLoad(instruction: MachineInstruction | undefined, bytes: ReadonlySet<string>) {
   const operand = instruction?.operand;
   return instruction?.opcode === "lda" &&
-    instruction.mode === "absolute" &&
+    (instruction.mode === "absolute" || instruction.mode === "zero-page") &&
     operand?.kind === "label" &&
     operand.transform === undefined &&
     operand.addressByte === undefined &&

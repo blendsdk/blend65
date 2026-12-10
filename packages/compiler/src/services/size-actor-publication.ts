@@ -24,7 +24,7 @@ export function tryActorPublicationCandidates(
   )
     return [];
   const source = checked.program.semantic.functions.find(
-    (fn) => actorPublicationShape(checked.program, fn) !== undefined,
+    (fn) => actorPublicationShape(base.pipeline.program, fn) !== undefined,
   );
   if (source === undefined) return [];
   const input: SizeCandidateInput = {
