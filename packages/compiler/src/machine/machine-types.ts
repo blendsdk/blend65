@@ -227,6 +227,8 @@ export interface MachineSourceFacts {
   readonly guardedSupport?: true;
   /** Encode the four certified resident initializer stores with one-byte addresses. */
   readonly narrowResidentInitializers?: true;
+  /** Update the guarded player's certified byte column directly in memory. */
+  readonly guardedColumnUpdates?: true;
   /** Object-only canonical ABI scope; never activates complement, loop or optimizer admission. */
   readonly objectOnly?: true;
   /** Immutable function keys avoid deriving or scanning source facts per machine variant. */

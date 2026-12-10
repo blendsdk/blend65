@@ -53,6 +53,30 @@ hardware-unverified. Exact physical-frame cadence remains a separate
 Trace SHA-256, incumbent → successor: stock `03e33d83… → a64eed88…`,
 latch-444 `ae65db37… → a1f79cf6…`.
 
+## Interim cadence on the 1,215 B PRG
+
+The native stopwatch measured **21,781 clocks** for the calibration loop
+with 20,577 nominal cycles, longer than the 19,656-clock PAL frame. On the
+exact 1,215 B PRG, the following traces agree with and without extra execute
+checkpoints inside the poll. Use `sidefx off`, `dummy off`, trace `$D012`
+and `$DC00` loads, and record `$09C8`, `$FF48`, `$EA31` and `$EA86`.
+At the first `$0C55`, seed column 11, feet 18 and two jump steps. The
+run spans 24 consecutive complete update groups: 96 accepting `$D012`
+reads and 24 foreground `$DC00` loads, all on line 251. Each sample
+follows its fourth accepted read by 18 clocks. Two rising paths and
+four enemy direction reversals execute.
+
+| Missed frame | Line 251 clock window | Stock IRQ `$FF48` → `$EA86` | Foreground resumes |
+|---|---|---|---|
+| 160 | `[3,160,773, 3,160,836)` | 3,160,695 → 3,160,901 | `$09C4` at 3,160,907 |
+| 226 | `[4,458,069, 4,458,132)` | 4,458,036 → 4,458,242 | `$09C4` at 4,458,248 |
+
+Both misses are covered for the entire active observation window. No
+other physical frame is skipped in these groups. The resume trace SHA-256
+is `6880c61acceefe1f6aacd44c00252f381cd9fbdf344095f0c5b98449f6d6808e`.
+This is bounded current-artifact evidence. Task 7.3.3 still requires the
+same check on the final parity artifact.
+
 ## Other checks
 
 | Check | Result |

@@ -267,5 +267,11 @@ export function spriteSuffixCostFixture(room: string) {
         ":frame-register-state:tight-bodies:memory-unit-updates:call-first-comparisons:actor-publication-reads:held-value-forms:zero-page-residents:resident-initializers:private-byte-arguments:guarded-support:sprite-between-bodies",
       );
     },
+    /** The closed candidate with both bounded in-place column updates. */
+    guardedColumnPlacement() {
+      return frameEntrant(
+        ":frame-register-state:tight-bodies:memory-unit-updates:call-first-comparisons:actor-publication-reads:held-value-forms:zero-page-residents:resident-initializers:guarded-column-updates:private-byte-arguments:guarded-support:sprite-between-bodies",
+      );
+    },
   };
 }

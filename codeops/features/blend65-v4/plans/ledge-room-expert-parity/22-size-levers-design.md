@@ -11,6 +11,47 @@
 > model, Chapter 12 volatile intrinsics); AR-1–AR-13; expert 2.0.4
 > `0e2a6280ddf77e42252b7a50b85cf9ea3d732b15`.
 
+## After the paired column updates: 105 B
+
+The [public result](42-guarded-column-updates-result.md) is **1,211 B**.
+The right-update `BCC` [failed the unchanged saved-fire lifetime check](40-right-update-branch-plan.md);
+the paired ordinary-memory updates retain all edges.
+
+After both column updates, removing the drawing reload still gives two
+zero-fill **1,209 B** hand placements. The current smallest-sheet rule
+selects `$0AC0` (`abdc792b…`), with three new taken player crossings and
+two fill-loop crossings. The `$0B00` alternative (`bf94ed0d…`) has no
+taken-page crossings. It puts
+`floorAt`, `drawRoom`, `movePlayer` and `moveEnemy` before the sheet.
+The current subset search discards it before ranking because it keeps
+only one total for each remainder. Selecting it needs a separate
+placement decision under AR-5/14 and #247. Do not pin the address in a
+production rule.
+Stock PAL VICE replay of the exact 1,209 B `$0B00` probe matches all
+2,071 ordered screen, color and device stores through drawing. Its
+return is two clocks earlier (28,503 → 28,501). This checks the
+drawing effect, not whole-game or final cadence qualification.
+
+The probe with both column updates and all remaining local/ABI forms
+assembles at **1,196 B** (`e71ba6dc…`). That is still 90 B above the
+expert ceiling, before proving the new timing, placement and private ABI
+shapes. The exact final-artifact cadence gate remains open.
+
+| Disjoint code or fill bucket | Public / expert | Remaining gap |
+|---|---:|---:|
+| Player, frame and `main`/terminal control | 245 / 185 B | 60 B |
+| Game-state initialization | 35 / 21 B | 14 B |
+| Drawing | 145 / 133 B | 12 B |
+| Actor publication | 75 / 64 B | 11 B |
+| Enemy movement, including reference tables | 51 / 43 B | 8 B |
+| Floor helper | 19 / 17 B | 2 B |
+| Loaded fill | 0 / 2 B | −2 B |
+| **Total gap** | | **105 B** |
+
+These are the existing equal-work buckets, recomputed from the 1,211 B
+linked bodies. The matched capture prefix, sprite sheet, header and BASIC
+stub contribute no difference.
+
 ## After narrowing the initializer stores: 109 B
 
 The [public result](39-resident-initializers-result.md) is **1,215 B**.
@@ -38,6 +79,32 @@ and decisions under AR-5/AR-12. The two jump probes need a proof that the
 branch has no possible fallthrough; layout still owes a page-crossing check.
 The equal-size adjacent `publishActors` / `moveEnemy` swap also assembles
 at 1,215 B (`acd76316…`); #247 owns its extra placement proof.
+
+For the drawing reload alone, the current earliest-sheet tie rule selects
+`$0AC0` (`01766c58…`): three taken edges in `movePlayer` and two in the
+screen fill cross a page. The other zero-fill subset puts the sheet at
+`$0B40` (`e920d908…`), keeps `drawRoom`, `movePlayer`, `moveEnemy`,
+`publishActors` and `finishRoom` before the sheet, and has no taken-page
+crossings. Both are 1,213 B. The incumbent's only crossing is in
+`moveEnemy`. This makes the drawing proof and the placement tie separate
+decisions; removing the load alone does not justify the earliest placement.
+The `$0B40` hand probe matches all 2,071 ordered screen, color and device
+stores from `SYS` through the return from `drawRoom` in stock PAL VICE.
+That return is two elapsed clocks earlier (28,503 → 28,501).
+
+The player `BCC` alone keeps the original partition and adds no crossing.
+The enemy `BEQ` at `$0C07 → $0BE9` adds one cycle when that formerly
+unconditional jump reverses direction. With both rewrites the same edge
+relocates to `$0C06 → $0BE8`. No production recipe has changed for these probes.
+
+Another ordinary-RAM probe replaces the two proved player-column
+unit stores with NMOS `DEC zp` and `INC zp`. Either by itself assembles at
+1,213 B but moves the sheet to `$0A40` and adds three crossings in the
+player. Together they assemble at 1,211 B (`bdab7f91…`) with the original
+partition and one equated enemy crossing; the right-to-left crossing
+starts at `$0BFE` and lands at `$0BE5`. These change the bus writes to
+the private column and may change A and V. Their separate final observer
+proof is still open; they are not part of the 1,200 B combined probe.
 
 ## After guarded support: 113 B
 

@@ -857,6 +857,7 @@ function lowerMachineProgramBody(input: MachineLoweringInput): MachineLoweringRe
             input.sourceFacts.inputGuardFunctions ?? [],
             initialInventory,
             input.profile.cpu,
+            input.sourceFacts.guardedColumnUpdates === true,
           )?.functions ?? optimizedFunctions;
     }
 

@@ -30,13 +30,18 @@ function sameSpan(left: SourceSpan, right: SourceSpan): boolean {
   return left.sourceId === right.sourceId && left.start === right.start && left.end === right.end;
 }
 
-/** Recheck saved-guard state through the actual calls and returns in a frame recipe. */
+/**
+ * Recheck saved-guard state through the actual calls and returns in a frame recipe.
+ * The memory form also leaves V alone where the arithmetic form may change it.
+ */
 export function frameGuardContinuationCloses(
   program: Pick<MachineProgram, "functions" | "startup">,
   next: MachineBlock,
+  columnInPlace = false,
 ): boolean {
-  const { a, n, z, c } = BYTE_WINDOW_CHANGED;
-  return continuationsIgnoreState(program, [{ block: next, index: 0, changed: a | n | z | c }]);
+  const { a, n, z, c, v } = BYTE_WINDOW_CHANGED;
+  const changed = a | n | z | c | (columnInPlace ? v : 0);
+  return continuationsIgnoreState(program, [{ block: next, index: 0, changed }]);
 }
 
 /** After physical placement an empty control label may have been bypassed. */
@@ -401,12 +406,32 @@ export function validateInputGuardDelivery(input: FinalObserverInput): ResidualF
     const column = bindingHome(shape.leftGuard.column, source.id);
     const [sampleLoad, mask, leftCompare] = leftTest.instructions.slice(-3);
     const fire = bindingHome(shape.fireStore.place.root, source.id, true);
+    const columnInPlace = facts.guardedColumnUpdates === true;
     // The column is ordinary RAM, or a plain module byte in the lent zero page.
     const ordinaryColumn =
       column !== undefined &&
       (admittedRawRam({ start: column, end: column }) ||
         (plain.has(bindingIdentityKey(shape.leftGuard.column)) &&
           lentZeroPage(checked.profile.storage.zeroPage, { start: column, end: column })));
+    const residentColumn =
+      plain.has(bindingIdentityKey(shape.leftGuard.column)) &&
+      facts.zeroPageResidents?.some(
+        ({ global, address }) =>
+          address === column &&
+          bindingIdentityKey(global) === bindingIdentityKey(shape.leftGuard.column),
+      ) === true;
+    const exactUpdate = (block: MachineBlock, subtract: boolean) => {
+      const [step, store] = block.instructions;
+      return columnInPlace
+        ? freshFire &&
+            residentColumn &&
+            block.instructions.length === 1 &&
+            step?.mode === "zero-page" &&
+            absolute(step, subtract ? "dec" : "inc", column)
+        : block.instructions.length === 2 &&
+            immediate(step, subtract ? "sbc" : "adc", 1) &&
+            absolute(store, "sta", column);
+    };
     if (
       column === undefined ||
       !ordinaryColumn ||
@@ -448,13 +473,9 @@ export function validateInputGuardDelivery(input: FinalObserverInput): ResidualF
       !absolute(rightBound.instructions[0], "lda", column) ||
       !immediate(rightBound.instructions[1], "cmp", shape.rightGuard.limit) ||
       !branchTo(blocks, rightBound, "bcs", afterMotion.label, rightUpdate.label) ||
-      leftUpdate.instructions.length !== 2 ||
-      !immediate(leftUpdate.instructions[0], "sbc", 1) ||
-      !absolute(leftUpdate.instructions[1], "sta", column) ||
+      !exactUpdate(leftUpdate, true) ||
       !transfersTo(blocks, leftUpdate, afterMotion.label) ||
-      rightUpdate.instructions.length !== 2 ||
-      !immediate(rightUpdate.instructions[0], "adc", 1) ||
-      !absolute(rightUpdate.instructions[1], "sta", column) ||
+      !exactUpdate(rightUpdate, false) ||
       !transfersTo(blocks, rightUpdate, afterMotion.label)
     )
       return refuse("Saved-input guard changes its saved sample, bound, update or branch");
@@ -505,7 +526,7 @@ export function validateInputGuardDelivery(input: FinalObserverInput): ResidualF
     const settled =
       facts?.frameDelivery === undefined
         ? byteContinuationQuery(blocks, { registers: [], flags: [] })(afterMotion.label, 0, changed)
-        : frameGuardContinuationCloses(layout.program, afterMotion);
+        : frameGuardContinuationCloses(layout.program, afterMotion, columnInPlace);
     if (!settled) return refuse("Saved-input guard leaves an observable register or status change");
   }
   return null;

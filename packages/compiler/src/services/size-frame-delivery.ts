@@ -190,6 +190,7 @@ export function tryFrameDeliveryCandidates(
     readonly privateByteArguments?: boolean;
     readonly guardedSupport?: boolean;
     readonly narrowResidentInitializers?: boolean;
+    readonly guardedColumnUpdates?: boolean;
   }
   // The resident entrant already authenticated the exact symbolic input to
   // the private call rewrite. Retain the expected replacement for validation.
@@ -206,6 +207,7 @@ export function tryFrameDeliveryCandidates(
         readonly home: StorageHome;
       }
     | undefined;
+  let columnUpdates: typeof guardedSupport;
   const buildInput = (
     recipe: NonNullable<MachineSourceFacts["frameDelivery"]>,
     links: Links = {},
@@ -215,7 +217,7 @@ export function tryFrameDeliveryCandidates(
     optimizationFacts,
     plan: Object.freeze({
       ...base.plan,
-      id: `${base.plan.id.replace(/:sprite-before-suffix$/u, "")}:frame-${recipe}${links.tightBodies ? ":tight-bodies" : ""}${links.memoryUpdates ? ":memory-unit-updates" : ""}${links.callFirstReads ? ":call-first-comparisons" : ""}${links.publicationReads ? ":actor-publication-reads" : ""}${links.heldForms ? ":held-value-forms" : ""}${links.residents ? ":zero-page-residents" : ""}${links.narrowResidentInitializers ? ":resident-initializers" : ""}${links.privateByteArguments ? ":private-byte-arguments" : ""}${links.guardedSupport ? ":guarded-support" : ""}`,
+      id: `${base.plan.id.replace(/:sprite-before-suffix$/u, "")}:frame-${recipe}${links.tightBodies ? ":tight-bodies" : ""}${links.memoryUpdates ? ":memory-unit-updates" : ""}${links.callFirstReads ? ":call-first-comparisons" : ""}${links.publicationReads ? ":actor-publication-reads" : ""}${links.heldForms ? ":held-value-forms" : ""}${links.residents ? ":zero-page-residents" : ""}${links.narrowResidentInitializers ? ":resident-initializers" : ""}${links.guardedColumnUpdates ? ":guarded-column-updates" : ""}${links.privateByteArguments ? ":private-byte-arguments" : ""}${links.guardedSupport ? ":guarded-support" : ""}`,
       sourceFacts: Object.freeze({
         ...base.plan.sourceFacts,
         frameDelivery: recipe,
@@ -228,6 +230,7 @@ export function tryFrameDeliveryCandidates(
         ...(links.privateByteArguments ? { privateByteArguments: true as const } : {}),
         ...(links.guardedSupport ? { guardedSupport: true as const } : {}),
         ...(links.narrowResidentInitializers ? { narrowResidentInitializers: true as const } : {}),
+        ...(links.guardedColumnUpdates ? { guardedColumnUpdates: true as const } : {}),
       }),
     }),
   });
@@ -255,7 +258,12 @@ export function tryFrameDeliveryCandidates(
     const residentBytes = residentLabels(plan.sourceFacts.zeroPageResidents);
     const specialized =
       plan.sourceFacts.privateByteArguments === true ? privateArguments : undefined;
-    const guarded = plan.sourceFacts.guardedSupport === true ? guardedSupport : undefined;
+    const guarded =
+      plan.sourceFacts.guardedColumnUpdates === true
+        ? columnUpdates
+        : plan.sourceFacts.guardedSupport === true
+          ? guardedSupport
+          : undefined;
     const narrow = (instruction: MachineInstruction | undefined) =>
       instruction === undefined
         ? undefined
@@ -609,10 +617,29 @@ export function tryFrameDeliveryCandidates(
       initializerIncumbent = trial.value;
   }
   if (initializerIncumbent === undefined) return allGuarded;
+  const initializerLinks = { ...guardedLinks, narrowResidentInitializers: true };
+  const initializerTrials = closePlacements(buildInput("register-state", initializerLinks), true);
+  const allInitializers = [...allGuarded, ...initializerTrials];
+  if (
+    !initializerTrials.some(({ kind }) => kind === "complete") ||
+    initializerTrials.some(({ kind }) => kind === "failure")
+  )
+    return allInitializers;
+
+  const memoryColumn = guardSupportOnFreshFire(
+    prepared.program,
+    prepared.lowered.program,
+    privateLowering.value.plan.sourceFacts.inputGuardFunctions ?? [],
+    prepared.lowered.inventory,
+    checked.profile.cpu,
+    true,
+  );
+  if (memoryColumn === undefined) return allInitializers;
+  columnUpdates = { rewrite: memoryColumn, home: supportHome };
   return [
-    ...allGuarded,
+    ...allInitializers,
     ...closePlacements(
-      buildInput("register-state", { ...guardedLinks, narrowResidentInitializers: true }),
+      buildInput("register-state", { ...initializerLinks, guardedColumnUpdates: true }),
       true,
     ),
   ];

@@ -16,6 +16,7 @@ import {
   bindingLabel,
   BYTE_WINDOW_CHANGED,
   machineCost,
+  machineInstruction,
   machineState,
   machineSuccessors,
   semanticSuccessors,
@@ -209,6 +210,52 @@ function finitePaths(
 }
 
 /**
+ * Replace a bounded unit store after its exact compare-and-branch. The
+ * compare fixes incoming carry and rules out byte wrap; the RMW sees the
+ * same private byte because this edge has no intervening writer.
+ */
+function updateColumnInPlace(
+  blocks: ReadonlyMap<string, MachineBlock>,
+  guard: InputGuardShape["leftGuard"],
+  column: string,
+  next: string,
+  subtract: boolean,
+  cpu: CpuFacts,
+): MachineBlock | undefined {
+  const bound = blocks.get(guard.bound.id);
+  const update = blocks.get(guard.update.id);
+  const [load, compare] = bound?.instructions ?? [];
+  const [step, store] = update?.instructions ?? [];
+  const edge = bound?.terminator;
+  if (
+    bound?.instructions.length !== 2 ||
+    !access(load, "lda", column) ||
+    load?.mode !== "zero-page" ||
+    !plainImmediate(compare, "cmp", guard.limit + Number(subtract)) ||
+    edge?.kind !== "branch" ||
+    edge.opcode !== (subtract ? "bcc" : "bcs") ||
+    edge.target !== next ||
+    edge.fallthrough !== update?.label ||
+    update?.instructions.length !== 2 ||
+    !plainImmediate(step, subtract ? "sbc" : "adc", 1) ||
+    !access(store, "sta", column) ||
+    store?.mode !== "zero-page" ||
+    update.terminator.kind !== "jump" ||
+    update.terminator.target !== next
+  )
+    return undefined;
+  const memoryUpdate = machineInstruction(
+    cpu,
+    subtract ? "dec" : "inc",
+    store.mode,
+    store.operand,
+    store.memory,
+    store.source,
+  );
+  return Object.freeze({ ...update, instructions: Object.freeze([memoryUpdate]) });
+}
+
+/**
  * Guard a single already-selected support call on fresh fire, applying the
  * launch before the proved ordinary horizontal update. The two sides of the
  * crossed window touch different destinations: motion reads only the saved
@@ -219,6 +266,7 @@ function finitePaths(
  * @param sources Source bodies selected for saved-input delivery.
  * @param inventory Static requests, including the support and sample homes.
  * @param cpu CPU facts for rebuilt branches.
+ * @param columnInPlace Select both guarded memory updates after the original motion proof.
  */
 export function guardSupportOnFreshFire(
   program: WholeProgram,
@@ -226,6 +274,7 @@ export function guardSupportOnFreshFire(
   sources: readonly SemanticFunction[],
   inventory: Pick<StorageInventory, "requests">,
   cpu: CpuFacts,
+  columnInPlace = false,
 ) {
   if (asynchronousWritersPossible(program)) return;
   const bodies = [...machine.functions, machine.startup];
@@ -372,6 +421,15 @@ export function guardSupportOnFreshFire(
     )
       continue;
 
+    const afterMotion = shape.rightGuard.next.id;
+    const left = columnInPlace
+      ? updateColumnInPlace(blocks, shape.leftGuard, column, afterMotion, true, cpu)
+      : undefined;
+    const right = columnInPlace
+      ? updateColumnInPlace(blocks, shape.rightGuard, column, afterMotion, false, cpu)
+      : undefined;
+    if (columnInPlace && (left === undefined || right === undefined)) continue;
+
     const test = (base: MachineBlock, instructions: readonly MachineInstruction[], no: string) =>
       Object.freeze({
         ...base,
@@ -410,6 +468,8 @@ export function guardSupportOnFreshFire(
       .filter(({ label }) => !moved.has(label))
       .map((block) => {
         if (block === endMotion) return jump(block, remember.label, Object.freeze([]));
+        if (block.label === left?.label) return left;
+        if (block.label === right?.label) return right;
         if (!retired.has(block.label)) return block;
         return Object.freeze({
           ...block,
@@ -422,7 +482,7 @@ export function guardSupportOnFreshFire(
       blocks: Object.freeze([...prefix, ...tail]),
       unmaterializedHomes: Object.freeze([...(fn.unmaterializedHomes ?? []), request.id]),
     });
-    const { a, n, z, c } = BYTE_WINDOW_CHANGED;
+    const { a, n, z, c, v } = BYTE_WINDOW_CHANGED;
     return {
       functions: Object.freeze(machine.functions.map((body) => (body === fn ? replacement : body))),
       supportHome: request.id,
@@ -430,7 +490,7 @@ export function guardSupportOnFreshFire(
       obligations: (old: Pick<FrameRegisterResult, "starts" | "carries">) => ({
         starts: [
           ...old.starts.filter(({ label }) => label !== join.label),
-          { label: remember.label, index: 0, changed: a | n | z | c },
+          { label: remember.label, index: 0, changed: a | n | z | c | (columnInPlace ? v : 0) },
         ],
         carries: [
           ...old.carries.filter(
