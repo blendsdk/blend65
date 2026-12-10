@@ -34,7 +34,7 @@ it("clears the first pointer's carry before delivering the second pointer", asyn
         expect.objectContaining({
           id: "size.whole-program",
           selectedCandidateId: expect.stringMatching(
-            /:direct-actor-publication:byte-unit-updates:frame-register-state:tight-bodies:memory-unit-updates:call-first-comparisons:held-value-forms:sprite-between-bodies$/u,
+            /:direct-actor-publication:byte-unit-updates:frame-register-state:tight-bodies:memory-unit-updates:call-first-comparisons:actor-publication-reads:held-value-forms:sprite-between-bodies$/u,
           ),
         }),
       ]),
@@ -57,24 +57,19 @@ it("clears the first pointer's carry before delivering the second pointer", asyn
       if (typeof range.end !== "number") throw new Error("Missing placed publication range end");
       finish = range.end;
     }
-    expect(finish - publish).toBe(90);
+    expect(finish - publish).toBe(78);
     const expected = Buffer.from([
-      0xa2,
-      spriteBlock, // LDX #placed sprite block
-      0x8a, // TXA
+      0xa9,
+      spriteBlock, // LDA #placed sprite block
       0x6d,
       phase & 255,
       phase >>> 8, // ADC animationFrame
       0x8d,
       0xf8,
       0x07, // STA first pointer
-      0x8a, // TXA
-      0x18, // CLC before forming the second base
+      0x18, // CLC before forming the second pointer from the first
       0x69,
       0x02, // ADC #2
-      0x6d,
-      phase & 255,
-      phase >>> 8, // ADC the newly read animationFrame
       0x8d,
       0xf9,
       0x07, // STA second pointer
@@ -126,16 +121,15 @@ it("clears the first pointer's carry before delivering the second pointer", asyn
       await stopped;
       expect(
         monitor.takeCheckpointHits().filter((id) => id === firstVicStore || reads.includes(id)),
-      ).toEqual([...reads.slice(0, 3), firstVicStore, reads[3]]);
+      ).toEqual([reads[1], reads[0], firstVicStore, reads[2], reads[3]]);
       await monitor.deleteCheckpoint(firstPointer);
 
-      // Model a retained writer between the pointer stores. The second
-      // source read must see this value instead of reusing the first read.
-      await monitor.writeMemory(phase, Uint8Array.of(3));
+      // The program has no writer of the animation frame between the pointer
+      // stores, so both pointers derive from the frame it holds.
       await stopAt(afterReturn);
-      expect(monitor.takeCheckpointHits().filter((id) => reads.includes(id))).toEqual([reads[3]]);
+      const [frame] = await monitor.readMemory(phase, phase);
       expect(await monitor.readMemory(0x07f8, 0x07f9)).toEqual(
-        Uint8Array.of(spriteBlock + 1, spriteBlock + 5),
+        Uint8Array.of(spriteBlock + frame!, spriteBlock + 2 + frame!),
       );
     });
   } finally {

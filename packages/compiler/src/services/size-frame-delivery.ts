@@ -12,6 +12,7 @@ import {
 } from "../machine/call-first-comparisons.js";
 import { compactFramePrefix } from "../machine/frame-prefix.js";
 import { heldValueForms } from "../machine/held-value-forms.js";
+import { publishWithDirectReads } from "../machine/lower-actor-publication.js";
 import { holdFrameRegisters } from "../machine/frame-registers.js";
 import { tightenBodies } from "../machine/block-tightening.js";
 import { provedPositionLabels, registerObligationsClose } from "../machine/register-carries.js";
@@ -144,26 +145,49 @@ export function tryFrameDeliveryCandidates(
           { functions: callFirst.functions, startup: program.startup },
           checked.profile.cpu,
         );
+  // The direct-read publication replaces one body after the comparisons. The
+  // held-value forms are then proved again on the replaced program, so a site
+  // that relied on a register write of the old body drops on its own.
+  const publication =
+    callFirst === undefined || callFirst.sites.length === 0
+      ? undefined
+      : publishWithDirectReads(
+          callFirst.functions,
+          checked.program,
+          base.plan.sourceFacts.actorPublication,
+          inventory,
+          checked.profile,
+        );
+  const heldAfterPublication =
+    publication === undefined
+      ? undefined
+      : heldValueForms({ functions: publication, startup: program.startup }, checked.profile.cpu);
+  /** The register-state links a trial adds, in the order lowering applies them. */
+  interface Links {
+    readonly tightBodies?: boolean;
+    readonly memoryUpdates?: boolean;
+    readonly callFirstReads?: boolean;
+    readonly publicationReads?: boolean;
+    readonly heldForms?: boolean;
+  }
   const buildInput = (
     recipe: NonNullable<MachineSourceFacts["frameDelivery"]>,
-    tightBodies = false,
-    memoryUpdates = false,
-    callFirstReads = false,
-    heldForms = false,
+    links: Links = {},
   ): SizeCandidateInput => ({
     checked,
     reference,
     optimizationFacts,
     plan: Object.freeze({
       ...base.plan,
-      id: `${base.plan.id.replace(/:sprite-before-suffix$/u, "")}:frame-${recipe}${tightBodies ? ":tight-bodies" : ""}${memoryUpdates ? ":memory-unit-updates" : ""}${callFirstReads ? ":call-first-comparisons" : ""}${heldForms ? ":held-value-forms" : ""}`,
+      id: `${base.plan.id.replace(/:sprite-before-suffix$/u, "")}:frame-${recipe}${links.tightBodies ? ":tight-bodies" : ""}${links.memoryUpdates ? ":memory-unit-updates" : ""}${links.callFirstReads ? ":call-first-comparisons" : ""}${links.publicationReads ? ":actor-publication-reads" : ""}${links.heldForms ? ":held-value-forms" : ""}`,
       sourceFacts: Object.freeze({
         ...base.plan.sourceFacts,
         frameDelivery: recipe,
-        ...(tightBodies ? { tightBodies: true as const } : {}),
-        ...(memoryUpdates ? { memoryUnitUpdates: true as const } : {}),
-        ...(callFirstReads ? { callFirstComparisons: true as const } : {}),
-        ...(heldForms ? { heldValueForms: true as const } : {}),
+        ...(links.tightBodies ? { tightBodies: true as const } : {}),
+        ...(links.memoryUpdates ? { memoryUnitUpdates: true as const } : {}),
+        ...(links.callFirstReads ? { callFirstComparisons: true as const } : {}),
+        ...(links.publicationReads ? { actorPublicationReads: true as const } : {}),
+        ...(links.heldForms ? { heldValueForms: true as const } : {}),
       }),
     }),
   });
@@ -180,18 +204,22 @@ export function tryFrameDeliveryCandidates(
         : recipe === "compact-prefix-in-source-order" || recipe === "register-state"
           ? originalOrder
           : undefined;
+    const directReads = plan.sourceFacts.actorPublicationReads === true;
+    const held = directReads ? heldAfterPublication : heldValues;
     const expected =
       recipe !== "register-state"
         ? (prefix?.functions ?? delivery.functions)
         : plan.sourceFacts.heldValueForms === true
-          ? heldValues?.functions
-          : plan.sourceFacts.callFirstComparisons === true
-            ? callFirst?.functions
-            : plan.sourceFacts.memoryUnitUpdates === true
-              ? memory?.functions
-              : plan.sourceFacts.tightBodies === true
-                ? tight
-                : registers?.functions;
+          ? held?.functions
+          : directReads
+            ? publication
+            : plan.sourceFacts.callFirstComparisons === true
+              ? callFirst?.functions
+              : plan.sourceFacts.memoryUnitUpdates === true
+                ? memory?.functions
+                : plan.sourceFacts.tightBodies === true
+                  ? tight
+                  : registers?.functions;
     // Memory updates replace their register windows; the rest keep theirs.
     const ownSites =
       plan.sourceFacts.memoryUnitUpdates === true
@@ -204,7 +232,7 @@ export function tryFrameDeliveryCandidates(
     // them moves with the instructions, or the trial is refused.
     const moved = plan.sourceFacts.callFirstComparisons === true ? callFirst : undefined;
     // Held-value forms shorten blocks the same way, after the comparisons.
-    const heldMoved = plan.sourceFacts.heldValueForms === true ? heldValues : undefined;
+    const heldMoved = plan.sourceFacts.heldValueForms === true ? held : undefined;
     const remap = (position: RegisterPosition) => {
       const first = moved === undefined ? position : moved.remap(position);
       return first === undefined || heldMoved === undefined ? first : heldMoved.remap(first);
@@ -373,38 +401,54 @@ export function tryFrameDeliveryCandidates(
   const swapped = closePlacements(buildInput("compact-prefix"));
   if (registers === undefined || swapped.some(({ kind }) => kind === "failure"))
     return [...sample, ...ordinary, ...swapped];
-  const held = closePlacements(buildInput("register-state"));
+  const registerState = closePlacements(buildInput("register-state"));
   if (
     tight === undefined ||
     isDeepStrictEqual(tight, registers.functions) ||
-    held.some(({ kind }) => kind === "failure")
+    registerState.some(({ kind }) => kind === "failure")
   )
-    return [...sample, ...ordinary, ...swapped, ...held];
-  const tightened = closePlacements(buildInput("register-state", true));
+    return [...sample, ...ordinary, ...swapped, ...registerState];
+  const tightened = closePlacements(buildInput("register-state", { tightBodies: true }));
   if (
     memory === undefined ||
     memory.sites.length === 0 ||
     tightened.some(({ kind }) => kind === "failure")
   )
-    return [...sample, ...ordinary, ...swapped, ...held, ...tightened];
-  const folded = closePlacements(buildInput("register-state", true, true), true);
-  const earlier = [...sample, ...ordinary, ...swapped, ...held, ...tightened, ...folded];
+    return [...sample, ...ordinary, ...swapped, ...registerState, ...tightened];
+  const memoryLinks = { tightBodies: true, memoryUpdates: true } as const;
+  const folded = closePlacements(buildInput("register-state", memoryLinks), true);
+  const earlier = [...sample, ...ordinary, ...swapped, ...registerState, ...tightened, ...folded];
   if (
     callFirst === undefined ||
     callFirst.sites.length === 0 ||
     folded.some(({ kind }) => kind === "failure")
   )
     return earlier;
-  const reads = closePlacements(buildInput("register-state", true, true, true), true);
+  const callFirstLinks = { ...memoryLinks, callFirstReads: true } as const;
+  const reads = closePlacements(buildInput("register-state", callFirstLinks), true);
   if (
     heldValues === undefined ||
     heldValues.sites.length === 0 ||
     reads.some(({ kind }) => kind === "failure")
   )
     return [...earlier, ...reads];
+  const heldForms = closePlacements(
+    buildInput("register-state", { ...callFirstLinks, heldForms: true }),
+    true,
+  );
+  if (publication === undefined || heldForms.some(({ kind }) => kind === "failure"))
+    return [...earlier, ...reads, ...heldForms];
   return [
     ...earlier,
     ...reads,
-    ...closePlacements(buildInput("register-state", true, true, true, true), true),
+    ...heldForms,
+    ...closePlacements(
+      buildInput("register-state", {
+        ...callFirstLinks,
+        publicationReads: true,
+        heldForms: (heldAfterPublication?.sites.length ?? 0) > 0,
+      }),
+      true,
+    ),
   ];
 }

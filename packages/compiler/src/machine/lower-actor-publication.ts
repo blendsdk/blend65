@@ -1,4 +1,6 @@
+import { isDeepStrictEqual } from "node:util";
 import { bindingLabel, machineCost, machineInstruction, machineState } from "./lower-control.js";
+import { actorEnemyCapture, actorPublicationShape } from "./actor-publication-shape.js";
 import type { ActorPublicationShape } from "./actor-publication-shape.js";
 import type {
   MachineBlock,
@@ -8,8 +10,25 @@ import type {
   MachineObserverOrigin,
 } from "./machine-types.js";
 import type { SourceSpan } from "../project/types.js";
-import type { LoadOperation, PlatformOperation } from "../semantic/operations.js";
+import type { LoadOperation, PlatformOperation, SemanticFunction } from "../semantic/operations.js";
+import type { WholeProgram } from "../semantic/whole-program.js";
+import type { StorageInventory } from "../storage/storage-types.js";
 import type { TargetProfile } from "../target/profile.js";
+
+/**
+ * How the publication body obtains its plain inputs.
+ *
+ * `source-order` reads every input where the source evaluates it: the enemy
+ * coordinate is copied to its private home before the first VIC store, and
+ * the animation frame is read again for the second pointer. `direct-reads`
+ * reads each input where it is used and forms the second pointer from the
+ * first. Both write the same device registers in the same order; they differ
+ * only in when ordinary RAM is read, which no other code can observe in a
+ * closed mainline program.
+ */
+export type ActorPublicationForm =
+  | { readonly kind: "source-order"; readonly capture: string }
+  | { readonly kind: "direct-reads" };
 
 /** Lower the complete proved fixed-slot body, preserving the original source-block owner. */
 export function lowerActorPublication(
@@ -30,7 +49,7 @@ export function lowerActorPublication(
   )
     return;
 
-  const blocks = actorPublicationBlocks(shape, profile, capture);
+  const blocks = actorPublicationBlocks(shape, profile, { kind: "source-order", capture });
   return Object.freeze({
     ...fn,
     blocks,
@@ -40,11 +59,53 @@ export function lowerActorPublication(
   });
 }
 
+/**
+ * Replace the source-order publication body with its direct-read form.
+ *
+ * Only a body that still has exactly the source-order instructions is
+ * replaced, so a body that an earlier rewrite changed is never reinterpreted.
+ * The block labels stay the same, which keeps the observer mapping valid.
+ * Returns `undefined` when the program has no such body.
+ *
+ * @example
+ * const functions = publishWithDirectReads(lowered, program, publication, inventory, profile);
+ * if (functions !== undefined) offerCandidate(functions);
+ */
+export function publishWithDirectReads(
+  functions: readonly MachineFunction[],
+  program: WholeProgram,
+  publication: SemanticFunction | undefined,
+  inventory: StorageInventory,
+  profile: TargetProfile,
+): readonly MachineFunction[] | undefined {
+  if (publication === undefined) return;
+  const shape = actorPublicationShape(program, publication);
+  const capture = shape === undefined ? undefined : actorEnemyCapture(shape, inventory);
+  if (shape === undefined || capture === undefined) return;
+  const sourceOrder = actorPublicationBlocks(shape, profile, {
+    kind: "source-order",
+    capture: capture.id,
+  });
+  const matches = functions.flatMap((fn, index) =>
+    fn.sourceFunction === publication.id && isDeepStrictEqual(fn.blocks, sourceOrder)
+      ? [index]
+      : [],
+  );
+  if (matches.length !== 1) return;
+  const [index] = matches;
+  const replaced = [...functions];
+  replaced[index!] = Object.freeze({
+    ...functions[index!]!,
+    blocks: actorPublicationBlocks(shape, profile, { kind: "direct-reads" }),
+  });
+  return Object.freeze(replaced);
+}
+
 /** Rebuild the small symbolic body from checked facts for lowering and placed verification. */
 export function actorPublicationBlocks(
   shape: ActorPublicationShape,
   profile: TargetProfile,
-  capture: string,
+  form: ActorPublicationForm,
 ): readonly [MachineBlock, MachineBlock, MachineBlock] {
   const { machine, cpu } = profile;
   const [player, feet, enemy, phase] = shape.inputs;
@@ -124,9 +185,9 @@ export function actorPublicationBlocks(
   const ySpan = feet.span;
   const xSpan = player.span;
   const enemySpan = enemy.span;
-  const capturedEnemy = { kind: "storage", requestId: capture } as const;
-  const useCapture = (opcode: "sta" | "lda") =>
-    machineInstruction(
+  const useCapture = (opcode: "sta" | "lda", capture: string) => {
+    const capturedEnemy = { kind: "storage", requestId: capture } as const;
+    return machineInstruction(
       cpu,
       opcode,
       "storage",
@@ -142,6 +203,68 @@ export function actorPublicationBlocks(
       ],
       enemySpan,
     );
+  };
+  const height = [
+    ...shifts(ySpan),
+    plain("clc", ySpan),
+    imm("adc", 29, ySpan),
+    plain("tay", ySpan),
+  ];
+  const playerTail = [plain("clc", xSpan), imm("adc", 3, xSpan), ...shifts(xSpan)];
+  // The source-order form holds the player column in X while it computes the
+  // height, and parks the enemy column before the first VIC store.
+  const coordinates =
+    form.kind === "source-order"
+      ? [
+          read("ldx", player),
+          read("lda", feet),
+          ...height,
+          read("lda", enemy),
+          useCapture("sta", form.capture),
+          plain("txa", xSpan),
+          ...playerTail,
+        ]
+      : [read("lda", feet), ...height, read("lda", player), ...playerTail];
+  const enemyColumn =
+    form.kind === "source-order" ? useCapture("lda", form.capture) : read("lda", enemy);
+  const blockOperand = machineInstruction(
+    cpu,
+    form.kind === "source-order" ? "ldx" : "lda",
+    "immediate",
+    {
+      kind: "label",
+      label: bindingLabel("global", shape.address.place.root),
+      transform: "vic-sprite-block",
+    },
+    [],
+    shape.selector.span,
+  );
+  // On entry to the commit block carry is clear on both paths.
+  const pointers =
+    form.kind === "source-order"
+      ? [
+          blockOperand,
+          plain("txa", phase.span),
+          read("adc", phase),
+          device(firstPointer, "sta", pointer, 0, 1),
+          // Compute the second base without inheriting the first sum's carry.
+          // All four art blocks must fit in the VIC bank, so base+2 cannot wrap.
+          plain("txa", nextPointer.span),
+          plain("clc", nextPointer.span),
+          imm("adc", 2, nextPointer.span),
+          read("adc", shape.nextPhase),
+          device(nextPointer, "sta", pointer + 1, 0, 1),
+        ]
+      : [
+          blockOperand,
+          read("adc", phase),
+          device(firstPointer, "sta", pointer, 0, 1),
+          // Byte addition wraps, so (block + frame) + 2 equals block + 2 + frame
+          // for every frame. The first sum can carry out, hence the CLC.
+          plain("clc", nextPointer.span),
+          imm("adc", 2, nextPointer.span),
+          device(nextPointer, "sta", pointer + 1, 0, 1),
+        ];
 
   // The byte addition before the shifts may wrap at 256, which cannot change
   // bit 8 of the result. The third ASL delivers precisely that bit in carry.
@@ -149,18 +272,7 @@ export function actorPublicationBlocks(
     {
       label: entry,
       instructions: [
-        read("ldx", player),
-        read("lda", feet),
-        ...shifts(ySpan),
-        plain("clc", ySpan),
-        imm("adc", 29, ySpan),
-        plain("tay", ySpan),
-        read("lda", enemy),
-        useCapture("sta"),
-        plain("txa", xSpan),
-        plain("clc", xSpan),
-        imm("adc", 3, xSpan),
-        ...shifts(xSpan),
+        ...coordinates,
         device(playerPosition, "sta", x, 0),
         device(playerPosition, "sty", x + 1, 1),
         device(playerPosition, "lda", high, 2),
@@ -168,7 +280,7 @@ export function actorPublicationBlocks(
         imm("adc", 0, playerPosition.span),
         device(playerPosition, "sta", high, 3),
         // After masking bit zero, adding at most one cannot carry out.
-        useCapture("lda"),
+        enemyColumn,
         imm("adc", 3, enemySpan),
         ...shifts(enemySpan),
         device(enemyPosition, "sta", x + 2, 0),
@@ -194,31 +306,7 @@ export function actorPublicationBlocks(
     },
     {
       label: commit,
-      instructions: [
-        device(enemyPosition, "sta", high, 3),
-        machineInstruction(
-          cpu,
-          "ldx",
-          "immediate",
-          {
-            kind: "label",
-            label: bindingLabel("global", shape.address.place.root),
-            transform: "vic-sprite-block",
-          },
-          [],
-          shape.selector.span,
-        ),
-        plain("txa", phase.span),
-        read("adc", phase),
-        device(firstPointer, "sta", pointer, 0, 1),
-        // Compute the second base without inheriting the first sum's carry.
-        // All four art blocks must fit in the VIC bank, so base+2 cannot wrap.
-        plain("txa", nextPointer.span),
-        plain("clc", nextPointer.span),
-        imm("adc", 2, nextPointer.span),
-        read("adc", shape.nextPhase),
-        device(nextPointer, "sta", pointer + 1, 0, 1),
-      ],
+      instructions: [device(enemyPosition, "sta", high, 3), ...pointers],
       terminator: { kind: "return", opcode: "rts", cost: machineCost(cpu, "rts", "implied") },
     },
   ];

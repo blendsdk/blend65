@@ -37,7 +37,12 @@ export function validateActorPublication(input: FinalObserverInput): ResidualFai
   const captureHome = certificate.certificate.homes.find(
     ({ requestId }) => requestId === capture?.id,
   );
-  if (capture === undefined || captureHome === undefined || captureHome.bytes !== 2)
+  // Only the source-order form parks the enemy column in its private home.
+  const directReads = facts.actorPublicationReads === true;
+  if (
+    !directReads &&
+    (capture === undefined || captureHome === undefined || captureHome.bytes !== 2)
+  )
     return refuse("Direct sprite publication lacks the original private coordinate home");
   const label = bindingLabel("global", shape.address.place.root);
   const art = layout.intervals.find(
@@ -55,8 +60,9 @@ export function validateActorPublication(input: FinalObserverInput): ResidualFai
     return refuse("Direct sprite publication lacks a visible non-wrapping four-frame base");
 
   // The standard observer proves the fixed screen and the device transactions.
-  // The replacement retains both animation reads and never depends on which
-  // retained NMI handler was present at entry.
+  // The replacement never depends on which retained NMI handler was present at
+  // entry. Its plain inputs are ordinary RAM outside the pointer table, so no
+  // store of this body can change one of them before it is read.
   for (const { layout: placed } of [reference.shared, candidate.shared]) {
     for (const { place } of shape.inputs) {
       const id = bindingLabel("global", place.root);
@@ -80,7 +86,13 @@ export function validateActorPublication(input: FinalObserverInput): ResidualFai
   );
   if (functions.length !== 1) return refuse("Direct sprite publication has no unique final body");
   const [fn] = functions;
-  const expected = actorPublicationBlocks(shape, profile, capture.id);
+  const expected = actorPublicationBlocks(
+    shape,
+    profile,
+    directReads || capture === undefined
+      ? { kind: "direct-reads" }
+      : { kind: "source-order", capture: capture.id },
+  );
   const matches = (actual: MachineInstruction, model: MachineInstruction): boolean => {
     const operand = model.operand;
     const relocated = operand?.kind === "label" && operand.transform === "vic-sprite-block";
@@ -89,7 +101,7 @@ export function validateActorPublication(input: FinalObserverInput): ResidualFai
         actual.opcode === model.opcode &&
         (actual.mode === "absolute" || actual.mode === "zero-page") &&
         actual.operand?.kind === "absolute" &&
-        actual.operand.value === captureHome.address &&
+        actual.operand.value === captureHome?.address &&
         actual.source === model.source
       );
     return (

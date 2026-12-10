@@ -206,6 +206,11 @@ export interface MachineSourceFacts {
    */
   readonly callFirstComparisons?: true;
   /**
+   * After call-first comparisons, publish the actors reading each plain input
+   * where it is used and forming the second sprite pointer from the first.
+   */
+  readonly actorPublicationReads?: true;
+  /**
    * After call-first comparisons, use values the machine already holds:
    * compare against an operand A still holds, and keep a repeated store
    * constant in a free index register.

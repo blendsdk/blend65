@@ -30,7 +30,7 @@ import { helperLiveRequestQuery } from "../storage/interference.js";
 import { storageInventoryHash } from "../storage/closure.js";
 import { foldShiftHome } from "./optimization-shift-home.js";
 import { actorEnemyCapture, actorPublicationShape } from "./actor-publication-shape.js";
-import { lowerActorPublication } from "./lower-actor-publication.js";
+import { lowerActorPublication, publishWithDirectReads } from "./lower-actor-publication.js";
 import {
   byteUnitContinuationsClose,
   memoryUnitUpdates,
@@ -780,6 +780,15 @@ function lowerMachineProgramBody(input: MachineLoweringInput): MachineLoweringRe
                         { requests: [...initialInventory.requests, ...requests] },
                         input.profile.cpu,
                       ).functions;
+                      if (input.sourceFacts.actorPublicationReads === true)
+                        optimizedFunctions =
+                          publishWithDirectReads(
+                            optimizedFunctions,
+                            input.program,
+                            input.sourceFacts.actorPublication,
+                            initialInventory,
+                            input.profile,
+                          ) ?? optimizedFunctions;
                       if (input.sourceFacts.heldValueForms === true)
                         optimizedFunctions = heldValueForms(
                           { functions: optimizedFunctions, startup: startup.startup },

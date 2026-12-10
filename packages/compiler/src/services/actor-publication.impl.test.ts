@@ -1,5 +1,8 @@
-import { readFileSync } from "node:fs";
 import { beforeAll, expect, it } from "vitest";
+import {
+  placedPublication,
+  roomSource as room,
+} from "../../test-support/actor-publication-fixture.js";
 import { effectFixture } from "../../test-support/size-observer-effects-fixture.js";
 import { actorPublicationShape } from "../machine/actor-publication-shape.js";
 import { directCallSites } from "../machine/call-site-facts.js";
@@ -9,76 +12,9 @@ import type {
   MachineFunction,
   MachineInstruction,
 } from "../machine/machine-types.js";
-import { deriveOptimizationFacts } from "../machine/optimization-facts.js";
-import { deriveFixedLoopFacts } from "../semantic/fixed-loop-facts.js";
-import { heldRawRows, orderedScreenFills, rawOrdinalRows } from "../semantic/ordered-raw-writes.js";
 import { validateActorPublication } from "./size-observer-actor-publication.js";
 import { actorCallersIgnoreState } from "./size-observer-actor-callers.js";
 import type { FinalObserverInput } from "./size-observers.js";
-import {
-  closeCanonicalReference,
-  closeCanonicalStorage,
-  closeSizeCandidate,
-  sizeSelectionPlans,
-} from "./size-selection.js";
-
-const room = readFileSync(
-  new URL("../../../../examples/ledge-room/src/room.blend", import.meta.url),
-  "utf8",
-).replace(/^module Room;/mu, "module Game;");
-
-/** Close an actual placement before mutating only the proof endpoint. */
-function placedPublication() {
-  const { checked } = effectFixture(room);
-  const actorPublication = checked.program.semantic.functions.find(
-    (fn) => actorPublicationShape(checked.program, fn) !== undefined,
-  );
-  const facts = deriveOptimizationFacts({ checked, mode: "size" });
-  const canonical = closeCanonicalStorage(checked, facts);
-  if (canonical.kind !== "complete") throw new Error("Missing canonical storage");
-  const reference = closeCanonicalReference(canonical.value);
-  const plan = sizeSelectionPlans({ checked }).find(
-    (row) =>
-      row.nonLoopBundle === "direct" &&
-      row.loopPolicy === "original" &&
-      row.startupPolicy === "full",
-  );
-  if (reference.kind !== "feasible" || plan === undefined || actorPublication === undefined)
-    throw new Error("Missing checked publication and layout");
-  const loops = deriveFixedLoopFacts(checked.program, checked.loopNesting, true);
-  const rows = rawOrdinalRows(loops);
-  const result = closeSizeCandidate({
-    checked,
-    reference,
-    optimizationFacts: {
-      ...facts,
-      deadHomes: reference.checked.deadHomes,
-      unreadBytes: reference.checked.unreadBytes ?? new Set<string>(),
-    },
-    plan: {
-      ...plan,
-      sourceFacts: {
-        ...plan.sourceFacts,
-        omitDeadRestore: true,
-        spriteCoordinates: true,
-        spritePointers: true,
-        orderedScreenFills: orderedScreenFills(checked.program, loops),
-        orderedScreenFillUsesPointers: true,
-        rawOrdinalRows: rows,
-        heldRawRows: heldRawRows(rows),
-        actorPublication,
-      },
-    },
-  });
-  if (result.kind !== "complete")
-    throw new Error(result.kind === "rejected" ? result.reason : JSON.stringify(result.failure));
-  const { pipeline, shared } = result.value;
-  const machine = shared.layout.program.functions.find(
-    ({ sourceFunction }) => sourceFunction === actorPublication.id,
-  );
-  if (machine === undefined) throw new Error("Missing placed publication");
-  return { checked, reference, candidate: { lowered: pipeline.lowered, shared }, machine };
-}
 
 let accepted: ReturnType<typeof placedPublication>;
 beforeAll(() => {
@@ -133,6 +69,33 @@ it("rejects a placed high-bit path that adds the wrong amount", () => {
       }),
     ),
   ).toMatchObject({ kind: "rejected", reason: expect.stringContaining("final instructions") });
+});
+
+it("rejects the source-order body when the plan selects direct reads", () => {
+  const { candidate } = accepted;
+  const { program } = candidate.lowered;
+  const selection = program.storageSelection;
+  if (selection === undefined) throw new Error("Missing the selected source facts");
+  const claimed: FinalObserverInput = {
+    ...accepted,
+    candidate: {
+      ...candidate,
+      lowered: {
+        ...candidate.lowered,
+        program: {
+          ...program,
+          storageSelection: {
+            ...selection,
+            sourceFacts: { ...selection.sourceFacts, actorPublicationReads: true },
+          },
+        },
+      },
+    },
+  };
+  expect(validateActorPublication(claimed)).toMatchObject({
+    kind: "rejected",
+    reason: expect.stringContaining("final instructions"),
+  });
 });
 
 it("rejects caller consumption of the clobbered coordinate register", () => {
