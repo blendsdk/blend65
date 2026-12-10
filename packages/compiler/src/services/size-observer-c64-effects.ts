@@ -1,7 +1,9 @@
 import { isDeepStrictEqual } from "node:util";
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
+import { bindingLabel } from "../machine/lower-control.js";
 import type { MachineBlock, MachineInstruction } from "../machine/machine-types.js";
 import { instructionAccessEnvelope } from "../machine/nmos6510-access.js";
+import { narrowResidentAccess } from "../machine/zero-page-residents.js";
 import { literalResolver, valueDefinitions } from "../semantic/aggregate-place-proof.js";
 import type { PlatformOperation, SemanticOperation } from "../semantic/operations.js";
 import { reachableBlocks } from "../semantic/value-lifetimes.js";
@@ -12,6 +14,93 @@ import type { FinalObserverInput } from "./size-observers.js";
 
 type FinalLayout = FinalObserverInput["candidate"]["shared"]["layout"];
 type DataInterval = FinalLayout["intervals"][number];
+
+/** Full startup puts every inline initializer at the end of its first block. */
+function inlineInitializerTail(layout: FinalLayout): readonly MachineInstruction[] | undefined {
+  const { c64Startup, startup } = layout.program;
+  const initializers = c64Startup?.initializers;
+  if (
+    c64Startup?.startupPolicy !== "full" ||
+    initializers === undefined ||
+    initializers.length === 0 ||
+    initializers.some(({ kind }) => kind !== "inline")
+  )
+    return undefined;
+  const tail = initializers.flatMap((row) => (row.kind === "inline" ? row.instructions : []));
+  const instructions = startup.blocks[0]?.instructions;
+  return tail.length > 0 && isDeepStrictEqual(instructions?.slice(-tail.length), tail)
+    ? tail
+    : undefined;
+}
+
+/**
+ * Reconstruct the four narrower stores from the original tail and the actual
+ * placed resident bytes. Exact prefix equality keeps all capture PCs and
+ * timing; exact tail equality preserves loads, values, order and flags.
+ */
+function sameNarrowedInitializerEntry(
+  before: FinalLayout,
+  after: FinalLayout,
+  profile: TargetProfile,
+  left: MachineBlock,
+  right: MachineBlock,
+): boolean {
+  const original = inlineInitializerTail(before);
+  const selected = inlineInitializerTail(after);
+  const residents = after.program.storageSelection?.sourceFacts.zeroPageResidents;
+  if (
+    profile.id !== "c64-pal-prg-kernal-6581" ||
+    before.program.storageSelection?.sourceFacts.narrowResidentInitializers === true ||
+    after.program.c64Startup?.restoreRequired !== false ||
+    residents?.length !== 4 ||
+    original === undefined ||
+    selected === undefined ||
+    left.instructions.length !== right.instructions.length ||
+    original.length !== selected.length ||
+    !isDeepStrictEqual(
+      left.instructions.slice(0, -original.length),
+      right.instructions.slice(0, -selected.length),
+    )
+  )
+    return false;
+
+  const intervals = new Map(after.intervals.map((interval) => [interval.id, interval]));
+  const borrowed = new Set(after.program.c64Startup.borrowedZeroPage);
+  const addresses = new Map(
+    residents.map(({ global, address }) => [bindingLabel("global", global), address]),
+  );
+  const labels = new Set(addresses.keys());
+  const changed = new Set<string>();
+  const matches = original.every((instruction, index) => {
+    const next = selected[index];
+    if (instruction.opcode === "lda")
+      return instruction.mode === "immediate" && isDeepStrictEqual(instruction, next);
+    const operand = instruction.operand;
+    if (
+      instruction.opcode !== "sta" ||
+      instruction.mode !== "absolute" ||
+      operand?.kind !== "label"
+    )
+      return false;
+    if (isDeepStrictEqual(instruction, next)) return true;
+    const target = intervals.get(operand.label);
+    if (
+      target?.kind !== "bss" ||
+      target.start !== target.end ||
+      target.start !== addresses.get(operand.label) ||
+      target.start < 3 ||
+      target.start > 0xff ||
+      !lentZeroPage(profile.storage.zeroPage, target) ||
+      !borrowed.has(target.start) ||
+      changed.has(operand.label) ||
+      !isDeepStrictEqual(narrowResidentAccess(instruction, labels, profile.cpu), next)
+    )
+      return false;
+    changed.add(operand.label);
+    return true;
+  });
+  return matches && changed.size === 4;
+}
 
 /** Ordinary CPU RAM that the startup may initialize without touching a port, stack or device. */
 function ordinaryStartupRam({ start, end }: DataInterval): boolean {
@@ -55,9 +144,18 @@ function untouchedAfter(
  * the same PC keep interruptible capture boundaries intact. A symbolic absolute
  * data operand may move only as the same byte of the same object, in ordinary
  * RAM or, for a store, in the zero-page window the profile lends to programs
- * once no later startup instruction can touch that byte.
+ * once no later startup instruction can touch that byte. The explicit narrow
+ * recipe may re-encode four certified stores in the tail after capture.
+ * @param before Feasible layout with the original full startup.
+ * @param after Feasible layout with the selected full startup.
+ * @param profile Selected machine facts for physical access checks.
+ * @returns Whether the placed entry preserves the admitted observations.
  */
-function sameFullEntry(before: FinalLayout, after: FinalLayout, profile: TargetProfile): boolean {
+export function sameFullEntry(
+  before: FinalLayout,
+  after: FinalLayout,
+  profile: TargetProfile,
+): boolean {
   const [left] = before.program.startup.blocks;
   const [right] = after.program.startup.blocks;
   if (
@@ -70,7 +168,9 @@ function sameFullEntry(before: FinalLayout, after: FinalLayout, profile: TargetP
     right.terminator.kind !== "fallthrough" ||
     right.terminator.target !== left.terminator.target ||
     right.terminator.target !== after.program.c64Startup?.mainLabel ||
-    !isDeepStrictEqual(left.instructions, right.instructions)
+    !(after.program.storageSelection?.sourceFacts.narrowResidentInitializers === true
+      ? sameNarrowedInitializerEntry(before, after, profile, left, right)
+      : isDeepStrictEqual(left.instructions, right.instructions))
   )
     return false;
   const beforeData = new Map(before.intervals.map((interval) => [interval.id, interval]));

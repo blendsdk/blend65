@@ -41,7 +41,11 @@ import { callFirstComparisons } from "./call-first-comparisons.js";
 import { heldValueForms } from "./held-value-forms.js";
 import { guardSupportOnFreshFire } from "./guarded-support.js";
 import { specializePrivateByteArguments } from "./private-byte-arguments.js";
-import { narrowResidentAccesses, residentLabels } from "./zero-page-residents.js";
+import {
+  narrowResidentAccess,
+  narrowResidentAccesses,
+  residentLabels,
+} from "./zero-page-residents.js";
 import { compactFramePrefix } from "./frame-prefix.js";
 import { holdFrameRegisters } from "./frame-registers.js";
 import { tightenBodies } from "./block-tightening.js";
@@ -491,6 +495,14 @@ function lowerMachineProgramBody(input: MachineLoweringInput): MachineLoweringRe
     )
       throw loweringFailure("Compact startup selection lacks its display-independence proof", null);
     const startupInitializers: C64StartupInitializer[] = [];
+    const initializedResidents = residentLabels(
+      input.sourceFacts?.narrowResidentInitializers === true &&
+        input.sourceFacts.guardedSupport === true &&
+        input.sourceFacts.omitDeadRestore === true &&
+        !compactStartup
+        ? input.sourceFacts.zeroPageResidents
+        : undefined,
+    );
     // Full display setup ends with A=0. The compact DDRA transaction retains
     // incoming upper direction bits, so its first initializer has no known A.
     let initializerAccumulator: number | null = compactStartup ? null : 0;
@@ -559,7 +571,19 @@ function lowerMachineProgramBody(input: MachineLoweringInput): MachineLoweringRe
       } else {
         const lowered = lowerConstantInitializer(global, input, initializerAccumulator);
         startupInitializers.push(
-          Object.freeze({ kind: "inline", instructions: lowered.instructions }),
+          Object.freeze({
+            kind: "inline",
+            instructions:
+              initializedResidents.size !== 4
+                ? lowered.instructions
+                : Object.freeze(
+                    lowered.instructions.map((instruction) =>
+                      instruction.opcode === "sta"
+                        ? narrowResidentAccess(instruction, initializedResidents, input.profile.cpu)
+                        : instruction,
+                    ),
+                  ),
+          }),
         );
         initializerAccumulator = lowered.accumulator;
       }

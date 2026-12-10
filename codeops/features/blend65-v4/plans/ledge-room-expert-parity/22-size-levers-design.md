@@ -11,6 +11,34 @@
 > model, Chapter 12 volatile intrinsics); AR-1–AR-13; expert 2.0.4
 > `0e2a6280ddf77e42252b7a50b85cf9ea3d732b15`.
 
+## After narrowing the initializer stores: 109 B
+
+The [public result](39-resident-initializers-result.md) is **1,215 B**.
+The following hand ACME probes start from its exact listing. Repacking the
+unmodified control reproduces the public PRG byte for byte. They retain
+the incumbent's private RAM addresses; the costs include every loaded byte.
+
+| Probe on the 1,215 B build | Code saved | Fill | Complete PRG |
+|---|---:|---:|---:|
+| Reuse the tile in A across the two held drawing rows | 2 B | 0 B | 1,213 B |
+| `movePlayer` right-update jump → proved `BCC` | 1 B | 0 B | 1,214 B |
+| `moveEnemy` reversal jump → proved `BEQ` | 1 B | 0 B | 1,214 B |
+| Both jumps, same sheet | 2 B | 0 B | 1,213 B |
+| Drawing and both jumps | 4 B | 2 B | 1,213 B |
+| Hold `#$FB` in A at the raster poll | 2 B | 0 B | 1,213 B |
+| Drawing, jumps and raster poll | 6 B | 0 B | 1,209 B |
+| `main` falls into non-returning `finishRoom` | 3 B | 0 B | 1,212 B |
+| Private `floorAt` carry result and both consumers | 6 B | 0 B | 1,209 B |
+| All of the above | 15 B | 0 B | 1,200 B |
+
+These are size probes. Neither the raster read cadence nor the carry
+return's whole-program `feet <= 20` invariant is certified by assembly.
+The carry result and terminal fallthrough still need their own designs
+and decisions under AR-5/AR-12. The two jump probes need a proof that the
+branch has no possible fallthrough; layout still owes a page-crossing check.
+The equal-size adjacent `publishActors` / `moveEnemy` swap also assembles
+at 1,215 B (`acd76316…`); #247 owns its extra placement proof.
+
 ## After guarded support: 113 B
 
 The approved early-store guard saves 12 complete bytes after the private

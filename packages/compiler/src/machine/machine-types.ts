@@ -225,6 +225,8 @@ export interface MachineSourceFacts {
   readonly privateByteArguments?: true;
   /** After private argument delivery, evaluate saved support only on fresh fire. */
   readonly guardedSupport?: true;
+  /** Encode the four certified resident initializer stores with one-byte addresses. */
+  readonly narrowResidentInitializers?: true;
   /** Object-only canonical ABI scope; never activates complement, loop or optimizer admission. */
   readonly objectOnly?: true;
   /** Immutable function keys avoid deriving or scanning source facts per machine variant. */

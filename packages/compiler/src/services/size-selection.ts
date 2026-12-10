@@ -49,6 +49,7 @@ import { sizeCostVector, type SizeCostVector } from "./evidence.js";
 import { machineBindingDiagnostic, projectInputSpan } from "./machine-binding-diagnostic.js";
 import { validateFinalRepresentation } from "./final-representation-proof.js";
 import { validateActorPublication } from "./size-observer-actor-publication.js";
+import { sameFullEntry } from "./size-observer-c64-effects.js";
 import { validateInputGuardDelivery } from "./size-observer-input-guards.js";
 import { validateZeroPageResidents } from "./size-observer-zero-page-residents.js";
 import { startupVisibilityFailure, validateSizeObservers } from "./size-observers.js";
@@ -1372,24 +1373,31 @@ function sameBorrowedBytes(
  * would need a separate execution and placement proof.
  * @param incumbent Original closed placement, including the proved startup.
  * @param result Closed application placement or its original failure.
+ * @param profile Only supplied for the checked initializer-width recipe.
  * @returns The original result unless the replacement changes startup.
  */
 export function validateApplicationCandidateStartup(
   incumbent: ClosedSizeCandidate["shared"],
   result: SizeCandidateResult,
+  profile?: TargetProfile,
 ): SizeCandidateResult {
   if (result.kind !== "complete" || result.value.plan.sourceFacts.omitDeadRestore !== true)
     return result;
   const before = incumbent.layout.program;
   const after = result.value.shared.layout.program;
   const startup = before.c64Startup;
+  const narrowed = result.value.plan.sourceFacts.narrowResidentInitializers === true;
   if (
     startup?.restoreRequired === false &&
     after.c64Startup?.restoreRequired === false &&
     !startup.initializers?.some(({ kind }) => kind === "call") &&
-    isDeepStrictEqual(startup.initializers, after.c64Startup.initializers) &&
     sameBorrowedBytes(startup.borrowedZeroPage, after.c64Startup.borrowedZeroPage) &&
-    isDeepStrictEqual(before.startup.blocks[0], after.startup.blocks[0])
+    (narrowed
+      ? profile !== undefined &&
+        after.storageSelection?.sourceFacts.narrowResidentInitializers === true &&
+        sameFullEntry(incumbent.layout, result.value.shared.layout, profile)
+      : isDeepStrictEqual(startup.initializers, after.c64Startup.initializers) &&
+        isDeepStrictEqual(before.startup.blocks[0], after.startup.blocks[0]))
   )
     return result;
   return candidateRejected(

@@ -189,6 +189,7 @@ export function tryFrameDeliveryCandidates(
     readonly residents?: readonly ZeroPageResident[];
     readonly privateByteArguments?: boolean;
     readonly guardedSupport?: boolean;
+    readonly narrowResidentInitializers?: boolean;
   }
   // The resident entrant already authenticated the exact symbolic input to
   // the private call rewrite. Retain the expected replacement for validation.
@@ -198,6 +199,7 @@ export function tryFrameDeliveryCandidates(
         readonly homes: readonly StorageHome[];
       }
     | undefined;
+  let initializerIncumbent: ClosedSizeCandidate | undefined;
   let guardedSupport:
     | {
         readonly rewrite: NonNullable<ReturnType<typeof guardSupportOnFreshFire>>;
@@ -213,7 +215,7 @@ export function tryFrameDeliveryCandidates(
     optimizationFacts,
     plan: Object.freeze({
       ...base.plan,
-      id: `${base.plan.id.replace(/:sprite-before-suffix$/u, "")}:frame-${recipe}${links.tightBodies ? ":tight-bodies" : ""}${links.memoryUpdates ? ":memory-unit-updates" : ""}${links.callFirstReads ? ":call-first-comparisons" : ""}${links.publicationReads ? ":actor-publication-reads" : ""}${links.heldForms ? ":held-value-forms" : ""}${links.residents ? ":zero-page-residents" : ""}${links.privateByteArguments ? ":private-byte-arguments" : ""}${links.guardedSupport ? ":guarded-support" : ""}`,
+      id: `${base.plan.id.replace(/:sprite-before-suffix$/u, "")}:frame-${recipe}${links.tightBodies ? ":tight-bodies" : ""}${links.memoryUpdates ? ":memory-unit-updates" : ""}${links.callFirstReads ? ":call-first-comparisons" : ""}${links.publicationReads ? ":actor-publication-reads" : ""}${links.heldForms ? ":held-value-forms" : ""}${links.residents ? ":zero-page-residents" : ""}${links.narrowResidentInitializers ? ":resident-initializers" : ""}${links.privateByteArguments ? ":private-byte-arguments" : ""}${links.guardedSupport ? ":guarded-support" : ""}`,
       sourceFacts: Object.freeze({
         ...base.plan.sourceFacts,
         frameDelivery: recipe,
@@ -225,13 +227,19 @@ export function tryFrameDeliveryCandidates(
         ...(links.residents ? { zeroPageResidents: links.residents } : {}),
         ...(links.privateByteArguments ? { privateByteArguments: true as const } : {}),
         ...(links.guardedSupport ? { guardedSupport: true as const } : {}),
+        ...(links.narrowResidentInitializers ? { narrowResidentInitializers: true as const } : {}),
       }),
     }),
   });
 
   /** Confirm the register window after binding homes and repairing branch distances. */
   const validate = (trial: SizeCandidateResult): SizeCandidateResult => {
-    const result = validateApplicationCandidateStartup(base.shared, trial);
+    const narrowsInitializers =
+      trial.kind === "complete" && trial.value.plan.sourceFacts.narrowResidentInitializers === true;
+    const result =
+      narrowsInitializers && initializerIncumbent !== undefined
+        ? validateApplicationCandidateStartup(initializerIncumbent.shared, trial, checked.profile)
+        : validateApplicationCandidateStartup(base.shared, trial);
     if (result.kind !== "complete") return result;
     const { plan, pipeline, shared, observers } = result.value;
     const recipe = plan.sourceFacts.frameDelivery;
@@ -581,10 +589,30 @@ export function tryFrameDeliveryCandidates(
   );
   if (guarded === undefined || supportHome === undefined) return earlierTrials;
   guardedSupport = { rewrite: guarded, home: supportHome };
+  const guardedLinks = { ...privateLinks, guardedSupport: true };
+  const guardedTrials = closePlacements(buildInput("register-state", guardedLinks), true);
+  const allGuarded = [...earlierTrials, ...guardedTrials];
+  if (
+    residents.length !== 4 ||
+    base.plan.nonLoopBundle !== "direct" ||
+    base.plan.startupPolicy !== "full" ||
+    base.plan.sourceFacts.omitDeadRestore !== true ||
+    guardedTrials.some(({ kind }) => kind === "failure")
+  )
+    return allGuarded;
+  for (const trial of guardedTrials) {
+    if (
+      trial.kind === "complete" &&
+      (initializerIncumbent === undefined ||
+        trial.value.cost.programBytes < initializerIncumbent.cost.programBytes)
+    )
+      initializerIncumbent = trial.value;
+  }
+  if (initializerIncumbent === undefined) return allGuarded;
   return [
-    ...earlierTrials,
+    ...allGuarded,
     ...closePlacements(
-      buildInput("register-state", { ...privateLinks, guardedSupport: true }),
+      buildInput("register-state", { ...guardedLinks, narrowResidentInitializers: true }),
       true,
     ),
   ];
