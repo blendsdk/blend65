@@ -33,7 +33,7 @@ it("reports locals held only in Y as unavailable and the stored support after it
   const source = (await readFile(room, "utf8")).replace("module Room", "module Game");
   const { costs, debug } = await buildProfileSource(source, target, "size");
   expect(profileRecords(costs.decisions)[0]?.selectedCandidateId).toMatch(
-    /:frame-register-state:tight-bodies:memory-unit-updates:call-first-comparisons:actor-publication-reads:held-value-forms:zero-page-residents:private-byte-arguments:sprite-between-bodies$/u,
+    /:frame-register-state:tight-bodies:memory-unit-updates:call-first-comparisons:actor-publication-reads:held-value-forms:zero-page-residents:private-byte-arguments:guarded-support:sprite-between-bodies$/u,
   );
   const unavailable = { kind: "unavailable", reason: "notMaterialized" };
   for (const [scope, declaration] of [
@@ -49,12 +49,7 @@ it("reports locals held only in Y as unavailable and the stored support after it
     "src/game.blend::Game.movePlayer",
     "let supported: boolean = jumpSteps == 0 && feet == floorAt(playerColumn, feet);",
   );
-  expect(support).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({ availability: unavailable }),
-      expect.objectContaining({ availability: expect.objectContaining({ kind: "available" }) }),
-    ]),
-  );
+  expect(support).toEqual([expect.objectContaining({ availability: unavailable })]);
 }, 60_000);
 
 it("keeps the counter in memory and still publishes when the loop body reads it", async () => {

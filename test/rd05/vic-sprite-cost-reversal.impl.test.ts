@@ -69,6 +69,11 @@ it("publishes the closed winner when padding reverses the code-only ranking", as
       "private-byte-arguments",
       contenders.privateByteArgumentsPlacement(),
     );
+    const guardedSupport = await assemble(
+      root,
+      "guarded-support",
+      contenders.guardedSupportPlacement(),
+    );
     expect(ordinary.code).toBeLessThan(packed.code);
     expect(ordinary.fill).toBeGreaterThan(packed.fill);
     expect(ordinary.bytes.length).toBeGreaterThan(packed.bytes.length);
@@ -109,7 +114,9 @@ it("publishes the closed winner when padding reverses the code-only ranking", as
     expect(published.length).toBeLessThan(publicationReads.bytes.length);
     expect(residents.bytes).toHaveLength(1247);
     expect(published.length).toBeLessThan(residents.bytes.length);
-    expect(published.equals(privateArguments.bytes)).toBe(true);
+    expect(privateArguments.bytes).toHaveLength(1231);
+    expect(published.length).toBeLessThan(privateArguments.bytes.length);
+    expect(published.equals(guardedSupport.bytes)).toBe(true);
     const costs: unknown = JSON.parse(await readFile(join(directory, ".costs.json"), "utf8"));
     const entrant = (suffix: RegExp, prg: Buffer) =>
       expect.objectContaining({
@@ -145,8 +152,10 @@ it("publishes the closed winner when padding reverses the code-only ranking", as
       /:comparison-tail-return:held-raw-rows:saved-input-guards:direct-actor-publication:byte-unit-updates:frame-register-state:tight-bodies:memory-unit-updates:call-first-comparisons:actor-publication-reads:held-value-forms:sprite-between-bodies$/u;
     const residentsIncumbent =
       /:comparison-tail-return:held-raw-rows:saved-input-guards:direct-actor-publication:byte-unit-updates:frame-register-state:tight-bodies:memory-unit-updates:call-first-comparisons:actor-publication-reads:held-value-forms:zero-page-residents:sprite-between-bodies$/u;
-    const selected =
+    const privateArgumentsIncumbent =
       /:comparison-tail-return:held-raw-rows:saved-input-guards:direct-actor-publication:byte-unit-updates:frame-register-state:tight-bodies:memory-unit-updates:call-first-comparisons:actor-publication-reads:held-value-forms:zero-page-residents:private-byte-arguments:sprite-between-bodies$/u;
+    const selected =
+      /:comparison-tail-return:held-raw-rows:saved-input-guards:direct-actor-publication:byte-unit-updates:frame-register-state:tight-bodies:memory-unit-updates:call-first-comparisons:actor-publication-reads:held-value-forms:zero-page-residents:private-byte-arguments:guarded-support:sprite-between-bodies$/u;
     expect(costs).toMatchObject({
       decisions: [
         {
@@ -169,7 +178,8 @@ it("publishes the closed winner when padding reverses the code-only ranking", as
             entrant(heldValueIncumbent, heldValues.bytes),
             entrant(publicationReadsIncumbent, publicationReads.bytes),
             entrant(residentsIncumbent, residents.bytes),
-            entrant(selected, privateArguments.bytes),
+            entrant(privateArgumentsIncumbent, privateArguments.bytes),
+            entrant(selected, guardedSupport.bytes),
           ]),
         },
       ],

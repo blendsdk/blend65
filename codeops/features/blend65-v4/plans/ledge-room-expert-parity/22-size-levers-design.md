@@ -11,6 +11,14 @@
 > model, Chapter 12 volatile intrinsics); AR-1–AR-13; expert 2.0.4
 > `0e2a6280ddf77e42252b7a50b85cf9ea3d732b15`.
 
+## After guarded support: 113 B
+
+The approved early-store guard saves 12 complete bytes after the private
+`floorAt` call, to **1,219 B** ([result](37-guarded-support-result.md)).
+Narrowing four initializer stores (#251) hand-assembles to **1,215 B**
+with a zero-fill partition. Its startup proof and matched entry replay
+remain separate from the byte price.
+
 ## After the private floor call: 125 B
 
 The private `floorAt` call saves the full 16 B after S3b and lands at

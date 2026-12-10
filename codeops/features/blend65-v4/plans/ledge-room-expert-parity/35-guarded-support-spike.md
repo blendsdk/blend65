@@ -60,3 +60,7 @@ not yet admit the narrower tail. This separate lever needs a proof of
 identical pre-initializer execution and capture sites, identical stores
 in order and value, and matched stock and retained-NMI entry replay on
 the selected artifact. The probe does not establish those runtime facts.
+
+Repriced on the compiled 1,219 B guarded-support artifact: 1,219 B with
+the old partition and **1,215 B** (`686954a4d772…`) with `finishRoom`
+before the sheet. The same four bytes survive complete-PRG layout.

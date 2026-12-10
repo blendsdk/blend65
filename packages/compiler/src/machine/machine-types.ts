@@ -223,6 +223,8 @@ export interface MachineSourceFacts {
   readonly zeroPageResidents?: readonly ZeroPageResident[];
   /** After resident addressing, deliver matching byte arguments directly in a private leaf. */
   readonly privateByteArguments?: true;
+  /** After private argument delivery, evaluate saved support only on fresh fire. */
+  readonly guardedSupport?: true;
   /** Object-only canonical ABI scope; never activates complement, loop or optimizer admission. */
   readonly objectOnly?: true;
   /** Immutable function keys avoid deriving or scanning source facts per machine variant. */

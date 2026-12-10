@@ -12,6 +12,7 @@ import {
 } from "../machine/call-first-comparisons.js";
 import { compactFramePrefix } from "../machine/frame-prefix.js";
 import { heldValueForms } from "../machine/held-value-forms.js";
+import { guardSupportOnFreshFire } from "../machine/guarded-support.js";
 import { specializePrivateByteArguments } from "../machine/private-byte-arguments.js";
 import {
   narrowResidentAccess,
@@ -187,6 +188,7 @@ export function tryFrameDeliveryCandidates(
     readonly heldForms?: boolean;
     readonly residents?: readonly ZeroPageResident[];
     readonly privateByteArguments?: boolean;
+    readonly guardedSupport?: boolean;
   }
   // The resident entrant already authenticated the exact symbolic input to
   // the private call rewrite. Retain the expected replacement for validation.
@@ -194,6 +196,12 @@ export function tryFrameDeliveryCandidates(
     | {
         readonly rewrite: NonNullable<ReturnType<typeof specializePrivateByteArguments>>;
         readonly homes: readonly StorageHome[];
+      }
+    | undefined;
+  let guardedSupport:
+    | {
+        readonly rewrite: NonNullable<ReturnType<typeof guardSupportOnFreshFire>>;
+        readonly home: StorageHome;
       }
     | undefined;
   const buildInput = (
@@ -205,7 +213,7 @@ export function tryFrameDeliveryCandidates(
     optimizationFacts,
     plan: Object.freeze({
       ...base.plan,
-      id: `${base.plan.id.replace(/:sprite-before-suffix$/u, "")}:frame-${recipe}${links.tightBodies ? ":tight-bodies" : ""}${links.memoryUpdates ? ":memory-unit-updates" : ""}${links.callFirstReads ? ":call-first-comparisons" : ""}${links.publicationReads ? ":actor-publication-reads" : ""}${links.heldForms ? ":held-value-forms" : ""}${links.residents ? ":zero-page-residents" : ""}${links.privateByteArguments ? ":private-byte-arguments" : ""}`,
+      id: `${base.plan.id.replace(/:sprite-before-suffix$/u, "")}:frame-${recipe}${links.tightBodies ? ":tight-bodies" : ""}${links.memoryUpdates ? ":memory-unit-updates" : ""}${links.callFirstReads ? ":call-first-comparisons" : ""}${links.publicationReads ? ":actor-publication-reads" : ""}${links.heldForms ? ":held-value-forms" : ""}${links.residents ? ":zero-page-residents" : ""}${links.privateByteArguments ? ":private-byte-arguments" : ""}${links.guardedSupport ? ":guarded-support" : ""}`,
       sourceFacts: Object.freeze({
         ...base.plan.sourceFacts,
         frameDelivery: recipe,
@@ -216,6 +224,7 @@ export function tryFrameDeliveryCandidates(
         ...(links.heldForms ? { heldValueForms: true as const } : {}),
         ...(links.residents ? { zeroPageResidents: links.residents } : {}),
         ...(links.privateByteArguments ? { privateByteArguments: true as const } : {}),
+        ...(links.guardedSupport ? { guardedSupport: true as const } : {}),
       }),
     }),
   });
@@ -238,6 +247,7 @@ export function tryFrameDeliveryCandidates(
     const residentBytes = residentLabels(plan.sourceFacts.zeroPageResidents);
     const specialized =
       plan.sourceFacts.privateByteArguments === true ? privateArguments : undefined;
+    const guarded = plan.sourceFacts.guardedSupport === true ? guardedSupport : undefined;
     const narrow = (instruction: MachineInstruction | undefined) =>
       instruction === undefined
         ? undefined
@@ -257,6 +267,7 @@ export function tryFrameDeliveryCandidates(
                   ? tight
                   : registers?.functions;
     const expected =
+      guarded?.rewrite.functions ??
       specialized?.rewrite.functions ??
       (mirrored === undefined
         ? undefined
@@ -296,10 +307,14 @@ export function tryFrameDeliveryCandidates(
             },
           ];
     });
-    const obligations =
+    const originalObligations =
       registers === undefined || moved === undefined
         ? registers
         : remapRegisterObligations(registers, remap);
+    const obligations =
+      guarded === undefined || originalObligations === undefined
+        ? originalObligations
+        : guarded.rewrite.obligations(originalObligations);
     const { a, n, z, c, v } = BYTE_WINDOW_CHANGED;
     // Machine-created homes the comparison no longer names leave the required storage.
     // Homes released to zero-page residents leave it as well.
@@ -322,12 +337,15 @@ export function tryFrameDeliveryCandidates(
     const homes = new Map(
       shared.certificate.certificate.homes.map((home) => [home.requestId, home]),
     );
-    const privateHomesClose = () => {
+    const unwrittenHomesClose = () => {
       if (plan.sourceFacts.privateByteArguments !== true) return true;
       if (specialized === undefined) return false;
+      if (plan.sourceFacts.guardedSupport === true && guarded === undefined) return false;
       const { functions, startup } = pipeline.lowered.program;
       const accesses = machineStorageAccesses([startup, ...functions]);
-      return specialized.homes.every(
+      const retained =
+        guarded === undefined ? specialized.homes : [...specialized.homes, guarded.home];
+      return retained.every(
         (home) =>
           isDeepStrictEqual(homes.get(home.requestId), home) && !accesses.has(home.requestId),
       );
@@ -384,7 +402,7 @@ export function tryFrameDeliveryCandidates(
     if (
       observers.originalSpriteLayout &&
       expected !== undefined &&
-      privateHomesClose() &&
+      unwrittenHomesClose() &&
       isDeepStrictEqual(pipeline.lowered.program.functions, expected) &&
       isDeepStrictEqual(pipeline.lowered.program.requiredStorage, requiredStorage) &&
       block !== undefined &&
@@ -544,10 +562,29 @@ export function tryFrameDeliveryCandidates(
   );
   if (parameterHomes.length !== rewrite.parameters.length) return prior;
   privateArguments = { rewrite, homes: parameterHomes };
+  const privateLinks = { ...residentLinks, privateByteArguments: true };
+  const privateTrials = closePlacements(buildInput("register-state", privateLinks), true);
+  const earlierTrials = [...prior, ...privateTrials];
+  const [privateLowering] = privateTrials;
+  if (privateLowering?.kind !== "complete" || privateTrials.some(({ kind }) => kind === "failure"))
+    return earlierTrials;
+  const prepared = privateLowering.value.pipeline;
+  const guarded = guardSupportOnFreshFire(
+    prepared.program,
+    prepared.lowered.program,
+    privateLowering.value.plan.sourceFacts.inputGuardFunctions ?? [],
+    prepared.lowered.inventory,
+    checked.profile.cpu,
+  );
+  const supportHome = privateLowering.value.shared.certificate.certificate.homes.find(
+    ({ requestId }) => requestId === guarded?.supportHome,
+  );
+  if (guarded === undefined || supportHome === undefined) return earlierTrials;
+  guardedSupport = { rewrite: guarded, home: supportHome };
   return [
-    ...prior,
+    ...earlierTrials,
     ...closePlacements(
-      buildInput("register-state", { ...residentLinks, privateByteArguments: true }),
+      buildInput("register-state", { ...privateLinks, guardedSupport: true }),
       true,
     ),
   ];

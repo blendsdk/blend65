@@ -39,6 +39,7 @@ import {
 import { selectFrameSampleDelivery } from "./frame-sample-delivery.js";
 import { callFirstComparisons } from "./call-first-comparisons.js";
 import { heldValueForms } from "./held-value-forms.js";
+import { guardSupportOnFreshFire } from "./guarded-support.js";
 import { specializePrivateByteArguments } from "./private-byte-arguments.js";
 import { narrowResidentAccesses, residentLabels } from "./zero-page-residents.js";
 import { compactFramePrefix } from "./frame-prefix.js";
@@ -819,6 +820,18 @@ function lowerMachineProgramBody(input: MachineLoweringInput): MachineLoweringRe
             { functions: optimizedFunctions, startup: startup.startup },
             initialInventory,
             residents,
+            input.profile.cpu,
+          )?.functions ?? optimizedFunctions;
+      if (
+        input.sourceFacts.privateByteArguments === true &&
+        input.sourceFacts.guardedSupport === true
+      )
+        optimizedFunctions =
+          guardSupportOnFreshFire(
+            input.program,
+            { functions: optimizedFunctions, startup: startup.startup },
+            input.sourceFacts.inputGuardFunctions ?? [],
+            initialInventory,
             input.profile.cpu,
           )?.functions ?? optimizedFunctions;
     }
