@@ -11,6 +11,16 @@
 > model, Chapter 12 volatile intrinsics); AR-1–AR-13; expert 2.0.4
 > `0e2a6280ddf77e42252b7a50b85cf9ea3d732b15`.
 
+## After S3b: 141 B
+
+S3b landed exactly as priced: 1,247 B, with publication at 75 B
+([result](32-s3b-result.md)). The attribution below is from 1,280 B. The
+residents took their 33 B from player, frame, enemy and publication code.
+Remaining queue: the private `floorAt` specialization (AR-19, about −16 B,
+about 1,231 B), guarded `supported` (AR-20, about −9 B, about 1,222 B), and
+zero-page initializer stores (#251, about −4 code bytes). About 116 B would
+remain.
+
 ## Where the 174 B are after the publication reads
 
 Disjoint attribution of the 1,280 B image against the equal-work reference,

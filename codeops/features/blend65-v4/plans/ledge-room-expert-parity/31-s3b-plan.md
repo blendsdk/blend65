@@ -19,23 +19,23 @@ Three decisions were challenged independently; none changes the AR-17 shape.
 
 ## Phase A — Residency (0 B)
 
-- [ ] A1 Release evidence. The saved-guard, frame-register and frame-sample transformations record releasable homes. Projection omits a plan-selected home only with that record and no access.
-- [ ] A2 Residents. The plan's residents become zero-page data at fixed addresses in lowering; the SFA window excludes them at reservation.
-- [ ] A3 Observers. A common release check in `validateSizeObservers`: released homes are absent from the certificate, each byte is owned by its resident, and the borrowed set matches the base. Saved-input and frame delivery accept "home present or authenticated release".
-- [ ] A4 Borrowed-set comparison (D2).
-- [ ] A5 Debug evidence keeps `notMaterialized` symbols for released homes.
-- [ ] A6 Chain step (D3, D5, D6), mirrored in the candidate chain.
-- [ ] A7 Impl tests with refusal controls: missing or stale witness, effect-only access, overlapping retained home, word-counter obligation, lost debug symbol, returning program. Mutation checks.
+- [x] A1 Release evidence. The saved-guard, frame-register and frame-sample transformations record releasable homes. Projection omits a plan-selected home only with that record and no access.
+- [x] A2 Residents. The plan's residents become zero-page data at fixed addresses in lowering; the SFA window excludes them at reservation.
+- [x] A3 Observers. A common release check in `validateSizeObservers`: released homes are absent from the certificate, each byte is owned by its resident, and the borrowed set matches the base. Saved-input and frame delivery accept "home present or authenticated release".
+- [x] A4 Borrowed-set comparison (D2).
+- [x] A5 Debug evidence keeps `notMaterialized` symbols for released homes.
+- [x] A6 Chain step (D3, D5, D6), mirrored in the candidate chain.
+- [x] A7 Impl tests with refusal controls: missing or stale witness, effect-only access, overlapping retained home, word-counter obligation, lost debug symbol, returning program. Mutation checks.
 
 ## Phase B — Narrowing (about −33 B)
 
-- [ ] B1 The narrowing link in lowering (D4).
-- [ ] B2 Publication form and frame mirror keyed on residents.
-- [ ] B3 Implementation-blind spec witness for the public Room's size; cost-fixture entrant (AR-10); winner selectors; actor-wrap length (AR-22).
-- [ ] B4 Any other moved pin: resource totals, `notMaterialized` root tests. Anything not covered by an AR goes to the user.
-- [ ] B5 32 example rows (only Room `size` may move); ACME byte-identical; serial VICE Room journeys; homes read by symbol.
+- [x] B1 The narrowing link in lowering (D4).
+- [x] B2 Publication form and frame mirror keyed on residents.
+- [x] B3 Implementation-blind spec witness for the public Room's size; cost-fixture entrant (AR-10); winner selectors; actor-wrap length (AR-22).
+- [x] B4 Any other moved pin: resource totals, `notMaterialized` root tests. Anything not covered by an AR goes to the user.
+- [x] B5 32 example rows (only Room `size` may move); ACME byte-identical; serial VICE Room journeys; homes read by symbol.
 
 ## Phase C — Close
 
-- [ ] C1 Four reviews (correctness, SFA/ABI, platform, machine code).
-- [ ] C2 Result doc, roadmap, design ledger; issue for returning programs (D5).
+- [x] C1 Four reviews (correctness, SFA/ABI, platform, machine code).
+- [x] C2 Result doc, roadmap, design ledger; issue for returning programs (D5).

@@ -185,7 +185,8 @@ export function spriteSuffixCostFixture(room: string) {
   let updates: ReturnType<typeof closeUpdates> | undefined;
   let frames: ReturnType<typeof tryFrameDeliveryCandidates> | undefined;
   /** Close the frame alternatives once and select one exact entrant by recipe suffix. */
-  const frameEntrant = (suffix: string) => {
+  /** The closed frame-stage candidate whose recipe identity ends with `suffix`. */
+  const frameCandidate = (suffix: string) => {
     frames ??= tryFrameDeliveryCandidates(
       (updates ??= closeUpdates()),
       actors,
@@ -197,9 +198,14 @@ export function spriteSuffixCostFixture(room: string) {
       (trial.kind === "complete" ? trial.value.plan : trial.plan).id.endsWith(suffix),
     );
     if (selected === undefined) throw new Error(`Missing frame entrant ${suffix}`);
-    return serializedFixture(complete(selected), checked.profile);
+    return complete(selected);
   };
+  const frameEntrant = (suffix: string) =>
+    serializedFixture(frameCandidate(suffix), checked.profile);
   return {
+    checked,
+    reference,
+    frameCandidate,
     ordinary: serializedFixture(pointers, checked.profile),
     packed: serializedFixture(earlierAbsolute, checked.profile),
     composed: serializedFixture(earlierPointers, checked.profile),
@@ -237,6 +243,12 @@ export function spriteSuffixCostFixture(room: string) {
     publicationReadsPlacement() {
       return frameEntrant(
         ":frame-register-state:tight-bodies:memory-unit-updates:call-first-comparisons:actor-publication-reads:held-value-forms:sprite-between-bodies",
+      );
+    },
+    /** The winner after hot module bytes moved into released zero-page bytes. */
+    zeroPageResidentsPlacement() {
+      return frameEntrant(
+        ":frame-register-state:tight-bodies:memory-unit-updates:call-first-comparisons:actor-publication-reads:held-value-forms:zero-page-residents:sprite-between-bodies",
       );
     },
   };

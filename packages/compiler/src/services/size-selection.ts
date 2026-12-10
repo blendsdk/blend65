@@ -50,6 +50,7 @@ import { machineBindingDiagnostic, projectInputSpan } from "./machine-binding-di
 import { validateFinalRepresentation } from "./final-representation-proof.js";
 import { validateActorPublication } from "./size-observer-actor-publication.js";
 import { validateInputGuardDelivery } from "./size-observer-input-guards.js";
+import { validateZeroPageResidents } from "./size-observer-zero-page-residents.js";
 import { startupVisibilityFailure, validateSizeObservers } from "./size-observers.js";
 import type { ObserverValidation } from "./size-observers.js";
 import { bodiesKeepShape, closeSharedStorage, earlierSpriteReservation } from "./shared-storage.js";
@@ -976,7 +977,11 @@ export function closeSizeCandidate(input: SizeCandidateInput): SizeCandidateResu
       plan,
       failure: terminal("source", [zeroPageOverflow]).failure,
     });
-  const reserved = reserveZeroPageGlobals(checked.program, checked.profile.storage);
+  const reserved = reserveZeroPageGlobals(
+    checked.program,
+    checked.profile.storage,
+    plan.sourceFacts.zeroPageResidents?.map(({ address }) => address),
+  );
   if (reserved.kind === "error") {
     const owner = reserved.conflict;
     return Object.freeze({
@@ -1322,7 +1327,7 @@ export function tryDeadRestoreCandidate(
   const after = result.value.shared.layout.program;
   const sameEntry = isDeepStrictEqual(before.startup.blocks[0], after.startup.blocks[0]);
   const sameStorage =
-    isDeepStrictEqual(before.c64Startup?.borrowedZeroPage, after.c64Startup?.borrowedZeroPage) &&
+    sameBorrowedBytes(before.c64Startup?.borrowedZeroPage, after.c64Startup?.borrowedZeroPage) &&
     isDeepStrictEqual(
       incumbent.pipeline.lowered.program.requiredStorage,
       result.value.pipeline.lowered.program.requiredStorage,
@@ -1343,6 +1348,21 @@ export function tryDeadRestoreCandidate(
       input.checked.program.semantic.main.span,
     );
   return result;
+}
+
+/**
+ * Whether two startups borrow the same zero-page bytes. Startup lists function
+ * homes before zero-page data, so a byte that changes owner can change its
+ * place in the list without changing what startup captures; captures always
+ * run in address order. Duplicates still count.
+ */
+function sameBorrowedBytes(
+  left: readonly number[] | undefined,
+  right: readonly number[] | undefined,
+): boolean {
+  if (left === undefined || right === undefined) return left === right;
+  const ordered = (bytes: readonly number[]) => [...bytes].sort((a, b) => a - b);
+  return isDeepStrictEqual(ordered(left), ordered(right));
 }
 
 /**
@@ -1368,7 +1388,7 @@ export function validateApplicationCandidateStartup(
     after.c64Startup?.restoreRequired === false &&
     !startup.initializers?.some(({ kind }) => kind === "call") &&
     isDeepStrictEqual(startup.initializers, after.c64Startup.initializers) &&
-    isDeepStrictEqual(startup.borrowedZeroPage, after.c64Startup.borrowedZeroPage) &&
+    sameBorrowedBytes(startup.borrowedZeroPage, after.c64Startup.borrowedZeroPage) &&
     isDeepStrictEqual(before.startup.blocks[0], after.startup.blocks[0])
   )
     return result;
@@ -1491,6 +1511,23 @@ function finishSizeCandidate(
         issue?.source ?? checked.program.semantic.main.span,
         issue?.objectId ?? null,
       );
+  }
+  if (plan.sourceFacts.zeroPageResidents !== undefined) {
+    const issue = validateZeroPageResidents({
+      checked,
+      reference: input.reference,
+      candidate: { lowered: pipeline.lowered, shared: reference.shared },
+    });
+    if (issue?.kind === "error")
+      return Object.freeze({
+        kind: "failure",
+        plan,
+        failure: terminal("compiler", [
+          projectDiagnostic("COMPILER_INCOMPLETE", issue.reason, issue.source),
+        ]).failure,
+      });
+    if (issue !== null)
+      return candidateRejected(plan, "layout", issue.reason, issue.source, issue.objectId);
   }
   return Object.freeze({
     kind: "complete",

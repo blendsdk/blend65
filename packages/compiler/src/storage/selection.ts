@@ -35,6 +35,7 @@ import { validFixedLoopFacts } from "../semantic/aggregate-place-proof.js";
 import { machineStorageAccesses, coveredBindingRequests } from "./interference.js";
 import type { MachineFunction, MachineLoweringInput } from "../machine/machine-types.js";
 import { retainedIndexSource } from "../machine/retained-index-local.js";
+import { releasableHomes } from "./released-homes.js";
 
 /** Logical declarations and genuine physical facts are separate lowering inputs. */
 interface LoweringStorageInput {
@@ -741,6 +742,14 @@ export function projectMachineStorage(
           permitted.add(request.id);
       }
     }
+  }
+  // A module byte that takes over a released home brings that home's release.
+  // A home without the recorded removal stays, and the final observers then
+  // refuse the candidate because its resident has no free byte.
+  if (facts.zeroPageResidents !== undefined) {
+    const releasable = releasableHomes(facts, functions, startup, requests);
+    for (const { released } of facts.zeroPageResidents)
+      for (const id of released) if (releasable.has(id)) permitted.add(id);
   }
   const omitted = Object.freeze(
     requests.filter(

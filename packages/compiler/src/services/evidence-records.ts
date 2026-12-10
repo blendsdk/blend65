@@ -716,13 +716,33 @@ export function deriveDebugRecords(input: DebugDerivationInput): DerivedDebugRec
     ])
       if (value !== null) unmaterializedValues.add(value);
   }
-  for (const request of input.inventory.requests) {
+  // Homes released to zero-page residents keep their symbols. Their values were
+  // never stored, so they are reported as not materialized, with no address.
+  const releasedToResidents = new Set(
+    (selectedFacts?.zeroPageResidents ?? []).flatMap(({ released }) => released),
+  );
+  const releasedRequests = (input.layout.program.storageSelection?.omitted ?? []).filter(
+    ({ id }) => releasedToResidents.has(id) && !homes.has(id),
+  );
+  for (const request of [...input.inventory.requests, ...releasedRequests]) {
     // A handler-local predecessor has a selected installation lifetime, not a
     // source-variable live range. Its physical home remains in the memory ledger.
     // Existing mainline predecessor records retain their debug locations.
     if (request.activationRoot !== undefined && request.id.startsWith("interrupt-link:")) continue;
     const functionIndex = functionIndexes.get(bindingIdentityKey(request.owner));
-    const home = homes.get(request.id);
+    const released = releasedToResidents.has(request.id);
+    // A released home has no address; nothing below reads one for a value
+    // that is not materialized.
+    const home =
+      homes.get(request.id) ??
+      (released
+        ? Object.freeze({
+            requestId: request.id,
+            address: 0,
+            bytes: request.bytes,
+            region: "zero-page" as const,
+          })
+        : undefined);
     const sourceFunction =
       functionIndex === undefined ? undefined : executionFunctions[functionIndex];
     if (functionIndex === undefined || home === undefined || sourceFunction === undefined) continue;
@@ -790,7 +810,8 @@ export function deriveDebugRecords(input: DebugDerivationInput): DerivedDebugRec
       // The RAM reservation still belongs in the memory ledger.
       const notMaterialized =
         machine?.executionContext?.domain === "main" &&
-        (machine.unmaterializedHomes?.includes(request.id) === true ||
+        (released ||
+          machine.unmaterializedHomes?.includes(request.id) === true ||
           (request.binding !== null &&
             unmaterializedBindings.has(bindingIdentityKey(request.binding))) ||
           (request.value !== null && unmaterializedValues.has(request.value)));

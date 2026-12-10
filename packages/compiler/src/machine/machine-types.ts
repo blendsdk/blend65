@@ -216,10 +216,29 @@ export interface MachineSourceFacts {
    * constant in a free index register.
    */
   readonly heldValueForms?: true;
+  /**
+   * Module bytes that move into borrowed zero-page bytes whose function homes
+   * this lowering releases. Their accesses become zero-page accesses.
+   */
+  readonly zeroPageResidents?: readonly ZeroPageResident[];
   /** Object-only canonical ABI scope; never activates complement, loop or optimizer admission. */
   readonly objectOnly?: true;
   /** Immutable function keys avoid deriving or scanning source facts per machine variant. */
   readonly functions: ReadonlyMap<SemanticFunction, MachineFunctionSourceFacts>;
+}
+
+/**
+ * One module byte that takes over a borrowed zero-page byte for the whole run.
+ * The byte was the home of function storage that the selected lowering never
+ * accesses, so startup still captures it before the byte's initializer runs.
+ */
+export interface ZeroPageResident {
+  /** The module byte that moves. */
+  readonly global: BindingId;
+  /** Its zero-page address. */
+  readonly address: number;
+  /** The function homes released so the module byte can own the address. */
+  readonly released: readonly string[];
 }
 
 /** The finite construction policies; these are internal recipes, not source options. */

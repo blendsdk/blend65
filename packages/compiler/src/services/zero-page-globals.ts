@@ -8,17 +8,21 @@ import type { StorageProfile, StorageRange } from "../storage/storage-types.js";
  * Place source-owned zero-page bytes before function scratch can claim the same addresses.
  * Fixed addresses take priority; remaining declarations take the first available source window.
  * The reduced profile is used only by SFA, while final layout still sees the full C64 window.
+ * @param residentAddresses Bytes already taken by module bytes moved into zero page.
  */
 export function reserveZeroPageGlobals(
   program: WholeProgram,
   profile: StorageProfile,
+  residentAddresses: readonly number[] = [],
 ):
   | { readonly kind: "complete"; readonly program: WholeProgram; readonly storage: StorageProfile }
   | { readonly kind: "error"; readonly conflict: SemanticGlobal } {
   const globals = program.semantic.globals.filter(({ zeropage }) => zeropage);
   const fixed = globals.filter(({ placement }) => placement?.at != null);
   const automatic = globals.filter(({ placement }) => placement?.at == null);
-  const occupied: StorageRange[] = [];
+  const occupied: StorageRange[] = residentAddresses.map((address) =>
+    Object.freeze({ start: address, end: address }),
+  );
   const addresses = new Map<string, number>();
   for (const global of [...fixed, ...automatic]) {
     const bytes = typeBytes(global.type);

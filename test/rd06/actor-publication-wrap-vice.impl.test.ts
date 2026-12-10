@@ -34,7 +34,7 @@ it("clears the first pointer's carry before delivering the second pointer", asyn
         expect.objectContaining({
           id: "size.whole-program",
           selectedCandidateId: expect.stringMatching(
-            /:direct-actor-publication:byte-unit-updates:frame-register-state:tight-bodies:memory-unit-updates:call-first-comparisons:actor-publication-reads:held-value-forms:sprite-between-bodies$/u,
+            /:direct-actor-publication:byte-unit-updates:frame-register-state:tight-bodies:memory-unit-updates:call-first-comparisons:actor-publication-reads:held-value-forms:zero-page-residents:sprite-between-bodies$/u,
           ),
         }),
       ]),
@@ -57,7 +57,7 @@ it("clears the first pointer's carry before delivering the second pointer", asyn
       if (typeof range.end !== "number") throw new Error("Missing placed publication range end");
       finish = range.end;
     }
-    expect(finish - publish).toBe(78);
+    expect(finish - publish).toBe(75);
     const expected = Buffer.from([
       0xa9,
       spriteBlock, // LDA #placed sprite block

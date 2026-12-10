@@ -6,6 +6,7 @@ import { bindingLabel } from "../machine/lower-control.js";
 import type { MachineInstruction } from "../machine/machine-types.js";
 import { vicFieldValue } from "../machine/vic-fields.js";
 import { actorCallersIgnoreState } from "./size-observer-actor-callers.js";
+import { narrowResidentAccesses, residentLabels } from "../machine/zero-page-residents.js";
 import { plainModuleBytes } from "../machine/plain-module-bytes.js";
 import {
   admittedRawRam,
@@ -95,12 +96,21 @@ export function validateActorPublication(input: FinalObserverInput): ResidualFai
   );
   if (functions.length !== 1) return refuse("Direct sprite publication has no unique final body");
   const [fn] = functions;
-  const expected = actorPublicationBlocks(
-    shape,
-    profile,
-    directReads || capture === undefined
-      ? { kind: "direct-reads" }
-      : { kind: "source-order", capture: capture.id },
+  // Inputs that moved into zero page are read there, as lowering's last link does.
+  const [{ blocks: expected }] = narrowResidentAccesses(
+    [
+      {
+        blocks: actorPublicationBlocks(
+          shape,
+          profile,
+          directReads || capture === undefined
+            ? { kind: "direct-reads" }
+            : { kind: "source-order", capture: capture.id },
+        ),
+      },
+    ],
+    residentLabels(facts.zeroPageResidents),
+    profile.cpu,
   );
   const matches = (actual: MachineInstruction, model: MachineInstruction): boolean => {
     const operand = model.operand;

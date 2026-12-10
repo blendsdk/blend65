@@ -21,6 +21,7 @@ import {
   placedGlobals,
 } from "./size-observer-raw-layout.js";
 import type { ResidualFailure } from "./size-observer-raw-layout.js";
+import { releasedToResident } from "./size-observer-zero-page-residents.js";
 import type { FinalObserverInput } from "./size-observers.js";
 
 /** Match timestamps in the certified lifetime without depending on span object reuse. */
@@ -173,6 +174,19 @@ export function validateInputGuardDelivery(input: FinalObserverInput): ResidualF
       : homes.get(request.id);
   };
 
+  // A direction flag the rewrite tests directly keeps its home, or released it
+  // to a zero-page resident that the resident observer authenticates.
+  const original = candidate.lowered.program.storageSelection?.originalInventory.requests ?? [];
+  const homeOrRelease = (binding: BindingId, owner: BindingId) => {
+    if (bindingHome(binding, owner, true) !== undefined) return true;
+    const key = bindingIdentityKey(binding);
+    const request = original.find(
+      (row) =>
+        row.owner === owner && row.binding !== null && bindingIdentityKey(row.binding) === key,
+    );
+    return request !== undefined && releasedToResident(input, request.id);
+  };
+
   for (const source of sources) {
     const refuse = (reason: string) => failure("rejected", reason, source.source);
     const shape = inputGuardShape(source);
@@ -320,8 +334,8 @@ export function validateInputGuardDelivery(input: FinalObserverInput): ResidualF
     if (
       column === undefined ||
       !ordinaryColumn ||
-      bindingHome(shape.leftStore.place.root, source.id, true) === undefined ||
-      bindingHome(shape.rightStore.place.root, source.id, true) === undefined ||
+      !homeOrRelease(shape.leftStore.place.root, source.id) ||
+      !homeOrRelease(shape.rightStore.place.root, source.id) ||
       !(registers
         ? join.instructions.length === 4 &&
           immediate(join.instructions[1], "ldy", 0) &&

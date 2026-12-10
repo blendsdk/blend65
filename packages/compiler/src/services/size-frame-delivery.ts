@@ -12,13 +12,23 @@ import {
 } from "../machine/call-first-comparisons.js";
 import { compactFramePrefix } from "../machine/frame-prefix.js";
 import { heldValueForms } from "../machine/held-value-forms.js";
+import {
+  narrowResidentAccess,
+  narrowResidentAccesses,
+  residentLabels,
+} from "../machine/zero-page-residents.js";
 import { publishWithDirectReads } from "../machine/lower-actor-publication.js";
 import { holdFrameRegisters } from "../machine/frame-registers.js";
 import { tightenBodies } from "../machine/block-tightening.js";
 import { provedPositionLabels, registerObligationsClose } from "../machine/register-carries.js";
 import type { RegisterPosition } from "../machine/register-carries.js";
 import { selectFrameSampleDelivery } from "../machine/frame-sample-delivery.js";
-import type { MachineInstruction, MachineSourceFacts } from "../machine/machine-types.js";
+import type {
+  MachineInstruction,
+  MachineSourceFacts,
+  ZeroPageResident,
+} from "../machine/machine-types.js";
+import { chooseZeroPageResidents } from "./size-zero-page-residents.js";
 import { bodySpriteReservation, suffixSpriteReservation } from "./shared-storage.js";
 import {
   closeSizeCandidate,
@@ -172,6 +182,7 @@ export function tryFrameDeliveryCandidates(
     readonly callFirstReads?: boolean;
     readonly publicationReads?: boolean;
     readonly heldForms?: boolean;
+    readonly residents?: readonly ZeroPageResident[];
   }
   const buildInput = (
     recipe: NonNullable<MachineSourceFacts["frameDelivery"]>,
@@ -182,7 +193,7 @@ export function tryFrameDeliveryCandidates(
     optimizationFacts,
     plan: Object.freeze({
       ...base.plan,
-      id: `${base.plan.id.replace(/:sprite-before-suffix$/u, "")}:frame-${recipe}${links.tightBodies ? ":tight-bodies" : ""}${links.memoryUpdates ? ":memory-unit-updates" : ""}${links.callFirstReads ? ":call-first-comparisons" : ""}${links.publicationReads ? ":actor-publication-reads" : ""}${links.heldForms ? ":held-value-forms" : ""}`,
+      id: `${base.plan.id.replace(/:sprite-before-suffix$/u, "")}:frame-${recipe}${links.tightBodies ? ":tight-bodies" : ""}${links.memoryUpdates ? ":memory-unit-updates" : ""}${links.callFirstReads ? ":call-first-comparisons" : ""}${links.publicationReads ? ":actor-publication-reads" : ""}${links.heldForms ? ":held-value-forms" : ""}${links.residents ? ":zero-page-residents" : ""}`,
       sourceFacts: Object.freeze({
         ...base.plan.sourceFacts,
         frameDelivery: recipe,
@@ -191,6 +202,7 @@ export function tryFrameDeliveryCandidates(
         ...(links.callFirstReads ? { callFirstComparisons: true as const } : {}),
         ...(links.publicationReads ? { actorPublicationReads: true as const } : {}),
         ...(links.heldForms ? { heldValueForms: true as const } : {}),
+        ...(links.residents ? { zeroPageResidents: links.residents } : {}),
       }),
     }),
   });
@@ -209,7 +221,14 @@ export function tryFrameDeliveryCandidates(
           : undefined;
     const directReads = plan.sourceFacts.actorPublicationReads === true;
     const held = directReads ? heldAfterPublication : heldValues;
-    const expected =
+    // Module bytes moved into zero page are addressed there, as lowering's
+    // last link does; the mirror applies the same link to what it expects.
+    const residentBytes = residentLabels(plan.sourceFacts.zeroPageResidents);
+    const narrow = (instruction: MachineInstruction | undefined) =>
+      instruction === undefined
+        ? undefined
+        : narrowResidentAccess(instruction, residentBytes, checked.profile.cpu);
+    const mirrored =
       recipe !== "register-state"
         ? (prefix?.functions ?? delivery.functions)
         : plan.sourceFacts.heldValueForms === true
@@ -223,6 +242,10 @@ export function tryFrameDeliveryCandidates(
                 : plan.sourceFacts.tightBodies === true
                   ? tight
                   : registers?.functions;
+    const expected =
+      mirrored === undefined
+        ? undefined
+        : narrowResidentAccesses(mirrored, residentBytes, checked.profile.cpu);
     // Memory updates replace their register windows; the rest keep theirs.
     const ownSites =
       plan.sourceFacts.memoryUnitUpdates === true
@@ -242,7 +265,17 @@ export function tryFrameDeliveryCandidates(
     };
     const unitSites = ownSites.flatMap((site) => {
       const position = remap(site);
-      return position === undefined ? [] : [{ ...site, index: position.index }];
+      return position === undefined
+        ? []
+        : [
+            {
+              ...site,
+              index: position.index,
+              instructions: site.instructions.map(
+                (instruction) => narrow(instruction) ?? instruction,
+              ),
+            },
+          ];
     });
     const obligations =
       registers === undefined || moved === undefined
@@ -250,10 +283,13 @@ export function tryFrameDeliveryCandidates(
         : remapRegisterObligations(registers, remap);
     const { a, n, z, c, v } = BYTE_WINDOW_CHANGED;
     // Machine-created homes the comparison no longer names leave the required storage.
-    const requiredStorage =
-      moved === undefined
-        ? program.requiredStorage
-        : program.requiredStorage.filter(({ id }) => !moved.released.includes(id));
+    // Homes released to zero-page residents leave it as well.
+    const residents = new Set(
+      (plan.sourceFacts.zeroPageResidents ?? []).flatMap(({ released }) => released),
+    );
+    const requiredStorage = program.requiredStorage.filter(
+      ({ id }) => moved?.released.includes(id) !== true && !residents.has(id),
+    );
     const final = shared.layout.program;
     const block = final.functions.find(({ id }) => id === delivery.frame)?.blocks[0];
     const [sample, feet, capture, parameter, call] = block?.instructions ?? [];
@@ -324,13 +360,15 @@ export function tryFrameDeliveryCandidates(
       block !== undefined &&
       block.label === delivery.continuation.block.label &&
       isDeepStrictEqual(sample, expectedSample) &&
-      isDeepStrictEqual(feet, expectedFeet) &&
+      isDeepStrictEqual(feet, narrow(expectedFeet)) &&
       isDeepStrictEqual(call, expectedCall) &&
-      stage?.region === "zero-page" &&
-      stage.address === originalStage.address &&
+      (stage === undefined
+        ? residents.has(stageId)
+        : stage.region === "zero-page" &&
+          stage.address === originalStage.address &&
+          stage.address !== snapshot?.address) &&
       snapshot?.region === "zero-page" &&
       argument?.region === "zero-page" &&
-      stage.address !== snapshot.address &&
       boundByte(capture, "sta", snapshot.address) &&
       boundByte(parameter, "sty", argument.address) &&
       starts.length === expectedStarts.length &&
@@ -441,17 +479,23 @@ export function tryFrameDeliveryCandidates(
   );
   if (publication === undefined || heldForms.some(({ kind }) => kind === "failure"))
     return [...earlier, ...reads, ...heldForms];
+  const publicationLinks = {
+    ...callFirstLinks,
+    publicationReads: true,
+    heldForms: (heldAfterPublication?.sites.length ?? 0) > 0,
+  } as const;
+  const published = closePlacements(buildInput("register-state", publicationLinks), true);
+  const [lowering] = published;
+  if (lowering?.kind !== "complete") return [...earlier, ...reads, ...heldForms, ...published];
+  // Last, move the hottest module bytes into the borrowed bytes this lowering
+  // no longer uses, and address them there.
+  const residents = chooseZeroPageResidents(lowering.value, checked);
+  if (residents.length === 0) return [...earlier, ...reads, ...heldForms, ...published];
   return [
     ...earlier,
     ...reads,
     ...heldForms,
-    ...closePlacements(
-      buildInput("register-state", {
-        ...callFirstLinks,
-        publicationReads: true,
-        heldForms: (heldAfterPublication?.sites.length ?? 0) > 0,
-      }),
-      true,
-    ),
+    ...published,
+    ...closePlacements(buildInput("register-state", { ...publicationLinks, residents }), true),
   ];
 }

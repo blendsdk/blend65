@@ -39,6 +39,7 @@ import {
 import { selectFrameSampleDelivery } from "./frame-sample-delivery.js";
 import { callFirstComparisons } from "./call-first-comparisons.js";
 import { heldValueForms } from "./held-value-forms.js";
+import { narrowResidentAccesses, residentLabels } from "./zero-page-residents.js";
 import { compactFramePrefix } from "./frame-prefix.js";
 import { holdFrameRegisters } from "./frame-registers.js";
 import { tightenBodies } from "./block-tightening.js";
@@ -69,6 +70,7 @@ import type {
   MachineLoweringInput,
   MachineLoweringResult,
   MachineProgram,
+  ZeroPageResident,
 } from "./machine-types.js";
 import { applyOptimizationRules, validateRuleObligations } from "./optimization-rules.js";
 import {
@@ -804,6 +806,15 @@ function lowerMachineProgramBody(input: MachineLoweringInput): MachineLoweringRe
       }
     }
 
+    // Last link: module bytes moved into zero page are addressed there. Every
+    // earlier rewrite matched their absolute forms first.
+    if (input.sourceFacts?.zeroPageResidents !== undefined)
+      optimizedFunctions = narrowResidentAccesses(
+        optimizedFunctions,
+        residentLabels(input.sourceFacts.zeroPageResidents),
+        input.profile.cpu,
+      );
+
     const uniqueRequests = new Map<string, StorageRequest>();
     for (const request of requests) {
       const existing = uniqueRequests.get(request.id);
@@ -871,14 +882,17 @@ function lowerMachineProgramBody(input: MachineLoweringInput): MachineLoweringRe
       program: Object.freeze({
         ...(storage.evidence === undefined ? {} : { storageSelection: storage.evidence }),
         functions: Object.freeze(optimizedFunctions),
-        data: lowerData(
-          input.program,
-          generatedData,
-          optimizedFunctions,
-          startup.startup,
-          input.bindingNames,
-          createC64StartupStateData(c64Startup, input.profile.machine.ownership),
-          input.observerEvidence === true && input.metadataOnly !== true,
+        data: placeZeroPageResidents(
+          lowerData(
+            input.program,
+            generatedData,
+            optimizedFunctions,
+            startup.startup,
+            input.bindingNames,
+            createC64StartupStateData(c64Startup, input.profile.machine.ownership),
+            input.observerEvidence === true && input.metadataOnly !== true,
+          ),
+          input.sourceFacts?.zeroPageResidents,
         ),
         startup: startup.startup,
         c64Startup,
@@ -904,4 +918,31 @@ function lowerMachineProgramBody(input: MachineLoweringInput): MachineLoweringRe
     }
     throw error;
   }
+}
+
+/**
+ * Give each zero-page resident's data object its fixed zero-page address.
+ * Startup then borrows and captures that byte like any other zero-page data,
+ * before the resident's initializer runs.
+ */
+function placeZeroPageResidents(
+  data: readonly MachineDataObject[],
+  residents: readonly ZeroPageResident[] | undefined,
+): readonly MachineDataObject[] {
+  if (residents === undefined) return data;
+  const addresses = new Map(
+    residents.map(({ global, address }) => [bindingLabel("global", global), address]),
+  );
+  return Object.freeze(
+    data.map((object) => {
+      const address = addresses.get(object.id);
+      return address === undefined
+        ? object
+        : Object.freeze({
+            ...object,
+            zeropage: true,
+            placement: Object.freeze({ at: address, align: 1, noCross: null, region: null }),
+          });
+    }),
+  );
 }
