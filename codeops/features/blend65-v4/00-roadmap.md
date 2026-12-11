@@ -75,7 +75,9 @@ gate stopped before VICE on a protected Room startup extent assertion;
 records the approved one-assertion update for the already-qualified
 initializer narrowing. The retry cleared that assertion but stopped on
 four host timeouts before VICE. All 17 tests in the five-file one-worker
-replay passed under the existing deadlines. The complete gate remains open.
+replay passed under the existing deadlines. The updated compiler and
+the new T-135 regression are now in the complete one-worker host and
+serial VICE run.
 [Workload evidence](plans/optimization-closure/10-workload-candidate-evidence.md)
 records Boing Ball's promoted 974-byte executable, down from 992, with
 unchanged startup and PRG length. Acquisition's 883-byte first slice is

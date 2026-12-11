@@ -522,3 +522,13 @@ The runner again stopped before VICE. A one-worker replay of those four
 files and the Room assertion passed **17 tests across 5 files** under
 the existing deadlines. The AR-P16 assertion was committed separately as
 `3b89fd0d`; the directed replay does not replace the complete gate.
+
+### Workloads after the nested-call repair
+
+The compiler promoted as `ba7e823d` reproduced the exact acquisition,
+Boing Ball and Ledge Room images above under strict ACME. File sizes
+remain **883 B**, **7,169 B** and **1,189 B**, respectively. Boing Ball
+still uses **974 executable B**. The unchanged frozen Room parity test
+was rerun outside normal discovery and again reached the length
+comparison, **1,189 B versus 1,106 B**. No acceptance target or
+cadence claim changed.

@@ -1,11 +1,10 @@
 # DEF-16 — original whole-input guards
 
 > **Baseline**: `ef0266958142992afd2bf7e3e06a8037d4503f6d` compiler tree.
-> **Final mutation barrier**: compiler and input oracles at `bcca37d0`,
-> with the approved AR-P16 correction to the Room-only placement assertion.
-> The correction does not change compiled inputs, enumeration, ranking or
-> published bytes for these witnesses. Their receipts remain tied to the
-> unchanged compiler; combined verification on the revised test is pending.
+> **Final mutation barrier**: `ba7e823d`, including the approved AR-P16 Room
+> assertion and the AR-P17 nested-argument correctness fix and frozen test.
+> The four public witnesses were replayed with the exact AR-P17 compiler
+> files. Complete verification on the revised candidate remains pending.
 
 The [original ST-1–ST-30](../whole-input-cost-closure/07-testing-strategy.md)
 and [finite-search contract](../whole-input-cost-closure/03-03-closure-and-modes.md#finite-alternatives-and-termination)
@@ -189,3 +188,9 @@ below counts feasible entries in forward order, not all visited recipes.
 
 The acquisition count includes the separate admitted clear. Stable ranking
 does not satisfy the 37-attempt ceiling. DEF-16 stays open.
+
+The replay on the byte-identical compiler promoted as `ba7e823d` repeated
+the four pairs above. Both traversal orders again agreed on complete
+decisions and cost totals, with the same four winner IDs, all listed
+ordinals and attempt counts, and all eight strict ACME links matching
+their public artifacts. AR-P17 did not change the measured DEF-16 result.
