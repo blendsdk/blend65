@@ -94,7 +94,10 @@ integration tests. A separate public zero-page probe linked
 A PAL/6581 VICE replay reached the four-byte body at `$085B`, observed
 one store to `$02` and two preserved neighbors, and reached the restore
 entry at `$085F`. The separate `none` control reconciled at 254 bytes.
-The original frozen VICE observation point still requires its own ruling.
+After the user approved AR-P4, the isolated runtime spec matched the
+approved successor digest and passed **5/5** on the pre-reporting-fix
+compiler. Only the two optimized single-trip cases advance through
+the initial restore `SEI` before reading the trace.
 
 The independent correctness reviewer received the complete zero-context
 diff inline against `3af2c117` (seven tracked files and both new specs).
@@ -116,6 +119,23 @@ page-aligned bases. `.costs.json` instead reports **100–101 clocks** for
 `program.entry-to-return`, and `.debug.json` contains the rule
 `fixed-counter:x` even though the body has no counter. See
 [AR-P9](00-ambiguity-register.md#ar-p9-runtime--t-119-published-evidence-after-completion).
+
+The new independently authored `test/rd08/finite-loop-single-trip-evidence.spec.test.ts`
+failed both intended assertions before AR-P9 (SHA-256
+`457f1af68026db62421bd3da65831065ffd22d010a4ee9c9d95865b326c7b891`).
+After AR-P9, debug passed and the cost assertion still failed at the
+100-clock lower bound. The public image still has the same 114-byte
+hash. The reported range is now 100–155.
+
+A read-only load-time contrast in the isolated build replaced the
+alternative-path combination on unconditional edges with a sequential
+sum. The exact same single-trip bytes then report 153–155. On a
+separate `function main(): void { poke($C000, 7); }` `size` build the
+same contrast changes the report from 66–121 to 122–124 on identical
+PRG bytes, SHA-256
+`612cc054966586e331a220cecb26eac05bc8a8350965790bca77582dc84e7b76`.
+The isolated draft does not contain the contrast. See
+[AR-P10](00-ambiguity-register.md#ar-p10-runtime--t-119-sequential-cycle-accounting).
 
 ## Cross-join physical placement contrast
 

@@ -85,7 +85,7 @@ identical. This is separate from Ledge Room's terminal decision.
 
 ### AR-P4 (runtime) — T-119 VICE observation point
 
-**Reserved; exact frozen test change pending.** VICE 3.10 performs the last
+**Approved by the user on 2026-12-11.** VICE 3.10 performs the last
 `STA` before an execute checkpoint at the adjacent restoration entry, but
 reports its non-stopping tracepoint only after the next instruction runs.
 At the original checkpoint, both optimized cases fail the exact trace list
@@ -183,12 +183,12 @@ proofs; no general async deletion rule or protected pin change follows.
 
 ### AR-P9 (runtime) — T-119 published evidence after completion
 
-**Reserved; exact scope approval pending.** The independent correctness
+**Approved by the user on 2026-12-11.** The independent correctness
 review and the [linked reproduction](09-proof-unit-evidence.md#single-trip-trial)
 found that the completed single trip still enters counted-loop cycle
 accounting and is labelled `fixed-counter:x` in debug evidence.
 
-**Recommended exact scope addition:** permit changes to
+**Exact approved scope:** changes to
 `packages/compiler/src/services/entry-path-cycles.ts` to exclude that
 completed loop from both proof and source-fact counted indexing, and to
 `packages/compiler/src/services/evidence-records.ts` to report a distinct
@@ -198,6 +198,25 @@ the public reported path against the linked instructions through `RTS`
 and verify the truthful debug record. Keep counted controls, the debug
 schema and existing assertions intact. This is separate from the exact
 VICE test correction in AR-P4.
+
+### AR-P10 (runtime) — T-119 sequential cycle accounting
+
+**Reserved; scope approval pending.** AR-P9 restores the upper bound
+from 101 to 155 clocks and fixes debug attribution. The lower bound
+remains 100: `entry-path-cycles.ts` combines a fallthrough or jump and
+its successor as alternative paths, choosing the lesser of their
+costs. Those edges execute in sequence. A scratch two-edge correction
+reports 153–155 clocks on the same single-trip PRG. A separate public
+program with no loop changes from 66–121 to 122–124 nominal clocks on
+identical bytes, so this is not limited to completed loops.
+
+**Recommended exact scope addition:** permit `walkTerminator` in
+`packages/compiler/src/services/entry-path-cycles.ts` to add both
+bounds for structured fallthrough and unconditional jump edges.
+Keep an unproved successor unknown and leave conditional branch and
+counted-loop handling outside this change. Verify the approved public
+specification, the separate no-loop control and affected candidate
+ranking and protected output identities. Re-review before promotion.
 
 ## Coverage Map
 
