@@ -295,6 +295,9 @@ The unchanged serial anchor run passed 21 cases in
 `test/rd08/optimizer-saved-output.spec.test.ts`, including the retained
 NMI routes on all four cooperative profiles and the saved caller's
 public endpoints.
+The affected compiler slice, `yarn workspace @blend65/compiler vitest
+run src/machine/ src/services/ --reporter=dot --silent`, passed all 169
+files: 2,687 tests passed and two existing emulator-probe cases skipped.
 
 The wider host acquisition check finds a third protected conflict:
 `test/rd08/optimizer-acquisition-output.spec.test.ts:368–373` selects
