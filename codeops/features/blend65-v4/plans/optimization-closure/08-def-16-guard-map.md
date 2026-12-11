@@ -1,9 +1,11 @@
 # DEF-16 — original whole-input guards
 
 > **Baseline**: `ef0266958142992afd2bf7e3e06a8037d4503f6d` compiler tree.
-> **Final mutation barrier**: `bcca37d0`, after the AR-P15 promotion. No further
-> admitted source or oracle changes remain. Each final receipt below is tied to
-> the tested candidate; a later source or oracle change reopens this barrier.
+> **Final mutation barrier**: compiler and input oracles at `bcca37d0`,
+> with the approved AR-P16 correction to the Room-only placement assertion.
+> The correction does not change compiled inputs, enumeration, ranking or
+> published bytes for these witnesses. Their receipts remain tied to the
+> unchanged compiler; combined verification on the revised test is pending.
 
 The [original ST-1–ST-30](../whole-input-cost-closure/07-testing-strategy.md)
 and [finite-search contract](../whole-input-cost-closure/03-03-closure-and-modes.md#finite-alternatives-and-termination)

@@ -503,3 +503,22 @@ zero-page cost, aligned sheet with all four frames intact, feasible
 zero-page initializer stores at `$0985`, `$098E`, `$0995` and `$099C`.
 The proposal concerns only the stale entry extent. It does not change
 the separate 1,106-byte expert gate.
+
+The user approved that exact assertion change under AR-P16. The applied
+file SHA-256 is
+`2bb724d2aeaf8639b50d211dc391d6d47928781da170a6db4278cac56b92049e`.
+The execution owner verified the exact byte substitution, and the
+correctness reviewer independently checked the applied assertion and its
+unchanged controls.
+
+The full retry cleared the Room assertion on `bcca37d0`. The root host
+tier reported **6,864 passed, 3 timed-out tests and 3 skipped** after a
+suite setup hook timed out. The timeout files were
+`test/rd05/vic-sprite-cost-reversal.impl.test.ts`,
+`test/rd05/vic-sprite-cost-selection.spec.test.ts`,
+`test/rd06/frame-register-evidence.impl.test.ts` and
+`test/rd08/call-register-retention-composition.spec.test.ts`.
+The runner again stopped before VICE. A one-worker replay of those four
+files and the Room assertion passed **17 tests across 5 files** under
+the existing deadlines. The AR-P16 assertion was committed separately as
+`3b89fd0d`; the directed replay does not replace the complete gate.

@@ -346,7 +346,7 @@ or grant authority for another transformation.
 
 ### AR-P16 (runtime) — Protected Ledge Room startup extent
 
-**Pending exact user approval.** The combined gate on `bcca37d0` stopped
+**Exact exception approved by the user on 2026-12-11.** The combined gate on `bcca37d0` stopped
 before VICE at `test/rd05/vic-sprite-prefix-placement.spec.test.ts:87`.
 The protected test expects a 410-byte executed startup ending at `$09A7`.
 The already-approved [AR-25 resident initializer narrowing][room-ar25]
@@ -355,17 +355,36 @@ entry begins at `$080D` and now ends at `$09A3` (406 bytes).
 The byte-identical test reproduces the same failure on the freshly built
 execution baseline `e0e179a0`, before the optimization-closure changes.
 
-**Proposed exact exception:** in that one assertion replace
+**Approved exact exception:** in that one assertion replace
 `{ start: 0x080d, end: 0x09a7, size: 410 }` with
 `{ start: 0x080d, end: 0x09a3, size: 406 }`. Retain the exact CIA2 DDRA
 instruction addresses, absent restore interval, 58-byte snapshot,
 zero-page cost, sprite contents and placement, and complete ranking
 assertions. No compiler, Room source, expert comparator or other test
 change is part of this exception. Independent correctness review cleared
-the proposed boundary; review the applied diff and rerun the gate only
-after approval.
+the proposed boundary; verify the applied diff and rerun the combined gate.
 
 [room-ar25]: ../ledge-room-expert-parity/39-resident-initializers-result.md
+
+### AR-P17 (runtime) — T-135 preserve staging across an intervening call
+
+**Bounded technical decision under auto-design.** A nested argument call
+can overwrite the first outer formal added by early delivery. The
+[reached witness](09-proof-unit-evidence.md#t-135--nested-argument-overwrites-the-outer-formal)
+fails in all three optimized modes. For this defect, keep the original
+caller stage and late marshal when a `JSR` lies between the producer
+store and its marshal load. The only production owner is
+`packages/compiler/src/machine/optimization-argument-delivery.ts`. Check
+the exact candidate with independent review after the frozen behavior
+test reaches RED. Keep the existing no-call path and original source
+and mode contracts.
+
+The bounded refusal does not require changing SFA allocation, adding a
+stack save, or editing any existing assertion. It does not settle the
+separate no-call alias/flag proof or the conditional-join cost target.
+The eventual checkpoint needs the linked witness and serial replay,
+full resource accounting, affected saved/acquisition and no-call
+controls, and a refreshed combined gate on the resulting candidate.
 
 ## Coverage Map
 

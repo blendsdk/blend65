@@ -1,5 +1,126 @@
 # Proof-unit execution evidence
 
+## T-135 — Nested argument overwrites the outer formal
+
+On `bcca37d0`, a normal call to
+`deliver(byte(peek($C100)), adjust(byte(peek($C102))))` misdelivers the
+first sample in PAL/6581 bounds-off `balanced`, `speed` and `size`.
+`adjust` returns its byte plus one; `deliver` writes both arguments to
+`$C120/$C121`. Specification 4.0, Chapter 06, requires left-to-right
+evaluation and preservation of the already evaluated values. The previous
+conditional-join contrasts remain upstream refusals.
+
+The shared optimized image loads `$C100` and writes `$02` at `$0840`,
+then loads `$C102` and writes the same `$02` at `$0845` before calling
+`adjust`. `deliver` reads that overwritten byte at `$084C`. The public
+memory record puts the two formal requests in the same one-byte overlay.
+That overlay is valid with the caller stage retained; early delivery makes
+the two values live at the same time.
+
+A bounded host instruction walk starts at actual `main`, uses binary
+arithmetic, checks both source reads in order and stops after the two
+source writes. It does not exercise startup, hardware interrupt arrival
+or BASIC restoration. Strict ACME matches each published artifact.
+
+| Case | Complete PRG | Output for inputs `$21/$65` and `$A7/$FF` |
+|---|---:|---|
+| Current `none` | 677 B | `$21/$66`; `$A7/$00` |
+| Current `balanced`, `speed`, `size` | 124 B | `$65/$66`; `$FF/$00` |
+| Diagnostic refusal of early delivery across an intervening `JSR` | 136 B | `$21/$66`; `$A7/$00` in all three optimized modes; `none` byte-identical |
+
+The incorrect optimized digest is
+`284e78d9ed2ccaa05de53e2a9eba9f0e6ec34d1768dffc695641373876900041`;
+the diagnostic guard digest is
+`516b77c6b2161b0f4893c0bb2914862627cd3f238ee4113037ef0776417adb1b`.
+The guard was applied only inside a disposable process. The 12-byte
+increase is relative to incorrect code and is not an expert comparison.
+
+The independent author supplied the [off-discovery behavior oracle](early-raw-argument-delivery-vice.spec.test.ts.txt)
+without reading implementation or emitted output. Its SHA-256 is
+`812f2187bd66ca30d0e5bccb43d92f5f37e9eccf751df8a3201057e617f8c4f1`.
+Isolated Vitest collection found all four modes. The exact frozen
+source and ordinary fixture defaults reproduce the same four PRG hashes
+and resolve the linked `main` and restore labels.
+Serial VICE RED ran the byte-identical frozen test outside discovery on
+`bcca37d0`. Both `none` cases passed. In each of `balanced`, `speed` and
+`size`, VICE reached the output comparison and returned `$65/$66`
+instead of `$21/$66` on the first input. No optimized failure was a
+setup, discovery or timeout failure. The separate cost witness remains
+open.
+
+After adding only the AR-P17 call-window check in the isolated compiler,
+the byte-identical frozen test passed all four modes in serial VICE
+3.10, with both inputs per mode. The isolated compiler's two focused
+cleanup and rule suites passed 25 tests. The candidate source file
+`packages/compiler/src/machine/optimization-argument-delivery.ts` has
+SHA-256 `4a8e2e8b4db85ea34e7d95ecccb90465cbeae354eb78b31bf6fc0b77c635e3fc`.
+The runtime claim covers this PAL/6581 fixture: VICE-verified /
+hardware-unverified.
+
+On the isolated `size` link, `main` stores the first raw sample in
+`$088C` before the nested call. That call still reads its formal at
+`$02`. After the return, `main` preserves the returned byte at `$088B`
+and marshals from those two stages to `$02/$03`. At `$0858`, `deliver`
+reads and writes the two source outputs in order. The original sibling
+overlay at `$02` is still legal because the two formal lifetimes no
+longer overlap.
+
+The independent SFA/ABI review confirmed that a per-producer `JSR` veto
+retains the original late marshal across a call and introduces no stack
+save or storage request. It also identified a separate proof gap in the
+remaining no-call rewrite: a different logical request can bind to the
+same byte in the moved store's window, and the removed last `LDA` can
+change A/N/Z. Public reachability of either no-call case is still
+unproved. The bounded nested-call repair does not close that proof.
+
+A separate PAL/6581 `size` probe tried two consecutive raw reads, two
+source forms for a later raw read through `$C200 + index`, and a later
+typed array read masked to `0..7`. The straight and typed-array cases
+retained direct formal stores at `$02/$03`. Both raw-index cases retained
+the public canonical predecessor after the raw-address proof refused.
+Their generated pointer occupies `$02/$03`, while the formals occupy
+`$04/$05`. These are passing separation controls, not evidence that
+unproved no-call aliases can never occur.
+
+The exact isolated compiler passed all seven existing serial tests in
+`call-return-linkage-vice.impl.test.ts` and `input-acquisition-nmi.spec.test.ts`.
+The latter reached live returning NMI and acquisition links on all four
+cooperative profiles. Strict ACME matched the isolated compiler's PRGs
+for all four nested modes and the unchanged straight-line, saved-input
+and acquisition images. The shared source and live additive test match
+the verified isolate byte-for-byte, and independent correctness review
+cleared the applied files. The shared build and typecheck passed. The
+additive test is discovered only in the serial VICE tier.
+
+The process-only `JSR` guard was also compared against the unchanged
+compiler for four PAL/6581 bounds-off `size` builds. In each pair, the
+public PRG bytes, reported resource totals and selected recipe were
+identical: saved input **703 B**, acquisition **883 B**, Ledge Room
+**1,189 B** and Boing Ball **7,169 B**. This scoped check establishes
+workload sensitivity for the diagnostic guard, before a production
+diff or serial qualification.
+
+On the frozen nested fixture, the diagnostic `size` guard builds at
+134 loaded / 142 resident B, 2 zero-page B, 3 generated stack B and
+zero scratch B. The emitted stack peak is unchanged. The reported
+73–195-clock interval is the compiler's nominal program-entry estimate,
+not linked elapsed timing. A straight-line variant with no nested call
+keeps its 113-byte PRG and reports the same complete resource and cycle
+totals on both builds.
+
+The machine reviewer separately priced the stage-free final marshal:
+the first value stays in its caller stage, and the final nested result
+goes straight from A to its formal. The original 13-byte, 18-clock
+marshal becomes 7 bytes and 10 nominal clocks when the reached callee
+overwrites A/N/Z before use, or 9 bytes and 13 nominal clocks when a
+final `LDA` restores the exact entry state. Independent strict ACME
+linked complete scratch images at **130 B** (SHA-256
+`29b41180b167cad33a6e75cf2a422f615fafe2e6f1151019fe8c4d5ce05c321a`)
+and **132 B** (SHA-256
+`4267a93d88187ffdfc45bfe00c84aa141f769016a7618cf6ca37f75df5c062b8`)
+against the correct 136-byte compiler image. These prices do not
+establish a public candidate, resource certificate or VICE replay.
+
 ## Specification freeze
 
 The independent authors used the public source, platform behavior, cost

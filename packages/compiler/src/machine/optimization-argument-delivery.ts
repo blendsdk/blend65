@@ -8,9 +8,10 @@ import { provedProducer, READS_STORAGE } from "./optimization-cleanup.js";
  * Deliver a byte argument directly from its private stage into the callee's
  * parameter home. The producer store is retargeted and the later
  * `lda stage; sta parameter` pair disappears. Only a one-byte argument whose
- * stage has this single read qualifies. The retargeted store keeps the delivery
- * store's call span so the preserved-guard proof sees a call-time parameter
- * write; the pointer-delivery windows locate their chain by identity.
+ * stage has this single read and does not cross a call qualifies. The retargeted
+ * store keeps the delivery store's call span so the preserved-guard proof sees
+ * a call-time parameter write; the pointer-delivery windows locate their chain
+ * by identity.
  */
 export function argumentDelivery(
   items: readonly MachineFunction[],
@@ -102,6 +103,9 @@ export function argumentDelivery(
             remove.has(pair.store) ||
             retarget.has(producer) ||
             block.instructions.slice(producer + 1, pair.store).some((instruction) => {
+              // A nested call can reuse the formal's physical home before the
+              // outer call begins. Keep the caller's stage live across it.
+              if (instruction.opcode === "jsr") return true;
               const operand = storageOperand(instruction);
               return (
                 operand?.requestId === destination.requestId &&
