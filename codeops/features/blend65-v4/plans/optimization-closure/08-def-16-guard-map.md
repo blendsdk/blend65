@@ -144,3 +144,25 @@ division checks. A precise-coverage count enclosed one public build. Its
 matched the published 157-byte PRG
 (`4f7a4027c1fb9d272bde6fd1e705b524b57afd53e0d69bc26bfaa1c35f06204c`).
 The palette unit does not resolve the construction-attempt blocker.
+
+### Recipe-shape probe on the acquisition first slice
+
+A read-only loader probe counted calls into the real candidate lowerer and
+grouped its outputs by emitted block instructions and startup shape, then by
+the whole lowered machine representation with the selection evidence omitted.
+It did not change enumeration, proof, ranking or publication.
+
+| Bounds-off PAL/6581 `size` witness | Actual constructors | Code/startup shapes | Machine shapes without selection evidence |
+|---|---:|---:|---:|
+| Ordinary eight-element loop | 42 | 15 | 36 |
+| Saved caller | 42 | 30 | 30 |
+| Acquisition caller including the wrapping trial | 43 | 28 | 28 |
+
+Both flat-eight policies emit the same instructions on the ordinary loop,
+but their complete evidence is not established as interchangeable. On the
+saved and acquisition inputs, the flat policies converge to non-flat code
+and some other choices converge too. Those equalities were observed **after**
+each constructor ran and exclude recipe evidence. Dropping rows on this
+basis would not meet ST-23's outer-attempt bound or preserve its exact
+selection obligations. The unchanged actual totals, including one canonical
+reference per project, are 43, 43 and 44. No pruning or recipe change was made.

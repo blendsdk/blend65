@@ -325,14 +325,14 @@ requested.
 
 ### AR-P15 (runtime) — T-145 protected first-slice assertions
 
-**Open for exact user approval.** The independently reviewed PAL/6581
+**Approved by the user on 2026-12-11.** The independently reviewed PAL/6581
 bounds-off `size` first slice produces 883 PRG bytes, 881 loaded bytes
 and SHA-256 `af529aaad73af3aecb0a5314571ecef340d0e5b6fa8301ca95c7a512ad2fb3fb`.
 The [linked and runtime receipts](10-workload-candidate-evidence.md#ar-p14--separately-ranked-public-first-slice)
 separately establish ordinary refusal, terminal faults, live storage,
 both interrupt ownership windows and the displaced CIA1 IRQ boundaries.
 
-The proposed authority covers only the three replacements in that receipt: the
+The approval covers only the three replacements in that receipt: the
 PAL/6581 acquisition `size` count/digest in `test/rd08/optimizer-exact-output.impl.test.ts`,
 the exact linked wrap prefix through `PHP; SEI` in
 `test/rd05/input-acquisition-construction.spec.test.ts`, and the same
