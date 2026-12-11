@@ -753,7 +753,7 @@ describe.each(PROFILES)("residual NMI storage in the default mode on %s", (profi
     await buildFormStorage(COMPUTED_MASK, profile, 6);
     await buildFormStorage(NONZERO_COMPARISON, profile, 4);
     await buildFormStorage(NINE_SAMPLES, profile, 14);
-    await buildFormStorage(CROSS_JOIN, profile, 6);
+    await buildFormStorage(CROSS_JOIN, profile, 5);
   }, 180_000);
 });
 
@@ -761,7 +761,7 @@ describe.each(PROFILES)("residual NMI storage in the default mode on %s", (profi
 describe("residual NMI forms in the default optimization mode", () => {
   it("should join a wide word mask and retain one sample across a join", async () => {
     await buildForm(WIDE_WORD_MASK, "c64-pal-prg-kernal-6581", 4, 16, "balanced");
-    await buildForm(CROSS_JOIN, "c64-pal-prg-kernal-6581", 6, 36, "balanced");
+    await buildForm(CROSS_JOIN, "c64-pal-prg-kernal-6581", 5, 27, "balanced");
     await buildForm(COMPUTED_MASK, "c64-pal-prg-kernal-6581", 6, 29, "balanced");
     await buildForm(NONZERO_COMPARISON, "c64-pal-prg-kernal-6581", 4, 16, "balanced");
   }, 120_000);

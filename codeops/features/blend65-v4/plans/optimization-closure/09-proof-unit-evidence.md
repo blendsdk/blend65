@@ -30,11 +30,11 @@ PRG and bridge comparator identities are in [Phase 1 evidence](08-phase-1-eviden
 | [Partial initializer host](partial-initializer-evidence.spec.test.ts.txt) | `c4a02347fea0bd15b9c8ea3c53208eda84a5e2ba4ac4c05f6dd732e0b795a97c` |
 | [Partial initializer runtime](partial-initializer-evidence-vice.spec.test.ts.txt) | `ed3801dbe4577cee79fa60b71abbb3222f400577e9e14ed5bacebc0fa4b738ba` |
 
-The predicate, cross-join and initializer files are retained unchanged outside automatic
-discovery until their public candidates pass the frozen tests. The cross-join
-baseline confirms reachable behavior. It does not qualify equal incoming
-stack depths, absence of alternate entry, or preserved A across a transformed
-join; those still need reached negative proof tests.
+The predicate, cross-join and initializer files were retained unchanged outside
+automatic discovery during proof. The qualified predicate and cross-join
+specifications are now active with their frozen bytes intact. The cross-join
+baseline confirms reachable behavior; reached proof mutations below
+separately check equal incoming stack depths, alternate entries and A at the join.
 
 The initializer's effectful control proves I/O order and the physical call.
 It is a single-module case and does not qualify retained-interrupt frame
@@ -411,7 +411,7 @@ digests match the frozen sources. Final-candidate checks:
 - `yarn vitest run --config vitest.vice.config.ts test/rd08/cross-join-nmi-consumption-vice.spec.test.ts test/rd08/nmi-residual-forms-vice.spec.test.ts`: **18 passed**, including both genuine Timer A arms in each profile/mode plus two unchanged controls.
 
 Hardware remains unverified. The affected checkpoint after exact protected
-assertion approval is still pending.
+assertion approval is recorded below.
 
 The optimized `$0A47` body occupies 27 bytes, including the save/restore of A,
 `CLD` and `RTI`. It retains the true `JMP $0A5D` and the false-arm fallthrough.
@@ -483,11 +483,36 @@ Two source controls (false stores 1; two retained slots) linked byte-identical
 to the incumbent. Source variants refused earlier by mandatory reentrancy rules
 are not counted as lowering mutations.
 
-On the final guarded compiler, the unchanged protected host suite reports
+Before AR-P12, the unchanged protected host suite reported
 **72 passes / five expected `balanced` conflicts**. All five stop at the
 old peak-6 expectation. The PAL/6581 case stops before its later mask and
 comparison checks; the complete file must pass after approval. See
 [AR-P12](00-ambiguity-register.md#ar-p12-runtime--t-152-protected-balanced-pins).
+
+### Approved AR-P12 checkpoint
+
+The user approved the two exact `balanced` calls, and independent review
+matched the actual diff to that authority. The protected file's digest
+changed from `1f2cd4b65d3af8bcb178558bb00b752b837c127551121b6e4d74bdd08b4e680a`
+to `0f513cc3a988b3a29bf535529a85da5e74125f7b89c73adc5bc9cb32798907a8`.
+Both additive spec files were activated byte-identical to their frozen
+sources. Prettier passes on production sources and the changed protected
+test. The frozen VICE test has a pre-existing Prettier line-wrap warning;
+its original bytes and SHA-256 were verified instead of reformatting it.
+
+`yarn typecheck` passed. The affected selector built the workspaces and ran:
+
+```shell
+yarn test:changed \
+  --include test/rd08/cross-join-nmi-consumption.spec.test.ts \
+  --include test/rd08/cross-join-nmi-consumption-vice.spec.test.ts \
+  --include test/rd08/nmi-residual-forms.spec.test.ts \
+  --include test/rd08/nmi-residual-forms-vice.spec.test.ts
+```
+
+Results: **1,511 compiler machine tests**, **93 public host tests** (16
+cross-join plus all 77 protected tests), and **18 serial VICE tests**.
+The promoted sources and test bytes match the isolated checkpoint.
 
 Authority: qualified expert `2.0.4` at `0e2a6280ddf77e42252b7a50b85cf9ea3d732b15`;
 `sfa-and-abi.md#interrupt-route-completion-gate`,

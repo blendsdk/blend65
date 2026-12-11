@@ -243,9 +243,9 @@ is also separate from AR-P10.
 
 ### AR-P12 (runtime) — T-152 protected balanced pins
 
-**Reserved; exact approval pending.** In
-`test/rd08/nmi-residual-forms.spec.test.ts`, allow only the following two
-`CROSS_JOIN` expectations to change after independent review:
+**Approved by the user on 2026-12-11.** In
+`test/rd08/nmi-residual-forms.spec.test.ts`, change only the following two
+`CROSS_JOIN` expectations:
 
 ```diff
 -    await buildFormStorage(CROSS_JOIN, profile, 6);
@@ -260,7 +260,7 @@ PAL/6581 `balanced` peak and emitted size. The four `none` controls retain
 The independent cross-join specification checks both linked arm bounds,
 and the serial VICE specification separately verifies the same-image effects
 and restoration. See [public selection and refusal evidence](09-proof-unit-evidence.md#t-152--public-optimized-join).
-The isolated successor is not promotable before exact approval and a green
+Promotion requires independent confirmation of the exact diff and a green
 affected checkpoint.
 
 ## Coverage Map

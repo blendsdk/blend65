@@ -99,6 +99,7 @@ import {
   type AggregateAddressCache,
   type FunctionLoweringState,
   appendLoadA,
+  consumeNmiJoinSlot,
   functionValueUses,
 } from "./lower-state.js";
 
@@ -1366,6 +1367,7 @@ export function lowerFunction(
         )
       : null;
   if (byteSelection !== null) selectedBlocks = byteSelection.blocks;
+  if (stackPlan?.total === 1) selectedBlocks = consumeNmiJoinSlot(selectedBlocks, state);
   return finishFixedLoops(
     Object.freeze({
       id,

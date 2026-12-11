@@ -1,6 +1,13 @@
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import type { BindingId, SemanticType } from "../frontend/semantic-types.js";
 import type { ProjectDiagnostic, SourceSpan } from "../project/types.js";
+import {
+  literalResolver,
+  ordinalBoundResolver,
+  placeMayEscapeRoot,
+  placeUses,
+  valueDefinitions,
+} from "../semantic/aggregate-place-proof.js";
 import type { ByteComplementRuntime } from "./byte-value-availability.js";
 import type { FixedLoopRuntime } from "./fixed-loop-selection.js";
 import type {
@@ -843,6 +850,197 @@ export function ensureStackX(
   );
   instructions.push(instruction);
   state.stackXValid = true;
+}
+
+/**
+ * Keep the earlier pop and the shorter placed body invisible to source raw
+ * accesses. The fixed screen RAM window lies below the resident code and
+ * outside the stack page. Ordinary layout keeps typed homes disjoint, but
+ * unchecked indexing can leave those homes, so prove place containment too.
+ */
+function nmiJoinHasUnprovedObservers(input: MachineLoweringInput): boolean {
+  const { program, profile } = input;
+  const { screenAddress, screenEnd } = profile.machine;
+  if (
+    screenEnd >= profile.packager.residentStart ||
+    program.roots.some(({ kind }) => kind === "callable")
+  )
+    return true;
+
+  const reachable = new Set(program.reachableFunctions.map(bindingIdentityKey));
+  const bodies = [
+    ...program.semantic.globals,
+    ...program.semantic.functions.filter(({ id }) => reachable.has(bindingIdentityKey(id))),
+  ];
+  return bodies.some(({ blocks }) => {
+    const definitions = valueDefinitions(blocks);
+    const literal = literalResolver(definitions);
+    const ordinalBound = ordinalBoundResolver(definitions, literal);
+    return blocks.some(({ operations }) =>
+      operations.some((operation) => {
+        if (placeUses(operation).some((use) => placeMayEscapeRoot(use, ordinalBound))) return true;
+        switch (operation.kind) {
+          case "memory-read":
+          case "memory-write": {
+            const start = literal(operation.address);
+            return (
+              start === undefined ||
+              start < BigInt(screenAddress) ||
+              start + BigInt(operation.width - 1) > BigInt(screenEnd)
+            );
+          }
+          case "platform":
+            return (
+              operation.capability !== "c64.cia2.readAndClearPendingSources" &&
+              operation.capability !== "c64.system.setNMIExclusive" &&
+              operation.capability !== "c64.system.restoreNMI"
+            );
+          case "cpu-control":
+            return operation.control === "asm_php" || operation.control === "asm_plp";
+          case "load-unit":
+            return true;
+          default:
+            return false;
+        }
+      }),
+    );
+  });
+}
+
+/**
+ * Consume the proved single NMI sample slot once on each arm of a closed diamond.
+ * The true arm stores the sample already popped into A; the false arm stores
+ * the branch's zero before popping. Both enter the join with the sample in A
+ * and no live local stack slot, so the join's original pop must disappear.
+ *
+ * @param blocks Handler body after ordinary lowering, before firmware wrapping.
+ * @param state Exact lowering context and source-selected stack homes.
+ * @returns The matched diamond, or the original body if any edge cannot carry A and SP.
+ */
+export function consumeNmiJoinSlot(
+  blocks: readonly MachineBlock[],
+  state: FunctionLoweringState,
+): readonly MachineBlock[] {
+  const { input, interruptDepth, owner } = state;
+  if (
+    input.optimizationFacts === undefined ||
+    interruptDepth.domain !== "nmi" ||
+    interruptDepth.activationRoot === undefined ||
+    state.stackSlots.size !== 1 ||
+    blocks.length !== 4 ||
+    !/^c64-(?:pal|ntsc)-prg-kernal-(?:6581|8580)$/u.test(input.profile.id)
+  )
+    return blocks;
+  const routes = input.program.interruptRoutes;
+  const ownerKey = bindingIdentityKey(owner);
+  if (
+    !routes?.length ||
+    routes.some(
+      ({ handler, variant }) =>
+        bindingIdentityKey(handler) !== ownerKey || variant.id !== "c64_kernal_nminv_exclusive",
+    )
+  )
+    return blocks;
+
+  const [entry, thenArm, elseArm, join] = blocks;
+  if (!entry || !thenArm || !elseArm || !join) return blocks;
+  const branch = entry.terminator;
+  const [read, push, flag] = entry.instructions;
+  const [stackPointer, sample, thenStore] = thenArm.instructions;
+  const [zero, elseStore] = elseArm.instructions;
+  const [pop, output] = join.instructions;
+  const { machine } = input.profile;
+  const cia2InterruptControl = machine.cia2Base + 0x0d;
+  // X is the hardware SP after PHA, so the top live slot is one byte above it.
+  const stackTop = 0x0101;
+  // These are all the blocks in the body. There is no alternate push, slot
+  // consumer, call, entry into the join or operation between its pop and store.
+  if (
+    branch.kind !== "branch" ||
+    branch.opcode !== "bne" ||
+    branch.target !== thenArm.label ||
+    branch.fallthrough !== elseArm.label ||
+    thenArm.terminator.kind !== "jump" ||
+    thenArm.terminator.target !== join.label ||
+    elseArm.terminator.kind !== "jump" ||
+    elseArm.terminator.target !== join.label ||
+    join.terminator.kind !== "return" ||
+    entry.instructions.length !== 3 ||
+    read?.opcode !== "lda" ||
+    read.mode !== "absolute" ||
+    read.operand?.kind !== "absolute" ||
+    read.operand.value !== cia2InterruptControl ||
+    read.memory.length !== 1 ||
+    !read.memory.some(
+      ({ kind, address, width, volatile }) =>
+        kind === "read" &&
+        address.kind === "absolute" &&
+        address.value === cia2InterruptControl &&
+        width === 1 &&
+        volatile,
+    ) ||
+    push?.opcode !== "pha" ||
+    flag?.opcode !== "lda" ||
+    flag.operand?.kind !== "label" ||
+    (flag.mode !== "absolute" && flag.mode !== "zero-page") ||
+    thenArm.instructions.length !== 3 ||
+    stackPointer?.opcode !== "tsx" ||
+    sample?.opcode !== "lda" ||
+    sample.mode !== "absolute-x" ||
+    sample.operand?.kind !== "absolute" ||
+    sample.operand.value !== stackTop ||
+    thenStore?.opcode !== "sta" ||
+    thenStore.operand?.kind !== "label" ||
+    (thenStore.mode !== "absolute" && thenStore.mode !== "zero-page") ||
+    elseArm.instructions.length !== 2 ||
+    zero?.opcode !== "lda" ||
+    zero.mode !== "immediate" ||
+    zero.operand?.kind !== "immediate" ||
+    zero.operand.value !== 0 ||
+    elseStore?.opcode !== "sta" ||
+    elseStore.mode !== thenStore.mode ||
+    elseStore.operand?.kind !== "label" ||
+    elseStore.operand.label !== thenStore.operand.label ||
+    (thenStore.operand.offset ?? 0) !== 0 ||
+    (elseStore.operand.offset ?? 0) !== 0 ||
+    thenStore.operand.addressByte !== undefined ||
+    elseStore.operand.addressByte !== undefined ||
+    thenStore.operand.transform !== undefined ||
+    elseStore.operand.transform !== undefined ||
+    thenStore.operand.addressTransform !== undefined ||
+    elseStore.operand.addressTransform !== undefined ||
+    join.instructions.length !== 2 ||
+    pop?.opcode !== "pla" ||
+    output?.opcode !== "sta" ||
+    output.mode !== "absolute" ||
+    output.operand?.kind !== "absolute" ||
+    output.operand.value < machine.screenAddress ||
+    output.operand.value > machine.screenEnd ||
+    nmiJoinHasUnprovedObservers(input)
+  )
+    return blocks;
+
+  return Object.freeze([
+    Object.freeze({
+      ...entry,
+      terminator: Object.freeze({
+        ...branch,
+        opcode: "beq",
+        target: elseArm.label,
+        fallthrough: thenArm.label,
+      }),
+    }),
+    Object.freeze({
+      ...thenArm,
+      instructions: Object.freeze([Object.freeze({ ...pop, source: sample.source }), thenStore]),
+    }),
+    Object.freeze({
+      ...elseArm,
+      instructions: Object.freeze([elseStore, pop]),
+      terminator: Object.freeze({ kind: "fallthrough" as const, target: join.label }),
+    }),
+    Object.freeze({ ...join, instructions: Object.freeze([output]) }),
+  ]);
 }
 
 /** Append the load needed to make one byte current in A; a register value is already current. */

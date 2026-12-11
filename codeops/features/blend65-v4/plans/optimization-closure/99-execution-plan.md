@@ -1,8 +1,8 @@
 # Execution plan: optimization closure
 
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-11 14:26
-> **Progress**: 12/33 tasks (36%)
+> **Last Updated**: 2026-12-11 14:34
+> **Progress**: 14/33 tasks (42%)
 > **Status**: Executing — compiler proof units and independent workload pricing
 > **CodeOps Artifact Schema**: 1
 
@@ -68,7 +68,7 @@ additive tests that may outlive blocked units in phases 2–4.
 - [!] 2.2.1 Implement T-119's #209 candidate through the existing selected counter producer and final observer (ST-01). 🚫 (Blocked: AR-P10 single-trip evidence passes, but the new saved speed startup restores a different CIA2 DDRA after retained NMI; candidate refused under AR-P11.; 2026-12-11 13:18)
 - [x] 2.2.2 Implement T-133's actual emitted-bridge substitution in the existing placed layout path; verify byte and branch gates (ST-02). ✅ (completed: 2026-12-11 13:47; Exact public PAL/6581 size bridge replaces three bytes, retains 237 B and saves 11 nominal clocks per hit. Host GREEN and excluded modes unchanged.)
 - [!] 2.2.3 Implement the T-135 delivery shape selected in Phase 1 and its live-state proof across the final bound call; verify the selected path and reached guard (ST-03). 🚫 (Blocked: Current named calls already deliver directly; no distinct reached delivery failure or admissible new candidate.; 2026-12-11 12:10)
-- [!] 2.2.4 Implement T-152's per-edge consume, A merge and wrapper reanalysis within the existing stack/entry owners; verify both arms and exact oracle authority before promotion (ST-04, AR-11). 🚫 (Blocked: Public candidate passes with raw and typed-place guards, 27 B / peak 5 / 43/41 generated clocks. AR-P12 exact balanced oracle approval is required before promotion.; 2026-12-11 14:26)
+- [x] 2.2.4 Implement T-152's per-edge consume, A merge and wrapper reanalysis within the existing stack/entry owners; verify both arms and exact oracle authority before promotion (ST-04, AR-11). ✅ (completed: 2026-12-11 14:34; Public guarded candidate and both approved balanced pins verified: 27 B, peak 5, 43/41 generated clocks on four cooperative profiles, none byte-identical.)
 - [!] 2.2.5 Implement T-155's truthful initializer evidence and frame/interrupt observation proof before enabling inline selection; reproduce public GREEN without dead emitted bytes or fabricated debug ownership (ST-05). 🚫 (Blocked: AR-P5: reached cooperative retained NMI persists the dropped initializer frame; keep the public call.; 2026-12-11 12:26)
 
 ### Session 2.3 — Implementation tests, review and green checkpoints
@@ -76,7 +76,7 @@ additive tests that may outlive blocked units in phases 2–4.
 - [!] 2.3.1 Run one-trip proof mutations and affected host/VICE cases; review and record the T-119 checkpoint, retaining Gap B evidence. 🚫 (Blocked: Fix-only review and serial VICE 6/6 pass for the single trip and Gap B; both protected speed pins stay, and the saved retained-NMI mismatch blocks promotion.; 2026-12-11 13:18)
 - [x] 2.3.2 Run placed-edge/branch growth refusals and affected host/VICE cases; review and record the T-133 checkpoint. ✅ (completed: 2026-12-11 13:47; Affected gate: 2845 compiler, 15 public host, 4 serialized VICE; matched returning retained NMI on both hashes, 6 local refusals, publication fault checks and independent reviews clear.)
 - [!] 2.3.3 Prove that a negative reaches the implemented delivery guard and refuses on interim home access or flag use; mutate binding, access and flag evidence. Keep upstream refusals separate. Run the input frontier and affected host/VICE cases; review and record the T-135 checkpoint. 🚫 (Blocked: No new delivery guard to mutate; original live early-store controls pass.; 2026-12-11 12:10)
-- [!] 2.3.4 Mutate both edge proofs and run genuine serial NMI on both arms on all four profiles in the target modes. Record linked arm costs, bounded stack and excluded-mode checks; review and record the T-152 checkpoint after the exact approved oracle diff, if needed. 🚫 (Blocked: Both arms passed on four profiles, both observer vetoes reached, and independent reviews cleared the bounded candidate. Await exact AR-P12 and then a green affected checkpoint.; 2026-12-11 14:26)
+- [x] 2.3.4 Mutate both edge proofs and run genuine serial NMI on both arms on all four profiles in the target modes. Record linked arm costs, bounded stack and excluded-mode checks; review and record the T-152 checkpoint after the exact approved oracle diff, if needed. ✅ (completed: 2026-12-11 14:34; Exact AR-P12 diff independently cleared. Affected gate passes: 1511 compiler machine, 93 host including all 77 protected tests, 18 serial VICE. Both guard mutations and strict images recorded.)
 - [!] 2.3.5 Run range/effect/evidence refusal and no-publication controls plus the affected host/VICE cases; review and record the T-155 checkpoint. 🚫 (Blocked: AR-P5: no admissible inline candidate under the cooperative entry contract.; 2026-12-11 12:26)
 
 ## Phase 3 — Workload winners through the public compiler

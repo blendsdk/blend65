@@ -317,6 +317,43 @@ export function tryPlacedPredicateReturn(
   return placed;
 }
 
+/**
+ * Preserve the explicit false-arm fallthrough of the one-slot NMI join. Both
+ * arms have already consumed the slot; keeping the true jump instead of
+ * stealing the join preserves the budget of the taken false branch.
+ */
+function nmiJoinFollowsQueuedArm(
+  fn: MachineFunction,
+  before: MachineBlock,
+  target: string,
+  pending: readonly string[],
+  byLabel: ReadonlyMap<string, MachineBlock>,
+): boolean {
+  const entry = fn.blocks[0]?.terminator;
+  if (
+    fn.nmiPublicationEntry !== true ||
+    fn.nmiEntryStackBytes !== 4 ||
+    fn.blocks.length !== 4 ||
+    entry?.kind !== "branch" ||
+    entry.opcode !== "beq" ||
+    entry.fallthrough !== before.label ||
+    pending.length !== 1 ||
+    pending[0] !== entry.target
+  )
+    return false;
+  const arm = byLabel.get(entry.target);
+  return (
+    before.instructions.length === 2 &&
+    before.instructions[0]?.opcode === "pla" &&
+    before.instructions[1]?.opcode === "sta" &&
+    arm?.instructions.length === 2 &&
+    arm.instructions[0]?.opcode === "sta" &&
+    arm.instructions[1]?.opcode === "pla" &&
+    arm.terminator.kind === "fallthrough" &&
+    arm.terminator.target === target
+  );
+}
+
 /** Put every declared fallthrough immediately after its source block. */
 function orderBlocks(fn: MachineFunction, order: "oldest" | "newest"): MachineFunction | null {
   if (fn.blocks.length === 0) return fn;
@@ -609,7 +646,10 @@ function orderBlocks(fn: MachineFunction, order: "oldest" | "newest"): MachineFu
       if (remaining.has(original.terminator.fallthrough)) follow = original.terminator.fallthrough;
     } else if (original.terminator.kind === "jump" && byLabel.has(original.terminator.target)) {
       const target = original.terminator.target;
-      if (remaining.has(target)) {
+      if (
+        remaining.has(target) &&
+        !nmiJoinFollowsQueuedArm(fn, original, target, pending, byLabel)
+      ) {
         // This unconditional edge has no alternative successor. Place its target
         // next and keep the same label/effects without paying for a redundant JMP.
         // Back edges and targets already placed still need their original jump.
