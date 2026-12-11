@@ -161,7 +161,7 @@ pass. The unchanged output assertions retain separate authority.
 
 ### AR-P8 (runtime) — T-145 first acquisition slice
 
-**Reserved; exact scope pending.** The 865-byte strict image provides a
+**Approved by the user on 2026-12-11.** The 865-byte strict image provides a
 measured target, but joins four source and placement obligations. In
 particular, the current construction selector proves one straight-line
 array child. It does not own a loop across the parent result and adjacent
@@ -170,7 +170,7 @@ reachable interrupt route. The projected 911 resident bytes and the
 certificate's current six-byte generated stack do not establish expert
 parity (the comparable expert base is five).
 
-**Recommended exact first slice:** admit a bounded construction proof in
+**Approved exact first slice:** admit a bounded construction proof in
 `packages/compiler/src/machine/lower-aggregate-members.ts`,
 `machine/lower-function.ts` and `services/size-observer-effects.ts`, using
 the constructed absolute result label and existing linked-access checks.
@@ -180,6 +180,12 @@ the pointer/bind checks unchanged. Prove interruption over the whole
 shifted window before using the 863-byte scratch figure as production
 evidence. The direct OR, dead stages and shared quality tail are separate
 proofs; no general async deletion rule or protected pin change follows.
+
+The implementation trial reached two additional boundaries. The existing
+final code-entry check treats the biased index base as a code reference,
+and replacing the incumbent construction in place removes the exact
+fallback when that check refuses. See
+[AR-P14](#ar-p14-runtime--t-145-placed-store-proof-and-incumbent).
 
 ### AR-P9 (runtime) — T-119 published evidence after completion
 
@@ -286,6 +292,36 @@ The eight other cases across both protected Boing Ball output files passed;
 this one case failed at exactly those two literals. The candidate remains
 qualified only for the reviewed scope: the independent review confirmed
 the exact diff, the affected gate passed, and the same files were promoted.
+
+### AR-P14 (runtime) — T-145 placed store proof and incumbent
+
+**Reserved; scope approval pending.** The
+[reached receipt](10-workload-candidate-evidence.md#ar-p8--first-slice-arrival-and-compiler-admission)
+shows both obligations. The PAL/6581 `size` trial uses a biased indexed base
+at `$0A7D`, nominally inside code; the actual discarded reads and effective
+stores are separate, bounded RAM ranges. The existing
+`packages/compiler/src/services/size-observer-low-byte-composition.ts`
+check rejects based on the encoded base. When the alternate occupies the
+incumbent's recipe, refusal lifts public output from 916 to 1,187 B.
+
+**Recommended exact extension:** in addition to the three AR-P8 owners,
+admit one separate successor to the accepted `closed:mixed:compact-looped`
+PAL/6581 bounds-off `size` construction. Use
+`packages/compiler/src/machine/machine-types.ts` for an internal, bounded
+recipe selection fact, and `packages/compiler/src/services/services.ts`
+for one successor attempt through the existing `closeSizeCandidate` path.
+In `packages/compiler/src/services/size-selection.ts`, keep the authenticated
+incumbent for the first-slice comparison and the existing canonical reference
+for the composed-counter proof; treat malformed trial lowering as terminal.
+In `packages/compiler/src/services/size-observer-low-byte-composition.ts`,
+accept only the placed instruction whose actual fetches, discarded reads,
+ten writes, branch edges and source construction have closed in the
+existing final effects proof. Do not waive generic code-entry or raw
+observation checks. Keep the separately qualified 916 B incumbent
+selectable on refusal, and keep final invariants terminal. Count the
+successor attempt under DEF-16 even if it is refused. No protected oracle,
+startup, storage schema or additional acquisition transformations are
+requested.
 
 ## Coverage Map
 

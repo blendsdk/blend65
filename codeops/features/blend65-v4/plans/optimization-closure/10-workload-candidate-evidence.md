@@ -93,6 +93,54 @@ The original protected counts, digest and unrolled-construction
 assertions are unchanged. See [AR-P8](00-ambiguity-register.md#ar-p8-runtime--t-145-first-acquisition-slice)
 for the independently challenged first-slice production scope.
 
+### AR-P8 — first-slice arrival and compiler admission
+
+The approved first slice starts from the 916-byte public PAL/6581 `size`
+image (`8e9746e9c8c450cc53719d439d25c40b02b11bea119fa3f188b8ee8b6dca6e9b`).
+The independent [first-slice budget oracle](input-acquisition-construction-budget.spec.test.ts.txt)
+checks `PHP` before `SEI` and a complete PRG of at most 883 bytes. Its isolated
+baseline run failed only at `916 <= 883`. The source is frozen outside shared
+discovery (SHA-256 `9ce68e791210286d3ba80633b9de73a8690cabf90a9b04827489f1aa809f560e`).
+
+Strict ACME assembled the first slice alone to **883 PRG / 881 loaded bytes**,
+digest `1b737ecc5e48a1c37d128b31892742c9e5b5840c96bf7147aa6639e3a16fd0fb`.
+The 865-byte combined contrast is a different image. Serial VICE 3.10
+calibrated from the actual scanner entry at `$0AB5`: the checkpoint just
+after publishing the scoped vector was at elapsed CIA2 clocks 187 and 204.
+With the same Timer A latch of 193 from that entry, the real NMI entered the
+scoped `$0947` owner on the incumbent (resumed `$0B33`, quality 1) and the
+stock `$FE47` owner on the wrap contrast (resumed `$0B09`, quality 0). Both
+restored SP and the stock vector. The ten raw result bytes matched.
+
+The platform reviewer found this quality difference lawful: the source
+reports interruption **during the scoped scan**. It does not fix a clock
+offset for publication. The probe exposes the shifted ownership window; it
+does not settle every capture, removal, or IRQ boundary. This result is
+`VICE-verified / hardware-unverified` for the reached schedules only.
+
+The isolated compiler trial changed the original mixed recipe in place.
+The existing composed counter check rejected both compact startup candidates
+as `Composed counter has an unrecorded code entry`. The published fallback
+was then **1,187 B**, recipe `closed:original:compact-looped`, instead of the
+exact 916-byte incumbent. That outcome fails the fallback requirement; no
+production file or protected assertion from this isolate was promoted.
+
+A second disposable diagnostic run suppressed only the reached composed
+code-entry check for this exact indexed store. The normal public build,
+sidecars and strict ACME then agreed on **883 PRG / 881 loaded / 929 resident
+bytes**, 14 ZP bytes, six generated stack bytes and zero scratch. PRG SHA-256:
+`af529aaad73af3aecb0a5314571ecef340d0e5b6fa8301ca95c7a512ad2fb3fb`.
+The placed store at `$0AB9` encodes base `$0A7D` inside compiler-owned code;
+its discarded reads are `$0A73–$0A7C` and its ten effective zero writes
+are `$0B73–$0B7C`. The base is neither a code entry nor a pointer escaping
+the instruction. The abstract operand check does not distinguish it from
+one. The diagnostic confirmed placement and cost only, with the old proof
+deliberately bypassed; the clean configured compiler still rejects it.
+This compiler output has a different hash from the 883-byte hand contrast.
+It has not inherited that contrast's VICE results or qualified an oracle
+replacement. The branch-free construction assertion remains protected along
+with the acquisition count and digest.
+
 ## Boing Ball — shared palette writes
 
 The existing bounds-off PAL/6581 `size` image emits the same five
