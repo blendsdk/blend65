@@ -76,3 +76,33 @@ the expected trace at `$0857`; under a non-stopping tracepoint, it appeared
 after the `SEI`. The proposed exact observation-only change passed **5/5**
 in scratch after the zero-page correction. The frozen test remains
 unchanged; see [AR-P4](00-ambiguity-register.md#ar-p4-runtime--t-119-vice-observation-point).
+
+The zero-page correction binds `STA zp` at two bytes and three clocks.
+The carry observer inserts `LDA #0; ADC #0` on the real caller continuation:
+the `LDA` kills A dependence but not C. The focused case passes with the
+full exit-state mask and fails when only its C bit is removed. The production
+draft and both unchanged tests are preserved in local worktree
+`optimization-single-trip-proof` at `2125b3eb`. The worktree patch was
+compared byte for byte before removing the draft from shared discovery.
+
+## Cross-join physical placement contrast
+
+The independent design review identified eager shared-tail placement as a
+separate requirement from the edge-consume and wrapper proof. All three
+strict complete PRG contrasts link to 892 bytes at the same PAL/6581
+addresses and emit 27 handler bytes. From the actual linked branches, the
+current eager order costs 40/44 or 44/40 generated clocks; keeping the
+then jump and placing the else arm just before the join costs 43/41.
+No compared branch crosses a page. See
+[AR-P6](00-ambiguity-register.md#ar-p6-runtime--t-152-placed-join-order).
+
+The latter exact PRG has SHA-256
+`37fa8ac7f26e3a376f098a501ae48245026c55a3a00d63e87e2f3b0dbcddf79e`.
+It reached the real installed NMINV at `$0A47` on both arms on all four
+VICE profiles, eight serial executions (one arm per emulator session).
+At `$FE43` the stacked resume was `$096E` with P `$22`; KERNAL dispatch
+preserved the hardware-frame depth. Each run saw one `$DD0D` load, then
+the branch-specific `$C001` store followed by `$0410`, same-image CPU
+restoration and live NMINV removal back to `$FE47`. This verifies the
+strict contrast, not compiler selection, the published peak or the
+no-effect boundary for other handlers and arrival schedules.

@@ -59,8 +59,11 @@ deferrals. 🔄 **Executing** as of 2026-12-11
 ([execution checklist](plans/optimization-closure/99-execution-plan.md),
 [preflight](plans/optimization-closure/00-preflight-report.md)). The
 [public baseline and proof inventory](plans/optimization-closure/08-phase-1-evidence.md)
-is verified; compiler proof units and independent workload pricing are
-in progress. The individual owners retain their current closure status.
+is verified. [Proof-unit replay](plans/optimization-closure/09-proof-unit-evidence.md)
+found separate single-trip observation, predicate admission, NMI placement
+and initializer frame boundaries. [Workload pricing](plans/optimization-closure/10-workload-candidate-evidence.md)
+has measured acquisition and Boing Ball assembly contrasts. No original
+workload owner has closed.
 
 <!-- prettier-ignore -->
 | ID | Title | RD | Plan | Stage | Status | Last Updated | Depends-on / Blocker |

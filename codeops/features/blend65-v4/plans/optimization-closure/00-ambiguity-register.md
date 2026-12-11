@@ -120,6 +120,67 @@ verified entry with no such observer or an explicitly approved contract
 change would be a separate admission; no such entry is proposed here.
 This refusal is an eligible technical decision under `--auto-design`.
 
+### AR-P6 (runtime) — T-152 placed join order
+
+**Reserved; exact placement scope pending.** Existing layout follows the
+first reached arm's jump to the unplaced shared tail, deletes that jump,
+then charges the deferred arm a jump back. Deferring a block in input order
+or leaving an empty alias cannot reserve physical adjacency. The stable
+clocks differ: the eager then-first and else-first placements cost 40/44
+and 44/40 generated clocks, respectively. Neither meets the original
+43/41 arm limits; duplicating the tail uses 29 bytes instead of 27.
+
+**Recommended exact scope addition:** permit `packages/compiler/src/machine/block-layout.ts`
+to preserve a real then-to-join `JMP` for the admitted optimized NMI
+diamond when its queued false arm is explicitly proved as the join's
+fallthrough predecessor. Reuse structured edges and the current wrapper.
+No general priority change, new pass or representation field is approved.
+If the existing edges cannot bind this exact candidate without changing
+canonical `none` or unrelated layouts, stop with the smaller requested
+proof mechanism and its exact write set. AR-11 still reserves the
+`balanced` output assertions after production qualification.
+
+### AR-P7 (runtime) — T-168 shared palette provenance
+
+**Reserved; exact scope pending.** The 974-byte strict contrast merges
+five pairs of mutually exclusive source `poke` sites. Current raw
+correspondence assumes a single source block per range. The existing late
+alternate's canonical identity fast path would compare the alternate to
+itself, which cannot authenticate the original ten source sites.
+
+**Recommended exact scope addition:** permit a bounded before/after
+palette proof in `packages/compiler/src/machine/branch-order-cost.ts`,
+reuse the placed and late-publication owners `layout/c64-layout.ts`,
+`services/shared-storage.ts`, and `services/services.ts`, and allow
+`services/evidence-records.ts` to publish the five exact paired source
+spans through existing version-1 optimization records. Compare the
+separate previously accepted 992-code-byte artifact, keep that fallback
+on refusal, and require both route and provenance checks before selection.
+No new schema, general raw-observer exception, SFA field or optimizer
+pass. The unchanged output assertions retain separate authority.
+
+### AR-P8 (runtime) — T-145 first acquisition slice
+
+**Reserved; exact scope pending.** The 865-byte strict image provides a
+measured target, but joins four source and placement obligations. In
+particular, the current construction selector proves one straight-line
+array child. It does not own a loop across the parent result and adjacent
+fields. The existing continuous raw-byte stage proof also refuses the
+reachable interrupt route. The projected 911 resident bytes and the
+certificate's current six-byte generated stack do not establish expert
+parity (the comparable expert base is five).
+
+**Recommended exact first slice:** admit a bounded construction proof in
+`packages/compiler/src/machine/lower-aggregate-members.ts`,
+`machine/lower-function.ts` and `services/size-observer-effects.ts`, using
+the constructed absolute result label and existing linked-access checks.
+Prove ten ordered zero writes plus the distinct quality write before `PHP`,
+restored Y, retained C/live state and ordinary-RAM dummy reads. Keep
+the pointer/bind checks unchanged. Prove interruption over the whole
+shifted window before using the 863-byte scratch figure as production
+evidence. The direct OR, dead stages and shared quality tail are separate
+proofs; no general async deletion rule or protected pin change follows.
+
 ## Coverage Map
 
 > **Coverage**: 4/4 clusters · 12/12 categories examined · 11 merged material candidates · 3 evidence limits · Effort: high/xhigh → effective provider effort unverified · Independence: separate read-only sessions; uniform model routing

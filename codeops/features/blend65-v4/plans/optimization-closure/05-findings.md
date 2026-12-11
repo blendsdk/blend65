@@ -17,3 +17,13 @@ of the subsequent additive tests and candidate code.
 The fix-only review cleared RV-002/003 and found stale RED wording in
 task 2.1.3 and ST-03. Both now describe the passing named witness and
 require a distinct reached failure before another RED is admissible.
+
+## Phase 2 — Bounded proof reviews
+
+| Finding | Severity | Disposition |
+|---|---|---|
+| MC-001 — The single-trip store discarded a proved zero-page placement | Major | Corrected the producer and checked the final effective address independently. The fix-only review cleared the placed-machine boundary; public zero-page mode/byte evidence remains due at promotion. |
+| MC-002 — The first carry mutation also depended on A | Minor | Inserted `LDA #0` before the reached `ADC #0`. The test passes and flips to RED when only the C exit mask is removed. |
+| T-119 independent correctness review | Pending | The reviewer could read the repository but native `external_directory` permission denied the separate diff. No independent correctness clearance or frozen VICE waiver is recorded. |
+| T-133 independent design challenge | Scope gate | Layout identifies a real bridge but cannot enforce the `size`-only stable source predicate. [AR-P3](00-ambiguity-register.md#ar-p3-runtime--t-133-mode-admission) reserves one late-admission connection; retain the incumbent. The positive uses the `closed:original:compact-looped` recipe. |
+| T-152 independent design challenge | Scope gate | The existing scheduler cannot meet both arm costs on the proved 27-byte diamond. [AR-P6](00-ambiguity-register.md#ar-p6-runtime--t-152-placed-join-order) reserves a narrow existing placement change. |

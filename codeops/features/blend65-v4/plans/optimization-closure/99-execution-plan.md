@@ -1,8 +1,8 @@
 # Execution plan: optimization closure
 
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-11 12:26
-> **Progress**: 8/33 tasks (24%)
+> **Last Updated**: 2026-12-11 12:40
+> **Progress**: 10/33 tasks (30%)
 > **Status**: Executing — compiler proof units and independent workload pricing
 > **CodeOps Artifact Schema**: 1
 
@@ -65,18 +65,18 @@ additive tests that may outlive blocked units in phases 2–4.
 
 ### Session 2.2 — Implementation and focused GREEN
 
-- [~] 2.2.1 Implement T-119's #209 candidate through the existing selected counter producer and final observer (ST-01). ⏳ (implemented: 2026-12-11 12:06)
+- [!] 2.2.1 Implement T-119's #209 candidate through the existing selected counter producer and final observer (ST-01). 🚫 (Blocked: AR-P4: final Mixed draft and frozen tests isolated; exact VICE observation-point approval pending.; 2026-12-11 12:39)
 - [!] 2.2.2 Implement T-133's actual emitted-bridge substitution in the existing placed layout path; verify byte and branch gates (ST-02). 🚫 (Blocked: AR-P3: approved layout owner lacks mode and stable source predicate; exact late-admission scope decision pending.; 2026-12-11 12:26)
 - [!] 2.2.3 Implement the T-135 delivery shape selected in Phase 1 and its live-state proof across the final bound call; verify the selected path and reached guard (ST-03). 🚫 (Blocked: Current named calls already deliver directly; no distinct reached delivery failure or admissible new candidate.; 2026-12-11 12:10)
-- [ ] 2.2.4 Implement T-152's per-edge consume, A merge and wrapper reanalysis within the existing stack/entry owners; verify both arms and exact oracle authority before promotion (ST-04, AR-11).
+- [!] 2.2.4 Implement T-152's per-edge consume, A merge and wrapper reanalysis within the existing stack/entry owners; verify both arms and exact oracle authority before promotion (ST-04, AR-11). 🚫 (Blocked: AR-P6: independently challenged eager join scheduling misses one arm cost; exact existing placement scope pending.; 2026-12-11 12:39)
 - [!] 2.2.5 Implement T-155's truthful initializer evidence and frame/interrupt observation proof before enabling inline selection; reproduce public GREEN without dead emitted bytes or fabricated debug ownership (ST-05). 🚫 (Blocked: AR-P5: reached cooperative retained NMI persists the dropped initializer frame; keep the public call.; 2026-12-11 12:26)
 
 ### Session 2.3 — Implementation tests, review and green checkpoints
 
-- [ ] 2.3.1 Run one-trip proof mutations and affected host/VICE cases; review and record the T-119 checkpoint, retaining Gap B evidence.
+- [!] 2.3.1 Run one-trip proof mutations and affected host/VICE cases; review and record the T-119 checkpoint, retaining Gap B evidence. 🚫 (Blocked: AR-P4: frozen two optimized traces fail at adjacent breakpoint; independent correctness clearance and approved rerun pending.; 2026-12-11 12:39)
 - [!] 2.3.2 Run placed-edge/branch growth refusals and affected host/VICE cases; review and record the T-133 checkpoint. 🚫 (Blocked: AR-P3: public size-only placed candidate is not yet admitted.; 2026-12-11 12:26)
 - [!] 2.3.3 Prove that a negative reaches the implemented delivery guard and refuses on interim home access or flag use; mutate binding, access and flag evidence. Keep upstream refusals separate. Run the input frontier and affected host/VICE cases; review and record the T-135 checkpoint. 🚫 (Blocked: No new delivery guard to mutate; original live early-store controls pass.; 2026-12-11 12:10)
-- [ ] 2.3.4 Mutate both edge proofs and run genuine serial NMI on both arms on all four profiles in the target modes. Record linked arm costs, bounded stack and excluded-mode checks; review and record the T-152 checkpoint after the exact approved oracle diff, if needed.
+- [!] 2.3.4 Mutate both edge proofs and run genuine serial NMI on both arms on all four profiles in the target modes. Record linked arm costs, bounded stack and excluded-mode checks; review and record the T-152 checkpoint after the exact approved oracle diff, if needed. 🚫 (Blocked: AR-P6: exact 27-byte hand contrast ran both arms on all four profiles; public candidate and protected-pin qualification pending.; 2026-12-11 12:39)
 - [!] 2.3.5 Run range/effect/evidence refusal and no-publication controls plus the affected host/VICE cases; review and record the T-155 checkpoint. 🚫 (Blocked: AR-P5: no admissible inline candidate under the cooperative entry contract.; 2026-12-11 12:26)
 
 ## Phase 3 — Workload winners through the public compiler
@@ -85,24 +85,24 @@ additive tests that may outlive blocked units in phases 2–4.
 
 ### Session 3.1 — Independent specifications and measured candidates
 
-- [ ] 3.1.1 Price acquisition alternatives, including the PHP/status veto. Freeze any additive ST-07 cases and demonstrate baseline RED for the cost claim before proposing exact compiler edits.
-- [ ] 3.1.2 Separately price Boing Ball application and startup alternatives. Require a capture-boundary proof for any startup change and replay the two retained-NMI veto cases. Freeze additive ST-08 cases and demonstrate the intended RED. Identify applicable protected pins without editing them.
-- [ ] 3.1.3 Price Room control first, then remaining comparable reductions needed by the residual. Freeze additive public/runtime tests, show the frozen Room byte gate separately from cadence, and record intended incremental RED and complete linked placement. Keep the terminal experiment proof-only pending the exact parent decision and separate from T-133.
+- [x] 3.1.1 Price acquisition alternatives, including the PHP/status veto. Freeze any additive ST-07 cases and demonstrate baseline RED for the cost claim before proposing exact compiler edits. ✅ (completed: 2026-12-11 12:39; Strict acquisition contrasts expose the carry veto; 863 B scratch passes six native outcomes, including both RESTORE boundaries. Frozen two budget RED and two controls, resident estimate awaits certificate.)
+- [x] 3.1.2 Separately price Boing Ball application and startup alternatives. Require a capture-boundary proof for any startup change and replay the two retained-NMI veto cases. Freeze additive ST-08 cases and demonstrate the intended RED. Identify applicable protected pins without editing them. ✅ (completed: 2026-12-11 12:39; Strict 974 executable B / 7169 PRG contrast passes held-startup 100-checkpoint replay; two intended shape/cost RED frozen. Both current startup capture vetoes retain 371 B.)
+- [!] 3.1.3 Price Room control first, then remaining comparable reductions needed by the residual. Freeze additive public/runtime tests, show the frozen Room byte gate separately from cadence, and record intended incremental RED and complete linked placement. Keep the terminal experiment proof-only pending the exact parent decision and separate from T-133. 🚫 (Blocked: Terminal proof-only contrast lacks qualified entry and interrupt proof; independent player carry rewrite saves no complete PRG byte, so no honest incremental RED is frozen.; 2026-12-11 12:40)
 
 ### Session 3.2 — Construct independently testable public candidates
 
 Keep candidates isolated from promotion until independent evidence and exact
 oracle authority are complete. Apply the protected-pin matrix to each unit.
 
-- [ ] 3.2.1 Reclose only an admitted T-145 tuple on the public caller, preserving entry/status/restore and cost rules (ST-07). The mandatory 914 B and digest pin stays in force until the exact independently qualified replacement is approved.
-- [ ] 3.2.2 Reclose the admitted T-168 application and/or startup successor, keeping unaffected modes and the unchanged startup contract (ST-08). If capture equivalence is unproved, keep the incumbent startup.
-- [ ] 3.2.3 Reclose admitted Room winners through the existing final proof and placement gate and retain approved predecessor recipes. Require the exact parent AR-12/29 production decision before implementing `main → finishRoom`; only proof and pricing may proceed without it.
+- [!] 3.2.1 Reclose only an admitted T-145 tuple on the public caller, preserving entry/status/restore and cost rules (ST-07). The mandatory 914 B and digest pin stays in force until the exact independently qualified replacement is approved. 🚫 (Blocked: AR-P8: smallest first construction proof needs exact scope; no certified all-slice parity or protected-oracle authority.; 2026-12-11 12:39)
+- [!] 3.2.2 Reclose the admitted T-168 application and/or startup successor, keeping unaffected modes and the unchanged startup contract (ST-08). If capture equivalence is unproved, keep the incumbent startup. 🚫 (Blocked: AR-P7: paired MMIO source provenance and bounded late proof require exact scope; startup still vetoed.; 2026-12-11 12:39)
+- [!] 3.2.3 Reclose admitted Room winners through the existing final proof and placement gate and retain approved predecessor recipes. Require the exact parent AR-12/29 production decision before implementing `main → finishRoom`; only proof and pricing may proceed without it. 🚫 (Blocked: No admitted complete-PRG win; terminal experiment not proved or approved under parent AR-12/29.; 2026-12-11 12:39)
 
 ### Session 3.3 — Exact behavior, private evidence and protected checks
 
-- [ ] 3.3.1 Qualify the acquisition hash with both carry/status cases and returning `RESTORE` before/during scoped ownership. Separately replay the explicit M1 `size` build against its source oracle and retain the M1 `none` control. After independent proof obtain exact approval for applicable pin updates and verify the protected checks before promotion.
-- [ ] 3.3.2 Qualify the actual bounds-off Boing Ball `size` winner, recording the late publication route or its refusal/fallback and replaying the published bytes. Apply only exact approved oracle changes after independent qualification; verify the protected checks before promotion.
-- [ ] 3.3.3 On the exact public Room hash, replay startup, drawing, wrap, win and the applicable same-wait cadence controls. Qualify independently before requesting exact changes to applicable winner or shape pins; run the protected checks before promotion. Bounded reductions can qualify while room parity remains open.
+- [!] 3.3.1 Qualify the acquisition hash with both carry/status cases and returning `RESTORE` before/during scoped ownership. Separately replay the explicit M1 `size` build against its source oracle and retain the M1 `none` control. After independent proof obtain exact approval for applicable pin updates and verify the protected checks before promotion. 🚫 (Blocked: No admitted public acquisition candidate hash or replacement pin yet.; 2026-12-11 12:39)
+- [!] 3.3.2 Qualify the actual bounds-off Boing Ball `size` winner, recording the late publication route or its refusal/fallback and replaying the published bytes. Apply only exact approved oracle changes after independent qualification; verify the protected checks before promotion. 🚫 (Blocked: No admitted public palette candidate or exact changed-pin qualification yet.; 2026-12-11 12:39)
+- [!] 3.3.3 On the exact public Room hash, replay startup, drawing, wrap, win and the applicable same-wait cadence controls. Qualify independently before requesting exact changes to applicable winner or shape pins; run the protected checks before promotion. Bounded reductions can qualify while room parity remains open. 🚫 (Blocked: Room remains 1189 versus 1106 B; no eligible final hash or same-wait cadence receipt.; 2026-12-11 12:39)
 
 ## Phase 4 — Combined verdict and local closeout
 
@@ -110,7 +110,7 @@ oracle authority are complete. Apply the protected-pin matrix to each unit.
 
 ### Session 4.1 — Same-checkpoint reconciliation
 
-- [ ] 4.1.1 If the wider composition trigger is met, qualify it through spec → RED → implementation → GREEN/review before counting it. Finish admitted mutations, then refresh the Phase 1 DEF-16 guard map and rerun the loop-bearing witness (ST-06/11). Leave unproved obligations open. Close the [final mutation barrier](03-02-workload-closure.md#final-candidate-evidence) before collecting 4.1.2–4.1.4 final receipts.
+- [!] 4.1.1 If the wider composition trigger is met, qualify it through spec → RED → implementation → GREEN/review before counting it. Finish admitted mutations, then refresh the Phase 1 DEF-16 guard map and rerun the loop-bearing witness (ST-06/11). Leave unproved obligations open. Close the [final mutation barrier](03-02-workload-closure.md#final-candidate-evidence) before collecting 4.1.2–4.1.4 final receipts. 🚫 (Blocked: Final mutation barrier is open; no final combined candidate, original 37-attempt ceiling remains unmet.; 2026-12-11 12:40)
 - [ ] 4.1.2 Run the unchanged isolated Room byte gate — parent ST-10. If parity is reached, record the separate cadence — parent 7.3.3/AR-7 and the four 7.3.1 reviews on the same final published hash. Activate the unchanged byte test provisionally in the candidate proof tree for 4.1.4 only. If parity is unmet, record the verified residual and leave both Room owners open.
 - [ ] 4.1.3 Reconcile the acquisition and Boing Ball original closure criteria on the same compiler checkpoint. Admit no new cost trade or frozen artifact change as documentation.
 - [ ] 4.1.4 Run the [combined gate](07-testing-strategy.md#test-slices-and-commands) once on the final candidate, including complete serial VICE. Keep provisional Room test activation in the proof tree until this gate passes. A later fix reopens the barrier; rebuild, refresh the DEF-16 count and map if affected, replay invalidated evidence, and run the gate on the resulting final checkpoint before promotion.

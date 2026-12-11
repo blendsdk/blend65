@@ -1,0 +1,63 @@
+import { readFile } from "node:fs/promises";
+import { buildProject } from "@blend65/compiler";
+import { beforeAll, describe, expect, it } from "vitest";
+import {
+  profileRecord,
+  profileRecords,
+  readProfileArtifacts,
+  withProfileProject,
+} from "./profile-fixture.js";
+
+const PRG_LOAD_ADDRESS_BYTES = 2;
+
+/** Require one standard resource charge; missing or duplicate charges are not evidence of parity. */
+function standardResourceValue(costs: Record<string, unknown>, id: string): number {
+  const { resources } = profileRecord(costs.totals);
+  const entries = profileRecords(resources).filter((entry) => entry.id === id);
+  expect(entries, id).toHaveLength(1);
+  const { kind, value } = entries[0]!;
+  expect(kind, id).toBe("standard");
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0)
+    throw new TypeError(`Expected a nonnegative integer charge for ${id}`);
+  return value;
+}
+
+describe("C64 input acquisition size parity", () => {
+  const profile = "c64-pal-prg-kernal-6581";
+  let artifacts: Awaited<ReturnType<typeof readProfileArtifacts>>;
+
+  beforeAll(async () => {
+    const source = await readFile(
+      new URL("./fixtures/input-caller.blend", import.meta.url),
+      "utf8",
+    );
+    artifacts = await withProfileProject(source, profile, async (project) => {
+      const built = await buildProject({ project, optimization: "size" });
+      if (built.kind !== "success")
+        throw new Error(`Input acquisition build failed: ${JSON.stringify(built.diagnostics)}`);
+      return readProfileArtifacts(built);
+    });
+  }, 90_000);
+
+  it("reconciles the selected profile and the loaded byte charge with the assembled PRG", () => {
+    expect(artifacts.memory).toMatchObject({ profileId: profile, acmeReconciled: true });
+    expect(artifacts.prg.length).toBeGreaterThan(PRG_LOAD_ADDRESS_BYTES);
+    expect(profileRecord(artifacts.costs.totals).programBytes).toBe(
+      artifacts.prg.length - PRG_LOAD_ADDRESS_BYTES,
+    );
+  });
+
+  it("loads at most 877 bytes (879 bytes including the PRG load address)", () => {
+    expect(artifacts.prg.length - PRG_LOAD_ADDRESS_BYTES).toBeLessThanOrEqual(877);
+  });
+
+  it("uses at most 912 bytes of combined resident RAM", () => {
+    expect(standardResourceValue(artifacts.costs, "residentRam")).toBeLessThanOrEqual(912);
+  });
+
+  it("keeps generated zero page, program stack, and scratch within the acquisition bounds", () => {
+    expect(standardResourceValue(artifacts.costs, "zeroPage")).toBeLessThanOrEqual(14);
+    expect(standardResourceValue(artifacts.costs, "hardwareStack")).toBeLessThanOrEqual(10);
+    expect(standardResourceValue(artifacts.costs, "scratch")).toBe(0);
+  });
+});
