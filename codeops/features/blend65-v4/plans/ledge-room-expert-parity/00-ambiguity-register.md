@@ -1,7 +1,7 @@
 # Ambiguity Register: Ledge Room expert parity
 
-> **Status**: ✅ GATE PASSED — sixteen items resolved
-> **Last Updated**: 2026-12-09
+> **Status**: Prior slices resolved. The proposed frame-control trial awaits AR-30.
+> **Last Updated**: 2026-12-11
 
 | ID   | Category                        | Decision                                                                                                                                                                                                                                                             | Status      |
 | ---- | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
@@ -33,6 +33,8 @@
 | AR-26 | Technical scope (runtime) | User chose **Approve one trial** on 2026-12-11. The [held drawing tile successor](43-held-drawing-tile-plan.md) may offer one additional minimum-fill, order-preserving split to existing layout closure. Both measured splits are 1,209 B: the earliest adds five taken-page crossings, while the later split removes the incumbent's only crossing and adds none. Require no new taken-page penalty, keep the 1,211 B incumbent feasible, and derive the slot without a hard-coded address or function names. Other recipes keep their policy. | ✅ Resolved |
 | AR-27 | Technical scope (runtime) | User approved on 2026-12-11: qualify one private carry-return trial for the two counted `floorAt` calls, with one existing-rule split derived from closed sizes. The [reprice and source-state model](22-size-levers-design.md#after-the-held-drawing-tile-103-b) support a 1,203 B hand form with no taken page crossings. Require the exact pre-/post-movement samples, all-caller and `feet ≤ 20` proofs, no new taken-page penalty, unchanged ordered effects, and serial replay and ranking against the independently feasible 1,209 B incumbent. No generic ABI, runtime, placement search or pre-existing oracle change beyond AR-10. | ✅ Resolved |
 | AR-28 | Frozen oracle authority (runtime) | User approved on 2026-12-11. After exact ACME, serial VICE and review, change only the positive `selectedCandidateId` expectation in `test/rd06/held-drawing-tile-placement.impl.test.ts` to a distinct `private-floor-carry` suffix outside the `:held-drawing-tile:` namespace. Preserve both held-tile entrant assertions, the exact two-trial check and the different-tile fallback. | ✅ Resolved |
+| AR-29 | Technical scope (design) | User replied “i accept recommendation” on 2026-12-11 to the design-only pass on player, frame and terminal control. Price the changes separately against the exact 1,203 B artifact under the existing placement, timing and effect contracts. See the [priced design](47-frame-win-control-design.md). | ✅ Resolved |
+| AR-30 | Technical scope and exact oracle authority (runtime) | Proposed: qualify one private frame result in carry plus one enemy reversal branch using the current minimum-fill rule. After independent ACME, serial VICE and review, also insert `:frame-win-carry:enemy-reversal-branch` after `:private-floor-carry` in the positive `selectedCandidateId` assertion of `test/rd06/held-drawing-tile-placement.impl.test.ts`. Both trial assertions, exact count, timing refusal and different-tile fallback stay. See the [proposed trial and gates](47-frame-win-control-design.md#proposed-single-trial). | ⏳ Open |
 
 ## Coverage Map
 
