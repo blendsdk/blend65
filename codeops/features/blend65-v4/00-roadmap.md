@@ -68,8 +68,9 @@ saved-input startup changes CIA2 state restored after a retained NMI.
 T-133's PAL/6581 `size` bridge is qualified at 237 PRG bytes and
 saves 11 nominal clocks per reached return. T-152's NMI join is promoted
 at 27 handler bytes and peak 5, with both arms verified on four profiles.
-DEF-16's reverse-traversal and later-winner probes pass, but 43 attempts
-still exceed the original ceiling of 37. The combined gate is open.
+DEF-16's measured 43 attempts on the loop witness and 44 on the
+acquisition caller exceed the original ceiling of 37. The combined
+gate is open.
 [Workload evidence](plans/optimization-closure/10-workload-candidate-evidence.md)
 records Boing Ball's promoted 974-byte executable, down from 992, with
 unchanged startup and PRG length. Acquisition's 883-byte first slice is

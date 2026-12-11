@@ -1,7 +1,9 @@
 # DEF-16 — original whole-input guards
 
 > **Baseline**: `ef0266958142992afd2bf7e3e06a8037d4503f6d` compiler tree.
-> Refresh these same rows after the final mutation barrier.
+> **Final mutation barrier**: `bcca37d0`, after the AR-P15 promotion. No further
+> admitted source or oracle changes remain. Each final receipt below is tied to
+> the tested candidate; a later source or oracle change reopens this barrier.
 
 The [original ST-1–ST-30](../whole-input-cost-closure/07-testing-strategy.md)
 and [finite-search contract](../whole-input-cost-closure/03-03-closure-and-modes.md#finite-alternatives-and-termination)
@@ -10,7 +12,7 @@ owner; only a named current receipt asserts a fresh pass. `rd08` paths below
 are relative to `test/rd08/` unless explicitly prefixed. The stopped checklist
 remains historical.
 
-| Original guard | Current public check or missing proof | Phase 1 disposition |
+| Original guard | Current public check or missing proof | Verified evidence or remaining work |
 |---|---|---|
 | ST-1 — API and CLI modes, defined answer | `input-size-mode.spec.test.ts`: returned seven via API `none`/`size` and explicit CLI `size` evidence. | Mapped; rerun for mode/entry changes. |
 | ST-2 — invalid/injection-like mode, no new output, helper defaults | `input-size-mode.spec.test.ts`: invalid API and CLI modes, check rejecting a build option, helper `none`. | Mapped; separate from ACME path failure. |
@@ -27,17 +29,17 @@ remains historical.
 | ST-13 — word ordinals and ordered nested pairs | `input-loop-storage.spec.test.ts`: eight ordinals and ordered nested pairs. | Mapped; preserve logical word even in a byte/register representation. |
 | ST-14 — wider/escaping counters and visible exits | `input-loop-storage.spec.test.ts`: carry past 255, borrow, break, continue, live-out. | Mapped; T-119 adds a separate single-trip exit. |
 | ST-15 — eight ordered volatile pairs; retain unsafe fallbacks | `input-loop-storage.spec.test.ts`: eight pairs, early and unknown exits; `optimizer-saved-output.spec.test.ts`: dynamic raw load loop retained. | Saved loop confirmed in the fresh mixed artifact; rest mapped. |
-| ST-16 — access-complete lifetimes and shared homes | `input-loop-storage.spec.test.ts`: dead writes, nested scopes and argument delivery; `input-size-runtime.spec.test.ts` and `input-acquisition-nmi.spec.test.ts`: live links and async interference. | Four-profile acquisition links freshly pass; other slices mapped. |
+| ST-16 — access-complete lifetimes and shared homes | `input-loop-storage.spec.test.ts`: dead writes, nested scopes and argument delivery; `input-size-runtime.spec.test.ts` and `input-acquisition-nmi.spec.test.ts`: live links and async interference. | The four-profile acquisition link tests and first-slice exact-image alias review pass at `bcca37d0`. Other slices remain mapped for the combined gate. |
 | ST-17 — compact startup caller state and no CIA2 PRA/ICR | `input-startup-selection.spec.test.ts`: varied caller P/SP, CPU ports, DDRA, borrowed bytes and stack charge. | Mapped. |
 | ST-18 — contiguous and separated borrowed bytes | `input-startup-selection.spec.test.ts`: seven contiguous and discontiguous bytes, safe startup shape. | Mapped. |
 | ST-19 — observers, display, opaque initializer and banking | `input-startup-selection.spec.test.ts`: stack-page observer, display dependency, opaque address, mapping and nested status saves. | Mapped; T-155 separately needs the reached initializer-call frame observer. |
-| ST-20 — NMI at publication, removal and restore | `input-startup-selection.spec.test.ts`: real NMI at named startup boundaries; `input-acquisition-nmi.spec.test.ts`: live acquisition predecessor and callback. | Four-profile acquisition baseline passes. Candidate carry, `RESTORE` and timing are separate. No finite external aggregate inferred. |
+| ST-20 — NMI at publication, removal and restore | `input-startup-selection.spec.test.ts`: real NMI at named startup boundaries; `input-acquisition-nmi.spec.test.ts`: live acquisition predecessor and callback. | Four-profile acquisition anchors pass. The candidate's independent carry/`RESTORE`, matched-window and IRQ receipts are bound to `bcca37d0`; no external aggregate stack or hardware timing bound is inferred. |
 | ST-21 — observed removed/moved homes refuse; disjoint accesses survive | `input-object-facts.spec.test.ts`: captured fields and unknown-address writes; `input-size-runtime.spec.test.ts`: disjoint ordered accesses. | Mapped; repeat the affected reference/candidate interval controls on a shared change. |
-| ST-22 — complete B/R/T, padding and honest Unknown | `packages/compiler/src/services/input-size-frontier.spec.test.ts`: complete vectors and evidence validation; `optimizer-acquisition-output.spec.test.ts`: current interval/charge reconciliation. | Mapped; rerank on final linked placement. A local reduction alone cannot qualify. |
-| ST-23 — bounded outer attempts and deterministic full comparison | Loop-bearing public execution, detailed below; an independent traversal-order probe compares the final decision, cost vector and artifact. | **Unmet:** the bounded order and later-winner probes pass, but 42 actual base attempts plus one outer reference exceed 37. No superseding decision was identified. |
-| ST-24 — terminal invariant/fault and last-good retention | `packages/compiler/src/services/input-size-frontier.spec.test.ts`: cancellation, source failure, prior bytes; `src/artifacts/acme.spec.test.ts` and `src/publication/publication*.test.ts` in compiler workspace: assembler and publication boundaries. | ST-12 terminal controls pass; the final combined candidate still needs its reachable internal-invariant/no-new-generation control. |
-| ST-25 — full acquisition limits and old accounting | `test/rd05/input-acquisition-output.spec.test.ts`; `optimizer-acquisition-output.spec.test.ts`; `optimizer-exact-output.impl.test.ts`. | Fresh four-profile `size` measurements meet all original limits; T-145 expert parity separately open. |
-| ST-26 — saved input limits, data and old accounting | `test/rd05/input-saved-query-output.spec.test.ts`; `optimizer-saved-output.spec.test.ts`; `optimizer-exact-output.impl.test.ts`. | Fresh four-profile `size` size/resource limits and selected saved tests pass, also the PAL native saved endpoint. |
+| ST-22 — complete B/R/T, padding and honest Unknown | `packages/compiler/src/services/input-size-frontier.spec.test.ts`: complete vectors and evidence validation; `optimizer-acquisition-output.spec.test.ts`: current interval/charge reconciliation. | Both suites pass at `bcca37d0`. The first slice wins on the complete loaded payload; the cycle field remains `unknown` and does not decide the ranking. |
+| ST-23 — bounded outer attempts and deterministic full comparison | Loop-bearing public execution, detailed below; a traversal-order probe compares the final decision, cost vector and artifact. | **Unmet:** both traversal orders agree at `bcca37d0`. The loop and saved witnesses make 43 attempts, and acquisition makes 44, against the original 37. No superseding decision was identified. |
+| ST-24 — terminal invariant/fault and last-good retention | `packages/compiler/src/services/input-size-frontier.spec.test.ts`: cancellation, source failure, prior bytes; `src/artifacts/acme.spec.test.ts` and `src/publication/publication*.test.ts` in compiler workspace: assembler and publication boundaries. | The trial-only malformed-prefix, final-observer and startup-layout faults preserve the last-good publication on the compiler diff promoted as `bcca37d0`. The broader assembler and publication controls stay in the combined gate. |
+| ST-25 — full acquisition limits and old accounting | `test/rd05/input-acquisition-output.spec.test.ts`; `optimizer-acquisition-output.spec.test.ts`; `optimizer-exact-output.impl.test.ts`. | The affected accounting tests pass across four profiles at `bcca37d0`; the selected PAL/6581 image is 881 loaded / 929 resident B with generated stack 6. The original size limits pass; T-145 expert parity remains open. |
+| ST-26 — saved input limits, data and old accounting | `test/rd05/input-saved-query-output.spec.test.ts`; `optimizer-saved-output.spec.test.ts`; `optimizer-exact-output.impl.test.ts`. | Four-profile size/resource limits and the PAL native saved endpoint pass at `bcca37d0`, with the exact saved and excluded-mode pins unchanged. |
 | ST-27 — original `none` behavior plus independent `size` and cycle bound | Original `test/rd05/` keyboard/joystick acquisition journeys; `input-size-runtime.spec.test.ts`: released/key/ghost/grounded/invalid/joystick/coexistence/return. | Existing controls retained; only the Phase 1 saved and NMI subset was executed here. The full unchanged behavior/cycle matrix needs final gate evidence if affected. |
 | ST-28 — truthful fixed-object/loop debug locations and availability | `input-loop-storage.spec.test.ts`: public location/access ranges; `test/rd09/debug-evidence.spec.test.ts`: version-1 reader guards. | Mapped. |
 | ST-29 — legal 72-function rejected reference and feasible selected fit | `packages/compiler/src/services/input-size-frontier.spec.test.ts`: active 72-function, mandatory source failure and rejected-reference controls; `input-object-facts.spec.test.ts`: retained-home observations. | Mapped; no rescue of an unrelated source failure or use of missing intervals as empty. |
@@ -166,3 +168,22 @@ each constructor ran and exclude recipe evidence. Dropping rows on this
 basis would not meet ST-23's outer-attempt bound or preserve its exact
 selection obligations. The unchanged actual totals, including one canonical
 reference per project, are 43, 43 and 44. No pruning or recipe change was made.
+
+### Final traversal and attempt receipt
+
+On `bcca37d098dd5b82ab85042dfc6a27b9d75e5a09`, only base-recipe
+traversal order was reversed. All four public witnesses produced identical
+complete decisions, cost totals and PRGs in both orders. All eight published
+PRGs independently matched strict ACME. Each of the three loop-bearing
+cases selected a winner after an earlier feasible candidate. The ordinal
+below counts feasible entries in forward order, not all visited recipes.
+
+| Bounds-off PAL/6581 `size` witness | Constructors + reference | Winning feasible entry | SHA-256 |
+|---|---:|---:|---|
+| Ordinary loop | 42 + 1 | 6 | `4f7a4027c1fb9d272bde6fd1e705b524b57afd53e0d69bc26bfaa1c35f06204c` |
+| Saved caller | 42 + 1 | 9 | `0dcf3b28e8c7733734358c463ac9cffa7583a0c3164ad023da53dfc19deca8ec` |
+| Acquisition caller | 43 + 1 | 7 | `af529aaad73af3aecb0a5314571ecef340d0e5b6fa8301ca95c7a512ad2fb3fb` |
+| No loop / Full only | 2 + 1 | 2 | `d561aad8b88e6f6392b389536af73b29845424ad49599d7beb42aa6feb2ff30b` |
+
+The acquisition count includes the separate admitted clear. Stable ranking
+does not satisfy the 37-attempt ceiling. DEF-16 stays open.

@@ -453,3 +453,30 @@ clocks and saves one local code byte. The complete file still links at
 1,189 bytes with later aligned placement unchanged; this is not a
 qualified complete-PRG win. Scratch SHA-256:
 `246302981da42b7ebee9e27837c7ddbbed42719d4730a2e73cabd9de97176c4a`.
+
+## Same-compiler workload reconciliation
+
+The final source and oracle checkpoint is
+`bcca37d098dd5b82ab85042dfc6a27b9d75e5a09`. Both public PAL/6581
+bounds-off `size` rebuilds reproduced the previously qualified PRG bytes
+under independent strict ACME. Evidence remains bounded by the original
+runtime receipts for those exact hashes.
+
+| Workload | Rebuilt artifact | Original remaining target |
+|---|---|---|
+| Acquisition | 883 PRG / 881 loaded / 929 resident B, 14 ZP / 6 generated stack / 0 scratch; `af529aaad73af3aecb0a5314571ecef340d0e5b6fa8301ca95c7a512ad2fb3fb` | 4 loaded B, 17 resident B and one generated stack byte over the expert. |
+| Boing Ball | 7,169 PRG B; 974 executable B including unchanged 371 B startup; `11d3e4b9e04859e5f92f6f91c1a2c30faccfe9806cd4d8903f01a538a09b24fc` | 532 executable B over the qualified 442 B twin. |
+
+Acquisition selected
+`5f34a4db3fc088a0adb15563270ff6ddb9a5234d28e587f9a5c43cc2c8e2346a317`
+with suffix `c64-pal-prg-kernal-6581:closed:mixed:compact-looped:wrapping-result-clear`.
+Boing Ball retained the `canonical` recipe with the qualified late palette
+rewrite.
+
+The frozen parent Room gate (source digest
+`a48c18737ccfe1594beed70215c9eaa03f2d8ab3a15f20e72949b42cd2fc9c4c`)
+was run byte-identically in scratch on the same checkpoint. It reached
+its final length comparison and reproduced `expected 1189 to be less than
+or equal to 1106`. The 83-byte gap leaves T-304 and DEF-21 open. The
+same-hash cadence gate was not run and the still-failing Room test remains
+outside normal discovery.
