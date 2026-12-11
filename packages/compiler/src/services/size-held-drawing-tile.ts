@@ -42,7 +42,7 @@ function realizedSplit(
 }
 
 /**
- * The chosen drawing variant has no taken relative branch that crosses a page.
+ * The chosen variant has no taken relative branch that crosses a page.
  * The NMOS comparison uses the PC after both branch bytes, even if the opcode
  * itself is still on the same page as the target.
  */
@@ -67,26 +67,25 @@ function branchesStayOnPage(program: MachineProgram): boolean {
 }
 
 /**
- * Qualify the held-tile recipes with the existing body closer. Use the
- * ordinary placement only as evidence for the two proposals. If the
- * earliest split gains bytes but introduces a penalty, the single later
- * equal-fill split still gets its own chance to close.
+ * Qualify a successor of the guarded drawing recipe with the existing
+ * body closer. Ordinary placement only supplies layout facts. Only the
+ * original held drawing trial may offer the later equal-fill split.
  * @param early Recipe identity for the ordinary and earliest split.
- * @param later Same lowering, with a different identity for the later split.
+ * @param later Same lowering with a distinct identity, if a later split is allowed.
  * @param incumbent The separately feasible unmodified drawing.
  * @param validate Existing startup and final frame proof for a closed tuple.
  * @returns Only placed, page-checked entrants and their classified refusals.
  */
 export function closeHeldDrawingTileCandidates(
   early: SizeCandidateInput,
-  later: SizeCandidateInput,
+  later: SizeCandidateInput | undefined,
   incumbent: ClosedSizeCandidate,
   validate: (trial: SizeCandidateResult) => SizeCandidateResult,
 ): readonly SizeCandidateResult[] {
   const ordinary = validate(closeSizeCandidate(early));
   if (ordinary.kind !== "complete") return [ordinary];
   const layout = ordinary.value.shared.layout;
-  const split = bodySpriteReservation(layout, early.checked.profile, true);
+  const split = bodySpriteReservation(layout, early.checked.profile, later !== undefined);
   if (split === undefined) return [];
   const bytes = ordinary.value.cost.programBytes - split.currentFill + split.fill;
   if (bytes >= incumbent.cost.programBytes) return [];
@@ -104,7 +103,9 @@ export function closeHeldDrawingTileCandidates(
         ? "Held tile placement changes the requested split or complete price"
         : branchesStayOnPage(placed.program)
           ? null
-          : "Held tile placement leaves a taken branch page penalty";
+          : early.plan.sourceFacts.privateFloorCarry === undefined
+            ? "Held tile placement leaves a taken branch page penalty"
+            : "Private floor carry placement leaves a taken branch page penalty";
     return reason === null
       ? trial
       : {
@@ -117,7 +118,7 @@ export function closeHeldDrawingTileCandidates(
         };
   };
   const first = close(early, split.reservation);
-  return first.kind === "rejected" && split.laterReservation !== undefined
+  return first.kind === "rejected" && later !== undefined && split.laterReservation !== undefined
     ? [first, close(later, split.laterReservation)]
     : [first];
 }

@@ -83,6 +83,14 @@ export type ResultLocation =
   | { readonly kind: "ax" }
   | { readonly kind: "storage"; readonly requestId: string }
   | {
+      /** The byte is not materialized; these two private sites consume its floor predicate in C. */
+      readonly kind: "private-floor-predicate";
+      /** Pre-movement call whose carry-clear edge allows a launch. */
+      readonly support: string;
+      /** Post-movement call whose carry-set edge increases the row. */
+      readonly gravity: string;
+    }
+  | {
       /** A proved complete source object replaces the hidden result pointer. */
       readonly kind: "fixed-object";
       /** Fully resolved source object, never an erased intermediate pointer. */

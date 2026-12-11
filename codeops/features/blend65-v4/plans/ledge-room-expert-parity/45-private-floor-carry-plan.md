@@ -46,29 +46,30 @@ and qualified expert 2.0.4 (`0e2a6280ddf77e42252b7a50b85cf9ea3d732b15`).
 ## Acceptance
 
 - [x] Implementation-blind `test/rd06/private-floor-carry-size.spec.test.ts`
-  RED only at `1209 < 1209`. The [byte-identical witness](private-floor-carry-size.spec.test.ts.txt)
-  is outside normal discovery while blocked; restore it unchanged for
-  GREEN (`4c8d5c48baf43dcafdd79eda0ad828a640c7dc2af01bd54ef1721498c0ddac86`).
-- [ ] Check the two calls, no-wrap invariant and all refusal paths,
-  including the `feet = 21` non-complement control and a side entry.
-- [ ] Build/typecheck and directed checks, exact public/ACME bytes, frozen
+  RED only at `1209 < 1209`. Restored byte-identically after AR-28
+  (`4c8d5c48baf43dcafdd79eda0ad828a640c7dc2af01bd54ef1721498c0ddac86`).
+- [x] Check the two calls, no-wrap invariant, selected result certificate
+  and refusal paths, including `feet = 21`, side entry, a third call and
+  an unpaired row decrement.
+- [x] Build/typecheck and directed checks, exact public/ACME bytes, frozen
   isolated ST-10, and the 32-artifact example/mode matrix.
-- [ ] Exact-hash stock and retained-NMI entry replay and native gameplay,
+- [x] Exact-hash stock and retained-NMI entry replay and native gameplay,
   including crossing into and out of the ledge on fresh fire, gravity
   after movement, and calibrated raster cadence. Obtain independent
   correctness, SFA/ABI, platform and machine-code reviews.
-- [ ] Under AR-10 append one entrant and move only the four winner
-  selectors after qualification, keeping the 1,209 B comparison. Update
-  the roadmap and commit locally.
+  [Exact artifact evidence](46-private-floor-carry-result.md#exact-artifact-replay).
+- [x] After qualification, append one entrant and update the four winner
+  selectors under AR-10, plus the single AR-28 positive winner assertion.
+  Keep the 1,209 B comparison, update the roadmap and commit locally.
 
 ## Preflight
 
 | Finding | Disposition |
 |---|---|
 | PA-001: existing support and frame checks require the old `JSR; CMP` and symbolic graph. | Resolved in the design. Reconstruct the exact successor in the frame comparison and extend only the selected carry case of the placed input observer. Require C clear on the support launch edge and C set on the gravity increment edge, including branch inversion by placement. Prove carry is defined on all returns before any terminal binding stage. |
-| PA-002: the unchanged held-drawing placement test pins the old winner outside the four AR-10 selectors. | **Blocked on AR-28.** A distinct successor fails the positive `selectedCandidateId` check. Giving it the old ID loses independent cost ranking; putting it inside `:held-drawing-tile:` also fails the exact two-trial count. Request only the positive winner assertion change, with a separate carry ID and all existing feasibility and failure controls retained. |
+| PA-002: the unchanged held-drawing placement test pins the old winner outside the four AR-10 selectors. | **Resolved by AR-28.** After qualification, change only the positive winner assertion, with a separate carry ID and all existing feasibility and failure controls retained. |
 
 The independent preflight traced both findings in the current code. It
 did not qualify production carry emission or replay. The hand price and
-source-state induction stand; the committed 1,209 B build stays selected
-pending the exact oracle decision.
+source-state induction stand; the committed 1,209 B build remains the
+fallback until the successor qualifies.

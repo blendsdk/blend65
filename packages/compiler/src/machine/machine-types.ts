@@ -171,6 +171,8 @@ export interface MachineSourceFacts {
   readonly heldRawRows?: readonly FixedLoopFacts[];
   /** Reuse one immediate tile across two consecutive held drawing rows. */
   readonly reuseHeldDrawingTile?: true;
+  /** One private caller with two floor calls that receive carry instead of a byte. */
+  readonly privateFloorCarry?: SemanticFunction;
   /** Trial page-specific indexed stores for a proved screen and Color RAM clear. */
   readonly orderedScreenFills?: readonly OrderedScreenFill[];
   /** Use two closed zero-page streams for the exact full clear in the composed trial. */

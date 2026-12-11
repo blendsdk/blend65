@@ -41,6 +41,7 @@ import { callFirstComparisons } from "./call-first-comparisons.js";
 import { heldValueForms } from "./held-value-forms.js";
 import { guardSupportOnFreshFire } from "./guarded-support.js";
 import { specializePrivateByteArguments } from "./private-byte-arguments.js";
+import { selectPrivateFloorCarry } from "./private-floor-carry.js";
 import {
   narrowResidentAccess,
   narrowResidentAccesses,
@@ -866,6 +867,16 @@ function lowerMachineProgramBody(input: MachineLoweringInput): MachineLoweringRe
       optimizedFunctions =
         reuseHeldDrawingTile(optimizedFunctions, input.sourceFacts.heldRawRows ?? []) ??
         optimizedFunctions;
+    const floorCarry =
+      input.sourceFacts?.privateFloorCarry === undefined
+        ? undefined
+        : selectPrivateFloorCarry(
+            input.program,
+            { functions: optimizedFunctions, startup: startup.startup },
+            input.sourceFacts.privateFloorCarry,
+            input.profile.cpu,
+          );
+    if (floorCarry !== undefined) optimizedFunctions = floorCarry.functions;
 
     const uniqueRequests = new Map<string, StorageRequest>();
     for (const request of requests) {
@@ -887,6 +898,7 @@ function lowerMachineProgramBody(input: MachineLoweringInput): MachineLoweringRe
       optimizedFunctions,
       startup.startup,
       requests,
+      floorCarry?.result,
     );
     if (storage.kind === "error") throw loweringFailure(storage.reason, storage.source);
     requests.length = 0;

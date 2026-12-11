@@ -24,6 +24,7 @@ import { reachableBlocks } from "../semantic/value-lifetimes.js";
 import { inventoryStorage } from "./inventory.js";
 import { storageInventoryHash } from "./closure.js";
 import type {
+  FunctionResultLocation,
   StorageInventory,
   StoragePlacement,
   StorageRequest,
@@ -545,6 +546,7 @@ function fixedResultLocation(
  * @param functions Every selected body, including context variants and helper blocks.
  * @param startup Actual selected startup; its operands and effects also retain demand.
  * @param late Machine-discovered requests, before any omission or allocation.
+ * @param floorPredicate Exact private floor result, only when its two calls were rewritten.
  * @returns One complete inventory and matching late discovery, or an invalid backing error.
  */
 export function projectMachineStorage(
@@ -553,6 +555,7 @@ export function projectMachineStorage(
   functions: readonly MachineFunction[],
   startup: MachineFunction,
   late: readonly StorageRequest[],
+  floorPredicate?: FunctionResultLocation,
 ): MachineStorageProjection {
   const requests = Object.freeze(
     [...canonical.requests, ...late].sort((left, right) =>
@@ -655,6 +658,27 @@ export function projectMachineStorage(
     }
   }
   let results = canonical.results;
+  if (floorPredicate !== undefined) {
+    const rows = results.filter(({ function: owner }) => owner === floorPredicate.function);
+    const [byte] = rows;
+    if (
+      byte?.location.kind !== "a" ||
+      rows.length !== 1 ||
+      (byte.domain !== undefined && byte.domain !== "main") ||
+      byte.activationRoot !== undefined ||
+      floorPredicate.location.kind !== "private-floor-predicate"
+    )
+      return {
+        kind: "error",
+        reason: "Private floor predicate does not replace one ordinary byte result",
+        source: floorPredicate.function.span,
+      };
+    results = Object.freeze(
+      results.map((row) =>
+        row === byte ? Object.freeze({ ...row, location: floorPredicate.location }) : row,
+      ),
+    );
+  }
   if (facts.nonLoopBundle === "closed" || facts.objectOnly === true) {
     for (const [source, packet] of facts.functions) {
       const selection = packet.storage;

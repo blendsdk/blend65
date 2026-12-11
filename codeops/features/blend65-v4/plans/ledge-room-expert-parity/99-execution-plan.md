@@ -2,7 +2,7 @@
 
 > **Parent**: [Index](00-index.md)
 > **Progress**: 36/37 tasks (97%)
-> **Status**: The latest verified public `size` is 1,209 B against the
+> **Status**: The latest verified public `size` is 1,203 B against the
 > pinned 1,106 B ceiling. Final parity remains open.
 > **CodeOps Artifact Schema**: 1
 
@@ -194,6 +194,6 @@ and call-return VICE controls pass 6/6 in one serial run.
 
 ### Session 7.3 — Hardening and verification
 
-- [!] 7.3.1 Verify final ST-10 and serial native paths, retained oracles, reproducibility, and checkpoint breadth per AR-6. Require independent machine, platform, ABI and semantics reviews to sign the same artifact. 🚫 (Blocked: Frozen ST-10 still fails: the [1,209 B public build](44-held-drawing-tile-result.md) exceeds qualified 1,106 B by 103 B.; 2026-12-11)
-- [ ] 7.3.3 Before any parity closeout, replay frame cadence on the exact final artifact with native VICE monitor clocks (AR-7). Record unwrapped clocks and raster phase for each accepting `$D012` read, each `$DC00` sample, and each stock IRQ entry and exit. Cover consecutive update groups, both enemy directions and an IRQ phase near line 251, calibrated against a known span longer than one PAL frame. Attribute every gap. Open since S3b (TP-001); the [1,209 B interim replay](44-held-drawing-tile-result.md#exact-artifact-replay) confirms 25 updates and two fully IRQ-covered misses on the same physical frames as the 1,211 B incumbent.
+- [!] 7.3.1 Verify final ST-10 and serial native paths, retained oracles, reproducibility, and checkpoint breadth per AR-6. Require independent machine, platform, ABI and semantics reviews to sign the same artifact. 🚫 (Blocked: Frozen ST-10 still fails: the [1,203 B public build](46-private-floor-carry-result.md) exceeds the qualified 1,106 B ceiling by 97 B; 2026-12-11.)
+- [ ] 7.3.3 Before any parity closeout, replay frame cadence on the exact final artifact with native VICE monitor clocks (AR-7). Record unwrapped clocks and raster phase for each accepting `$D012` read, each `$DC00` sample, and each stock IRQ entry and exit. Cover consecutive update groups, both enemy directions and an IRQ phase near line 251, calibrated against a known span longer than one PAL frame. Attribute every gap. Open since S3b (TP-001); the [1,203 B interim replay](46-private-floor-carry-result.md#exact-artifact-replay) confirms the same 25 updates as the 1,209 B incumbent, with the same active poll on both sides of the two fully IRQ-covered misses.
 - [x] 7.3.2 Close only on LR-1–5. Otherwise keep the owner open and record actual remaining bytes and blocked proof; no weaker acceptance, hidden debt or release claim. ✅ (completed: 2026-12-08 00:20; Stop branch recorded: T-304 remains open with actual cost and failed gate. Final current artifact preserved; no weakened acceptance or expanded compiler work.)

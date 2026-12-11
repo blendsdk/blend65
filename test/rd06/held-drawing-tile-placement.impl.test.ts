@@ -65,7 +65,9 @@ function pagePenaltyRefusal() {
 it("refuses the first split for branch timing and admits exactly one later split", async () => {
   const evidence = await placementEvidence();
   expect(evidence).toMatchObject({
-    selectedCandidateId: expect.stringMatching(later),
+    selectedCandidateId: expect.stringMatching(
+      /:private-floor-carry:private-byte-arguments:guarded-support:sprite-between-bodies$/u,
+    ),
     candidates: expect.arrayContaining([
       feasible(incumbent, 1209),
       feasible(later, 1207),

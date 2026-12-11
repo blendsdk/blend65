@@ -59,7 +59,7 @@ function reaches(blocks: ReadonlyMap<string, MachineBlock>, from: string, target
 }
 
 /** The placed branch may be inverted to make its taken path fall through. */
-function branchTo(
+export function branchTo(
   blocks: ReadonlyMap<string, MachineBlock>,
   block: MachineBlock,
   opcode: "bne" | "bcc" | "bcs",
@@ -252,7 +252,7 @@ export function validateInputGuardDelivery(input: FinalObserverInput): ResidualF
     // result with the same stable byte.
     const privateCall =
       facts.privateByteArguments === true &&
-      callBlock.instructions.length === 2 &&
+      callBlock.instructions.length === (facts.privateFloorCarry === source ? 1 : 2) &&
       [first, second].every((parameter) => {
         const request =
           parameter === undefined || called === undefined
@@ -308,7 +308,13 @@ export function validateInputGuardDelivery(input: FinalObserverInput): ResidualF
       join.instructions.length === 1 &&
       absolute(join.instructions[0], "lda", bindingHome(guarded.steps, source.id)) &&
       branchTo(blocks, join, "bne", leftTest.label, callBlock.label) &&
-      branchTo(blocks, callBlock, "bne", leftTest.label, launch.label) &&
+      branchTo(
+        blocks,
+        callBlock,
+        facts.privateFloorCarry === source ? "bcs" : "bne",
+        leftTest.label,
+        launch.label,
+      ) &&
       launch.instructions.length === 2 &&
       immediate(launch.instructions[0], "lda", guarded.count) &&
       absolute(launch.instructions[1], "sta", bindingHome(guarded.steps, source.id)) &&
@@ -357,11 +363,13 @@ export function validateInputGuardDelivery(input: FinalObserverInput): ResidualF
             bindingHome(second.id, called!.id, true),
           ))) ||
       !absolute(callBlock.instructions[callIndex], "jsr", callee.origin) ||
-      !absolute(
-        callBlock.instructions[callIndex + 1],
-        "cmp",
-        callFirst ? capturedByte : captured,
-      ) ||
+      !(facts.privateFloorCarry === source
+        ? privateCall && freshFire
+        : absolute(
+            callBlock.instructions[callIndex + 1],
+            "cmp",
+            callFirst ? capturedByte : captured,
+          )) ||
       !(
         freshFire ||
         (registers
