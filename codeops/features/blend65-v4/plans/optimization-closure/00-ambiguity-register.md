@@ -50,8 +50,10 @@ uses the original object and zero ordinal with a direct addressing form.
 The existing final observer verifies the exact source operation and
 placed destination, empty controls, sole reached successor, and caller
 or startup observation of the changed N/Z/C as well as the existing
-register/flag mask. Try this in the existing X-first recipe so other
-register recipes remain independent entrants. The write set is confined
+register/flag mask. The first X-first trial changed an existing counted
+recipe's structural contract. Use the existing `mixed` recipe, which
+already chooses between finite-loop shapes, and retain the explicit
+counted entrants. The write set is confined
 to `machine/fixed-loop-selection.ts`, `machine/machine-types.ts` and the
 existing `services/size-observer-selected-loops.ts`,
 `size-observer-selected-loop-layout.ts`, `size-observer-register-counter.ts`
@@ -59,6 +61,64 @@ and `size-observer-selected-loop-continuations.ts` under
 `packages/compiler/src/`. No general unrolling, new pass or oracle
 exception follows. This decision was delegated by the active
 `--auto-design` run.
+
+### AR-P3 (runtime) — T-133 mode admission
+
+**Reserved; approval pending.** The current placed-layout path can identify
+the fresh bridge label but receives neither the requested optimization mode
+nor a source proof that the later read still sees the dominating predicate.
+The independent design review found that checking only profile, observer
+metadata or opcode shape would also admit excluded modes or unproved reads.
+Keep the original `JMP` while the decision is open.
+
+**Recommended exact scope addition:** permit one `size`-only late-admission
+call in `packages/compiler/src/services/services.ts`, where the checked
+program and selected layout coexist. Keep the matcher, equal-width edit and
+physical validation in the approved `machine/block-layout.ts` and
+`layout/c64-layout.ts`. The source predicate and its stable load must be
+proved for the caller's actually placed edge; inspect all final entries and
+aliases, return state, asynchronous timing/observation and complete artifact
+cost. Compare separate actual before and after constructions. If that path
+requires another production file, a persistent proof field or a new pass,
+stop and price that scope separately. Excluded modes must remain byte
+identical. This is separate from Ledge Room's terminal decision.
+
+### AR-P4 (runtime) — T-119 VICE observation point
+
+**Reserved; exact frozen test change pending.** VICE 3.10 performs the last
+`STA` before an execute checkpoint at the adjacent restoration entry, but
+reports its non-stopping tracepoint only after the next instruction runs.
+At the original checkpoint, both optimized cases fail the exact trace list
+even though the destination value has been written. A stopping store
+checkpoint independently confirms the hit at that exact boundary.
+
+The scratch copy changed only the point at which the two optimized single-trip
+cases drain events, immediately after the verified initial restore `SEI`.
+All five cases passed in that copy. The frozen original and all expected
+effects, byte values and trace identities are unchanged. Authorize only
+the following insertion after `await stopAt(monitor, restore);` in
+`test/rd08/finite-loop-single-trip-vice.spec.test.ts`:
+
+```ts
+if (trips === 1 && optimization !== "none") {
+  // VICE flushes a store trace on the next executed instruction.
+  expect((await monitor.readMemory(restore, restore))[0]).toBe(0x78); // SEI
+  await stopAt(monitor, restore + 1);
+}
+```
+
+Untouched SHA-256 `c05ebeb9af637f91591dd40fa97f10fa3d50af962ed882079ab9c2f8e220a6fb`;
+scratch successor `ca76e0a35d64b8db0cc95cc2ee153331f11410d86cf0a47267e653d8e3215a70`.
+
+### AR-P5 (runtime) — T-155 retained frame veto
+
+The matched [retained CIA2 replay](09-proof-unit-evidence.md#partial-initializer-frame-contrast)
+captures `$F0` with a call and `$F2` with an inline store while both images
+preserve the supplied byte and omitted tail. Keep the startup call and its
+real debug ownership under the unchanged cooperative contract. A different
+verified entry with no such observer or an explicitly approved contract
+change would be a separate admission; no such entry is proposed here.
+This refusal is an eligible technical decision under `--auto-design`.
 
 ## Coverage Map
 

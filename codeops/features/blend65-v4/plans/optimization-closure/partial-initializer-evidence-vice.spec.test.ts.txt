@@ -1,0 +1,137 @@
+import { expect, test } from "vitest";
+import { cachedBuildProject } from "../build-cache.js";
+import type { ViceMonitor } from "../m1/vice-monitor.js";
+import {
+  profileRecords,
+  readProfileArtifacts,
+  withProfileProject,
+} from "../rd05/profile-fixture.js";
+import {
+  libraryBytes,
+  libraryEntry,
+  libraryGlobalAddress,
+  libraryStartup,
+  withLibraryVice,
+  type LibraryArtifacts,
+} from "../rd05/source-library-fixture.js";
+
+const PROFILE = "c64-pal-prg-kernal-6581";
+const SOURCE_PATH = "src/game.blend";
+const LITERAL_SOURCE = `module Game;
+let values: byte[3] = [9];
+function main(): void { poke($C000, values[0]); }
+`;
+const EFFECTFUL_SOURCE = `module Game;
+let values: byte[3] = [peek($C002)];
+function main(): void { poke($C000, values[0]); }
+`;
+const OUTPUT = 0xc000;
+const INPUT = 0xc002;
+const INPUT_VALUE = 0x62;
+const INITIAL_VALUES = [0x35, 0x4c, 0x87] as const;
+const INITIAL_OUTPUT = 0xdb;
+
+/** Observe the exact linked generation from its first startup instruction. */
+async function observeSizeStartup(
+  source: string,
+  inspect: (
+    monitor: ViceMonitor,
+    stopAt: (address: number) => Promise<void>,
+    artifacts: LibraryArtifacts,
+  ) => Promise<void>,
+) {
+  await withProfileProject(source, PROFILE, async (project) => {
+    const built = await cachedBuildProject({ project, optimization: "size" });
+    expect(built.kind, JSON.stringify(built.diagnostics)).toBe("success");
+    if (built.kind !== "success") throw new Error("Expected a complete linked build");
+    const artifacts = await readProfileArtifacts(built);
+    await withLibraryVice(built, artifacts, PROFILE, (monitor, stopAt) =>
+      inspect(monitor, stopAt, artifacts),
+    );
+  });
+}
+
+/** Observe every store to the first element, either omitted element, and main's output. */
+async function traceStores(monitor: ViceMonitor, values: number) {
+  await monitor.writeMemory(values, Uint8Array.from(INITIAL_VALUES));
+  await monitor.writeMemory(OUTPUT, Uint8Array.of(INITIAL_OUTPUT));
+  const first = await monitor.setAccessTracepoint(values, "store");
+  await monitor.setAccessTracepointRange(values + 1, values + 2, "store");
+  const output = await monitor.setAccessTracepoint(OUTPUT, "store");
+  monitor.takeCheckpointHits();
+  return { first, output };
+}
+
+/** Check that the supplied byte is visible before main runs and that main publishes it. */
+async function expectMainReadsInitializedByte(
+  monitor: ViceMonitor,
+  stopAt: (address: number) => Promise<void>,
+  artifacts: LibraryArtifacts,
+  values: number,
+  initialized: number,
+) {
+  const expected = Uint8Array.of(initialized, INITIAL_VALUES[1], INITIAL_VALUES[2]);
+  await stopAt(libraryEntry(artifacts, `${SOURCE_PATH}::Game.main`));
+  expect(await monitor.readMemory(values, values + 2)).toEqual(expected);
+  expect(await monitor.readMemory(OUTPUT, OUTPUT)).toEqual(Uint8Array.of(INITIAL_OUTPUT));
+
+  // Stop after main returns so the output access event is not pending at an
+  // execute checkpoint immediately adjacent to the store.
+  await stopAt(libraryStartup(artifacts, "startup.restore"));
+  expect(await monitor.readMemory(values, values + 2)).toEqual(expected);
+  expect(await monitor.readMemory(OUTPUT, OUTPUT)).toEqual(Uint8Array.of(initialized));
+}
+
+/** At the reached initializer entry, tie the actual return frame to the linked startup JSR. */
+async function expectReachedStartupCall(
+  monitor: ViceMonitor,
+  artifacts: LibraryArtifacts,
+  entry: number,
+) {
+  const { sp } = await monitor.readCpuRegisters();
+  const low = 0x100 + ((sp + 1) & 0xff);
+  const high = 0x100 + ((sp + 2) & 0xff);
+  const lowByte = (await monitor.readMemory(low, low))[0]!;
+  const highByte = (await monitor.readMemory(high, high))[0]!;
+  // JSR pushes the address of its final operand byte, not the next instruction.
+  const site = (lowByte | (highByte << 8)) - 2;
+  const startup = profileRecords(artifacts.memory.intervals).find(
+    (interval) => interval.id === "code.startup.entry" && interval.addressSpaceId === "cpu16",
+  );
+  if (startup === undefined || typeof startup.start !== "number" || typeof startup.end !== "number")
+    throw new TypeError("Startup must have physical CPU endpoints");
+  expect(site).toBeGreaterThanOrEqual(startup.start);
+  expect(site + 3).toBeLessThanOrEqual(startup.end);
+  expect(libraryBytes(artifacts, site, 3)).toEqual([0x20, entry & 0xff, entry >> 8]);
+}
+
+test("startup writes only the supplied byte once before main observes it", async () => {
+  await observeSizeStartup(LITERAL_SOURCE, async (monitor, stopAt, artifacts) => {
+    const values = libraryGlobalAddress(artifacts, LITERAL_SOURCE, "values", 3, SOURCE_PATH);
+    const stores = await traceStores(monitor, values);
+    await expectMainReadsInitializedByte(monitor, stopAt, artifacts, values, 9);
+    expect(monitor.takeCheckpointHits()).toEqual([stores.first, stores.output]);
+  });
+}, 120_000);
+
+test("the reached effectful initializer is a real call and reads its input once before the store", async () => {
+  await observeSizeStartup(EFFECTFUL_SOURCE, async (monitor, stopAt, artifacts) => {
+    const values = libraryGlobalAddress(artifacts, EFFECTFUL_SOURCE, "values", 3, SOURCE_PATH);
+    const stores = await traceStores(monitor, values);
+    await monitor.writeMemory(INPUT, Uint8Array.of(INPUT_VALUE));
+    const input = await monitor.setAccessTracepoint(INPUT, "load");
+
+    const initializers = profileRecords(artifacts.debug.functions).filter(
+      ({ qualifiedName }) =>
+        typeof qualifiedName === "string" && qualifiedName.startsWith("initializer::"),
+    );
+    expect(initializers).toHaveLength(1);
+    const name = initializers[0]!.qualifiedName;
+    if (typeof name !== "string") throw new TypeError("Initializer must have a qualified name");
+    const entry = libraryEntry(artifacts, name);
+    await stopAt(entry);
+    await expectReachedStartupCall(monitor, artifacts, entry);
+    await expectMainReadsInitializedByte(monitor, stopAt, artifacts, values, INPUT_VALUE);
+    expect(monitor.takeCheckpointHits()).toEqual([input, stores.first, stores.output]);
+  });
+}, 120_000);

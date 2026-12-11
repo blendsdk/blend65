@@ -57,6 +57,7 @@ placement search, inliner, evidence schema, runtime or test harness.
 | [Phase 1 evidence](08-phase-1-evidence.md) | Pinned public baselines, original guard map and proof-unit admission inputs |
 | [Execution review](05-findings.md) | Independent execution findings and dispositions |
 | [Proof-unit evidence](09-proof-unit-evidence.md) | Frozen specification and verification receipts |
+| [Workload candidate evidence](10-workload-candidate-evidence.md) | Strict linked contrasts and separate behavior gates |
 
 ## Specialist Agents
 

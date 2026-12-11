@@ -1,0 +1,273 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { beforeAll, describe, expect, test } from "vitest";
+import {
+  validateCostsEvidence,
+  validateDebugEvidence,
+} from "../../packages/compiler/dist/artifacts/evidence.js";
+import { cachedBuildProject } from "../build-cache.js";
+import {
+  profileRecord,
+  profileRecords,
+  profileSpan,
+  readProfileArtifacts,
+  withProfileProject,
+} from "../rd05/profile-fixture.js";
+import {
+  expectLibraryAccounting,
+  libraryBytes,
+  libraryEntry,
+  libraryGlobalAddress,
+  libraryGlobalIntervals,
+  libraryStartup,
+  sourceLibraryProfiles,
+  type LibraryArtifacts,
+} from "../rd05/source-library-fixture.js";
+
+const PROFILE = "c64-pal-prg-kernal-6581";
+const SOURCE_PATH = "src/game.blend";
+const SOURCE = `module Game;
+let values: byte[3] = [9];
+function main(): void { poke($C000, values[0]); }
+`;
+const CONTROLS = [
+  { optimization: "none", profile: PROFILE },
+  { optimization: "balanced", profile: PROFILE },
+  { optimization: "speed", profile: PROFILE },
+  ...sourceLibraryProfiles
+    .filter((profile) => profile !== PROFILE)
+    .map((profile) => ({ optimization: "size" as const, profile })),
+] as const;
+
+/** Build the selected profile and validate the raw bytes from the same generation. */
+async function buildEvidence(
+  profile: string,
+  optimization: "none" | "balanced" | "speed" | "size",
+) {
+  return withProfileProject(SOURCE, profile, async (project) => {
+    const built = await cachedBuildProject({ project, optimization });
+    expect(built.kind, JSON.stringify(built.diagnostics)).toBe("success");
+    if (built.kind !== "success") throw new Error("Expected a complete linked build");
+    const artifacts = await readProfileArtifacts(built);
+    const directory = built.generation.directory;
+    return {
+      artifacts,
+      debug: validateDebugEvidence(await readFile(join(directory, ".debug.json"))).kind,
+      costs: validateCostsEvidence(await readFile(join(directory, ".costs.json"))).kind,
+    };
+  });
+}
+
+/** Read the resident CPU interval, not a label-to-label estimate of startup size. */
+function startupInterval(artifacts: LibraryArtifacts) {
+  const intervals = profileRecords(artifacts.memory.intervals).filter(
+    (interval) => interval.id === "code.startup.entry" && interval.addressSpaceId === "cpu16",
+  );
+  expect(intervals).toHaveLength(1);
+  const { kind, start, end, payloadBytes } = intervals[0]!;
+  expect(kind).toBe("code");
+  if (typeof start !== "number" || typeof end !== "number")
+    throw new TypeError("Startup must have physical CPU endpoints");
+  expect(start).toBe(libraryStartup(artifacts, "startup.entry"));
+  expect(end).toBeGreaterThan(start);
+  return { start, end, payloadBytes };
+}
+
+/** Derive the absolute store operand from the published and assembled global placement. */
+function literalStoreBytes(values: number) {
+  return [0xa9, 9, 0x8d, values & 0xff, values >> 8];
+}
+
+/** Resolve a unique linked sequence within executable startup bytes. */
+function startupSite(artifacts: LibraryArtifacts, instructions: readonly number[]) {
+  const { start, end } = startupInterval(artifacts);
+  const startup = Buffer.from(libraryBytes(artifacts, start, end - start));
+  const pattern = Buffer.from(instructions);
+  const offset = startup.indexOf(pattern);
+  expect(offset, "linked sequence must occur in startup").toBeGreaterThanOrEqual(0);
+  expect(startup.indexOf(pattern, offset + 1), "startup must contain the sequence once").toBe(-1);
+  return start + offset;
+}
+
+/** Count the nominal 6502 clocks of just the linked instructions under test. */
+function linkedCost(bytes: readonly number[]) {
+  let clocks = 0;
+  let offset = 0;
+  while (offset < bytes.length) {
+    switch (bytes[offset]) {
+      case 0xa9: // LDA immediate
+        offset += 2;
+        clocks += 2;
+        break;
+      case 0x8d: // STA absolute
+        offset += 3;
+        clocks += 4;
+        break;
+      case 0x20: // JSR absolute
+        offset += 3;
+        clocks += 6;
+        break;
+      case 0x60: // RTS
+        offset += 1;
+        clocks += 6;
+        break;
+      default:
+        throw new Error(`Unexpected opcode in initializer cost witness: ${bytes[offset]}`);
+    }
+  }
+  expect(offset, "cost witness must end at an instruction boundary").toBe(bytes.length);
+  return { bytes: bytes.length, clocks };
+}
+
+/** Check source attribution for every byte of the store, regardless of range subdivision. */
+function expectStartupAttribution(artifacts: LibraryArtifacts, store: readonly number[]) {
+  const sourceIndex = profileRecords(artifacts.debug.sources).findIndex(
+    (source) => source.path === SOURCE_PATH,
+  );
+  expect(sourceIndex).toBeGreaterThanOrEqual(0);
+  const span = profileSpan(SOURCE, "[9]");
+  const ranges = profileRecords(artifacts.debug.ranges).filter((range) => {
+    const origin = profileRecord(range.origin);
+    if (origin.kind !== "source") return false;
+    const proof = profileRecord(origin.span);
+    return (
+      proof.sourceIndex === sourceIndex &&
+      proof.startByte === span.start &&
+      proof.endByte === span.end
+    );
+  });
+  expect(ranges.length, "original initializer span must have emitted ranges").toBeGreaterThan(0);
+
+  const startup = startupInterval(artifacts);
+  const coverage = new Set<number>();
+  const addressSpaces = new Set<number>();
+  for (const range of ranges) {
+    expect(range.owner).toMatchObject({ kind: "platform", name: "startup" });
+    const machine = profileRecord(range.machine);
+    if (
+      typeof machine.start !== "number" ||
+      typeof machine.end !== "number" ||
+      typeof machine.addressSpaceIndex !== "number"
+    )
+      throw new TypeError("Initializer source ranges must have physical CPU endpoints");
+    expect(machine.start).toBeGreaterThanOrEqual(startup.start);
+    expect(machine.end).toBeLessThanOrEqual(startup.end);
+    for (let byte = machine.start; byte < machine.end; byte += 1) coverage.add(byte);
+    addressSpaces.add(machine.addressSpaceIndex);
+  }
+  expect(coverage.size).toBe(store.length);
+  const addresses = [...coverage].sort((left, right) => left - right);
+  const start = addresses[0]!;
+  expect(addresses).toEqual(store.map((_, offset) => start + offset));
+  expect(libraryBytes(artifacts, start, store.length)).toEqual(store);
+  expect(addressSpaces.size).toBe(1);
+  return [...addressSpaces][0]!;
+}
+
+/** Reconstruct the global's value bytes from its available memory pieces. */
+function expectGlobalAvailability(
+  artifacts: LibraryArtifacts,
+  addressSpaceIndex: number,
+  address: number,
+) {
+  const { symbols } = libraryGlobalIntervals(artifacts, SOURCE, "values", SOURCE_PATH);
+  expect(symbols).toHaveLength(1);
+  const symbol = symbols[0]!;
+  const symbolIndex = profileRecords(artifacts.debug.symbols).indexOf(symbol);
+  expect(symbolIndex).toBeGreaterThanOrEqual(0);
+  if (!Array.isArray(symbol.locationIndexes))
+    throw new TypeError("Global symbol must reference its locations");
+  const locations = profileRecords(artifacts.debug.locations);
+  const available: number[][] = [];
+  for (const index of symbol.locationIndexes) {
+    if (typeof index !== "number" || !Number.isInteger(index) || locations[index] === undefined)
+      throw new TypeError("Global location index must resolve");
+    const location = locations[index]!;
+    expect(location.symbolIndex).toBe(symbolIndex);
+    const availability = profileRecord(location.availability);
+    if (availability.kind !== "available") continue;
+    const pieces = profileRecords(availability.pieces);
+    if (pieces.some((piece) => piece.kind !== "memory")) continue;
+    const valueBytes: number[] = [];
+    for (const { byteLength, valueOffset, machine: rawMachine } of pieces) {
+      const machine = profileRecord(rawMachine);
+      if (
+        typeof byteLength !== "number" ||
+        typeof valueOffset !== "number" ||
+        typeof machine.start !== "number"
+      )
+        throw new TypeError("A memory piece must identify both value bytes and physical bytes");
+      expect(machine.addressSpaceIndex).toBe(addressSpaceIndex);
+      expect(machine.end).toBe(machine.start + byteLength);
+      for (let byte = 0; byte < byteLength; byte += 1) {
+        expect(valueBytes[valueOffset + byte], "value bytes must not overlap").toBeUndefined();
+        valueBytes[valueOffset + byte] = machine.start + byte;
+      }
+    }
+    available.push(valueBytes);
+  }
+  expect(available).toContainEqual([address, address + 1, address + 2]);
+}
+
+describe("PAL/6581 size partial initializer evidence", () => {
+  let evidence: Awaited<ReturnType<typeof buildEvidence>>;
+
+  beforeAll(async () => {
+    evidence = await buildEvidence(PROFILE, "size");
+  }, 60_000);
+
+  test("attributes the store to the original literal in startup and locates all three global bytes", () => {
+    expect(evidence.debug).toBe("complete");
+    const { artifacts } = evidence;
+    const values = libraryGlobalAddress(artifacts, SOURCE, "values", 3, SOURCE_PATH);
+    const addressSpaceIndex = expectStartupAttribution(artifacts, literalStoreBytes(values));
+    expectGlobalAvailability(artifacts, addressSpaceIndex, values);
+  });
+
+  test("links one five-byte, six-clock store in startup without a separate initializer charge", () => {
+    expect(evidence.costs).toBe("complete");
+    const { artifacts } = evidence;
+    const values = libraryGlobalAddress(artifacts, SOURCE, "values", 3, SOURCE_PATH);
+    const store = literalStoreBytes(values);
+    const site = startupSite(artifacts, store);
+    expect(linkedCost(libraryBytes(artifacts, site, store.length))).toEqual({
+      bytes: 5,
+      clocks: 6,
+    });
+    expect(
+      profileRecords(artifacts.debug.functions).filter(
+        ({ qualifiedName }) =>
+          typeof qualifiedName === "string" && qualifiedName.startsWith("initializer::"),
+      ),
+    ).toEqual([]);
+    const startup = startupInterval(artifacts);
+    expect(startup.payloadBytes).toBe(startup.end - startup.start);
+    expectLibraryAccounting(artifacts);
+  });
+});
+
+test.each(CONTROLS)(
+  "$optimization on $profile retains the nine-byte, eighteen-clock standalone initializer",
+  async ({ profile, optimization }) => {
+    const { artifacts } = await buildEvidence(profile, optimization);
+    const values = libraryGlobalAddress(artifacts, SOURCE, "values", 3, SOURCE_PATH);
+    const functions = profileRecords(artifacts.debug.functions).filter(
+      ({ qualifiedName }) =>
+        typeof qualifiedName === "string" && qualifiedName.startsWith("initializer::"),
+    );
+    expect(functions).toHaveLength(1);
+    const name = functions[0]!.qualifiedName;
+    if (typeof name !== "string") throw new TypeError("Initializer must have a qualified name");
+    const entry = libraryEntry(artifacts, name);
+    const call = [0x20, entry & 0xff, entry >> 8];
+    const site = startupSite(artifacts, call);
+    const expectedBody = [...literalStoreBytes(values), 0x60];
+    const body = libraryBytes(artifacts, entry, expectedBody.length);
+    expect(body).toEqual(expectedBody);
+    expect(linkedCost([...libraryBytes(artifacts, site, call.length), ...body])).toEqual({
+      bytes: 9,
+      clocks: 18,
+    });
+  },
+  60_000,
+);

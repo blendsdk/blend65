@@ -1,8 +1,8 @@
 # Execution plan: optimization closure
 
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-11 12:10
-> **Progress**: 6/33 tasks (18%)
+> **Last Updated**: 2026-12-11 12:26
+> **Progress**: 8/33 tasks (24%)
 > **Status**: Executing — compiler proof units and independent workload pricing
 > **CodeOps Artifact Schema**: 1
 
@@ -60,24 +60,24 @@ additive tests that may outlive blocked units in phases 2–4.
 - [x] 2.1.1 [spec-author] Freeze additive single-trip ST-01 and show the intended RED or exact already-met result plus live controls. ✅ (completed: 2026-12-11 12:06; Independent spec: four intended linked shape failures, five serial behavior/control passes; exact host and runtime sources frozen.)
 - [x] 2.1.2 [spec-author] Freeze additive ST-02 on the linked public `JMP` positive from 1.1.4; show the same-edge direct-return shape RED separately from behavior and the no-growth bound. Keep the original fallthrough and alternate-entry refusals. ✅ (completed: 2026-12-11 12:06; Independent spec: exact JMP vs A9 02 60 shape RED, both complete size bounds pass, four serial behavior tests pass.)
 - [!] 2.1.3 [spec-author] Retain the Phase 1 selected calls and later-argument clobber as passing ST-03 controls. Freeze a new cost RED and the observable fallback only after a distinct public call reaches unnecessary staging (AR-P1). 🚫 (Blocked: Named public calls already meet the delivery shape; a distinct reached staging failure is needed for additional RED.; 2026-12-11 12:10)
-- [ ] 2.1.4 [spec-author] Freeze additive cross-join ST-04 after recording target and excluded modes. Establish genuine both-arm coverage and intended linked per-arm cycle/shape RED under the existing bounded-entry accounting.
-- [ ] 2.1.5 [spec-author] Freeze additive startup evidence ST-05. Show intended RED for public debug mapping and linked cost, with omitted-byte, effectful-initializer and frame-observer controls.
+- [x] 2.1.4 [spec-author] Freeze additive cross-join ST-04 after recording target and excluded modes. Establish genuine both-arm coverage and intended linked per-arm cycle/shape RED under the existing bounded-entry accounting. ✅ (completed: 2026-12-11 12:26; Twelve intended linked cost RED, four none controls and all sixteen serialized profile/mode cases passed both genuine CIA2 NMI arms; frozen exact sources isolated.)
+- [x] 2.1.5 [spec-author] Freeze additive startup evidence ST-05. Show intended RED for public debug mapping and linked cost, with omitted-byte, effectful-initializer and frame-observer controls. ✅ (completed: 2026-12-11 12:26; Two intended source-ownership and byte RED, six host controls, two native controls, and fresh reached retained-NMI frame contrast; frozen exact sources isolated.)
 
 ### Session 2.2 — Implementation and focused GREEN
 
 - [~] 2.2.1 Implement T-119's #209 candidate through the existing selected counter producer and final observer (ST-01). ⏳ (implemented: 2026-12-11 12:06)
-- [ ] 2.2.2 Implement T-133's actual emitted-bridge substitution in the existing placed layout path; verify byte and branch gates (ST-02).
+- [!] 2.2.2 Implement T-133's actual emitted-bridge substitution in the existing placed layout path; verify byte and branch gates (ST-02). 🚫 (Blocked: AR-P3: approved layout owner lacks mode and stable source predicate; exact late-admission scope decision pending.; 2026-12-11 12:26)
 - [!] 2.2.3 Implement the T-135 delivery shape selected in Phase 1 and its live-state proof across the final bound call; verify the selected path and reached guard (ST-03). 🚫 (Blocked: Current named calls already deliver directly; no distinct reached delivery failure or admissible new candidate.; 2026-12-11 12:10)
 - [ ] 2.2.4 Implement T-152's per-edge consume, A merge and wrapper reanalysis within the existing stack/entry owners; verify both arms and exact oracle authority before promotion (ST-04, AR-11).
-- [ ] 2.2.5 Implement T-155's truthful initializer evidence and frame/interrupt observation proof before enabling inline selection; reproduce public GREEN without dead emitted bytes or fabricated debug ownership (ST-05).
+- [!] 2.2.5 Implement T-155's truthful initializer evidence and frame/interrupt observation proof before enabling inline selection; reproduce public GREEN without dead emitted bytes or fabricated debug ownership (ST-05). 🚫 (Blocked: AR-P5: reached cooperative retained NMI persists the dropped initializer frame; keep the public call.; 2026-12-11 12:26)
 
 ### Session 2.3 — Implementation tests, review and green checkpoints
 
 - [ ] 2.3.1 Run one-trip proof mutations and affected host/VICE cases; review and record the T-119 checkpoint, retaining Gap B evidence.
-- [ ] 2.3.2 Run placed-edge/branch growth refusals and affected host/VICE cases; review and record the T-133 checkpoint.
+- [!] 2.3.2 Run placed-edge/branch growth refusals and affected host/VICE cases; review and record the T-133 checkpoint. 🚫 (Blocked: AR-P3: public size-only placed candidate is not yet admitted.; 2026-12-11 12:26)
 - [!] 2.3.3 Prove that a negative reaches the implemented delivery guard and refuses on interim home access or flag use; mutate binding, access and flag evidence. Keep upstream refusals separate. Run the input frontier and affected host/VICE cases; review and record the T-135 checkpoint. 🚫 (Blocked: No new delivery guard to mutate; original live early-store controls pass.; 2026-12-11 12:10)
 - [ ] 2.3.4 Mutate both edge proofs and run genuine serial NMI on both arms on all four profiles in the target modes. Record linked arm costs, bounded stack and excluded-mode checks; review and record the T-152 checkpoint after the exact approved oracle diff, if needed.
-- [ ] 2.3.5 Run range/effect/evidence refusal and no-publication controls plus the affected host/VICE cases; review and record the T-155 checkpoint.
+- [!] 2.3.5 Run range/effect/evidence refusal and no-publication controls plus the affected host/VICE cases; review and record the T-155 checkpoint. 🚫 (Blocked: AR-P5: no admissible inline candidate under the cooperative entry contract.; 2026-12-11 12:26)
 
 ## Phase 3 — Workload winners through the public compiler
 

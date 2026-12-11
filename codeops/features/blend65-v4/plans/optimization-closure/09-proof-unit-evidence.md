@@ -11,6 +11,8 @@ their units.
 |---|---|---|
 | T-119 | `test/rd08/finite-loop-single-trip.spec.test.ts`: all four `size`/`balanced` plain/displaced cases failed on emitted work bytes. Each retained X initialization, an indexed store, increment, comparison and backward branch. | `test/rd08/finite-loop-single-trip-vice.spec.test.ts`: **5/5**. Ordinary, displaced, `none`, zero-trip and three ordered raster read/store pairs reached their live endpoints. |
 | T-133 | `test/rd08/predicate-proved-return.spec.test.ts`: exact edge is `4C 94 08`, expected `A9 02 60`. The positive 237-byte and separate 120-byte fallthrough ceilings passed. | `test/rd08/predicate-proved-return-vice.spec.test.ts`: **4/4**. Five `size` inputs reached distinct return paths and the shared comparison; the three other modes passed their caller-visible control. |
+| T-152 | `test/rd08/cross-join-nmi-consumption.spec.test.ts`: **12 intended RED** across `size`/`balanced`/`speed` and all four profiles; **4/4 `none` controls**. Incumbent 36 emitted B, peak 6, 75/67 complete route clocks versus 27 B, peak 5 and 57/55 clocks. | `test/rd08/cross-join-nmi-consumption-vice.spec.test.ts`: **16/16** over two disjoint serial invocations, first PAL/6581 and then the other three profiles. Each image executed both Timer A NMI arms through `$FE43` and the installed vector. Each checked hardware-stacked status and PC, one ICR read followed by both stores, and caller and vector restoration. |
+| T-155 | `test/rd04/partial-initializer-evidence.spec.test.ts`: **2 intended RED** on initializer ownership and missing startup bytes, and **6/6** retained-call controls. Validators accepted the published sidecars before the targeted failures. | `test/rd04/partial-initializer-evidence-vice.spec.test.ts`: **2/2** baseline behavior controls. Both omitted tail bytes survive and the effectful initializer reads once before the store through a reached startup call. |
 
 Commands used `yarn vitest run --config vitest.integration.config.ts
 <host file>` and one serialized `yarn vitest run --config
@@ -23,6 +25,54 @@ PRG and bridge comparator identities are in [Phase 1 evidence](08-phase-1-eviden
 | `test/rd08/finite-loop-single-trip-vice.spec.test.ts` | `c05ebeb9af637f91591dd40fa97f10fa3d50af962ed882079ab9c2f8e220a6fb` |
 | [Predicate host](predicate-proved-return.spec.test.ts.txt) | `c133d0822d328c0cde3d2d292faddacc4e76667fa35a5f592075d89764e87c88` |
 | [Predicate runtime](predicate-proved-return-vice.spec.test.ts.txt) | `9cafbfc865eb0543dc146ffd7961556ba2d4f94d5bfa2a990f2eddddfd68ae40` |
+| [Cross-join host](cross-join-nmi-consumption.spec.test.ts.txt) | `d36da126723ceab867dbafc84f32af42a952ae8a089bb28b7d5163a27e0a8315` |
+| [Cross-join runtime](cross-join-nmi-consumption-vice.spec.test.ts.txt) | `8ae99e404f3a27ef25dff19ef9c8f26afc0e988ef6640acbba924cc260b4fab5` |
+| [Partial initializer host](partial-initializer-evidence.spec.test.ts.txt) | `c4a02347fea0bd15b9c8ea3c53208eda84a5e2ba4ac4c05f6dd732e0b795a97c` |
+| [Partial initializer runtime](partial-initializer-evidence-vice.spec.test.ts.txt) | `ed3801dbe4577cee79fa60b71abbb3222f400577e9e14ed5bacebc0fa4b738ba` |
 
-The predicate files are retained unchanged outside automatic discovery
-until the public candidate passes the frozen tests.
+The predicate, cross-join and initializer files are retained unchanged outside automatic
+discovery until their public candidates pass the frozen tests. The cross-join
+baseline confirms reachable behavior. It does not qualify equal incoming
+stack depths, absence of alternate entry, or preserved A across a transformed
+join; those still need reached negative proof tests.
+
+The initializer's effectful control proves I/O order and the physical call.
+It is a single-module case and does not qualify retained-interrupt frame
+observation.
+
+## Partial-initializer frame contrast
+
+The strict ACME replay of the public, 101-byte PAL/6581 `size` PRG uses
+the original Phase 1 hash. The equally strict 97-byte inline contrast
+has SHA-256 `25b3506eaca94f36691e061caaf3780a771b84a56d9395dc0ee93314c8b02f95`.
+It removes the `JSR`/`RTS`, moves the same two initializer instructions
+into startup and re-places following code. Neither review nor test changes
+were needed to produce the contrast.
+
+On both images, a retained `$0318` owner receives a genuine one-shot CIA2
+Timer A NMI through `$FE43` immediately after the supplied byte's store.
+The hardware stacks `$0849` (call) or `$0835` (inline) and the same
+represented status. The handler acknowledges `$DD0D` once, persists the
+hardware-entry stack pointer to ordinary RAM, and restores A/X/Y/P/SP
+on its own RTI. Main sees the same `[9, $BB, $CC]` in both cases. The
+captured byte differs: `$F0` with the call versus `$F2` with inlining.
+Matching final CPU state and initializer data do not recover that effect.
+The cooperative entry offers no proof that an installed predecessor cannot
+observe the dropped frame. Keep the public call under this contract.
+
+## Single-trip trial
+
+The `mixed` candidate retains the counted X-first and Y-first constructions.
+Before the zero-page correction, the candidate passed build/typecheck,
+182 directed implementation tests and 17 linked integration cases. The
+five live cases in the frozen VICE suite were 3/5; the two optimized single
+trips failed only the trace event list at restoration entry. The existing
+eight-trip Gap B serial test passed. The ordinary candidate PRG is
+114 bytes, SHA-256 `f155fb9766c1f4cc464d3b5cc6628b3b1e4b781140fed5a6f22ad2b1c4d1b105`;
+strict ACME matches. The selected body at `$0852` is five bytes and
+falls through to `$0857`. At `$0857` the written byte is `7` and the two
+adjacent sentinels are unchanged. A stopping store checkpoint reported
+the expected trace at `$0857`; under a non-stopping tracepoint, it appeared
+after the `SEI`. The proposed exact observation-only change passed **5/5**
+in scratch after the zero-page correction. The frozen test remains
+unchanged; see [AR-P4](00-ambiguity-register.md#ar-p4-runtime--t-119-vice-observation-point).
