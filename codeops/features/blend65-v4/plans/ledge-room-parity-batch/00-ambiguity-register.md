@@ -66,3 +66,9 @@ terminal placement → AR-3; CV-005 raster → AR-3/5; CV-006 column lifetime �
 AR-3/5; CV-007 initializer → AR-3/5; CV-008 hash-bound admission → AR-3/6.
 All eight clarify inherited or explicitly selected boundaries; the exact
 future production choice is a named execution gate owned by the user.
+
+## Execution decision
+
+| ID | Owner | Question | Status |
+|---|---|---|---|
+| AR-P1 | User | Approve the [B2-only tuple and exact oracle edits](08-batch-measurement.md#measured-production-decision) for the 1,189 B linked hand probe? The compiler still needs public reclosure. The measured candidate is 83 B over the frozen limit. | Awaiting decision at task 1.3.2. |

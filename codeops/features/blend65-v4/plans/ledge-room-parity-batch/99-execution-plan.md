@@ -1,8 +1,8 @@
 # Execution plan: Ledge Room parity batch
 
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-11 08:24
-> **Progress**: 0/14 tasks (0%)
+> **Last Updated**: 2026-12-11 09:06
+> **Progress**: 7/14 tasks (50%)
 > **CodeOps Artifact Schema**: 1
 
 ## Implementation Phases
@@ -29,25 +29,25 @@
 
 ## Phase 1: Common measurement pass
 
-> **Phase baseline tree**: recorded at execution start
+> **Phase baseline tree**: `b4260d9c8f989a3fce8c28081d0829adb6eadc73` (`52d2236a`, documentation-only since compiler baseline `d9730df3`)
 > **Reasoning**: xhigh — linked placement, private state and physical timing
 
 ### Session 1.1 — Independent controls
 
-- [ ] 1.1.1 Rebuild public and expert controls; verify the exact baseline hashes, existing entrant costs and 32-output inventory — [controls](03-01-measurement.md#controls-and-accounting), ST-1/7, `08-batch-measurement.md`.
+- [x] 1.1.1 Rebuild public and expert controls; verify the exact baseline hashes, existing entrant costs and 32-output inventory — [controls](03-01-measurement.md#controls-and-accounting), ST-1/7, `08-batch-measurement.md`. ✅ (completed: 2026-12-11 08:41; Public 1196 and expert 1106 match their pins; strict ACME equality, three feasible entrants and fresh 32-output inventory.)
 
 ### Session 1.2 — Disposable measurements
 
-- [ ] 1.2.1 Price player input, guarded transfers and private frame forms — A1/A2, temporary ACME copies and `08-batch-measurement.md`.
-- [ ] 1.2.2 Price terminal adjacency, held sprite enable and raster contrasts — A3/A4, temporary ACME copies and `08-batch-measurement.md`.
-- [ ] 1.2.3 Price initializer, drawing and actor publication forms — B1–B3, temporary ACME copies and `08-batch-measurement.md`.
-- [ ] 1.2.4 Price private state and column retention or isolate each exact blocking proof or oracle — C1–C3, temporary ACME copies and `08-batch-measurement.md`.
-- [ ] 1.2.5 Price compatible bundles and the best cross-batch combination on actual linked placements — [candidate matrix](03-01-measurement.md#candidate-matrix), `08-batch-measurement.md`.
+- [x] 1.2.1 Price player input, guarded transfers and private frame forms — A1/A2, temporary ACME copies and `08-batch-measurement.md`. ✅ (completed: 2026-12-11 09:06; Strict ACME isolated and combined A1/A2 prices; direction masking already present, and no movement/carry alternative meets all guards.)
+- [x] 1.2.2 Price terminal adjacency, held sprite enable and raster contrasts — A3/A4, temporary ACME copies and `08-batch-measurement.md`. ✅ (completed: 2026-12-11 09:06; Strict ACME terminal/held-enable/raster prices and exact adjacency/observer refusals recorded.)
+- [x] 1.2.3 Price initializer, drawing and actor publication forms — B1–B3, temporary ACME copies and `08-batch-measurement.md`. ✅ (completed: 2026-12-11 09:06; Strict ACME initializer/draw/actor prices; exact address and carry counterexamples, and B2 combined draw candidate.)
+- [x] 1.2.4 Price private state and column retention or isolate each exact blocking proof or oracle — C1–C3, temporary ACME copies and `08-batch-measurement.md`. ✅ (completed: 2026-12-11 09:06; Strict ACME private-state, table, mirror and column-retention prices; existing debug and mutation obligations constrain promotion.)
+- [x] 1.2.5 Price compatible bundles and the best cross-batch combination on actual linked placements — [candidate matrix](03-01-measurement.md#candidate-matrix), `08-batch-measurement.md`. ✅ (completed: 2026-12-11 09:06; All linked prices and prefix/page receipts recorded; 1166 B is a nonqualifying lower bound, 1189 B is the proposed B2 tuple.)
 
 ### Session 1.3 — Qualification and measured decision
 
-- [ ] 1.3.1 Reconstruct and directly replay the exact proposed probe hash; record applicable ST-2–6, proposed ST-8 state mapping, calibrated cadence and price-only limits. Keep compiler-only criteria for phase 2 — [probe graduation](03-01-measurement.md#probe-graduation), `08-batch-measurement.md`.
-- [ ] 1.3.2 Bring one [production decision](03-02-production.md#one-production-decision) backed by the measurement record. Record the exact approved scope and oracle edits, or the no-promotion disposition, in `00-ambiguity-register.md`.
+- [x] 1.3.1 Reconstruct and directly replay the exact proposed probe hash; record applicable ST-2–6, proposed ST-8 state mapping, calibrated cadence and price-only limits. Keep compiler-only criteria for phase 2 — [probe graduation](03-01-measurement.md#probe-graduation), `08-batch-measurement.md`. ✅ (completed: 2026-12-11 09:06; Exact B2 hash reconstructed and passed applicable ST-4/5/6; 34 relative branches on-page, two fully IRQ-covered misses, independent receipt review clear.)
+- [!] 1.3.2 Bring one [production decision](03-02-production.md#one-production-decision) backed by the measurement record. Record the exact approved scope and oracle edits, or the no-promotion disposition, in `00-ambiguity-register.md`. 🚫 (Blocked: AR-P1 awaits explicit approval of the 1189 B B2 tuple, exact production paths and existing-oracle edits. Phases 2 and 3 remain pending.; 2026-12-11 09:06)
 
 ## Phase 2: Approved compiler batches only
 
