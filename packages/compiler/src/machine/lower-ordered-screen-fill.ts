@@ -1,11 +1,12 @@
 import type { CpuFacts } from "../target/nmos6510.js";
 import type { SemanticBlock } from "../semantic/operations.js";
 import type { OrderedScreenFill } from "../semantic/ordered-raw-writes.js";
-import { counterByteWrites } from "../semantic/ordered-raw-writes.js";
+import { counterByteWrites, heldRowTilePair } from "../semantic/ordered-raw-writes.js";
 import type { FixedLoopFacts } from "../semantic/fixed-loop-facts.js";
+import { plainImmediate } from "./block-tightening.js";
 import { machineCost, machineInstruction, machineState } from "./lower-control.js";
 import { absoluteEffect } from "./lower-memory.js";
-import type { MachineBlock } from "./machine-types.js";
+import type { MachineBlock, MachineFunction } from "./machine-types.js";
 
 /**
  * Emit one indexed loop per used page. On a full page INX wraps to zero;
@@ -139,4 +140,39 @@ export function lowerHeldRawRowBlock(
       },
     },
   ];
+}
+
+/**
+ * Keep the tile that the preceding selected row already holds in A.
+ * This symbolic edit removes one exact load without moving source accesses.
+ * The final observer authenticates that every physical route carries the tile.
+ * @param functions Symbolic bodies after the existing frame rewrites.
+ * @param rows The admitted source-held rows.
+ * @returns The rewritten bodies, or undefined when the exact edit is unavailable.
+ */
+export function reuseHeldDrawingTile(
+  functions: readonly MachineFunction[],
+  rows: readonly FixedLoopFacts[],
+): readonly MachineFunction[] | undefined {
+  const pair = heldRowTilePair(rows);
+  if (pair === undefined || pair.consumer.initial.kind !== "constant") return undefined;
+  const [owner, ...others] = functions.filter(
+    ({ sourceFunction }) => sourceFunction === pair.consumer.function.id,
+  );
+  const setup = owner?.blocks.find(({ label }) => label === pair.consumer.preheader.id);
+  const [ordinal, tile] = setup?.instructions ?? [];
+  if (
+    owner === undefined ||
+    others.length !== 0 ||
+    setup?.instructions.length !== 2 ||
+    !plainImmediate(ordinal, "ldx", pair.consumer.initial.value) ||
+    !plainImmediate(tile, "lda", pair.tile)
+  )
+    return undefined;
+  const replacement = Object.freeze({ ...setup, instructions: Object.freeze([ordinal!]) });
+  const drawing = Object.freeze({
+    ...owner,
+    blocks: Object.freeze(owner.blocks.map((block) => (block === setup ? replacement : block))),
+  });
+  return Object.freeze(functions.map((fn) => (fn === owner ? drawing : fn)));
 }

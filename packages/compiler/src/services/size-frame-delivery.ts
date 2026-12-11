@@ -12,6 +12,7 @@ import {
 } from "../machine/call-first-comparisons.js";
 import { compactFramePrefix } from "../machine/frame-prefix.js";
 import { heldValueForms } from "../machine/held-value-forms.js";
+import { reuseHeldDrawingTile } from "../machine/lower-ordered-screen-fill.js";
 import { guardSupportOnFreshFire } from "../machine/guarded-support.js";
 import { specializePrivateByteArguments } from "../machine/private-byte-arguments.js";
 import {
@@ -33,6 +34,7 @@ import type {
 import { machineStorageAccesses } from "../storage/interference.js";
 import type { StorageHome } from "../storage/storage-types.js";
 import { chooseZeroPageResidents } from "./size-zero-page-residents.js";
+import { closeHeldDrawingTileCandidates } from "./size-held-drawing-tile.js";
 import { bodySpriteReservation, suffixSpriteReservation } from "./shared-storage.js";
 import {
   closeSizeCandidate,
@@ -191,6 +193,7 @@ export function tryFrameDeliveryCandidates(
     readonly guardedSupport?: boolean;
     readonly narrowResidentInitializers?: boolean;
     readonly guardedColumnUpdates?: boolean;
+    readonly heldDrawingTile?: "earliest" | "later";
   }
   // The resident entrant already authenticated the exact symbolic input to
   // the private call rewrite. Retain the expected replacement for validation.
@@ -217,7 +220,7 @@ export function tryFrameDeliveryCandidates(
     optimizationFacts,
     plan: Object.freeze({
       ...base.plan,
-      id: `${base.plan.id.replace(/:sprite-before-suffix$/u, "")}:frame-${recipe}${links.tightBodies ? ":tight-bodies" : ""}${links.memoryUpdates ? ":memory-unit-updates" : ""}${links.callFirstReads ? ":call-first-comparisons" : ""}${links.publicationReads ? ":actor-publication-reads" : ""}${links.heldForms ? ":held-value-forms" : ""}${links.residents ? ":zero-page-residents" : ""}${links.narrowResidentInitializers ? ":resident-initializers" : ""}${links.guardedColumnUpdates ? ":guarded-column-updates" : ""}${links.privateByteArguments ? ":private-byte-arguments" : ""}${links.guardedSupport ? ":guarded-support" : ""}`,
+      id: `${base.plan.id.replace(/:sprite-before-suffix$/u, "")}:frame-${recipe}${links.tightBodies ? ":tight-bodies" : ""}${links.memoryUpdates ? ":memory-unit-updates" : ""}${links.callFirstReads ? ":call-first-comparisons" : ""}${links.publicationReads ? ":actor-publication-reads" : ""}${links.heldForms ? ":held-value-forms" : ""}${links.residents ? ":zero-page-residents" : ""}${links.narrowResidentInitializers ? ":resident-initializers" : ""}${links.guardedColumnUpdates ? ":guarded-column-updates" : ""}${links.heldDrawingTile ? ":held-drawing-tile" : ""}${links.heldDrawingTile === "later" ? ":later-equal-fill" : ""}${links.privateByteArguments ? ":private-byte-arguments" : ""}${links.guardedSupport ? ":guarded-support" : ""}`,
       sourceFacts: Object.freeze({
         ...base.plan.sourceFacts,
         frameDelivery: recipe,
@@ -231,6 +234,7 @@ export function tryFrameDeliveryCandidates(
         ...(links.guardedSupport ? { guardedSupport: true as const } : {}),
         ...(links.narrowResidentInitializers ? { narrowResidentInitializers: true as const } : {}),
         ...(links.guardedColumnUpdates ? { guardedColumnUpdates: true as const } : {}),
+        ...(links.heldDrawingTile ? { reuseHeldDrawingTile: true as const } : {}),
       }),
     }),
   });
@@ -282,12 +286,16 @@ export function tryFrameDeliveryCandidates(
                 : plan.sourceFacts.tightBodies === true
                   ? tight
                   : registers?.functions;
-    const expected =
+    const expectedForeground =
       guarded?.rewrite.functions ??
       specialized?.rewrite.functions ??
       (mirrored === undefined
         ? undefined
         : narrowResidentAccesses(mirrored, residentBytes, checked.profile.cpu));
+    const expected =
+      expectedForeground !== undefined && plan.sourceFacts.reuseHeldDrawingTile === true
+        ? reuseHeldDrawingTile(expectedForeground, plan.sourceFacts.heldRawRows ?? [])
+        : expectedForeground;
     // Memory updates replace their register windows; the rest keep theirs.
     const ownSites =
       plan.sourceFacts.memoryUnitUpdates === true
@@ -636,11 +644,34 @@ export function tryFrameDeliveryCandidates(
   );
   if (memoryColumn === undefined) return allInitializers;
   columnUpdates = { rewrite: memoryColumn, home: supportHome };
+  const columnLinks = { ...initializerLinks, guardedColumnUpdates: true };
+  const columnTrials = closePlacements(buildInput("register-state", columnLinks), true);
+  const allColumns = [...allInitializers, ...columnTrials];
+  if (columnTrials.some(({ kind }) => kind === "failure")) return allColumns;
+  let drawingIncumbent: ClosedSizeCandidate | undefined;
+  for (const trial of columnTrials) {
+    if (
+      trial.kind === "complete" &&
+      (drawingIncumbent === undefined ||
+        trial.value.cost.programBytes < drawingIncumbent.cost.programBytes)
+    )
+      drawingIncumbent = trial.value;
+  }
+  if (
+    drawingIncumbent === undefined ||
+    reuseHeldDrawingTile(
+      drawingIncumbent.pipeline.lowered.program.functions,
+      drawingIncumbent.plan.sourceFacts.heldRawRows ?? [],
+    ) === undefined
+  )
+    return allColumns;
   return [
-    ...allInitializers,
-    ...closePlacements(
-      buildInput("register-state", { ...initializerLinks, guardedColumnUpdates: true }),
-      true,
+    ...allColumns,
+    ...closeHeldDrawingTileCandidates(
+      buildInput("register-state", { ...columnLinks, heldDrawingTile: "earliest" }),
+      buildInput("register-state", { ...columnLinks, heldDrawingTile: "later" }),
+      drawingIncumbent,
+      validate,
     ),
   ];
 }

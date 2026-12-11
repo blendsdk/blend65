@@ -169,6 +169,8 @@ export interface MachineSourceFacts {
   readonly rawOrdinalRows?: readonly FixedLoopFacts[];
   /** Private source rows offered a register-held byte induction. */
   readonly heldRawRows?: readonly FixedLoopFacts[];
+  /** Reuse one immediate tile across two consecutive held drawing rows. */
+  readonly reuseHeldDrawingTile?: true;
   /** Trial page-specific indexed stores for a proved screen and Color RAM clear. */
   readonly orderedScreenFills?: readonly OrderedScreenFill[];
   /** Use two closed zero-page streams for the exact full clear in the composed trial. */

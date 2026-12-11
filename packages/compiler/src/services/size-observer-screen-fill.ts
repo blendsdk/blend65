@@ -3,14 +3,21 @@ import type { BindingId } from "../frontend/semantic-types.js";
 import { asynchronousWritersPossible } from "../machine/fixed-loop-selection.js";
 import { machineSuccessors } from "../machine/lower-control.js";
 import { SCREEN_FILL_POINTERS } from "../machine/lower-pointer-screen-fill.js";
-import type { MachineBlock, MachineInstruction, MachineProgram } from "../machine/machine-types.js";
+import type {
+  MachineBlock,
+  MachineFunction,
+  MachineInstruction,
+  MachineProgram,
+} from "../machine/machine-types.js";
 import { instructionAccessEnvelope } from "../machine/nmos6510-access.js";
+import { reachablePredecessors } from "../machine/register-carries.js";
 import { validFixedLoopFacts } from "../semantic/aggregate-place-proof.js";
 import type { FixedLoopFacts } from "../semantic/fixed-loop-facts.js";
 import type { MemoryWriteOperation, SemanticBlock } from "../semantic/operations.js";
 import {
   counterByteWrites,
   heldRawRows,
+  heldRowTilePair,
   orderedScreenFills,
 } from "../semantic/ordered-raw-writes.js";
 import type { OrderedScreenFill } from "../semantic/ordered-raw-writes.js";
@@ -392,6 +399,46 @@ export function validateScreenFills(
 }
 
 /**
+ * Walk back from the tile consumer to the producer's actual loop exit.
+ * The old source exit label may be the consumer setup itself. It is the
+ * producer's non-taken BNE, not that label, that proves A holds the tile.
+ */
+function receivesHeldTile(
+  fn: MachineFunction,
+  blocks: ReadonlyMap<string, MachineBlock>,
+  producer: MachineBlock | undefined,
+  setup: MachineBlock,
+): boolean {
+  const entry = fn.blocks[0];
+  const exit = producer?.terminator;
+  if (
+    entry === undefined ||
+    producer === undefined ||
+    exit?.kind !== "branch" ||
+    exit.opcode !== "bne" ||
+    !reachesLabel(exit.fallthrough, setup.label, blocks)
+  )
+    return false;
+  const parents = reachablePredecessors(fn);
+  const seen = new Set<string>();
+  let label = setup.label;
+  while (label !== entry.label && !seen.has(label)) {
+    seen.add(label);
+    const incoming = parents.get(label);
+    if (incoming?.length !== 1) return false;
+    const parent = blocks.get(incoming[0]!);
+    if (parent === producer) return true;
+    if (
+      parent?.instructions.length !== 0 ||
+      (parent.terminator.kind !== "jump" && parent.terminator.kind !== "fallthrough")
+    )
+      return false;
+    label = parent.label;
+  }
+  return false;
+}
+
+/**
  * Check the final single-store row before excluding its old memory-based
  * counter steps. The surrounding raw proof still checks both actual layouts,
  * including the same destination range against every allocated object.
@@ -427,6 +474,9 @@ export function validateHeldRawRows(
     return failure("rejected", "Held rows require the ordinary mainline screen construction");
   if (heldRawRows(rows).length !== rows.length)
     return failure("rejected", "Held rows do not own every use of their counters");
+  const sharedTile = facts.reuseHeldDrawingTile === true ? heldRowTilePair(rows) : undefined;
+  if (facts.reuseHeldDrawingTile === true && sharedTile === undefined)
+    return failure("rejected", "Held tile needs two consecutive rows storing the same value");
 
   for (const row of rows) {
     const decline = (reason: string) => failure("rejected", reason, row.comparison.span);
@@ -454,6 +504,7 @@ export function validateHeldRawRows(
     const header = placed(row.header);
     const body = placed(row.body);
     const exit = source.get(row.exit)?.[0];
+    const reusesTile = sharedTile?.consumer === row;
     if (
       setup === undefined ||
       header === undefined ||
@@ -463,14 +514,21 @@ export function validateHeldRawRows(
       !reachesLabel(header.label, body.label, actual) ||
       (setup.terminator.kind !== "jump" && setup.terminator.kind !== "fallthrough") ||
       !reachesLabel(setup.terminator.target, body.label, actual) ||
-      setup.instructions.length !== 2 ||
+      setup.instructions.length !== (reusesTile ? 1 : 2) ||
       !immediate(setup.instructions[0], "ldx", row.initial.value) ||
-      !immediate(setup.instructions[1], "lda", write.value)
+      (!reusesTile && !immediate(setup.instructions[1], "lda", write.value))
     )
       return decline("Held row has no exact X and tile setup");
+    // The consumer store does not read N/Z left by LDX. Its INX defines
+    // them before the bound comparison and the branch.
+    if (reusesTile && !receivesHeldTile(fn, actual, placed(sharedTile.producer.body), setup))
+      return decline("Held tile can reach the second setup without the first row's exit");
 
     // Nothing may enter the store using registers left by another source path.
     if (
+      (sharedTile !== undefined &&
+        fn.blocks[0] !== undefined &&
+        reachesLabel(fn.blocks[0].label, body.label, actual)) ||
       fn.blocks.some(
         (block) =>
           block !== setup &&

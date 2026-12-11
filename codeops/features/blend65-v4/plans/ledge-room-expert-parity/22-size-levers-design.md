@@ -11,6 +11,77 @@
 > model, Chapter 12 volatile intrinsics); AR-1–AR-13; expert 2.0.4
 > `0e2a6280ddf77e42252b7a50b85cf9ea3d732b15`.
 
+## After the held drawing tile: 103 B
+
+The [public result](44-held-drawing-tile-result.md) is **1,209 B**, with
+zero fill and no taken relative branch crossing a page. Drawing is now
+143 / 133 B; the other [disjoint residuals below](#after-the-paired-column-updates-105-b)
+are unchanged. Player/frame/terminal control still accounts for 60 B.
+
+The hand probes below start from the exact selected listing; the untouched
+control reassembles byte for byte. Prices include the header and fill. The
+body-position column refers to byte order around the same 256 B sprite
+sheet, with `main` always first. These are ACME 0.97 prices, not compiler
+or runtime qualification. They make no change to the approved placer.
+
+| Probe | Current partition | Best observed complete PRG | Taken page-crossing sites in best |
+|---|---:|---:|---:|
+| Share the two private token/audio state bytes after startup | 1,203 B | 1,203 B | 0 in the retained split |
+| Private `floorAt` carry result at both direct calls | 1,209 B | 1,203 B | 0 with a different split |
+| `main` falls into `finishRoom` after its final border write | 1,269 B | 1,206 B | 1 |
+| Signed five-tile row exit, different X/N at row end | 1,209 B | 1,207 B | 5 |
+| Hold `#$FB` at the raster compare | 1,209 B | 1,207 B | 3 |
+| Enemy reversal branch instead of a jump | 1,209 B | 1,209 B | 0 in the retained split |
+| Carry, terminal fallthrough, enemy branch and raster compare | 1,205 B | 1,197 B | 1 |
+| Private token/audio state plus carry | 1,203 B | 1,197 B | 0 with a different split |
+
+The token/audio probe keeps the original startup capture, initializer
+writes and BSS reservations. During frames, the existing token byte
+encodes `(hasToken, notePlaying)` as `$00` for `(false, false)`, `$11` for
+`(true, true)` and `$10` for `(true, false)`. It still erases the screen
+cell before the SID gate write, ungates on the next update, and treats
+either acquired state as true at the win test. It uses no new address,
+entry or call convention. The 1,203 B probe in the existing split is
+`89eb5546fe27c834e1dd656893ac43bb7bbd7762fa1856e0a8a752a720710afe`.
+Before any implementation, prove those three states close over every
+read and write, with no alias, raw observation or interrupt observer.
+The independent check parked it at the debug contract: current global
+locations advertise ordinary memory, so the initialized but no longer
+updated `notePlaying` byte would read false while the note is gated.
+Pointing `notePlaying` at the token byte would read true after ungating.
+A new projection through the actual debugger, or a separately priced
+truthful RAM mirror, would be needed. Neither is included in 1,203 B.
+
+The carry-only 1,203 B probe
+(`51bc863e5678ee9c8188cc4890e98ee2c9667324347711c90487806a3d01a4aa`)
+puts `drawRoom`, `movePlayer` and `publishActors` ahead of the same
+`$0B00` sheet. It needs a private flag-return proof and a separate
+placement decision. At `feet = 21`, equality to the floor and being
+strictly below it can both be false; a one-bit complement is valid only
+with a proved invariant. The fresh-fire call still needs the old column,
+and gravity needs the updated one.
+
+A separate finite source-state model starts at column 4, feet 20, zero
+jump steps and released fire. It allows all eight combinations of the
+three decoded joystick bits and overapproximates collision as an
+optional reset at any ground position. The 541 reachable frame states
+and 4,328 state/input combinations keep `2 ≤ column ≤ 29` and
+`13 ≤ feet ≤ 20`. The support predicate matches the complement of carry
+on all 177 reachable pre-movement `(column, feet)` pairs sampled on
+fresh fire with no remaining jump. The gravity predicate matches carry
+on all 187 sampled post-movement pairs. The `feet = 21` negative
+control distinguishes source support from that complement. This model
+does not authenticate linked readers/writers, the SFA receipt, the
+machine flags at the call sites, or the exact successor's cadence.
+
+The bounded next decision is whether to qualify **one private carry
+contract plus one existing-rule placement**. Both counted calls must
+consume the same certified carry before a flag clobber, and every
+returning path must define it. Decline on an unproved bound, outside or
+indirect caller, alias or asynchronous writer, different source sample
+point, new page penalty or non-winning complete PRG. The separately
+feasible 1,209 B incumbent remains the fallback.
+
 ## After the paired column updates: 105 B
 
 The [public result](42-guarded-column-updates-result.md) is **1,211 B**.

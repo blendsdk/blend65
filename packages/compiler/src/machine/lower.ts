@@ -90,6 +90,7 @@ import { selectBooleanCallFlags } from "./lower-call.js";
 import { bindFixedLoopContext } from "./fixed-loop-selection.js";
 import { validByteComplementFacts } from "./byte-value-availability.js";
 import { lowerData, lowerConstantInitializer } from "./lower-data.js";
+import { reuseHeldDrawingTile } from "./lower-ordered-screen-fill.js";
 import { createLoweringProducer } from "./lowering-provenance.js";
 import {
   hasDisplayIndependentStartup,
@@ -860,6 +861,11 @@ function lowerMachineProgramBody(input: MachineLoweringInput): MachineLoweringRe
             input.sourceFacts.guardedColumnUpdates === true,
           )?.functions ?? optimizedFunctions;
     }
+
+    if (input.sourceFacts?.reuseHeldDrawingTile === true)
+      optimizedFunctions =
+        reuseHeldDrawingTile(optimizedFunctions, input.sourceFacts.heldRawRows ?? []) ??
+        optimizedFunctions;
 
     const uniqueRequests = new Map<string, StorageRequest>();
     for (const request of requests) {

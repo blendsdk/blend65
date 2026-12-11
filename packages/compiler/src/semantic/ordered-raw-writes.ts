@@ -170,6 +170,29 @@ export function heldRawRows(rows: readonly FixedLoopFacts[]): readonly FixedLoop
   return possible.filter((loop) => admitted.has(loop));
 }
 
+/**
+ * Find the one pair of adjacent held rows that stores the same tile.
+ * The source relationship is only a candidate; actual machine entries
+ * and register lifetimes still have to close after placement.
+ */
+export function heldRowTilePair(rows: readonly FixedLoopFacts[]) {
+  const [first, second] = rows;
+  if (
+    rows.length !== 2 ||
+    first === undefined ||
+    second === undefined ||
+    first.function !== second.function
+  )
+    return undefined;
+  const [producer, consumer] = first.exit === second.preheader ? [first, second] : [second, first];
+  if (producer.exit !== consumer.preheader) return undefined;
+  const [source] = counterByteWrites(producer);
+  const [target] = counterByteWrites(consumer);
+  return source !== undefined && source.value === target?.value
+    ? { producer, consumer, tile: source.value }
+    : undefined;
+}
+
 /** Fixed screen/Color RAM stores repeated in that order over whole pages and one tail. */
 export interface OrderedScreenFill {
   /** Source loop and unchanged entry/exit boundaries. */

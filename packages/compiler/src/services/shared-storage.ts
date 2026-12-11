@@ -328,6 +328,43 @@ export function suffixSpriteReservation(layout: CompleteLayout, profile: TargetP
   return { reservation: { id: sheet.id, start }, suffixId: suffix.id };
 }
 
+/** One representative ordered subset for a reachable prefix length. */
+interface BodyPrefix {
+  /** Body appended to the previous subset. */
+  readonly id: string;
+  /** Previous subset, or null before the first body. */
+  readonly prior: BodyPrefix | null;
+}
+
+/**
+ * Find one ordered subset with exactly `target` bytes. Every body contributes
+ * at most once: iteration reads only totals available before adding that body.
+ * The already visible sheet bounds both the target and the number of states.
+ */
+function exactBodyPrefix(
+  bodies: readonly MachineFunction[],
+  target: number,
+): readonly string[] | undefined {
+  const reachable = new Map<number, BodyPrefix | null>([[0, null]]);
+  for (const body of bodies) {
+    const bytes = functionBytes(body);
+    if (bytes === null) return undefined;
+    for (const [total, prior] of [...reachable]) {
+      const next = total + bytes;
+      if (next <= target && !reachable.has(next)) reachable.set(next, { id: body.id, prior });
+    }
+    if (reachable.has(target)) break;
+  }
+  let node = reachable.get(target);
+  if (node === undefined) return undefined;
+  const prefix: string[] = [];
+  while (node !== null) {
+    prefix.push(node.id);
+    node = node.prior;
+  }
+  return Object.freeze(prefix.reverse());
+}
+
 /**
  * Choose which movable bodies precede one sprite sheet so that the aligned
  * sheet needs the least fill. The sizes come from the actual closed layout;
@@ -337,9 +374,14 @@ export function suffixSpriteReservation(layout: CompleteLayout, profile: TargetP
  * and fill between `main` and the sheet.
  * @param layout Closed incumbent layout whose body sizes are final.
  * @param profile Selected target and visibility constraints.
+ * @param offerLater Whether to look for one split at the next slot with the same fill.
  * @returns One reservation with its preceding bodies and fill, if fill shrinks.
  */
-export function bodySpriteReservation(layout: CompleteLayout, profile: TargetProfile) {
+export function bodySpriteReservation(
+  layout: CompleteLayout,
+  profile: TargetProfile,
+  offerLater = false,
+) {
   const found = movableSpriteSheet(layout, profile);
   if (found === undefined) return;
   const { sheet, occupied, alignment } = found;
@@ -396,6 +438,14 @@ export function bodySpriteReservation(layout: CompleteLayout, profile: TargetPro
       best = { start: at, fill, ids };
   }
   if (best === undefined || best.fill >= currentFill) return;
+  const laterStart = best.start + alignment;
+  const laterBodies =
+    offerLater && laterStart + sheet.bytes.length <= profile.machine.characterRomStart
+      ? exactBodyPrefix(
+          functions.filter((fn) => fn !== main),
+          laterStart - start - best.fill,
+        )
+      : undefined;
   return {
     reservation: Object.freeze({
       id: sheet.id,
@@ -404,6 +454,11 @@ export function bodySpriteReservation(layout: CompleteLayout, profile: TargetPro
     }),
     fill: best.fill,
     currentFill,
+    ...(laterBodies === undefined
+      ? {}
+      : {
+          laterReservation: Object.freeze({ id: sheet.id, start: laterStart, before: laterBodies }),
+        }),
   };
 }
 
