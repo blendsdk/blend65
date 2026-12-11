@@ -1,0 +1,109 @@
+# DEF-16 — original whole-input guards
+
+> **Baseline**: `ef0266958142992afd2bf7e3e06a8037d4503f6d` compiler tree.
+> Refresh these same rows after the final mutation barrier.
+
+The [original ST-1–ST-30](../whole-input-cost-closure/07-testing-strategy.md)
+and [finite-search contract](../whole-input-cost-closure/03-03-closure-and-modes.md#finite-alternatives-and-termination)
+remain the obligations. A mapped check identifies the current verification
+owner; only a named current receipt asserts a fresh pass. `rd08` paths below
+are relative to `test/rd08/` unless explicitly prefixed. The stopped checklist
+remains historical.
+
+| Original guard | Current public check or missing proof | Phase 1 disposition |
+|---|---|---|
+| ST-1 — API and CLI modes, defined answer | `input-size-mode.spec.test.ts`: returned seven via API `none`/`size` and explicit CLI `size` evidence. | Mapped; rerun for mode/entry changes. |
+| ST-2 — invalid/injection-like mode, no new output, helper defaults | `input-size-mode.spec.test.ts`: invalid API and CLI modes, check rejecting a build option, helper `none`. | Mapped; separate from ACME path failure. |
+| ST-3 — deterministic portable evidence | `input-size-mode.spec.test.ts`: two fresh builds; `packages/compiler/src/services/input-size-frontier.spec.test.ts`: repeated-site clean generations. | Mapped; UUID and host observations keep their original comparison boundaries. |
+| ST-4 — fixed Pair forwarding and evaluation order | `input-object-facts.spec.test.ts`: two ordinary forwarding parameters; `input-loop-storage.spec.test.ts`: ordered argument delivery. | Mapped for those shapes; ST-03 owns the separately selected raw argument. |
+| ST-5 — differing roots, address taken, unsized/member/opaque | `input-object-facts.spec.test.ts`: differing objects/address-taken entry, crossing/member/unsized and raw-unknown fallbacks. | Mapped. |
+| ST-6 — page-cross, raw word wrap and bus footprints | `input-object-facts.spec.test.ts`: crossing field; `input-size-runtime.spec.test.ts`: wrapped word and VIC mirror page crossing. | Mapped; preserve raw count/order and absence of an extra device read. |
+| ST-7 — direct returned Pair and observed old destination | `input-object-facts.spec.test.ts`: direct destination and old-state publication; `input-size-runtime.spec.test.ts`: live returned Pair under chained IRQ. | Mapped. |
+| ST-8 — overlap, nested results, early exits and alternate interrupts | `input-object-facts.spec.test.ts`: overlapping/nested results; `input-size-runtime.spec.test.ts`: alternate domain and current resource/stack charges. | Mapped for those routes; unproved additional combinations remain generic. |
+| ST-9 — exhaustive comparison/AND result and retained A | `input-byte-selection.spec.test.ts`: all byte pairs and linked comparison/AND path. | Mapped. |
+| ST-10 — call/load/PLP invalidation and flags | `input-byte-selection.spec.test.ts`: captured values across loads, calls and status; `input-size-runtime.spec.test.ts`: IRQ mutation. | Mapped. |
+| ST-11 — canonical Boolean and returned Z only on certified exits | `input-byte-selection.spec.test.ts`: result/branch ownership; implementation proof mutations remain in compiler workspace. | Mapped; preserve retest for an uncertified exit. |
+| ST-12 — complement stability and invalidation | `input-byte-selection.spec.test.ts`: stable extremes, raw alias, body write, volatile/zero trip; `input-size-runtime.spec.test.ts`: chained IRQ refresh. | Mapped. |
+| ST-13 — word ordinals and ordered nested pairs | `input-loop-storage.spec.test.ts`: eight ordinals and ordered nested pairs. | Mapped; preserve logical word even in a byte/register representation. |
+| ST-14 — wider/escaping counters and visible exits | `input-loop-storage.spec.test.ts`: carry past 255, borrow, break, continue, live-out. | Mapped; T-119 adds a separate single-trip exit. |
+| ST-15 — eight ordered volatile pairs; retain unsafe fallbacks | `input-loop-storage.spec.test.ts`: eight pairs, early and unknown exits; `optimizer-saved-output.spec.test.ts`: dynamic raw load loop retained. | Saved loop confirmed in the fresh mixed artifact; rest mapped. |
+| ST-16 — access-complete lifetimes and shared homes | `input-loop-storage.spec.test.ts`: dead writes, nested scopes and argument delivery; `input-size-runtime.spec.test.ts` and `input-acquisition-nmi.spec.test.ts`: live links and async interference. | Four-profile acquisition links freshly pass; other slices mapped. |
+| ST-17 — compact startup caller state and no CIA2 PRA/ICR | `input-startup-selection.spec.test.ts`: varied caller P/SP, CPU ports, DDRA, borrowed bytes and stack charge. | Mapped. |
+| ST-18 — contiguous and separated borrowed bytes | `input-startup-selection.spec.test.ts`: seven contiguous and discontiguous bytes, safe startup shape. | Mapped. |
+| ST-19 — observers, display, opaque initializer and banking | `input-startup-selection.spec.test.ts`: stack-page observer, display dependency, opaque address, mapping and nested status saves. | Mapped; T-155 separately needs the reached initializer-call frame observer. |
+| ST-20 — NMI at publication, removal and restore | `input-startup-selection.spec.test.ts`: real NMI at named startup boundaries; `input-acquisition-nmi.spec.test.ts`: live acquisition predecessor and callback. | Four-profile acquisition baseline passes. Candidate carry, `RESTORE` and timing are separate. No finite external aggregate inferred. |
+| ST-21 — observed removed/moved homes refuse; disjoint accesses survive | `input-object-facts.spec.test.ts`: captured fields and unknown-address writes; `input-size-runtime.spec.test.ts`: disjoint ordered accesses. | Mapped; repeat the affected reference/candidate interval controls on a shared change. |
+| ST-22 — complete B/R/T, padding and honest Unknown | `packages/compiler/src/services/input-size-frontier.spec.test.ts`: complete vectors and evidence validation; `optimizer-acquisition-output.spec.test.ts`: current interval/charge reconciliation. | Mapped; rerank on final linked placement. A local reduction alone cannot qualify. |
+| ST-23 — bounded outer attempts and deterministic full comparison | Loop-bearing public execution, detailed below; current repeated-site spec checks reported costs/bytes and runtime, without proving the old attempt bound. | **Unmet:** 42 actual base attempts plus one outer reference on a simple witness, exceeding 37. The later fixed mixed frontier does not supply a superseding decision for the original guard. |
+| ST-24 — terminal invariant/fault and last-good retention | `packages/compiler/src/services/input-size-frontier.spec.test.ts`: cancellation, source failure, prior bytes; `src/artifacts/acme.spec.test.ts` and `src/publication/publication*.test.ts` in compiler workspace: assembler and publication boundaries. | ST-12 terminal controls pass; the final combined candidate still needs its reachable internal-invariant/no-new-generation control. |
+| ST-25 — full acquisition limits and old accounting | `test/rd05/input-acquisition-output.spec.test.ts`; `optimizer-acquisition-output.spec.test.ts`; `optimizer-exact-output.impl.test.ts`. | Fresh four-profile `size` measurements meet all original limits; T-145 expert parity separately open. |
+| ST-26 — saved input limits, data and old accounting | `test/rd05/input-saved-query-output.spec.test.ts`; `optimizer-saved-output.spec.test.ts`; `optimizer-exact-output.impl.test.ts`. | Fresh four-profile `size` size/resource limits and selected saved tests pass, also the PAL native saved endpoint. |
+| ST-27 — original `none` behavior plus independent `size` and cycle bound | Original `test/rd05/` keyboard/joystick acquisition journeys; `input-size-runtime.spec.test.ts`: released/key/ghost/grounded/invalid/joystick/coexistence/return. | Existing controls retained; only the Phase 1 saved and NMI subset was executed here. The full unchanged behavior/cycle matrix needs final gate evidence if affected. |
+| ST-28 — truthful fixed-object/loop debug locations and availability | `input-loop-storage.spec.test.ts`: public location/access ranges; `test/rd09/debug-evidence.spec.test.ts`: version-1 reader guards. | Mapped. |
+| ST-29 — legal 72-function rejected reference and feasible selected fit | `packages/compiler/src/services/input-size-frontier.spec.test.ts`: active 72-function, mandatory source failure and rejected-reference controls; `input-object-facts.spec.test.ts`: retained-home observations. | Mapped; no rescue of an unrelated source failure or use of missing intervals as empty. |
+| ST-30 — v1 evidence round-trip, invalid alternatives rejected | `packages/compiler/src/services/input-size-frontier.spec.test.ts`: exact version-1 invalid cases, selected/reference vectors and no fabricated attempt field. | Mapped; ST-12 rechecked terminal publication independently. |
+
+## ST-23 — actual attempts versus report entries
+
+The attempt ceiling is disproved on the positive loop witness. Reverse
+traversal equivalence and a deliberately later-winning complete B/R/T
+vector remain unproved. Two clean builds in the same traversal order
+cannot establish either property.
+
+The old contract has `2 × 6 × 3` recipes. RD-08's
+[qualified fixed mixed frontier](../rd-08-optimizer/10-phase-5-review.md#explicit-disposition-of-remaining-issues)
+keeps an extra seventh loop policy in `sizeSelectionPlans`, for `2 × 7 × 3`
+when both axes apply. Its performance and output qualification is evidence
+for that current implementation. No decision replacing the original DEF-16
+37-attempt ceiling was identified in the plan's admission authority.
+
+The discriminating source uses PAL/6581 `size` with `let cells: byte[8] = [;0]`
+and `for (let i: word = 0; i < 8; i += 1) { cells[i] = byte(i); }`
+in `main`. The same source with `place(at: $C100)` disables both compact
+startup alternatives and is a narrower control. The ordinary no-loop
+inventory cannot distinguish 36 from 42.
+
+Use an inspector `Profiler.startPreciseCoverage` session with call counts
+and detailed ranges around exactly one public `buildProject` call per Node
+`--no-opt` process. Read
+`buildFresh` call-site ranges separately from callee entry counts and retain
+the published `.costs.json` decision. The early canonical call site is one
+reference attempt; subsequent calls to `closeCanonicalReference` can close
+different candidates and do not imply repeated construction of that reference.
+Count `closeSharedLayout` passes independently of outer attempts. The
+seven-policy witness reaches all 42 base constructor calls; the fixed-address
+control reaches 14. A separate Full-only control is
+`module Game; function main(): void { poke($C100, peek($D011)); }`.
+The 32/64-site controls append repeated typed
+`cells[site % 8] = byte(peek($C100));` stores with a literal index for each
+site, keeping the eligible word loop.
+
+| Public witness | Base constructors | Outer reference | `closeCanonicalReference` | `closeSharedLayout` | Reported candidates |
+|---|---:|---:|---:|---:|---:|
+| Ordinary loop | 42 | 1 | 43 | 43 | 42 |
+| No-loop / Full only | 2 | 1 | 3 | 3 | 2 |
+| Loop plus 32 repeated sites | 42 | 1 | 43 | 43 | 42 |
+| Loop plus 64 repeated sites | 42 | 1 | 43 | 43 | 42 |
+| Public saved, PAL/6581 | 42 | 1 | 43 | 43 | 42 |
+| Public acquisition, PAL/6581 | 42 | 1 | 43 | 43 | 42 |
+| Public Ledge Room | 2 | 1 | 63 | 66 | 54 |
+
+No post-frontier construction reached shared closure on the ordinary loop
+and repeated-site witnesses. Six earlier-sprite eligibility checks returned
+before new construction. The no-loop control similarly had two eligibility
+checks and no extra construction. The observed 43 outer attempts already
+exceed the original bound without counting any later admission or internal
+placement passes.
+
+The public input witnesses also made no post-frontier construction: nine
+saved and six acquisition earlier-sprite eligibility checks returned
+without another placement (`services.ts:638–644`,
+`size-selection.ts:1158–1178`). Ledge Room serves as the positive census
+control for later work: 31 complete recipe constructor calls (2 base and
+29 follow-on, including the dead-restore wrapper), 1 earlier placement,
+16 suffix placements and 14 body placements. They reached
+`finishSizeCandidate` 62 times; 54 were reported, leaving **eight
+unreported constructions**. There is also one outer canonical reference.
+The 66 internal shared-layout calls are three more than the 63 outer
+reference/candidate closures. Neither the 54 report entries nor the 66
+layout calls is the original outer attempt count.

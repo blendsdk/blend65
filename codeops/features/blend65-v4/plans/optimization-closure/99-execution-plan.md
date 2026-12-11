@@ -1,9 +1,9 @@
 # Execution plan: optimization closure
 
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-11 11:44
-> **Progress**: 1/33 tasks (3%)
-> **Status**: Executing — Phase 1 baseline and proof inventory
+> **Last Updated**: 2026-12-11 12:10
+> **Progress**: 6/33 tasks (18%)
+> **Status**: Executing — compiler proof units and independent workload pricing
 > **CodeOps Artifact Schema**: 1
 
 ## Implementation Phases
@@ -44,9 +44,9 @@
 ### Session 1.1 — Public baselines and initial packets
 
 - [x] 1.1.1 Build/typecheck the pinned tree. Inventory input/source, tool versions, active modes/VICE cases and frozen oracle digests in a plan-local result record; verify ST-12 and separate public failure classes. ✅ (completed: 2026-12-11 11:44; Forced build/typecheck pass; 19 compiler and 3 integration boundary checks; both public failure probes retain last-good output; all 22 input and oracle hashes verified.)
-- [ ] 1.1.2 Rebuild the saved/acquisition frontier across the four cooperative profiles, including the T-145 expert comparator. Record ST-06/07 against both historical budgets and wider proof obligations. Create the [DEF-16 original guard map](03-02-workload-closure.md#def-16--current-whole-input-closure) before shared changes, including the loop-bearing ST-23 evidence and the applicable attempt-bound authority.
-- [ ] 1.1.3 Reproduce current Boing Ball and Room complete artifacts, identify the exact expert contracts, reproduce the retained-capture refusal and run the isolated Room byte gate — parent ST-10. Keep its baseline result separate from the Room cadence receipt (parent 7.3.3/AR-7).
-- [ ] 1.1.4 Reproduce the first live blocker or a current passing result for each [proof unit](03-01-proof-units.md). For #133 prove the positive's actual three-byte `JMP` or keep the unit blocked. Record the owner, exact proposed paths, target/excluded modes, named candidate-active serial witnesses, unchanged controls, dependencies and the [known protected pins](03-02-workload-closure.md#candidate-packet-and-known-protected-pins). Do not classify a historical refusal as reproduced when selection fails earlier.
+- [x] 1.1.2 Rebuild the saved/acquisition frontier across the four cooperative profiles, including the T-145 expert comparator. Record ST-06/07 against both historical budgets and wider proof obligations. Create the [DEF-16 original guard map](03-02-workload-closure.md#def-16--current-whole-input-closure) before shared changes, including the loop-bearing ST-23 evidence and the applicable attempt-bound authority. ✅ (completed: 2026-12-11 12:04; Eight byte-identical strict-ACME public reconciliations, 879 B complete expert, 21 serial input tests, 15 accounting/identity tests; recorded all ST-1–30 dispositions and loop count of 43 vs original 37.)
+- [x] 1.1.3 Reproduce current Boing Ball and Room complete artifacts, identify the exact expert contracts, reproduce the retained-capture refusal and run the isolated Room byte gate — parent ST-10. Keep its baseline result separate from the Room cadence receipt (parent 7.3.3/AR-7). ✅ (completed: 2026-12-11 12:04; Public artifacts linked, 9 Boing host and 10 serial controls pass; both current retained-capture vetoes reproduced; frozen Room byte gate correctly RED at 1189 vs 1106, separate from cadence.)
+- [x] 1.1.4 Reproduce the first live blocker or a current passing result for each [proof unit](03-01-proof-units.md). For #133 prove the positive's actual three-byte `JMP` or keep the unit blocked. Record the owner, exact proposed paths, target/excluded modes, named candidate-active serial witnesses, unchanged controls, dependencies and the [known protected pins](03-02-workload-closure.md#candidate-packet-and-known-protected-pins). Do not classify a historical refusal as reproduced when selection fails earlier. ✅ (completed: 2026-12-11 12:04; Five live baselines classified; exact three-byte T-133 JMP with same-size strict substitute and five serial outcomes, current T-135 positive already met, 16 T-152 entry builds and per-arm prices.)
 
 ## Phase 2 — Prove and deliver the missing compiler facts
 
@@ -57,17 +57,17 @@
 Apply [frozen RED isolation](07-testing-strategy.md#frozen-red-isolation) to
 additive tests that may outlive blocked units in phases 2–4.
 
-- [ ] 2.1.1 [spec-author] Freeze additive single-trip ST-01 and show the intended RED or exact already-met result plus live controls.
-- [ ] 2.1.2 [spec-author] Freeze additive ST-02 on the linked public `JMP` positive from 1.1.4; show the same-edge direct-return shape RED separately from behavior and the no-growth bound. Keep the original fallthrough and alternate-entry refusals.
-- [ ] 2.1.3 [spec-author] Freeze separate behavior and linked shape/cost expectations for ST-03. Show the selected public call's intended RED and freeze observable fallback when interim home access or a flag use defeats the selected route. Keep the later-argument clobber witness as a behavior control.
+- [x] 2.1.1 [spec-author] Freeze additive single-trip ST-01 and show the intended RED or exact already-met result plus live controls. ✅ (completed: 2026-12-11 12:06; Independent spec: four intended linked shape failures, five serial behavior/control passes; exact host and runtime sources frozen.)
+- [x] 2.1.2 [spec-author] Freeze additive ST-02 on the linked public `JMP` positive from 1.1.4; show the same-edge direct-return shape RED separately from behavior and the no-growth bound. Keep the original fallthrough and alternate-entry refusals. ✅ (completed: 2026-12-11 12:06; Independent spec: exact JMP vs A9 02 60 shape RED, both complete size bounds pass, four serial behavior tests pass.)
+- [!] 2.1.3 [spec-author] Retain the Phase 1 selected calls and later-argument clobber as passing ST-03 controls. Freeze a new cost RED and the observable fallback only after a distinct public call reaches unnecessary staging (AR-P1). 🚫 (Blocked: Named public calls already meet the delivery shape; a distinct reached staging failure is needed for additional RED.; 2026-12-11 12:10)
 - [ ] 2.1.4 [spec-author] Freeze additive cross-join ST-04 after recording target and excluded modes. Establish genuine both-arm coverage and intended linked per-arm cycle/shape RED under the existing bounded-entry accounting.
 - [ ] 2.1.5 [spec-author] Freeze additive startup evidence ST-05. Show intended RED for public debug mapping and linked cost, with omitted-byte, effectful-initializer and frame-observer controls.
 
 ### Session 2.2 — Implementation and focused GREEN
 
-- [ ] 2.2.1 Implement T-119's #209 candidate through the existing selected counter producer and final observer (ST-01).
+- [~] 2.2.1 Implement T-119's #209 candidate through the existing selected counter producer and final observer (ST-01). ⏳ (implemented: 2026-12-11 12:06)
 - [ ] 2.2.2 Implement T-133's actual emitted-bridge substitution in the existing placed layout path; verify byte and branch gates (ST-02).
-- [ ] 2.2.3 Implement the T-135 delivery shape selected in Phase 1 and its live-state proof across the final bound call; verify the selected path and reached guard (ST-03).
+- [!] 2.2.3 Implement the T-135 delivery shape selected in Phase 1 and its live-state proof across the final bound call; verify the selected path and reached guard (ST-03). 🚫 (Blocked: Current named calls already deliver directly; no distinct reached delivery failure or admissible new candidate.; 2026-12-11 12:10)
 - [ ] 2.2.4 Implement T-152's per-edge consume, A merge and wrapper reanalysis within the existing stack/entry owners; verify both arms and exact oracle authority before promotion (ST-04, AR-11).
 - [ ] 2.2.5 Implement T-155's truthful initializer evidence and frame/interrupt observation proof before enabling inline selection; reproduce public GREEN without dead emitted bytes or fabricated debug ownership (ST-05).
 
@@ -75,7 +75,7 @@ additive tests that may outlive blocked units in phases 2–4.
 
 - [ ] 2.3.1 Run one-trip proof mutations and affected host/VICE cases; review and record the T-119 checkpoint, retaining Gap B evidence.
 - [ ] 2.3.2 Run placed-edge/branch growth refusals and affected host/VICE cases; review and record the T-133 checkpoint.
-- [ ] 2.3.3 Prove that a negative reaches the implemented delivery guard and refuses on interim home access or flag use; mutate binding, access and flag evidence. Keep upstream refusals separate. Run the input frontier and affected host/VICE cases; review and record the T-135 checkpoint.
+- [!] 2.3.3 Prove that a negative reaches the implemented delivery guard and refuses on interim home access or flag use; mutate binding, access and flag evidence. Keep upstream refusals separate. Run the input frontier and affected host/VICE cases; review and record the T-135 checkpoint. 🚫 (Blocked: No new delivery guard to mutate; original live early-store controls pass.; 2026-12-11 12:10)
 - [ ] 2.3.4 Mutate both edge proofs and run genuine serial NMI on both arms on all four profiles in the target modes. Record linked arm costs, bounded stack and excluded-mode checks; review and record the T-152 checkpoint after the exact approved oracle diff, if needed.
 - [ ] 2.3.5 Run range/effect/evidence refusal and no-publication controls plus the affected host/VICE cases; review and record the T-155 checkpoint.
 

@@ -57,9 +57,10 @@ The [optimization closure plan](plans/optimization-closure/00-index.md)
 groups the remaining generated-code work across eight tasks and two
 deferrals. 🔄 **Executing** as of 2026-12-11
 ([execution checklist](plans/optimization-closure/99-execution-plan.md),
-[preflight](plans/optimization-closure/00-preflight-report.md)). Phase 1
-rebuilds the public baselines and inventories proof obligations; the
-individual owners retain their current closure status.
+[preflight](plans/optimization-closure/00-preflight-report.md)). The
+[public baseline and proof inventory](plans/optimization-closure/08-phase-1-evidence.md)
+is verified; compiler proof units and independent workload pricing are
+in progress. The individual owners retain their current closure status.
 
 <!-- prettier-ignore -->
 | ID | Title | RD | Plan | Stage | Status | Last Updated | Depends-on / Blocker |

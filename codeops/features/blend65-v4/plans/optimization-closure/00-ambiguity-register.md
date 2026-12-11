@@ -31,6 +31,35 @@ frozen-oracle, contract, or infrastructure modification authority.
 | AR-11 | Protected conflicts | Record the known T-152 and T-168 pins in the execution packet. Prove each proposed replacement independently, present its exact mode/path/assertion diff, and batch requests when evidence is ready. Until approved the conflicting successor is not promotable; other units proceed. | AR-05; preserves known conflicts without granting new authority. |
 | AR-12 | Physical proof and admission | Keep every original mode, cost order and hard resource constraint. Verify the actual public selection and excluded-mode counterparts. A successful probe is evidence, not production authority; a material new support surface requires its own ruling. | AR-02/04/05, current owners, and inherited repository gates. |
 
+### AR-P1 (runtime) — T-135 current positive
+
+The shipped `size` image has the early store in both named callers;
+the later argument clobbers A after the first formal's store. The saved
+serial replay reaches the exact call and reads both distinct formal bytes.
+Do not redesign this passing producer or charge the historical byte win a
+second time. Keep T-135 open until a distinct final delivery-guard witness
+requires action. Upstream rejection remains a control only; the acquisition
+parity work can proceed. This bounded decision was delegated by the active
+`--auto-design` run and resolves execution review RV-001.
+
+### AR-P2 (runtime) — exact single-trip observer boundary
+
+A known, private word counter executing `0..<1` can preserve its control
+block identities with empty placed control blocks. The selected store
+uses the original object and zero ordinal with a direct addressing form.
+The existing final observer verifies the exact source operation and
+placed destination, empty controls, sole reached successor, and caller
+or startup observation of the changed N/Z/C as well as the existing
+register/flag mask. Try this in the existing X-first recipe so other
+register recipes remain independent entrants. The write set is confined
+to `machine/fixed-loop-selection.ts`, `machine/machine-types.ts` and the
+existing `services/size-observer-selected-loops.ts`,
+`size-observer-selected-loop-layout.ts`, `size-observer-register-counter.ts`
+and `size-observer-selected-loop-continuations.ts` under
+`packages/compiler/src/`. No general unrolling, new pass or oracle
+exception follows. This decision was delegated by the active
+`--auto-design` run.
+
 ## Coverage Map
 
 > **Coverage**: 4/4 clusters · 12/12 categories examined · 11 merged material candidates · 3 evidence limits · Effort: high/xhigh → effective provider effort unverified · Independence: separate read-only sessions; uniform model routing
