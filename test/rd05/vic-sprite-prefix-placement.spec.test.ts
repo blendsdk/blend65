@@ -84,7 +84,7 @@ describe("public Ledge Room sprite placement", () => {
 
       expect(prg.readUInt16LE(0)).toBe(0x0801);
       const entry = interval(intervals, "code.startup.entry");
-      expect(entry).toMatchObject({ start: 0x080d, end: 0x09a7, size: 410 });
+      expect(entry).toMatchObject({ start: 0x080d, end: 0x09a3, size: 406 });
       expect(intervals.filter((row) => row.id === "code.startup.restore")).toHaveLength(0);
       const snapshot = interval(intervals, "platform.startup-state");
       expect(snapshot.size).toBe(58);
