@@ -1,8 +1,8 @@
 # Execution plan: Ledge Room parity batch
 
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-11 10:05
-> **Progress**: 12/14 tasks (86%)
+> **Last Updated**: 2026-12-11 10:06
+> **Progress**: 14/14 tasks (100%)
 > **CodeOps Artifact Schema**: 1
 
 ## Implementation Phases
@@ -69,10 +69,10 @@
 
 ## Phase 3: Combined artifact verdict
 
-> **Phase baseline tree**: final selected public artifact or retained incumbent
+> **Phase baseline tree**: `a0f072a9c6dfc41fd13c75a914c5c4f995d0f8a3` (`be89f943`, selected public PRG 1,189 B)
 > **Reasoning**: high — complete-cost and evidence reconciliation
 
-- [ ] 3.1.1 Run unchanged isolated ST-10 and reconcile the final public hash and complete cost. If green, complete [final admission](03-02-production.md#batch-checkpoint-and-parity); otherwise record outstanding bytes and the first unmet proof boundary — `08-batch-measurement.md` and parent T-304 verification.
-- [ ] 3.1.2 Record the outcome and update DEF-21 and both roadmap views; commit green bounded work locally using the git-commit skill and clean task-owned scratch. Only close T-304 when all parent acceptance criteria pass.
+- [x] 3.1.1 Run unchanged isolated ST-10 and reconcile the final public hash and complete cost. If green, complete [final admission](03-02-production.md#batch-checkpoint-and-parity); otherwise record outstanding bytes and the first unmet proof boundary — `08-batch-measurement.md` and parent T-304 verification. ✅ (completed: 2026-12-11 10:06; Frozen ST-10 isolated on be89f943: sole failure at line 89, 1189 <= 1106. Exact public SHA and strict ACME equality reconfirmed; 83 B reconciled and parent gates stay open.)
+- [x] 3.1.2 Record the outcome and update DEF-21 and both roadmap views; commit green bounded work locally using the git-commit skill and clean task-owned scratch. Only close T-304 when all parent acceptance criteria pass. ✅ (completed: 2026-12-11 10:06; Residual ledger sums to 83 B; roadmap links, open parent gates and frozen inputs validated. Bounded batch closed locally.)
 
 **Verify:** [Testing strategy and gate](07-testing-strategy.md#test-slices-and-commands).

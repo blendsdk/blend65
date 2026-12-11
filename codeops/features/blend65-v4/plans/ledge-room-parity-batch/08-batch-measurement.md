@@ -576,10 +576,14 @@ public paths. It is not the eventual parity image.
 
 ### Remaining complete-PRG gap
 
-The frozen ST-10 source was copied byte for byte to isolated test discovery
-and run against the public compiler. It failed only at `expected 1189 to
-be less than or equal to 1106`. Its source digest and both frozen expert
-hash and source pins passed. It remains isolated.
+On compiler checkpoint `be89f943`, the frozen ST-10 source was copied byte
+for byte to an isolated Vitest directory. Its source SHA-256 remained
+`a48c18737ccfe1594beed70215c9eaa03f2d8ab3a15f20e72949b42cd2fc9c4c`.
+The single test reached line 89 and failed only at `expected 1189 to be
+less than or equal to 1106`. Both Room source pins, the frozen expert
+SHA-256 and length, and both PRG load-header checks passed. The public
+SHA-256 above was reconfirmed against independent strict ACME.
+ST-10 remains outside normal discovery.
 
 | Cost bucket | Public above expert |
 |---|---:|
@@ -599,6 +603,8 @@ locations, and the short actor forms fail the byte-coordinate or pointer
 mutations. The measured 1,166 B cross-batch contrast remains
 non-equivalent and is still 60 B over the ceiling. T-304 remains 36/37;
 DEF-21 and final-hash parent reviews and cadence stay open.
+This closes the bounded measurement and approved promotion plan at
+14/14 tasks. The complete release gate was not run for this checkpoint.
 
 ### Ordered-fill oracle decision
 
