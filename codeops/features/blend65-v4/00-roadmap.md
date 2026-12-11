@@ -53,6 +53,11 @@ No oracle, source contract, behavior assertion or limit is waived or deleted.
 
 ## Tracker
 
+The [optimization closure plan](plans/optimization-closure/00-index.md)
+groups the remaining generated-code work across eight tasks and two
+deferrals. Independent preflight is pending; the individual rows below
+retain their current closure status.
+
 <!-- prettier-ignore -->
 | ID | Title | RD | Plan | Stage | Status | Last Updated | Depends-on / Blocker |
 |---|---|---|---|---|---|---|---|
