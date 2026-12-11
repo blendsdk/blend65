@@ -85,6 +85,17 @@ draft and both unchanged tests are preserved in local worktree
 `optimization-single-trip-proof` at `2125b3eb`. The worktree patch was
 compared byte for byte before removing the draft from shared discovery.
 
+The final isolated worktree passed the frozen offline install, build,
+typecheck, **184/184** directed implementation tests and **17/17**
+integration tests. A separate public zero-page probe linked
+`A9 07 85 02` in all three optimized modes; strict ACME matched the
+157-byte PRG, SHA-256
+`86e6c5a115a3450d050d4ca90f96d89af96ab688c2c56635408ae074354392bf`.
+A PAL/6581 VICE replay reached the four-byte body at `$085B`, observed
+one store to `$02` and two preserved neighbors, and reached the restore
+entry at `$085F`. The separate `none` control reconciled at 254 bytes.
+The original frozen VICE observation point still requires its own ruling.
+
 ## Cross-join physical placement contrast
 
 The independent design review identified eager shared-tail placement as a
