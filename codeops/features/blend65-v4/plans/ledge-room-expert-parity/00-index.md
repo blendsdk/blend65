@@ -1,7 +1,7 @@
 # Ledge Room expert parity
 
 > **Feature**: Blend65 v4
-> **Status**: 36/37; verified public 1,203 B versus qualified 1,106 B
+> **Status**: 36/37; verified public 1,196 B versus qualified 1,106 B
 > **Created**: 2026-12-07
 > **Implements**: blend65-v4/T-304
 > **CodeOps Artifact Schema**: 1
@@ -53,7 +53,8 @@ qualification](../rd-08-optimizer/99-execution-plan.md) are context, not reopene
 | [Phase 1 measurements](08-phase-1-measurements.md)              | Baseline, candidate, monitor calibration and blocker    |
 | [Phase 6 composition](13-phase-6-composition.md)                 | Closed PRG comparisons and exact public artifact proof   |
 | [Phase 7 parity boundary](14-phase-7-parity-boundary.md)          | Frozen gate result, measured residuals and next packet   |
-| [Control-flow design](47-frame-win-control-design.md)           | Hand prices and the next proposed `size` trial           |
+| [Control-flow design](47-frame-win-control-design.md)           | Hand prices and the approved `size` trial                |
+| [Private frame result](48-private-frame-win-result.md)         | Linked cost, VICE replay and the remaining parity gap   |
 | [Execution plan](99-execution-plan.md)                          | Tasks and gates                                         |
 | [Preflight report](00-preflight-report.md)                      | Independent findings, dispositions and evidence limits  |
 

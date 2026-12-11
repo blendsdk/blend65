@@ -107,8 +107,15 @@ function livePredecessors(entry: string, blocks: ReadonlyMap<string, MachineBloc
   return parents;
 }
 
-/** Authenticate the captured comparison and both saved-sample guards in the final placement. */
-export function validateInputGuardDelivery(input: FinalObserverInput): ResidualFailure | null {
+/**
+ * Authenticate the captured comparison and both saved-sample guards in the final placement.
+ * A qualified frame may supply its continuation graph after proving the enemy branch's
+ * false edge impossible. All instruction and edge matching still uses the placed program.
+ */
+export function validateInputGuardDelivery(
+  input: FinalObserverInput,
+  frameContinuations?: MachineProgram,
+): ResidualFailure | null {
   const { checked, candidate } = input;
   const facts = candidate.lowered.program.storageSelection?.sourceFacts;
   const sources = facts?.inputGuardFunctions ?? [];
@@ -534,7 +541,11 @@ export function validateInputGuardDelivery(input: FinalObserverInput): ResidualF
     const settled =
       facts?.frameDelivery === undefined
         ? byteContinuationQuery(blocks, { registers: [], flags: [] })(afterMotion.label, 0, changed)
-        : frameGuardContinuationCloses(layout.program, afterMotion, columnInPlace);
+        : frameGuardContinuationCloses(
+            frameContinuations ?? layout.program,
+            afterMotion,
+            columnInPlace,
+          );
     if (!settled) return refuse("Saved-input guard leaves an observable register or status change");
   }
   return null;

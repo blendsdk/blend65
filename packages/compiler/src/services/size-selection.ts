@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { deriveBooleanExitFacts } from "../machine/boolean-exit-facts.js";
 import { comparisonTailEdgesMatch } from "./size-observer-comparison-return.js";
+import { privateFrameContinuationProgram } from "./size-private-frame-win.js";
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import { C64_STARTUP_STATE_ID, type C64StartupPolicy } from "../layout/startup.js";
 import { deriveC64ActiveScreen } from "../machine/active-screen.js";
@@ -9,7 +10,11 @@ import { deriveByteComplementFacts } from "../machine/byte-value-availability.js
 import { lowerMachineProgram } from "../machine/lower.js";
 import { unreadTemporaryBytes } from "../machine/dead-byte-store.js";
 import { deadTemporaryHomes } from "../machine/optimization-cleanup.js";
-import type { FixedLoopPolicy, MachineSourceFacts } from "../machine/machine-types.js";
+import type {
+  FixedLoopPolicy,
+  MachineProgram,
+  MachineSourceFacts,
+} from "../machine/machine-types.js";
 import { deriveOptimizationFacts, type OptimizationFacts } from "../machine/optimization-facts.js";
 import { hasDisplayIndependentStartup } from "../machine/lower-startup.js";
 import { helpWithContributors, projectDiagnostic } from "../project/diagnostics.js";
@@ -193,6 +198,8 @@ export interface ClosedSizeCandidate {
   readonly shared: Extract<SharedStorageResult, { readonly kind: "complete" }>;
   /** Exact final observer acceptance, not an inferred exemption. */
   readonly observers: Extract<ObserverValidation, { readonly kind: "complete" }>;
+  /** Continuation-only graph with the proved enemy reversal's impossible edge excluded. */
+  readonly frameContinuations?: MachineProgram;
   /** Closed B/R/T vector from that final layout and certificate. */
   readonly cost: SizeCostVector;
 }
@@ -1456,30 +1463,57 @@ function finishSizeCandidate(
       observers.objectId,
     );
   }
+  let frameContinuations: MachineProgram | undefined;
   for (const source of plan.sourceFacts.comparisonTailReturns ?? []) {
     const functions = reference.shared.layout.program.functions.filter(
       (fn) => fn.sourceFunction === source.id,
     );
     const [fn] = functions;
+    const frameWin = pipeline.lowered.privateFrameWin;
+    const privateFrame = source === plan.sourceFacts.privateFrameWinCarry;
+    const { layout, certificate } = reference.shared;
     if (
-      fn === undefined ||
-      functions.length !== 1 ||
-      !comparisonTailEdgesMatch(source, fn, reference.shared.layout.intervals) ||
-      deriveBooleanExitFacts(fn) === null
+      privateFrame &&
+      frameWin?.result.function === source.id &&
+      frameWin.frame === fn?.id &&
+      observers.originalSpriteLayout &&
+      certificate.inventory.results.some(
+        (row) =>
+          row.function === source.id && isDeepStrictEqual(row.location, frameWin.result.location),
+      ) &&
+      [frameWin.columnHome, frameWin.feetHome, frameWin.tokenHome].every((label) =>
+        layout.intervals.some(({ id, start, end }) => id === label && start === end),
+      )
     )
+      frameContinuations = privateFrameContinuationProgram(
+        layout.program,
+        frameWin,
+        checked.profile.packager.residentEnd,
+      );
+    const resultCloses = privateFrame
+      ? frameContinuations !== undefined
+      : fn !== undefined &&
+        comparisonTailEdgesMatch(source, fn, layout.intervals) &&
+        deriveBooleanExitFacts(fn) !== null;
+    if (fn === undefined || functions.length !== 1 || !resultCloses)
       return candidateRejected(
         plan,
         "semantics",
-        "The comparison-tail construction has no proved Boolean return routing",
+        privateFrame
+          ? "The private frame has no proved placed carry routing"
+          : "The comparison-tail construction has no proved Boolean return routing",
         source.source,
       );
   }
   if (plan.sourceFacts.inputGuardFunctions !== undefined) {
-    const issue = validateInputGuardDelivery({
-      checked,
-      reference: input.reference,
-      candidate: { lowered: pipeline.lowered, shared: reference.shared },
-    });
+    const issue = validateInputGuardDelivery(
+      {
+        checked,
+        reference: input.reference,
+        candidate: { lowered: pipeline.lowered, shared: reference.shared },
+      },
+      frameContinuations,
+    );
     if (issue?.kind === "error")
       return Object.freeze({
         kind: "failure",
@@ -1498,11 +1532,14 @@ function finishSizeCandidate(
       );
   }
   if (plan.sourceFacts.actorPublication !== undefined) {
-    const issue = validateActorPublication({
-      checked,
-      reference: input.reference,
-      candidate: { lowered: pipeline.lowered, shared: reference.shared },
-    });
+    const issue = validateActorPublication(
+      {
+        checked,
+        reference: input.reference,
+        candidate: { lowered: pipeline.lowered, shared: reference.shared },
+      },
+      frameContinuations,
+    );
     if (issue?.kind === "error")
       return Object.freeze({
         kind: "failure",
@@ -1544,6 +1581,7 @@ function finishSizeCandidate(
       pipeline: settledPipeline,
       shared: reference.shared,
       observers,
+      ...(frameContinuations === undefined ? {} : { frameContinuations }),
       cost: sizeCostVector(reference.shared.layout, reference.shared.certificate.certificate),
     }),
   });

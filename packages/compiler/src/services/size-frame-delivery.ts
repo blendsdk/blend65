@@ -16,6 +16,7 @@ import { reuseHeldDrawingTile } from "../machine/lower-ordered-screen-fill.js";
 import { guardSupportOnFreshFire } from "../machine/guarded-support.js";
 import { specializePrivateByteArguments } from "../machine/private-byte-arguments.js";
 import { selectPrivateFloorCarry } from "../machine/private-floor-carry.js";
+import { selectPrivateFrameWin } from "../machine/private-frame-win.js";
 import {
   narrowResidentAccess,
   narrowResidentAccesses,
@@ -197,6 +198,7 @@ export function tryFrameDeliveryCandidates(
     readonly guardedColumnUpdates?: boolean;
     readonly heldDrawingTile?: "earliest" | "later";
     readonly privateFloorCarry?: MachineSourceFacts["privateFloorCarry"];
+    readonly privateFrameWinCarry?: MachineSourceFacts["privateFrameWinCarry"];
   }
   // The resident entrant already authenticated the exact symbolic input to
   // the private call rewrite. Retain the expected replacement for validation.
@@ -215,6 +217,7 @@ export function tryFrameDeliveryCandidates(
     | undefined;
   let columnUpdates: typeof guardedSupport;
   let carryProof: ReturnType<typeof selectPrivateFloorCarry>;
+  let frameWinProof: ReturnType<typeof selectPrivateFrameWin>;
   const buildInput = (
     recipe: NonNullable<MachineSourceFacts["frameDelivery"]>,
     links: Links = {},
@@ -224,7 +227,7 @@ export function tryFrameDeliveryCandidates(
     optimizationFacts,
     plan: Object.freeze({
       ...base.plan,
-      id: `${base.plan.id.replace(/:sprite-before-suffix$/u, "")}:frame-${recipe}${links.tightBodies ? ":tight-bodies" : ""}${links.memoryUpdates ? ":memory-unit-updates" : ""}${links.callFirstReads ? ":call-first-comparisons" : ""}${links.publicationReads ? ":actor-publication-reads" : ""}${links.heldForms ? ":held-value-forms" : ""}${links.residents ? ":zero-page-residents" : ""}${links.narrowResidentInitializers ? ":resident-initializers" : ""}${links.guardedColumnUpdates ? ":guarded-column-updates" : ""}${links.heldDrawingTile ? ":held-drawing-tile" : ""}${links.heldDrawingTile === "later" ? ":later-equal-fill" : ""}${links.privateFloorCarry ? ":private-floor-carry" : ""}${links.privateByteArguments ? ":private-byte-arguments" : ""}${links.guardedSupport ? ":guarded-support" : ""}`,
+      id: `${base.plan.id.replace(/:sprite-before-suffix$/u, "")}:frame-${recipe}${links.tightBodies ? ":tight-bodies" : ""}${links.memoryUpdates ? ":memory-unit-updates" : ""}${links.callFirstReads ? ":call-first-comparisons" : ""}${links.publicationReads ? ":actor-publication-reads" : ""}${links.heldForms ? ":held-value-forms" : ""}${links.residents ? ":zero-page-residents" : ""}${links.narrowResidentInitializers ? ":resident-initializers" : ""}${links.guardedColumnUpdates ? ":guarded-column-updates" : ""}${links.heldDrawingTile ? ":held-drawing-tile" : ""}${links.heldDrawingTile === "later" ? ":later-equal-fill" : ""}${links.privateFloorCarry ? ":private-floor-carry" : ""}${links.privateFrameWinCarry ? ":frame-win-carry:enemy-reversal-branch" : ""}${links.privateByteArguments ? ":private-byte-arguments" : ""}${links.guardedSupport ? ":guarded-support" : ""}`,
       sourceFacts: Object.freeze({
         ...base.plan.sourceFacts,
         frameDelivery: recipe,
@@ -242,6 +245,7 @@ export function tryFrameDeliveryCandidates(
           ? { reuseHeldDrawingTile: true as const }
           : {}),
         ...(links.privateFloorCarry ? { privateFloorCarry: links.privateFloorCarry } : {}),
+        ...(links.privateFrameWinCarry ? { privateFrameWinCarry: links.privateFrameWinCarry } : {}),
       }),
     }),
   });
@@ -304,7 +308,13 @@ export function tryFrameDeliveryCandidates(
         ? reuseHeldDrawingTile(expectedForeground, plan.sourceFacts.heldRawRows ?? [])
         : expectedForeground;
     const usesCarry = plan.sourceFacts.privateFloorCarry !== undefined;
-    const expected = usesCarry ? carryProof?.functions : expectedDrawing;
+    const usesFrameWin = plan.sourceFacts.privateFrameWinCarry !== undefined;
+    const frameWin = usesFrameWin ? frameWinProof : undefined;
+    const expected = usesFrameWin
+      ? frameWin?.functions
+      : usesCarry
+        ? carryProof?.functions
+        : expectedDrawing;
     // The independently closed predecessor already proved its byte-return
     // leaf. The carry proof replaces that whole body, including the internal
     // comparison and return points. Keep every obligation outside the leaf.
@@ -312,6 +322,16 @@ export function tryFrameDeliveryCandidates(
     const replacedLabels = new Set(
       expected?.find(({ id }) => id === carryLeaf)?.blocks.map(({ label }) => label),
     );
+    if (frameWin !== undefined) {
+      for (const label of [
+        frameWin.guard,
+        frameWin.column,
+        frameWin.row,
+        frameWin.returned,
+        frameWin.removed,
+      ])
+        replacedLabels.add(label);
+    }
     // Memory updates replace their register windows; the rest keep theirs.
     const ownSites =
       plan.sourceFacts.memoryUnitUpdates === true
@@ -364,7 +384,7 @@ export function tryFrameDeliveryCandidates(
     const requiredStorage = program.requiredStorage.filter(
       ({ id }) => moved?.released.includes(id) !== true && !residents.has(id),
     );
-    const final = shared.layout.program;
+    const final = result.value.frameContinuations ?? shared.layout.program;
     const carryResult = usesCarry ? carryProof?.result : undefined;
     const closedCarry =
       carryResult === undefined
@@ -412,7 +432,7 @@ export function tryFrameDeliveryCandidates(
       return placed === undefined ? [] : [{ block: placed, index: 0, changed: a | n | z | c | v }];
     });
     // Each held-value form leaves its own difference at its recorded points.
-    const heldSites = (heldMoved?.sites ?? []).filter(({ owner }) => owner !== carryLeaf);
+    const heldSites = (heldMoved?.sites ?? []).filter(({ label }) => !replacedLabels.has(label));
     const heldStarts = heldSites.flatMap(({ starts }) =>
       starts.flatMap((start) => {
         const placed = blocks.get(start.label);
@@ -715,8 +735,34 @@ export function tryFrameDeliveryCandidates(
   );
   if (carryProof === undefined) return allDrawing;
   const carry = buildInput("register-state", { ...columnLinks, privateFloorCarry: player });
+  const floorTrials = closeHeldDrawingTileCandidates(carry, undefined, heldWinner.value, validate);
+  const allFloor = [...allDrawing, ...floorTrials];
+  const [floorWinner] = floorTrials;
+  if (floorWinner?.kind !== "complete") return allFloor;
+  const frame = floorWinner.value.pipeline.lowered.program.functions.find(
+    ({ id }) => id === delivery.frame,
+  );
+  const frameSource =
+    frame === undefined
+      ? undefined
+      : carry.plan.sourceFacts.comparisonTailReturns?.find(({ id }) => id === frame.sourceFunction);
+  if (frameSource === undefined) return allFloor;
+  const floorPipeline = floorWinner.value.pipeline;
+  frameWinProof = selectPrivateFrameWin(
+    floorPipeline.program,
+    { functions: carryProof.functions, startup: floorPipeline.lowered.program.startup },
+    frameSource,
+    carryProof,
+    checked.profile.cpu,
+  );
+  if (frameWinProof === undefined) return allFloor;
+  const trial = buildInput("register-state", {
+    ...columnLinks,
+    privateFloorCarry: player,
+    privateFrameWinCarry: frameSource,
+  });
   return [
-    ...allDrawing,
-    ...closeHeldDrawingTileCandidates(carry, undefined, heldWinner.value, validate),
+    ...allFloor,
+    ...closeHeldDrawingTileCandidates(trial, undefined, floorWinner.value, validate),
   ];
 }

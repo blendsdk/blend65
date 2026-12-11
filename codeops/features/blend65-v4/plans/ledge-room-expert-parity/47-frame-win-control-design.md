@@ -1,7 +1,7 @@
 # Ledge Room control-flow design
 
-> **Status:** Design evidence complete. One proposed `size` trial awaits
-> implementation and exact oracle authority (AR-30).
+> **Status:** Design evidence complete. AR-30 approves one `size` trial and
+> the exact post-qualification oracle edit. See the [linked result](48-private-frame-win-result.md).
 > **Baseline:** `2d213606`, verified public `size` 1,203 B. The [1,209 B
 > held-tile comparison](44-held-drawing-tile-result.md) remains separately feasible.
 
@@ -68,14 +68,18 @@ and full resident RAM cost must come from the public build. The probe leaves
    decrement below the lower limit, and right movement cannot exceed the
    win column. Reuse the [row induction and writer
    census](../../../../../packages/compiler/src/machine/private-floor-state.ts#L158)
-   to show that feet cannot exceed the ground row. Derive both thresholds
-   from the matched program. Exclude escape, aliases, raw overlap and
-   asynchronous observers again over the bound homes.
+   through the existing symbolic floor proof: carry its exact feet home and
+   proved maximum forward from before the floor rewrite. The frame must
+   compare that home with a threshold at least as high as the maximum.
+   Derive both thresholds from the matched program. Exclude escape, aliases,
+   raw overlap and asynchronous observers again over the bound homes.
 3. After the same publication, keep the same short-circuit read order:
    `LDA token; LSR A; BCC return`, `LDA column; CMP #gate; BCC return`,
    then `LDA feet; CMP #ground; RTS`. Both early edges and the row test
-   share that `RTS`. The early edges arrive with C clear. C is set on
-   the last comparison exactly at ground under the proved upper bound.
+   share that `RTS`. Check the placed predecessors of both comparison
+   blocks and the shared return so no other edge can bypass the tests
+   or supply stale carry. The early edges arrive with C clear. C is set
+   on the last comparison exactly at ground under the proved upper bound.
    Change the caller's `BEQ` to `BCC` with the same loop and win successors.
    Prove changed A/N/Z/C dead or equivalent after the new branch; X/Y,
    V/D/I and the call stack are unchanged. Both C and Rust permit private
@@ -84,9 +88,13 @@ and full resident RAM cost must come from the public build. The probe leaves
 4. At the single right reversal, replace `JMP` with `BEQ` to its original
    destination. The matching `EOR` sets Z, the intervening `BNE` falls through
    only with Z set, and `STA` preserves Z. Prove no other entry reaches the
-   branch and prove the placed false edge is unreachable. The taken branch
+   branch. Give the impossible false edge one empty unreachable block in
+   the same body, at the exact post-operand PC when linked. The taken branch
    saves 1 B at the same three nominal cycles; its discarded fetch stays in
-   resident RAM. Keep the existing left reversal, collision path and their
+   resident RAM. After placement proves the impossible edge, only the
+   continuation walk treats it as the taken destination; it still checks
+   the branch's Z use. A bridge or failed retained continuation check
+   declines the trial. Keep the left reversal, collision path and their
    effect checks.
 5. Add one candidate after the feasible 1,203 B recipe. Carry the exact
    private result and its single consumer through storage selection before
@@ -95,8 +103,10 @@ and full resident RAM cost must come from the public build. The probe leaves
    [comparison-tail proof](../../../../../packages/compiler/src/services/size-observer-comparison-return.ts#L139)
    and [frame closure](../../../../../packages/compiler/src/services/size-frame-delivery.ts#L447)
    to verify the exact symbolic successor and its placed returns, polarity,
-   continuations and effects. All other comparison and frame proofs still
-   apply. Reuse one existing earliest minimum-fill split; require the realized
+   continuations and effects. The placed proof for this one frame replaces
+   both the old comparison-edge matcher and its canonical A/N/Z exit check;
+   absent proof declines the trial. All other comparison and frame proofs
+   still apply. Reuse one existing earliest minimum-fill split; require the realized
    split, independently smaller complete bytes and zero taken-page crossings.
    A missing proof declines the entrant. Malformed shared invariants remain
    terminal. Keep the 1,203 B and 1,209 B recipes ranked independently.
@@ -158,9 +168,11 @@ hand paths only.
   and run it RED before changes. Exercise each early return, the airborne
   and winning row exits, both enemy reversals and the terminal path. Require
   the column-30 initializer control to reach and decline the new proof with
-  the previous carry recipe still feasible. Add focused refusal checks for an
-  unproved token or feet writer, an extra return consumer, and an enemy
-  alternate predecessor or flag clobber. The earlier floor `feet=21` control
+  the previous carry recipe still feasible. Make the row control disagree with
+  the predecessor's proved maximum at the frame equality, without changing
+  the floor proof, and require each focused mutation to reach its intended
+  guard. Check token production, an extra return consumer, and an enemy
+  alternate predecessor or flag clobber; the earlier floor `feet=21` control
   alone cannot prove refusal of this new trial.
 - Require build/typecheck, directed host and serial VICE checks, the 32-artifact
   identity matrix, independent ACME byte equality on the public candidate,
@@ -170,9 +182,12 @@ hand paths only.
   linked artifact. If the measured price or proof does not close, retain
   the incumbent and report the blocker.
 - AR-10 allows one cost-fixture entrant and its four winner checks after
-  qualification. Request separate authority to change only the positive
-  selector in
+  qualification. Use a distinct regex for the new entrant, retaining the
+  old regex for the separately feasible 1,203 B carry entrant. AR-30
+  approves changing only the positive selector in
   [`held-drawing-tile-placement.impl.test.ts`](../../../../../test/rd06/held-drawing-tile-placement.impl.test.ts#L65)
   by inserting `:frame-win-carry:enemy-reversal-branch` after
-  `:private-floor-carry`. Keep both held-tile trials, the exact trial count,
-  the different-tile fallback and frozen ST-10.
+  `:private-floor-carry`. Keep both held-tile trials, their timing refusal
+  and exact count, the different-tile fallback and frozen ST-10. Rerun the
+  affected host checks and the serial actor-wrap test after the edits; record
+  that its native assertions ran against the same candidate hash.

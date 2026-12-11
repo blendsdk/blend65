@@ -3,7 +3,7 @@ import { actorEnemyCapture, actorPublicationShape } from "../machine/actor-publi
 import { asynchronousWritersPossible } from "../machine/fixed-loop-selection.js";
 import { actorPublicationBlocks } from "../machine/lower-actor-publication.js";
 import { bindingLabel } from "../machine/lower-control.js";
-import type { MachineInstruction } from "../machine/machine-types.js";
+import type { MachineInstruction, MachineProgram } from "../machine/machine-types.js";
 import { vicFieldValue } from "../machine/vic-fields.js";
 import { actorCallersIgnoreState } from "./size-observer-actor-callers.js";
 import { narrowResidentAccesses, residentLabels } from "../machine/zero-page-residents.js";
@@ -18,8 +18,14 @@ import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import type { ResidualFailure } from "./size-observer-raw-layout.js";
 import type { FinalObserverInput } from "./size-observers.js";
 
-/** Close the ordinary inputs, exact output arithmetic, and actual caller obligations. */
-export function validateActorPublication(input: FinalObserverInput): ResidualFailure | null {
+/**
+ * Close ordinary inputs and exact output arithmetic on the placed body.
+ * The caller walk may use the frame graph with its one proved impossible edge removed.
+ */
+export function validateActorPublication(
+  input: FinalObserverInput,
+  frameContinuations?: MachineProgram,
+): ResidualFailure | null {
   const { checked, candidate, reference } = input;
   const facts = candidate.lowered.program.storageSelection?.sourceFacts;
   const source = facts?.actorPublication;
@@ -164,7 +170,7 @@ export function validateActorPublication(input: FinalObserverInput): ResidualFai
     commit!.terminator.kind !== "return"
   )
     return refuse("Direct sprite publication no longer has its proved carry paths");
-  if (!actorCallersIgnoreState(layout.program, fn!))
+  if (!actorCallersIgnoreState(frameContinuations ?? layout.program, fn!))
     return refuse("A caller can observe the machine state changed by direct sprite publication");
   return null;
 }

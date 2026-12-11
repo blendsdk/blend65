@@ -257,6 +257,7 @@ export function selectPrivateFloorCarry(
     ),
     caller: body.id,
     leaf: leaf.id,
+    bounds: Object.freeze({ column, feet, ground: compared.ground, motion: shape }),
     result: Object.freeze({
       function: sourceLeaf.id,
       location: Object.freeze({

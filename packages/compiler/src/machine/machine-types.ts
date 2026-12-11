@@ -36,6 +36,7 @@ import type { BooleanCallProof } from "./lower-call.js";
 import type { ByteComplementFacts, ByteComplementProof } from "./byte-value-availability.js";
 import type { OptimizationFacts } from "./optimization-facts.js";
 import type { RetainedIndexLocal } from "./retained-index-local.js";
+import type { PrivateFrameWinProof } from "./private-frame-win.js";
 
 /** One masked-value comparison selected for an inline expert branch. */
 export interface BooleanMaskTest {
@@ -173,6 +174,8 @@ export interface MachineSourceFacts {
   readonly reuseHeldDrawingTile?: true;
   /** One private caller with two floor calls that receive carry instead of a byte. */
   readonly privateFloorCarry?: SemanticFunction;
+  /** One private frame predicate and its associated enemy reversal branch. */
+  readonly privateFrameWinCarry?: SemanticFunction;
   /** Trial page-specific indexed stores for a proved screen and Color RAM clear. */
   readonly orderedScreenFills?: readonly OrderedScreenFill[];
   /** Use two closed zero-page streams for the exact full clear in the composed trial. */
@@ -901,6 +904,8 @@ export type MachineLoweringResult =
       readonly kind: "complete";
       /** Exact complete requests/results used for this machine's certification and allocation. */
       readonly inventory: StorageInventory;
+      /** One selected frame predicate and reversal, pending exact linked validation. */
+      readonly privateFrameWin?: PrivateFrameWinProof;
       readonly program: MachineProgram;
       readonly binder: StorageBinder;
       /** Warnings that depend on the machine sequence actually selected. */

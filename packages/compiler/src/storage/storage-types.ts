@@ -91,6 +91,12 @@ export type ResultLocation =
       readonly gravity: string;
     }
   | {
+      /** The frame's Boolean is carried directly in C. */
+      readonly kind: "private-frame-predicate";
+      /** The sole linked caller's block consumes carry immediately after the call. */
+      readonly consumer: string;
+    }
+  | {
       /** A proved complete source object replaces the hidden result pointer. */
       readonly kind: "fixed-object";
       /** Fully resolved source object, never an erased intermediate pointer. */

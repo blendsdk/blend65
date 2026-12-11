@@ -42,6 +42,7 @@ import { heldValueForms } from "./held-value-forms.js";
 import { guardSupportOnFreshFire } from "./guarded-support.js";
 import { specializePrivateByteArguments } from "./private-byte-arguments.js";
 import { selectPrivateFloorCarry } from "./private-floor-carry.js";
+import { selectPrivateFrameWin } from "./private-frame-win.js";
 import {
   narrowResidentAccess,
   narrowResidentAccesses,
@@ -877,6 +878,20 @@ function lowerMachineProgramBody(input: MachineLoweringInput): MachineLoweringRe
             input.profile.cpu,
           );
     if (floorCarry !== undefined) optimizedFunctions = floorCarry.functions;
+    const frameSource = input.sourceFacts?.privateFrameWinCarry;
+    const frameWin =
+      floorCarry === undefined ||
+      frameSource === undefined ||
+      input.sourceFacts?.comparisonTailReturns?.includes(frameSource) !== true
+        ? undefined
+        : selectPrivateFrameWin(
+            input.program,
+            { functions: optimizedFunctions, startup: startup.startup },
+            frameSource,
+            floorCarry,
+            input.profile.cpu,
+          );
+    if (frameWin !== undefined) optimizedFunctions = frameWin.functions;
 
     const uniqueRequests = new Map<string, StorageRequest>();
     for (const request of requests) {
@@ -899,6 +914,7 @@ function lowerMachineProgramBody(input: MachineLoweringInput): MachineLoweringRe
       startup.startup,
       requests,
       floorCarry?.result,
+      frameWin?.result,
     );
     if (storage.kind === "error") throw loweringFailure(storage.reason, storage.source);
     requests.length = 0;
@@ -943,6 +959,7 @@ function lowerMachineProgramBody(input: MachineLoweringInput): MachineLoweringRe
     return Object.freeze({
       kind: "complete",
       inventory: storage.inventory,
+      ...(frameWin === undefined ? {} : { privateFrameWin: frameWin }),
       program: Object.freeze({
         ...(storage.evidence === undefined ? {} : { storageSelection: storage.evidence }),
         functions: Object.freeze(optimizedFunctions),

@@ -547,6 +547,7 @@ function fixedResultLocation(
  * @param startup Actual selected startup; its operands and effects also retain demand.
  * @param late Machine-discovered requests, before any omission or allocation.
  * @param floorPredicate Exact private floor result, only when its two calls were rewritten.
+ * @param framePredicate Exact private frame result, only when its sole consumer was rewritten.
  * @returns One complete inventory and matching late discovery, or an invalid backing error.
  */
 export function projectMachineStorage(
@@ -556,6 +557,7 @@ export function projectMachineStorage(
   startup: MachineFunction,
   late: readonly StorageRequest[],
   floorPredicate?: FunctionResultLocation,
+  framePredicate?: FunctionResultLocation,
 ): MachineStorageProjection {
   const requests = Object.freeze(
     [...canonical.requests, ...late].sort((left, right) =>
@@ -658,24 +660,28 @@ export function projectMachineStorage(
     }
   }
   let results = canonical.results;
-  if (floorPredicate !== undefined) {
-    const rows = results.filter(({ function: owner }) => owner === floorPredicate.function);
+  for (const [result, kind] of [
+    [floorPredicate, "private-floor-predicate"],
+    [framePredicate, "private-frame-predicate"],
+  ] as const) {
+    if (result === undefined) continue;
+    const rows = results.filter(({ function: owner }) => owner === result.function);
     const [byte] = rows;
     if (
       byte?.location.kind !== "a" ||
       rows.length !== 1 ||
       (byte.domain !== undefined && byte.domain !== "main") ||
       byte.activationRoot !== undefined ||
-      floorPredicate.location.kind !== "private-floor-predicate"
+      result.location.kind !== kind
     )
       return {
         kind: "error",
-        reason: "Private floor predicate does not replace one ordinary byte result",
-        source: floorPredicate.function.span,
+        reason: "Private carry predicate does not replace one ordinary byte result",
+        source: result.function.span,
       };
     results = Object.freeze(
       results.map((row) =>
-        row === byte ? Object.freeze({ ...row, location: floorPredicate.location }) : row,
+        row === byte ? Object.freeze({ ...row, location: result.location }) : row,
       ),
     );
   }
