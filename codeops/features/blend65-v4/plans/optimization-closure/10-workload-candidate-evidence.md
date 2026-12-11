@@ -141,6 +141,184 @@ It has not inherited that contrast's VICE results or qualified an oracle
 replacement. The branch-free construction assertion remains protected along
 with the acquisition count and digest.
 
+### AR-P14 — separately ranked public first slice
+
+The detached `optimization-acquisition-proof` worktree starts at `19635d92`.
+The seven-source-file trial diff hashes to
+`7ecb755e1726dbf5b850fe5b902229638e60c1cbeedc2ba2b0d2d023afcca8af`.
+Only the selected PAL/6581 bounds-off `size` recipe
+`closed:mixed:compact-looped` can offer this trial. It keeps the actual
+incumbent for comparison and the independent canonical reference for
+composed-counter validation. The 883-byte public build and strict ACME
+independently agree on the diagnostic image's hash
+`af529aaad73af3aecb0a5314571ecef340d0e5b6fa8301ca95c7a512ad2fb3fb`.
+The hash differs from the 883-byte hand contrast. The frozen 883-byte
+budget and `PHP; SEI` test passes unchanged in isolated discovery.
+
+| Public cost | Incumbent | Successor | Expert gate |
+|---|---:|---:|---:|
+| Complete PRG | 916 B | 883 B | 879 B |
+| Loaded payload | 914 B | 881 B | 877 B |
+| Resident RAM | 962 B | 929 B | 912 B |
+| Generated stack | 6 B | 6 B | 5 B |
+| Zero page / scratch | 14 / 0 B | 14 / 0 B | — |
+| Nominal clocks through the first eleven writes, before `PHP` | 94 | 111 | — |
+
+The placed clear at `$0AB9` uses Y `$F6–$FF`, the ten effective writes and
+ordinary-RAM dummy reads above, then restores Y to 7, loads quality 2
+and writes `$0B7D` before `PHP` at `$0AC6`. Startup capture and restore
+keep their placed blocks and ordered operations. The private 16-byte
+startup object moves from `$0BA1–$0BB0` to `$0B80–$0B8F`; the proved
+indexed reload does not acquire a page-cross penalty.
+The entry-to-return cycle summary becomes `unknown` because the wrap
+loop is not a source-counted loop. Size is decided by the strictly
+smaller loaded payload before that comparison; no cycle value is
+fabricated. The table gives the independently decoded prefix cost.
+
+The public probe reaches both feasible tuples. An ordinary refusal
+publishes the strict 916-byte incumbent with its original digest.
+Wrong initial Y, biased base, loop predicate, quality, additional
+entry and save order all refuse at the actual placed observer.
+A different store object with the same encoded base also refuses at
+the composed entry check, leaving the exact incumbent. A malformed
+selected prefix fails with `COMPILER_INCOMPLETE`. Invalid retained
+startup-state layout fails with `COMPILER_LAYOUT`. The last-good
+publication survives both, as it does a terminal final-observer
+failure before ACME.
+
+The pair `$04/$05` retains the same private pointer request and the
+same five one-byte aliases in both final certificates. The linked
+inventory has the same 27 surviving direct zero-page accesses at the
+same PCs. The only removed accesses to the pair are its two writes at
+`$0AB7/$0ABB` and its eight indirect address reads at `$0AC1–$0AD6`.
+The generated interrupt wrapper does not access the pair. Startup
+captures and restores it through its existing indexed zero-page loop;
+no relocation changes that interval. The unchanged generic raw
+admission excludes low zero page, and rejects unproved computed
+addresses before an access can bypass that bound.
+Public negative callers with `peek($0004)`, `peek($0005)` and a
+computed byte address reached those existing raw checks and retained
+canonical output. These controls refuse before an incumbent can
+offer the wrapping trial.
+
+The placed control-flow walk treats both bytes as stale at `PHP`,
+follows both branch arms and actual `JSR`/`RTS` continuations, and
+rejects any data or pointer read of a stale byte. Both images reach
+221 states. They clear the two stale bits at the same sites:
+`$0854/$096F` for `$04`, `$087C/$0927` for `$05`. At `$0927` the
+restore loop's indexed store writes back the untouched startup copy.
+No stale path returns to firmware or reads a stale value.
+
+DEF-16 counts 43 constructions for this input, including the successor,
+plus one reference. The unrelated loop witness still reaches 42
+constructions plus one reference. Both remain above the original
+ceiling of 37 attempts.
+
+Each excluded build was strictly relinked with the trial enabled and
+with its single offer disabled. The two builds for each setting emitted
+identical PRGs and no trial was reported.
+
+| Excluded settings | Complete PRG | SHA-256 |
+|---|---:|---|
+| PAL/6581 `none` | 2,388 B | `f1a80e5f9254604d27fcdedf81f0e43ab9995cf37e8c83d8fe91b04f633a84ba` |
+| PAL/6581 `balanced`, `speed` | 937 B | `761eb2bb4e87fed84d336d3f57a5218e5dbd07797e09f81e5846dcd2bcf5eefc` |
+| PAL/6581 bounds-on `size`, other three profiles bounds-off `size` | 916 B | `8e9746e9c8c450cc53719d439d25c40b02b11bea119fa3f188b8ee8b6dca6e9b` |
+
+Serial VICE 3.10 ran the exact 883-byte public image six times. Both
+carry values pushed and restored `$34`/`$35` on the normal (quality 0)
+and unavailable (quality 2) paths. The returning `RESTORE` before
+the status save reached stock `$FE47` and resumed `$0ABC`, quality 0.
+After publication it reached the scoped owner and resumed `$0B0F`,
+quality 1. Both restored live A/X/Y/P/SP and the original vector at
+caller return. The ten initial zero writes were traced in order, and
+the distinct quality byte was read back as 2 at `PHP`.
+
+The strict PRG pair also ran twelve matched-clock returning CIA2 NMI
+cases on the pinned PAL 6569 setup (`-VICIImodel 6569 -ciamodel 0`,
+SID 6581, stock 901227-03 KERNAL). To isolate CPU timing, the monitor
+disabled VIC DMA and aligned
+both builds to raster line zero before restoring the original entry
+bytes and CPU state. From the true scanner entry, the measured
+publication/removal clocks were 187/515 for the incumbent and 204/532
+for the successor. Each accepted NMI acknowledged CIA2 once and resumed
+its own interrupted PC with A/X/Y/P/SP restored. Each pair returned the
+same ten raw bytes. The two control and two direction captures stayed
+single and ordered, followed by two preparatory and two restoring
+direction writes. At caller return the direction canaries were
+`$A5/$5A` and the vector was `$FE47` in all twelve cases.
+
+| CIA2 latch | Incumbent owner / resume / quality | Successor owner / resume / quality |
+|---:|---|---|
+| 175 | `$FE47 / $0B2A / 0` | `$FE47 / $0AFC / 0` |
+| 195 | `$0947 / $0B36 / 1` | `$FE47 / $0B09 / 0` |
+| 216 | `$0947 / $0B45 / 1` | `$0947 / $0B18 / 1` |
+| 503 | `$0947 / $0B6B / 1` | `$0947 / $0B3E / 1` |
+| 523 | `$FE47 / $0B75 / 0` | `$0947 / $0B4D / 1` |
+| 544 | `$FE47 / $0B87 / 0` | `$FE47 / $0B57 / 0` |
+
+Two paired CIA1 IRQ probes kept the default video setup. With I clear
+at `PHP`, the IRQ reached `$FF48` and resumed immediately after `SEI`
+at `$0AE9/$0AC8` with pushed P `$24`. With the interrupt armed
+immediately after `SEI`, neither image acknowledged before the final
+`PLP`; both then reached `$FF48` and resumed the caller at `$0846`.
+Both pairs acknowledged once and restored the live CPU state and
+original vector. Default-video CIA2 calibration saw an additional
+43-clock VIC stall in one observed phase; the raster-aligned table
+does not impose a cycle deadline on every PAL video phase.
+
+The callback at `$0947` has one sink-reachable, callback-only NMINV
+chain in both images. It saves P before A, clears D for the body,
+sets `$DC00` idle before the interruption flag, restores A and P,
+and jumps indirectly through the page-safe saved word at
+`$0BB1/$0BB2` or `$0B90/$0B91`. X/Y are untouched and no helper or
+invocation-private home is required. The wrapper and body together
+are 18 emitted bytes and 33 nominal clocks, with a five-byte peak
+including the CPU frame. CPU entry and the four-byte ROM stub add
+seven clocks each and no output bytes: 47 nominal clocks to the
+retained `$FE47` owner. That owner's source-dependent costs and nested
+external stack remain unbounded here. The stock handler, not the
+callback, acknowledges CIA2 and eventually restores interrupted P
+including D through `RTI`. No exclusive or raw NMI variant is emitted.
+This follows expert 2.0.4 at `0e2a6280ddf77e42252b7a50b85cf9ea3d732b15`,
+the interrupt-route completion gate and pinned C64 NMI contract.
+
+The explicit M1 `size` and `none` builds separately passed the frozen
+441-frame win trace and BASIC/state restoration. Strict ACME matched
+both 6,657-byte PRGs. `size` retains the earlier canonical digest
+`ef36392e325fe40ab7568554b88ce4621b02ef1395e6cfd75c3e61ffd3dc851a`;
+`none` hashes to
+`d78aba55dbc61860bca1f9502291ede5b88741c36deb51acedfdccda0b4df158`.
+M1 does not exercise the wrapping successor; its `size` replay is a
+separate control. These VICE observations are hardware-unverified.
+The unchanged serial anchor run passed 21 cases in
+`test/rd08/input-acquisition-nmi.spec.test.ts` and
+`test/rd08/optimizer-saved-output.spec.test.ts`, including the retained
+NMI routes on all four cooperative profiles and the saved caller's
+public endpoints.
+
+The wider host acquisition check finds a third protected conflict:
+`test/rd08/optimizer-acquisition-output.spec.test.ts:368–373` selects
+the first branch in the whole routine as the timer guard. The new
+pre-`PHP` back edge is first, so that assertion sees no control reads.
+Its preceding normal-path checks pass with fourteen CIA1 reads and
+fifteen writes. The other eleven cases in the file and the separate
+frozen first-slice budget test pass. The timer check must still see both
+control reads in order before the actual availability branch; it
+requires exact authority to change where it locates that branch.
+An independent strict link of the protected test's actual
+`profile-build` manifest and `src/game.blend` placement gives the same
+881-byte loaded image and digest. Its linked 19-byte prefix and the
+two control reads before the branch after `PHP` match the proposal below.
+
+The candidate-specific protected assertion proposal is limited to
+PAL/6581 bounds-off `size`:
+
+| Existing assertion | Exact intended replacement |
+|---|---|
+| `test/rd08/optimizer-exact-output.impl.test.ts:55–58` acquisition payload and hash | Set the payload to 881 and the digest to `af529aaad73af3aecb0a5314571ecef340d0e5b6fa8301ca95c7a512ad2fb3fb`. Keep every other pin. |
+| `test/rd05/input-acquisition-construction.spec.test.ts:68–106` pre-status shape | Keep the 914-byte payload ceiling. Resolve the real routine entry and stored `saved` object through published symbols. Assert its exact 19-byte prefix through `PHP; SEI`: `A9 00 A0 F6 99 <base >base C8 D0 FA A0 07 A9 02 8D <quality >quality 08 78`, where `base = saved - $F6` and `quality = saved + 10`. Check that the branch's fallthrough PC and target lie on the same page. This replaces the unrolled-prefix assertions only. |
+| `test/rd08/optimizer-acquisition-output.spec.test.ts:368–373` timer guard locator | On PAL/6581, locate the first branch after the first `PHP`; keep collecting the complete pre-branch prefix from routine entry. The expected two control reads and every other MMIO assertion stay identical. Other profiles still select the first branch from routine entry. |
+
 ## Boing Ball — shared palette writes
 
 The existing bounds-off PAL/6581 `size` image emits the same five

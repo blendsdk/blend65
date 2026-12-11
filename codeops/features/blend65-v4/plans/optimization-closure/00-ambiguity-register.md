@@ -295,7 +295,7 @@ the exact diff, the affected gate passed, and the same files were promoted.
 
 ### AR-P14 (runtime) — T-145 placed store proof and incumbent
 
-**Reserved; scope approval pending.** The
+**Approved by the user on 2026-12-11.** The
 [reached receipt](10-workload-candidate-evidence.md#ar-p8--first-slice-arrival-and-compiler-admission)
 shows both obligations. The PAL/6581 `size` trial uses a biased indexed base
 at `$0A7D`, nominally inside code; the actual discarded reads and effective
@@ -304,7 +304,7 @@ stores are separate, bounded RAM ranges. The existing
 check rejects based on the encoded base. When the alternate occupies the
 incumbent's recipe, refusal lifts public output from 916 to 1,187 B.
 
-**Recommended exact extension:** in addition to the three AR-P8 owners,
+**Approved exact extension:** in addition to the three AR-P8 owners,
 admit one separate successor to the accepted `closed:mixed:compact-looped`
 PAL/6581 bounds-off `size` construction. Use
 `packages/compiler/src/machine/machine-types.ts` for an internal, bounded
@@ -322,6 +322,27 @@ selectable on refusal, and keep final invariants terminal. Count the
 successor attempt under DEF-16 even if it is refused. No protected oracle,
 startup, storage schema or additional acquisition transformations are
 requested.
+
+### AR-P15 (runtime) — T-145 protected first-slice assertions
+
+**Open for exact user approval.** The independently reviewed PAL/6581
+bounds-off `size` first slice produces 883 PRG bytes, 881 loaded bytes
+and SHA-256 `af529aaad73af3aecb0a5314571ecef340d0e5b6fa8301ca95c7a512ad2fb3fb`.
+The [linked and runtime receipts](10-workload-candidate-evidence.md#ar-p14--separately-ranked-public-first-slice)
+separately establish ordinary refusal, terminal faults, live storage,
+both interrupt ownership windows and the displaced CIA1 IRQ boundaries.
+
+The proposed authority covers only the three replacements in that receipt: the
+PAL/6581 acquisition `size` count/digest in `test/rd08/optimizer-exact-output.impl.test.ts`,
+the exact linked wrap prefix through `PHP; SEI` in
+`test/rd05/input-acquisition-construction.spec.test.ts`, and the same
+profile's timer-availability branch locator in
+`test/rd08/optimizer-acquisition-output.spec.test.ts`. The latter
+still checks the whole instruction prefix through the decision and the same
+two CIA1 control reads in order. Retain the incumbent on refusal, the
+existing ceilings and other modes, and the frozen additive test.
+This decision cannot close expert parity or DEF-16, change startup,
+or grant authority for another transformation.
 
 ## Coverage Map
 
