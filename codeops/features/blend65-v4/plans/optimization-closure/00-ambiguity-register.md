@@ -64,14 +64,14 @@ exception follows. This decision was delegated by the active
 
 ### AR-P3 (runtime) — T-133 mode admission
 
-**Reserved; approval pending.** The current placed-layout path can identify
+**Approved by the user on 2026-12-11.** The current placed-layout path can identify
 the fresh bridge label but receives neither the requested optimization mode
 nor a source proof that the later read still sees the dominating predicate.
 The independent design review found that checking only profile, observer
 metadata or opcode shape would also admit excluded modes or unproved reads.
 Keep the original `JMP` while the decision is open.
 
-**Recommended exact scope addition:** permit one `size`-only late-admission
+**Exact approved scope:** permit one `size`-only late-admission
 call in `packages/compiler/src/services/services.ts`, where the checked
 program and selected layout coexist. Keep the matcher, equal-width edit and
 physical validation in the approved `machine/block-layout.ts` and

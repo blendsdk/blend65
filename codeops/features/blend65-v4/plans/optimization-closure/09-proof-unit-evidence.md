@@ -278,6 +278,101 @@ mutations share the same private source-to-placement helpers and
 exercise one observer contract. This change introduces no independent
 owner to justify splitting either file.
 
+## T-133 — Public predicate-proved return
+
+The user approved [AR-P3](00-ambiguity-register.md#ar-p3-runtime--t-133-mode-admission).
+The isolated checkout was pinned to `90160ed2`; both unchanged, independently
+authored oracle hashes at the top of this record were checked on activation.
+The host run failed only the intended shape (`4C 94 08` versus `A9 02 60` at
+`$08CF`); both no-growth controls passed. The first implementation run of that
+same file passed **3/3**.
+
+On the PAL/6581 fixture, the checked source zero test at `$088A` is the sole
+entry to the checked threshold at `$08C8`. Its untaken `BCS` is the sole edge
+onto the physical three-byte bridge. Both the bridge and its immediate
+predecessor have unique origins. The shared comparison at `$0894` remains
+byte-for-byte intact. The approved late check matches both `seed` loads to the
+same ordinary private binding at `$08F4`; neither intervening source/machine
+block writes it. The incoming `CMP #5` and the omitted seed test both leave C
+clear on this edge. `LDA #$02; RTS` preserves the old caller-visible A/N/Z/C,
+X/Y/V/D/I, return PC and stack effect.
+
+| Public PAL/6581 comparison | Linked result |
+|---|---|
+| Before | 237 B PRG, `78475ba251caaebb7b19afafbbb57a6900ee607f6d39c652c7dff66ae5361630` |
+| After | 237 B PRG, `ea16f63c24ec0b3dca9fd8394db2c8c89e95c738f4c2be0452a8c2783ad0d29c` |
+| Exact changed range | `$08CF–$08D1`: `4C 94 08` → `A9 02 60`; 19 → 8 nominal clocks through `RTS` |
+| Both linked images | 235 loaded B, no fill; 253 resident B (11 user BSS, 3 startup BSS, 4 SFA); 3 B generated stack, 0 ZP, 0 scratch |
+| Excluded modes | `balanced` and `speed` retain the 237-byte incumbent digest; `none` is unchanged at `7f1193437f3cbe4a273be84355fd4ea435f6fb788ad36a6bc6fd593b26751b8b` |
+
+All eight A/B links matched independent strict ACME. The A/B switched only
+the new late-admission call off for its control. A scratch trial that
+reused the incumbent's candidate ID after the edit hit the existing
+stable-ID tie validator: the published path report changes from 116–733
+to 116–731, so the former exact tie is false. The isolated production
+draft prices a separate `closed:original:compact-looped:predicate-return`
+entrant, retains the pre-edit vectors and selects the new entrant through
+the usual `size` comparator. The chosen cost vector matches the final
+report. The exact local 11-clock difference is independent of the
+whole-program cycle walker and is the cost expectation for this edge.
+
+On the selected incumbent, six scratch negative cases exercised the
+actual candidate gate. Inverting either guard, adding a second incoming
+edge, inserting a placed alias at the middle or inside the bridge, or
+adding an asynchronous source root returned the incumbent unchanged.
+
+The checked fallthrough control remains 120 bytes, strict-match SHA-256
+`a7efd0a8ecc00d3e78096b4634b73db90d98fef5a0bdbe37f6c780136ab3df3a`.
+Its linked `$0850` begins `AD 77 08 C9 05 B0 03`, with no intervening
+bridge and no late entrant. This is the live control for the historical
+261 → 264 B refusal, not a reconstruction of that old PRG.
+
+A separate fault probe reached the alternate's final representation
+check once on the pre-fix draft. Its injected invariant incorrectly
+published the incumbent. On the fixed service the same fault returns
+`COMPILER_LAYOUT`, and an injected alternate serialization error returns
+`COMPILER_SERIALIZATION`. Each leaves `out/current.json`, the previous
+PRG and the output-directory entries byte-for-byte unchanged. Ordinary
+candidate refusal still publishes the exact 237-byte incumbent, and the
+unmodified winner still publishes the independently linked successor.
+
+The bounded edits stay with the placed-branch owner, the final C64
+layout validation and the live publication decision. The matcher needs
+the same block sizing and incoming edges as branch placement; the
+layout seam preserves the existing immutable interval map; the service
+keeps the incumbent, its vector and single publication outcome together.
+
+The affected `yarn test:changed` checkpoint included compiler layout,
+machine and service tests (**2,845 passed, two existing skips**);
+Boing Ball branch/fallthrough, protected input identities and the
+T-133 host tests (**15 passed**); and the serialized frozen T-133
+VICE suite (**4 passed**). The latter exercised five inputs on the
+candidate hash, including the direct return and the still-reached
+shared comparison, plus one behavior case each for `none`, `balanced`
+and `speed`. Final build, typecheck, formatting and both frozen
+digests passed.
+
+A separate two-run VICE 3.10 replay on the two exact PAL/6581 images
+armed the same one-shot CIA2 NMI at the reached bridge. The retained
+owner acknowledged `$81`, preserved A/X/Y and represented P, and
+returned to its own stacked PC: `$0897` on the incumbent and `$0862`
+on the replacement. Both reached the ordinary continuation `$0862`
+with A=2, X=`$F6`, Y=7, P=`$20` and SP=`$F5` (from `$F3` before
+the bridge). Both wrote the same answer and all eight ordinals, returned
+to BASIC `$E147`, restored DDRA to `$A7`, preserved NMINV and restored
+incoming represented status and SP through SYS return.
+`VICE-verified / hardware-unverified`.
+
+The independent machine, SFA/ABI and platform reviews cleared this
+bounded ordinary return under the unchanged cooperative contract.
+Lineage: frozen expert `2.0.4` / `0e2a6280ddf77e42252b7a50b85cf9ea3d732b15`;
+`sfa-and-abi.md#interrupt-route-completion-gate`,
+`c64-memory-and-runtime.md#interrupt-entry-and-exit-contracts`;
+`MOS-PGM-1976`, `MOS-HW-1976`, `CBM-C64-KERNAL-03`.
+The observed PC difference is not a requirement for an identical
+ordinary instruction trace. This does not certify external aggregate
+stack, firmware completion, physical hardware or a finite deadline.
+
 ## Cross-join physical placement contrast
 
 The independent design review identified eager shared-tail placement as a

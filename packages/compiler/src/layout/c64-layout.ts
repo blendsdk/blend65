@@ -1,16 +1,19 @@
 import type { StorageClosureCertificate } from "../storage/storage-types.js";
 import type { TargetProfile } from "../target/profile.js";
 import { selectC64KernalFacts } from "../profile/c64-kernal.js";
-import { repairMachineBranches } from "../machine/block-layout.js";
+import { repairMachineBranches, tryPlacedPredicateReturn } from "../machine/block-layout.js";
 import {
   tryDeferredTargetOrder,
   tryRasterDispatchFallthrough,
 } from "../machine/branch-order-cost.js";
 import { validateMachineProgram } from "../machine/bind.js";
+import { asynchronousWritersPossible } from "../machine/fixed-loop-selection.js";
 import { machineInstruction, machineSuccessors } from "../machine/lower-control.js";
 import type { MachineBlock, MachineFunction, MachineProgram } from "../machine/machine-types.js";
+import { plainModuleBytes } from "../machine/plain-module-bytes.js";
 import { helpWithContributors, projectDiagnostic } from "../project/diagnostics.js";
 import type { ProjectDiagnostic } from "../project/types.js";
+import type { WholeProgram } from "../semantic/whole-program.js";
 import {
   freeSourceStart,
   overlaps,
@@ -90,6 +93,37 @@ import {
   resolvePlacementTransforms,
   compactFoldedFunctions,
 } from "./c64-layout-objects.js";
+
+/**
+ * Offer an alternate only when the compared bytes are private ordinary RAM
+ * and there are no indirect source accesses or asynchronous program writers.
+ * The bridge keeps its exact address and width; placement and the storage
+ * certificate therefore still describe the entire image.
+ *
+ * @param layout Closed incumbent whose placement has already qualified.
+ * @param checked Source program corresponding to the selected machine form.
+ * @returns A validated equal-footprint layout, or the unchanged incumbent.
+ */
+export function tryC64PredicateReturn(
+  layout: Extract<C64LayoutResult, { readonly kind: "complete" }>,
+  checked: WholeProgram,
+) {
+  if (
+    asynchronousWritersPossible(checked) ||
+    [...checked.semantic.functions, ...checked.semantic.globals].some(({ blocks }) =>
+      blocks.some(({ operations }) =>
+        operations.some(
+          ({ kind }) =>
+            kind === "place-address" || kind === "memory-read" || kind === "memory-write",
+        ),
+      ),
+    )
+  )
+    return layout;
+  const program = tryPlacedPredicateReturn(checked, layout.program, plainModuleBytes(checked));
+  if (program === layout.program || !validateMachineProgram(program)) return layout;
+  return Object.freeze({ ...layout, program });
+}
 
 /**
  * Place one contiguous startup path and reject an out-of-range relative edge.

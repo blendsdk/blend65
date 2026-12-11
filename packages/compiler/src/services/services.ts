@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { serializeAcme } from "../artifacts/acme-serializer.js";
 import type { AcmeSerializationResult } from "../artifacts/acme-serializer.js";
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
+import { tryC64PredicateReturn } from "../layout/c64-layout.js";
 import { comparisonTailReturnSchedule } from "../machine/comparison-tail-return.js";
 import { asynchronousWritersPossible } from "../machine/fixed-loop-selection.js";
 import { inputGuardShape } from "../machine/input-guard-shape.js";
@@ -388,6 +389,76 @@ function tryRasterDispatchPublication(
     return fallback;
   const encoded = serializeAcme({ layout, certificate: certificate.certificate, profile });
   return encoded.kind === "complete" ? { layout, serialization: encoded } : fallback;
+}
+
+/** Price the final predicate-return image as a separate entrant in the existing size decision. */
+function tryPredicateReturnPublication(
+  pipeline: CanonicalPipeline,
+  shared: ClosedSizeCandidate["shared"],
+  decision: SizeEvidenceDecision,
+) {
+  const { program, profile } = pipeline;
+  const { layout: incumbent, certificate } = shared;
+  if (profile.id !== "c64-pal-prg-kernal-6581") return;
+  const layout = tryC64PredicateReturn(incumbent, program);
+  if (layout === incumbent) return;
+  const before = sizeCostVector(incumbent, certificate.certificate);
+  const after = sizeCostVector(layout, certificate.certificate);
+  if (
+    after.programBytes !== before.programBytes ||
+    compareOptimizationCosts("size", before, after).kind !== "greater"
+  )
+    return;
+
+  const id = `${decision.selectedCandidateId}:predicate-return`;
+  const prior = decision.candidates.flatMap(({ id, feasibility }) =>
+    feasibility.kind === "feasible" && id !== decision.selectedCandidateId
+      ? [{ id, cost: feasibility.vector }]
+      : [],
+  );
+  const selected = selectOptimizationCandidate(
+    "size",
+    { id: decision.selectedCandidateId, cost: before },
+    [...prior, { id, cost: after }],
+  );
+  if (selected.kind !== "selected" || selected.candidateId !== id || selected.tieBreak !== "none")
+    return;
+  const proof = validateFinalRepresentation(program, profile, layout, certificate);
+  if (proof.kind === "invariant")
+    return {
+      kind: "failure" as const,
+      failure: failure("compiler", [serviceDiagnostic("COMPILER_LAYOUT", proof.reason)]),
+    };
+  if (proof.kind !== "valid") return;
+  const serialization = serializeAcme({ layout, certificate: certificate.certificate, profile });
+  if (serialization.kind !== "complete")
+    return {
+      kind: "failure" as const,
+      failure: failure("compiler", [
+        serviceDiagnostic("COMPILER_SERIALIZATION", serialization.diagnostic),
+      ]),
+    };
+
+  const entrant: SizeEvidenceCandidate = {
+    id,
+    feasibility: { kind: "feasible", vector: after },
+  };
+  return {
+    kind: "complete" as const,
+    layout,
+    serialization,
+    decision: Object.freeze({
+      ...decision,
+      selectedCandidateId: id,
+      candidates: Object.freeze(
+        [...decision.candidates, entrant].sort((a, b) =>
+          Buffer.compare(Buffer.from(a.id), Buffer.from(b.id)),
+        ),
+      ),
+      incomparableComponents: Object.freeze([]),
+      tieBreak: Object.freeze({ kind: "none" as const }),
+    }),
+  };
 }
 
 /** Find ordinary lexical-loop-free owners without a reachable status observer. */
@@ -1209,14 +1280,21 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
       ]),
     };
   }
+  const predicate =
+    mode === "size" && sizeDecision !== undefined
+      ? tryPredicateReturnPublication(selectedPipeline, selectedShared, sizeDecision)
+      : undefined;
+  if (predicate?.kind === "failure") return predicate;
+  if (predicate !== undefined) sizeDecision = predicate.decision;
   const { layout, serialization } =
-    mode === "size" &&
+    predicate ??
+    (mode === "size" &&
     !snapshot.manifest.boundsCheck &&
     reference.kind === "feasible" &&
     selectedPipeline === reference.checked &&
     selectedShared === reference.shared
       ? tryRasterDispatchPublication(source.value, reference, baselineSerialization)
-      : { layout: baselineLayout, serialization: baselineSerialization };
+      : { layout: baselineLayout, serialization: baselineSerialization });
   const diagnostics = Object.freeze([
     ...selectedDiagnostics,
     ...rawWriteOwnershipWarnings(selectedPipeline.program, profile, layout),

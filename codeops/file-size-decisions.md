@@ -5,6 +5,8 @@
 
 | Path | Verdict | Reason | Lines | Date |
 |------|---------|--------|-------|------|
+| packages/compiler/src/layout/c64-layout.ts | keep-whole | Placement and small final layout alternates share a validated immutable interval map; existing placement and object helpers already own the independently reusable parts. | 1149 | 2026-12-11 |
+| packages/compiler/src/machine/block-layout.ts | keep-whole | The local bridge rewrite and branch repair share private byte sizing and placed-edge ownership; no other caller needs those internals or a separate layout owner. | 705 | 2026-12-11 |
 | packages/compiler/src/machine/call-first-comparisons.impl.test.ts | keep-whole | One concern: the call-first rewrite and its effect proof. Every case, including the register-position block, runs through the shared 170-line fixture; a split would only export it. | 358 | 2026-12-09 |
 | packages/compiler/src/machine/lower-bounds.ts | keep-whole | One bounded ordinal lowering concern: register uses, use-site maxima and check emission share current source operations and machine value/home facts. | 914 | 2026-12-07 |
 | packages/compiler/src/machine/lower-function.ts | keep-whole | One function-lowering transaction shares current block, exact source sites and SFA demands. Sprite proof and emission already live in focused modules outside the driver. | 1366 | 2026-12-07 |

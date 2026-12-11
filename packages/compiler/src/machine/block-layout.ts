@@ -1,7 +1,14 @@
+import { bindingIdentityKey } from "../frontend/semantic-types.js";
+import type { SemanticBlock } from "../semantic/operations.js";
+import type { WholeProgram } from "../semantic/whole-program.js";
+import { directCallSites } from "./call-site-facts.js";
+import { bindingLabel, machineSuccessors } from "./lower-control.js";
 import type {
   BranchRepairResult,
   MachineBlock,
   MachineFunction,
+  MachineInstruction,
+  MachineProgram,
   MachineTerminator,
 } from "./machine-types.js";
 
@@ -92,6 +99,222 @@ export function placeMachineBlockOrder(fn: MachineFunction): BranchRepairResult 
   return placed === null
     ? Object.freeze({ kind: "error", reason: "invalid-size" })
     : withBlockOrigins(fn, origin, placed);
+}
+
+/** Match one bus-free immediate opcode with no additional observer association. */
+function immediateByte(instruction: MachineInstruction | undefined, opcode: string, value: number) {
+  return (
+    instruction?.opcode === opcode &&
+    instruction.mode === "immediate" &&
+    instruction.operand?.kind === "immediate" &&
+    instruction.operand.value === value &&
+    instruction.cost.bytes === 2 &&
+    instruction.memory.length === 0 &&
+    instruction.observerOrigins === undefined
+  );
+}
+
+/** Bind one checked byte predicate to its exact placed load and optional compare. */
+function placedBytePredicate(
+  source: SemanticBlock | undefined,
+  block: MachineBlock,
+  plainBytes: ReadonlySet<string>,
+) {
+  if (source?.terminator.kind !== "branch" || source.operations.length !== 3) return;
+  const [load, literal, comparison] = source.operations;
+  if (
+    load?.kind !== "load" ||
+    load.place.path.length !== 0 ||
+    !plainBytes.has(bindingIdentityKey(load.place.root)) ||
+    literal?.kind !== "constant" ||
+    typeof literal.value !== "bigint" ||
+    literal.value < 0n ||
+    literal.value > 255n ||
+    comparison?.kind !== "binary" ||
+    comparison.left !== load.result ||
+    comparison.right !== literal.result ||
+    comparison.result !== source.terminator.condition
+  )
+    return;
+  const [read, compare] = block.instructions;
+  const label = bindingLabel("global", load.place.root);
+  if (
+    read?.opcode !== "lda" ||
+    read.mode !== "absolute" ||
+    read.operand?.kind !== "label" ||
+    read.operand.label !== label ||
+    (read.operand.offset ?? 0) !== 0 ||
+    read.operand.addressByte !== undefined ||
+    read.operand.transform !== undefined ||
+    read.operand.addressTransform !== undefined ||
+    read.observerOrigins !== undefined ||
+    read.memory.some(
+      ({ kind, volatile, address, width }) =>
+        kind !== "read" ||
+        volatile ||
+        width !== 1 ||
+        address.kind !== "symbolic" ||
+        address.label !== label ||
+        (address.offset ?? 0) !== 0,
+    )
+  )
+    return;
+  const value = Number(literal.value);
+  if (comparison.operator === "==" && value === 0 && block.instructions.length === 1)
+    return { kind: "zero" as const, label, edge: source.terminator };
+  if (
+    comparison.operator === ">=" &&
+    value > 0 &&
+    block.instructions.length === 2 &&
+    immediateByte(compare, "cmp", value)
+  )
+    return { kind: "threshold" as const, label, edge: source.terminator };
+}
+
+/** Follow only empty source jumps, stopping on effects, values or a repeated label. */
+function sourceDestination(blocks: ReadonlyMap<string, SemanticBlock>, label: string) {
+  const seen = new Set<string>();
+  while (!seen.has(label)) {
+    seen.add(label);
+    const block = blocks.get(label);
+    if (block === undefined || block.operations.length !== 0 || block.terminator.kind !== "jump")
+      return block;
+    label = block.terminator.target;
+  }
+}
+
+/**
+ * Replace one real three-byte comparison bridge by an ordinary byte return.
+ *
+ * A sole zero-test edge proves the same private byte is below the positive
+ * threshold at the shared tail. The second test's false edge also leaves C
+ * clear, so the omitted compare cannot change any state at the caller.
+ *
+ * @param checked Checked source and closed execution roots.
+ * @param placed Independently placed incumbent with intact source-block associations.
+ * @param plainBytes Private byte bindings whose access has no asynchronous or raw observer.
+ * @returns One equal-width alternate, or the incumbent when any premise is missing.
+ */
+export function tryPlacedPredicateReturn(
+  checked: WholeProgram,
+  placed: MachineProgram,
+  plainBytes: ReadonlySet<string>,
+): MachineProgram {
+  const bodies = [...placed.functions, placed.startup];
+  const entries = new Map<number, number>();
+  for (const body of bodies)
+    for (const { origin } of body.blocks)
+      if (origin !== undefined) entries.set(origin, (entries.get(origin) ?? 0) + 1);
+  for (const fn of placed.functions) {
+    if (
+      fn.sourceFunction === undefined ||
+      fn.executionContext?.domain !== "main" ||
+      fn.executionContext.activationRoot !== undefined ||
+      fn.observerBodies !== undefined ||
+      fn.observerBlocks === undefined ||
+      !fn.blocks.some(({ label }) => label.includes(".fallthrough.")) ||
+      directCallSites(bodies, fn) === null
+    )
+      continue;
+    const source = checked.semantic.functions.find(({ id }) => id === fn.sourceFunction);
+    if (source?.result.kind !== "scalar" || source.result.name !== "byte") continue;
+    const sources = new Map(source.blocks.map((block) => [block.id, block]));
+    const blocks = new Map(fn.blocks.map((block) => [block.label, block]));
+    const sourceOf = (block: MachineBlock) =>
+      sources.get(fn.observerBlocks?.find(([, [label]]) => label === block.label)?.[0].id ?? "");
+    const soleIncoming = (target: MachineBlock) => {
+      const predecessors = fn.blocks.filter((block) =>
+        machineSuccessors(block).includes(target.label),
+      );
+      if (predecessors.length === 1) return predecessors[0];
+    };
+    for (const bridge of fn.blocks) {
+      const jump = bridge.terminator;
+      if (
+        bridge.origin === undefined ||
+        bridge.instructions.length !== 0 ||
+        jump.kind !== "jump" ||
+        jump.cost.bytes !== 3 ||
+        jump.continuation ||
+        entries.get(bridge.origin) !== 1 ||
+        entries.has(bridge.origin + 1) ||
+        entries.has(bridge.origin + 2)
+      )
+        continue;
+      const middle = soleIncoming(bridge);
+      if (
+        middle?.terminator.kind !== "branch" ||
+        middle.terminator.opcode !== "bcs" ||
+        middle.terminator.fallthrough !== bridge.label ||
+        middle.terminator.target === bridge.label ||
+        middle.origin === undefined ||
+        entries.get(middle.origin) !== 1 ||
+        middle.origin + (blockBytes(middle) ?? 0) !== bridge.origin ||
+        !fn.observerBlocks.some(
+          ([, labels]) => labels[0] === middle.label && labels[1] === bridge.label,
+        )
+      )
+        continue;
+      const guard = soleIncoming(middle);
+      const tail = blocks.get(jump.target);
+      if (
+        guard?.terminator.kind !== "branch" ||
+        guard.terminator.opcode !== "beq" ||
+        guard.terminator.target !== middle.label ||
+        guard.terminator.fallthrough === middle.label ||
+        tail?.terminator.kind !== "branch" ||
+        tail.terminator.opcode !== "bcs" ||
+        fn.blocks[0] === middle
+      )
+        continue;
+      const first = placedBytePredicate(sourceOf(guard), guard, plainBytes);
+      const second = placedBytePredicate(sourceOf(middle), middle, plainBytes);
+      const last = placedBytePredicate(sourceOf(tail), tail, plainBytes);
+      if (
+        first?.kind !== "zero" ||
+        second?.kind !== "threshold" ||
+        last?.kind !== "threshold" ||
+        first.label !== last.label ||
+        first.edge.whenTrue !== sourceOf(middle)?.id ||
+        sourceDestination(sources, second.edge.whenFalse) !== sourceOf(tail)
+      )
+        continue;
+      const returned = sourceDestination(sources, last.edge.whenFalse);
+      const result = returned?.operations[0];
+      const terminal = blocks.get(tail.terminator.fallthrough);
+      if (
+        returned?.terminator.kind !== "return" ||
+        returned.operations.length !== 1 ||
+        result?.kind !== "constant" ||
+        result.result !== returned.terminator.value ||
+        typeof result.value !== "bigint" ||
+        result.value < 0n ||
+        result.value > 255n ||
+        terminal?.terminator.kind !== "return" ||
+        terminal.terminator.opcode !== "rts" ||
+        terminal.instructions.length !== 1 ||
+        !immediateByte(terminal.instructions[0], "lda", Number(result.value)) ||
+        blockBytes(terminal) !== 3
+      )
+        continue;
+      const replacement: MachineBlock = Object.freeze({
+        ...bridge,
+        instructions: Object.freeze([
+          Object.freeze({ ...terminal.instructions[0]!, source: result.span }),
+        ]),
+        terminator: terminal.terminator,
+      });
+      const candidate = Object.freeze({
+        ...fn,
+        blocks: Object.freeze(fn.blocks.map((block) => (block === bridge ? replacement : block))),
+      });
+      return Object.freeze({
+        ...placed,
+        functions: Object.freeze(placed.functions.map((body) => (body === fn ? candidate : body))),
+      });
+    }
+  }
+  return placed;
 }
 
 /** Put every declared fallthrough immediately after its source block. */
