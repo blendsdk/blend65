@@ -7,11 +7,17 @@ import { C64_STARTUP_STATE_ID, type C64StartupPolicy } from "../layout/startup.j
 import { deriveC64ActiveScreen } from "../machine/active-screen.js";
 import { bindMachineProgram } from "../machine/bind.js";
 import { deriveByteComplementFacts } from "../machine/byte-value-availability.js";
+import {
+  matchesWrappingResultClearPrefix,
+  WRAPPING_RESULT_PREFIX_INSTRUCTIONS,
+} from "../machine/lower-aggregate-members.js";
+import { bindingLabel, machineSuccessors } from "../machine/lower-control.js";
 import { lowerMachineProgram } from "../machine/lower.js";
 import { unreadTemporaryBytes } from "../machine/dead-byte-store.js";
 import { deadTemporaryHomes } from "../machine/optimization-cleanup.js";
 import type {
   FixedLoopPolicy,
+  MachineInstruction,
   MachineProgram,
   MachineSourceFacts,
 } from "../machine/machine-types.js";
@@ -689,11 +695,12 @@ export function closeCanonicalReference(
       shared.reason === "vic-visibility" ||
       shared.reason === "character-rom" ||
       (shared.reason === "code-conflict" && shared.objectId === "startup.restore") ||
-      // Earlier placement reuses a complete startup construction. Invalid
+      // These successors reuse a complete startup construction. Invalid
       // startup data here is an invariant failure, not another recipe to skip.
       (candidate === true &&
         earlierSprite === undefined &&
         checked.lowered.program.storageSelection?.sourceFacts.omitDeadRestore !== true &&
+        checked.lowered.program.storageSelection?.sourceFacts.wrappingResultClear === undefined &&
         shared.reason === "invalid-data" &&
         shared.objectId === C64_STARTUP_STATE_ID)
       ? rejected("layout", failed.failure, { ...facts, objectId: shared.objectId })
@@ -1048,7 +1055,8 @@ export function closeSizeCandidate(input: SizeCandidateInput): SizeCandidateResu
       plan.sourceFacts.comparisonTailReturns !== undefined ||
       plan.sourceFacts.heldRawRows !== undefined ||
       plan.sourceFacts.inputGuardFunctions !== undefined ||
-      plan.sourceFacts.actorPublication !== undefined
+      plan.sourceFacts.actorPublication !== undefined ||
+      plan.sourceFacts.wrappingResultClear !== undefined
     )
       return Object.freeze({
         kind: "failure",
@@ -1356,6 +1364,218 @@ export function tryDeadRestoreCandidate(
       input.checked.program.semantic.main.span,
     );
   return result;
+}
+
+/**
+ * Offer one wraparound clear only after the original mixed recipe has closed.
+ * The normal selector keeps both costs; an unavailable trial cannot replace
+ * the incumbent. Its canonical reference still owns the composed-counter proof.
+ */
+export function tryWrappingResultClearCandidate(
+  input: SizeCandidateInput,
+  incumbent: ClosedSizeCandidate,
+): SizeCandidateResult | null {
+  const { checked, plan } = input;
+  const { optimization, boundsCheck } = checked.snapshot.manifest;
+  const [route] = checked.program.interruptRoutes ?? [];
+  if (
+    optimization !== "size" ||
+    boundsCheck ||
+    checked.profile.id !== "c64-pal-prg-kernal-6581" ||
+    plan.nonLoopBundle !== "closed" ||
+    plan.loopPolicy !== "mixed" ||
+    plan.startupPolicy !== "compact-looped" ||
+    checked.program.interruptRoutes?.length !== 1 ||
+    route?.variant.id !== "c64_kernal_nminv_chain"
+  )
+    return null;
+
+  const owner = checked.program.semantic.functions.find((fn) =>
+    fn.blocks.some(({ operations }) => operations.includes(route.installation)),
+  );
+  const destination =
+    owner === undefined ? undefined : plan.sourceFacts.functions.get(owner)?.storage?.result;
+  const before = incumbent.pipeline.lowered.program;
+  const original = before.functions.find(({ sourceFunction }) => sourceFunction === owner?.id);
+  const [entry, ...rest] = original?.blocks ?? [];
+  if (owner === undefined || !destination || !entry) return null;
+  const prefix = entry.instructions.slice(0, WRAPPING_RESULT_PREFIX_INSTRUCTIONS);
+  const remaining = entry.instructions.slice(WRAPPING_RESULT_PREFIX_INSTRUCTIONS);
+  if (
+    remaining[0]?.opcode !== "php" ||
+    remaining[1]?.opcode !== "sei" ||
+    !matchesWrappingResultClearPrefix(prefix, bindingLabel("global", destination.origin.place.root))
+  )
+    return null;
+
+  const pointer = prefix[1]?.operand;
+  if (pointer?.kind !== "storage") return null;
+  const pointerDemand = before.requiredStorage.find(({ id }) => id === pointer.requestId);
+  const refersToPointer = ({ operand }: MachineInstruction) =>
+    (operand?.kind === "storage" || operand?.kind === "indirect-y") &&
+    operand.requestId === pointer.requestId;
+  if (
+    pointerDemand?.storageClass !== "pointer" ||
+    pointerDemand.owner !== owner.id ||
+    pointerDemand.bytes !== 2 ||
+    pointerDemand.region !== "zero-page-required" ||
+    pointerDemand.binding !== null ||
+    remaining.some(refersToPointer) ||
+    rest.some(({ instructions }) => instructions.some(refersToPointer)) ||
+    // The selected pair is a private address temporary. Reject any other
+    // symbolic user, including a caller or an interrupt variant.
+    [before.startup, ...before.functions].some(
+      (fn) =>
+        fn !== original && fn.blocks.some(({ instructions }) => instructions.some(refersToPointer)),
+    )
+  )
+    return null;
+  const alternate = Object.freeze({
+    ...plan,
+    id: `${plan.id}:wrapping-result-clear`,
+    sourceFacts: Object.freeze({ ...plan.sourceFacts, wrappingResultClear: owner }),
+  });
+  const result = closeSizeCandidate({ ...input, plan: alternate });
+  if (result.kind !== "complete") return result;
+
+  const after = result.value.pipeline.lowered.program;
+  const trial = after.functions.find(({ sourceFunction }) => sourceFunction === owner.id);
+  const [trialEntry, loop, tail, ...trialRest] = trial?.blocks ?? [];
+  if (
+    trialEntry?.label !== entry.label ||
+    loop?.label !== `${entry.label}.fill.result-clear` ||
+    tail === undefined ||
+    !isDeepStrictEqual(tail.instructions.slice(3), remaining) ||
+    !isDeepStrictEqual(tail.terminator, entry.terminator) ||
+    !isDeepStrictEqual(trialRest, rest) ||
+    !isDeepStrictEqual(
+      before.functions.filter((fn) => fn !== original),
+      after.functions.filter((fn) => fn !== trial),
+    ) ||
+    !isDeepStrictEqual(before.requiredStorage, after.requiredStorage) ||
+    !isDeepStrictEqual(before.startup, after.startup) ||
+    !sameWrappingClearStartup(
+      incumbent.shared.layout,
+      result.value.shared.layout,
+      checked.profile,
+    ) ||
+    result.value.cost.programBytes >= incumbent.cost.programBytes
+  )
+    return candidateRejected(
+      alternate,
+      "layout",
+      "Wrapping result clear changes work outside the admitted construction",
+      owner.source,
+    );
+  return result;
+}
+
+/**
+ * Keep the placed startup and handback paths, allowing only relocation of their
+ * own private saved-state object. Check the indexed reload for every X used by
+ * the restore loop so a rebase cannot introduce a page penalty.
+ */
+function sameWrappingClearStartup(
+  before: ClosedSizeCandidate["shared"]["layout"],
+  after: ClosedSizeCandidate["shared"]["layout"],
+  profile: TargetProfile,
+): boolean {
+  const left = before.program;
+  const right = after.program;
+  const borrowed = left.c64Startup?.borrowedZeroPage;
+  const leftState = before.intervals.find(({ id }) => id === C64_STARTUP_STATE_ID);
+  const rightState = after.intervals.find(({ id }) => id === C64_STARTUP_STATE_ID);
+  if (
+    borrowed === undefined ||
+    borrowed.length === 0 ||
+    !sameBorrowedBytes(borrowed, right.c64Startup?.borrowedZeroPage) ||
+    left.c64Startup?.restoreRequired === false ||
+    right.c64Startup?.restoreRequired === false ||
+    left.c64Startup?.initializers?.length ||
+    right.c64Startup?.initializers?.length ||
+    !leftState ||
+    !rightState ||
+    leftState.kind !== "bss" ||
+    rightState.kind !== "bss" ||
+    leftState.end - leftState.start !== rightState.end - rightState.start ||
+    [leftState, rightState].some(
+      ({ start, end }) =>
+        start < profile.packager.residentStart || end > profile.packager.residentEnd,
+    )
+  )
+    return false;
+  const instructionsAndEdges = (program: MachineProgram) =>
+    program.startup.blocks.map(({ label, instructions, terminator }) => ({
+      label,
+      instructions,
+      terminator,
+    }));
+  if (!isDeepStrictEqual(instructionsAndEdges(left), instructionsAndEdges(right))) return false;
+
+  const restoreEdges = (program: MachineProgram) =>
+    program.functions.flatMap((fn) =>
+      fn.blocks
+        .filter((block) => machineSuccessors(block).includes("startup.restore"))
+        .map(({ label, terminator }) => ({ label, terminator })),
+    );
+  const leftEdges = restoreEdges(left);
+  if (leftEdges.length !== 1 || !isDeepStrictEqual(leftEdges, restoreEdges(right))) return false;
+  const startingX = (label: string) => {
+    const load = left.startup.blocks
+      .find((block) => block.label === label)
+      ?.instructions.findLast(({ opcode }) => opcode === "ldx");
+    return load?.mode === "immediate" && load.operand?.kind === "immediate"
+      ? load.operand.value
+      : undefined;
+  };
+  // The actual loop count excludes duplicate homes and the free $02 byte.
+  const captureX = startingX("startup.entry");
+  if (
+    captureX === undefined ||
+    captureX < 0 ||
+    captureX > 0x7f ||
+    startingX("startup.restore") !== captureX
+  )
+    return false;
+
+  for (const [index, block] of left.startup.blocks.entries()) {
+    const next = right.startup.blocks[index]!;
+    if (block.origin === undefined || next.origin === undefined) return false;
+    if (!block.label.startsWith("startup.restore") && block.origin !== next.origin) return false;
+    if (block.terminator.kind === "branch") {
+      const target = block.terminator.target;
+      const leftOrigin = left.startup.blocks.find(({ label }) => label === target)?.origin;
+      const rightOrigin = right.startup.blocks.find(({ label }) => label === target)?.origin;
+      const offset = block.instructions.reduce(
+        (length, instruction) => length + instruction.cost.bytes,
+        2,
+      );
+      if (
+        leftOrigin === undefined ||
+        rightOrigin === undefined ||
+        ((block.origin + offset) >> 8 === leftOrigin >> 8) !==
+          ((next.origin + offset) >> 8 === rightOrigin >> 8)
+      )
+        return false;
+    }
+
+    for (const { opcode, mode, operand } of block.instructions) {
+      if (operand?.kind !== "label") continue;
+      // With no initializers, startup may relocate only its own state.
+      if (operand.label !== C64_STARTUP_STATE_ID || (mode !== "absolute" && mode !== "absolute-x"))
+        return false;
+      const offset = operand.offset ?? 0;
+      const max = mode === "absolute-x" ? captureX : 0;
+      if (offset < 0 || leftState.start + offset + max > leftState.end) return false;
+      if (mode === "absolute-x" && opcode === "lda") {
+        const leftLow = (leftState.start + offset) & 0xff;
+        const rightLow = (rightState.start + offset) & 0xff;
+        for (let x = 0; x <= max; x += 1)
+          if (leftLow + x > 0xff !== rightLow + x > 0xff) return false;
+      }
+    }
+  }
+  return true;
 }
 
 /**

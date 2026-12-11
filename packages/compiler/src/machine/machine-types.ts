@@ -162,6 +162,8 @@ export interface MachineSourceFacts {
   readonly startupPolicy?: C64StartupPolicy;
   /** Request a separate optimizer trial for an unreachable normal restore. */
   readonly omitDeadRestore?: true;
+  /** One source function offered the wraparound clear of its selected caller-owned result. */
+  readonly wrappingResultClear?: SemanticFunction;
   /** Trial the low-nine-bit computation for proved private sprite coordinates. */
   readonly spriteCoordinates?: true;
   /** Trial delivering a fresh accumulator byte directly to a fixed sprite pointer. */

@@ -2,16 +2,191 @@ import type { SemanticOperation, SemanticPlace } from "../semantic/operations.js
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import { lowerAggregateAddress } from "./lower-aggregate.js";
 import { aggregateAddressPlan } from "./lower-aggregate-place.js";
-import { machineInstruction, machineState, type LoweredValue } from "./lower-control.js";
-import type { MachineInstruction } from "./machine-types.js";
+import {
+  machineCost,
+  machineInstruction,
+  machineState,
+  type LoweredValue,
+} from "./lower-control.js";
+import type { MachineBlock, MachineInstruction } from "./machine-types.js";
 import {
   appendLoadA,
+  bindingLabel,
   isReturnedLocalPlace,
   loweredPlace,
   loweringFailure,
   typeBytes,
   type FunctionLoweringState,
 } from "./lower-state.js";
+
+/** Match an effect-free immediate load in an already selected construction. */
+function loadsLiteral(instruction: MachineInstruction | undefined, opcode: string, value: number) {
+  return (
+    instruction?.opcode === opcode &&
+    instruction.mode === "immediate" &&
+    instruction.operand?.kind === "immediate" &&
+    instruction.operand.value === value &&
+    instruction.memory.length === 0 &&
+    instruction.observerOrigins === undefined
+  );
+}
+
+/** Instruction count of the original complete construction, before its status save. */
+export const WRAPPING_RESULT_PREFIX_INSTRUCTIONS = 27;
+
+/** Match every original store, index step and pointer definition for this result label. */
+export function matchesWrappingResultClearPrefix(
+  prefix: readonly MachineInstruction[],
+  label: string,
+): boolean {
+  const pointer = prefix[1]?.operand;
+  if (
+    prefix.length !== WRAPPING_RESULT_PREFIX_INSTRUCTIONS ||
+    pointer?.kind !== "storage" ||
+    prefix.some(
+      (instruction) => instruction.memory.length !== 0 || instruction.observerOrigins !== undefined,
+    ) ||
+    !loadsLiteral(prefix[4], "lda", 0) ||
+    !loadsLiteral(prefix[5], "ldy", 0)
+  )
+    return false;
+  for (const [offset, byte] of ["low", "high"].entries()) {
+    const load = prefix[2 * offset]!;
+    const store = prefix[2 * offset + 1]!;
+    if (
+      load.opcode !== "lda" ||
+      load.mode !== "immediate" ||
+      load.operand?.kind !== "label" ||
+      load.operand.label !== label ||
+      load.operand.addressByte !== byte ||
+      (load.operand.offset ?? 0) !== 0 ||
+      load.operand.transform !== undefined ||
+      load.operand.addressTransform !== undefined ||
+      store.opcode !== "sta" ||
+      store.mode !== "storage" ||
+      store.operand?.kind !== "storage" ||
+      store.operand.requestId !== pointer.requestId ||
+      (store.operand.offset ?? 0) !== offset ||
+      store.operand.addressByte !== undefined
+    )
+      return false;
+  }
+  for (let index = 6; index <= 20; index += 2) {
+    const store = prefix[index]!;
+    const increment = prefix[index + 1]!;
+    if (
+      store.opcode !== "sta" ||
+      store.mode !== "indirect-indexed-y" ||
+      store.operand?.kind !== "indirect-y" ||
+      store.operand.requestId !== pointer.requestId ||
+      (store.operand.offset ?? 0) !== 0 ||
+      (index !== 20 &&
+        (increment.opcode !== "iny" || increment.mode !== "implied" || increment.operand !== null))
+    )
+      return false;
+  }
+  for (let offset = 8; offset <= 10; offset += 1) {
+    const index = 21 + (offset - 8) * 2;
+    const store = prefix[index + 1]!;
+    if (
+      !loadsLiteral(prefix[index], "lda", offset === 10 ? 2 : 0) ||
+      store.opcode !== "sta" ||
+      store.mode !== "absolute" ||
+      store.operand?.kind !== "label" ||
+      store.operand.label !== label ||
+      store.operand.offset !== offset ||
+      store.operand.addressByte !== undefined ||
+      store.operand.transform !== undefined ||
+      store.operand.addressTransform !== undefined
+    )
+      return false;
+  }
+  return true;
+}
+
+/**
+ * Replace a complete entry construction of ten zeros and one status byte.
+ * The old selection already addresses a fixed caller-owned result. The
+ * final observer must still prove the actual placed accesses and their bounds.
+ */
+export function lowerWrappingResultClear(
+  prefix: readonly MachineInstruction[],
+  entry: string,
+  state: FunctionLoweringState,
+): {
+  readonly blocks: readonly MachineBlock[];
+  readonly continuation: string;
+  readonly pending: readonly MachineInstruction[];
+} | null {
+  const { input, sourceFacts } = state;
+  const result = sourceFacts?.storage?.result?.origin.place;
+  if (
+    input.optimizationFacts?.mode !== "size" ||
+    input.boundsCheck === true ||
+    input.profile.id !== "c64-pal-prg-kernal-6581" ||
+    result?.rootType?.kind !== "struct" ||
+    result.path.length !== 0 ||
+    typeBytes(result.rootType) !== 11
+  )
+    return null;
+
+  const label = bindingLabel("global", result.root);
+  if (!matchesWrappingResultClearPrefix(prefix, label)) return null;
+
+  const cpu = input.profile.cpu;
+  const source = prefix[4]!.source;
+  const loop = `${entry}.fill.result-clear`;
+  const tail = `${loop}.done`;
+  // Y visits F6–FF in increasing order. Wrap makes Z true without touching
+  // carry; restoring Y and replaying the old final store reproduce A/N/Z at PHP.
+  return {
+    blocks: [
+      {
+        label: entry,
+        instructions: [
+          prefix[4]!,
+          machineInstruction(
+            cpu,
+            "ldy",
+            "immediate",
+            { kind: "immediate", value: 0xf6 },
+            [],
+            source,
+          ),
+        ],
+        terminator: { kind: "fallthrough", target: loop },
+      },
+      {
+        label: loop,
+        instructions: [
+          machineInstruction(
+            cpu,
+            "sta",
+            "absolute-y",
+            { kind: "label", label, offset: -0xf6 },
+            [],
+            source,
+          ),
+          prefix[7]!,
+        ],
+        terminator: {
+          kind: "branch",
+          opcode: "bne",
+          target: loop,
+          fallthrough: tail,
+          uses: machineState([], ["z"]),
+          cost: machineCost(cpu, "bne", "relative"),
+        },
+      },
+    ],
+    continuation: tail,
+    pending: [
+      machineInstruction(cpu, "ldy", "immediate", { kind: "immediate", value: 7 }, [], source),
+      prefix[25]!,
+      prefix[26]!,
+    ],
+  };
+}
 
 /** One member of a packed aggregate in its final byte position. */
 export interface MemberWrite {

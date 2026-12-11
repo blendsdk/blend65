@@ -1,8 +1,8 @@
 # Execution plan: optimization closure
 
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-11 22:27
-> **Progress**: 16/33 tasks (48%)
+> **Last Updated**: 2026-12-11 22:35
+> **Progress**: 18/33 tasks (55%)
 > **Status**: Executing — compiler proof units and independent workload pricing
 > **CodeOps Artifact Schema**: 1
 
@@ -94,13 +94,13 @@ additive tests that may outlive blocked units in phases 2–4.
 Keep candidates isolated from promotion until independent evidence and exact
 oracle authority are complete. Apply the protected-pin matrix to each unit.
 
-- [~] 3.2.1 Reclose only an admitted T-145 tuple on the public caller, preserving entry/status/restore and cost rules (ST-07). The mandatory 914 B and digest pin stays in force until the exact independently qualified replacement is approved. ⏳ (implemented: 2026-12-11 20:10; Exact public successor is 883 PRG / 881 loaded / 929 resident B with 916 B fallback. Strict ACME, frozen first-slice budget, terminal fault controls and the placed storage review pass. Protected verification remains gated by AR-P15.)
+- [x] 3.2.1 Reclose only an admitted T-145 tuple on the public caller, preserving entry/status/restore and cost rules (ST-07). The mandatory 914 B and digest pin stays in force until the exact independently qualified replacement is approved. ✅ (completed: 2026-12-11 22:35; Exact distinct PAL/6581 size successor verifies at 883 PRG / 881 loaded / 929 resident B with exact 916 B fallback and terminal invariant controls. AR-P15 protected checks and actual shared-source review passed.)
 - [x] 3.2.2 Reclose the admitted T-168 application and/or startup successor, keeping unaffected modes and the unchanged startup contract (ST-08). If capture equivalence is unproved, keep the incumbent startup. ✅ (completed: 2026-12-11 15:07; Public isolate verifies frozen ST-08 3/3, five exact paired source records and a strict 974-code-byte image with unchanged 371-byte startup and excluded modes. Ten reached refusals and both terminal fault controls pass.)
 - [!] 3.2.3 Reclose admitted Room winners through the existing final proof and placement gate and retain approved predecessor recipes. Require the exact parent AR-12/29 production decision before implementing `main → finishRoom`; only proof and pricing may proceed without it. 🚫 (Blocked: No admitted complete-PRG win; terminal experiment not proved or approved under parent AR-12/29.; 2026-12-11 12:39)
 
 ### Session 3.3 — Exact behavior, private evidence and protected checks
 
-- [~] 3.3.1 Qualify the acquisition hash with both carry/status cases and returning `RESTORE` before/during scoped ownership. Separately replay the explicit M1 `size` build against its source oracle and retain the M1 `none` control. After independent proof obtain exact approval for applicable pin updates and verify the protected checks before promotion. ⏳ (implemented: 2026-12-11 22:27; User approved AR-P15. The three exact protected assertion changes are applied in isolation; independent diff review and affected verification are in progress.)
+- [x] 3.3.1 Qualify the acquisition hash with both carry/status cases and returning `RESTORE` before/during scoped ownership. Separately replay the explicit M1 `size` build against its source oracle and retain the M1 `none` control. After independent proof obtain exact approval for applicable pin updates and verify the protected checks before promotion. ✅ (completed: 2026-12-11 22:35; Exact hash qualifies in the carry/RESTORE, CIA2 publication/removal and CIA1 IRQ probes, with explicit M1 size/none controls. The exact AR-P15 diff was reviewed; all 21 affected host tests, 2687 compiler tests and 22 serial controls passed.)
 - [x] 3.3.2 Qualify the actual bounds-off Boing Ball `size` winner, recording the late publication route or its refusal/fallback and replaying the published bytes. Apply only exact approved oracle changes after independent qualification; verify the protected checks before promotion. ✅ (completed: 2026-12-11 17:17; Exact AR-P13 pin diff independently cleared. Affected gate passes: 2845 compiler tests, 118 host, 6 serial VICE; build/typecheck and source identities match. The exact candidate separately passed 100 ordered checkpoints and retained NMI on both arms. Promoted 974 B with unchanged startup.)
 - [!] 3.3.3 On the exact public Room hash, replay startup, drawing, wrap, win and the applicable same-wait cadence controls. Qualify independently before requesting exact changes to applicable winner or shape pins; run the protected checks before promotion. Bounded reductions can qualify while room parity remains open. 🚫 (Blocked: Room remains 1189 versus 1106 B; no eligible final hash or same-wait cadence receipt.; 2026-12-11 12:39)
 

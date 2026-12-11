@@ -10,7 +10,11 @@ import type { BindingId } from "../frontend/semantic-types.js";
 import type { FixedLoopFacts } from "../semantic/fixed-loop-facts.js";
 import { deriveFixedLoopFacts, fixedLoopValueBounds } from "../semantic/fixed-loop-facts.js";
 import { instructionAccessEnvelope } from "../machine/nmos6510-access.js";
-import { machineSuccessors as targets, semanticSuccessors } from "../machine/lower-control.js";
+import {
+  bindingLabel,
+  machineSuccessors as targets,
+  semanticSuccessors,
+} from "../machine/lower-control.js";
 import {
   literalResolver,
   ordinalBoundResolver,
@@ -59,6 +63,177 @@ import {
 } from "./size-observer-raw-read-cycle.js";
 
 export type { ResidualEffectsResult } from "./size-observer-raw-layout.js";
+
+/** Match one plain immediate load without relying on its source association. */
+function clearLoad(instruction: MachineInstruction | undefined, opcode: string, value: number) {
+  return (
+    instruction?.opcode === opcode &&
+    instruction.mode === "immediate" &&
+    instruction.operand?.kind === "immediate" &&
+    instruction.operand.value === value
+  );
+}
+
+/**
+ * Close the one placed wraparound construction before allowing its arithmetic
+ * base to overlap code. Start and termination establish Y=$F6..$FF; the bus
+ * decoder then checks each discarded read and each actual destination separately.
+ */
+function wrappingResultClear(
+  input: FinalObserverInput,
+): MachineInstruction | ResidualFailure | null {
+  const facts = input.candidate.lowered.program.storageSelection?.sourceFacts;
+  const owner = facts?.wrappingResultClear;
+  if (facts === undefined || owner === undefined) return null;
+  const reject = (reason: string) => failure("rejected", reason, owner.source);
+  const profile = input.checked.profile;
+  const source = input.checked.program;
+  const [route] = source.interruptRoutes ?? [];
+  const context = source.interruptContextAnalysis;
+  const savedLinks = [...(context?.bindings.values() ?? [])];
+  const callback = source.semantic.functions.find(({ id }) => id === route?.handler);
+  const [handler] = callback?.blocks ?? [];
+  // The only generated asynchronous route is installed after the clear. Before
+  // that installation the selected KERNAL profile supplies the stock prior owner.
+  if (
+    profile.id !== "c64-pal-prg-kernal-6581" ||
+    input.reference.kind !== "feasible" ||
+    source.interruptOwnership?.diagnostics.length !== 0 ||
+    source.interruptRoutes?.length !== 1 ||
+    route?.variant.id !== "c64_kernal_nminv_chain" ||
+    context?.diagnostics.length !== 0 ||
+    savedLinks.length !== 1 ||
+    savedLinks[0]!.captures.length === 0 ||
+    savedLinks[0]!.captures.some(
+      (capture) =>
+        capture.predecessor !== "stock:nmi" ||
+        capture.entry.route.installation !== route.installation ||
+        capture.entry.tail !== savedLinks[0]!.requestId,
+    ) ||
+    !owner.blocks.some(({ operations }) => operations.includes(route.installation)) ||
+    callback?.blocks.length !== 1 ||
+    handler?.terminator.kind !== "return" ||
+    handler.operations.some(
+      ({ kind }) =>
+        kind !== "constant" && kind !== "convert" && kind !== "store" && kind !== "memory-write",
+    )
+  )
+    return reject("Wrapping result clear lacks its sole scoped cooperative interrupt route");
+
+  const found = input.candidate.shared.layout.program.functions.filter(
+    (fn) => fn.sourceFunction === owner.id,
+  );
+  const [fn] = found;
+  const [entry, loop, tail] = fn?.blocks ?? [];
+  const result = facts.functions.get(owner)?.storage?.result?.origin.place;
+  const label = result === undefined ? undefined : bindingLabel("global", result.root);
+  const home = input.candidate.shared.layout.intervals.find(({ id }) => id === label);
+  const [store, advance] = loop?.instructions ?? [];
+  const [restoreY, quality, qualityStore, save, mask] = tail?.instructions ?? [];
+  const operand = store?.operand;
+  const last = qualityStore?.operand;
+  if (
+    found.length !== 1 ||
+    fn === undefined ||
+    !entry ||
+    !loop ||
+    !tail ||
+    entry.label !== owner.entry ||
+    entry.origin === undefined ||
+    loop.origin === undefined ||
+    tail.origin === undefined ||
+    fn.origin !== entry.origin ||
+    entry.instructions.length !== 2 ||
+    !clearLoad(entry.instructions[0], "lda", 0) ||
+    !clearLoad(entry.instructions[1], "ldy", 0xf6) ||
+    entry.terminator.kind !== "fallthrough" ||
+    entry.terminator.target !== loop.label ||
+    loop.origin !== entry.origin + 4 ||
+    loop.instructions.length !== 2 ||
+    store?.opcode !== "sta" ||
+    store.mode !== "absolute-y" ||
+    operand?.kind !== "label" ||
+    operand.label !== label ||
+    operand.offset !== -0xf6 ||
+    operand.addressByte !== undefined ||
+    operand.transform !== undefined ||
+    operand.addressTransform !== undefined ||
+    advance?.opcode !== "iny" ||
+    advance.mode !== "implied" ||
+    advance.operand !== null ||
+    loop.terminator.kind !== "branch" ||
+    loop.terminator.opcode !== "bne" ||
+    loop.terminator.target !== loop.label ||
+    loop.terminator.fallthrough !== tail.label ||
+    tail.origin !== loop.origin + 6 ||
+    (loop.origin & 0xff00) !== (tail.origin & 0xff00) ||
+    !clearLoad(restoreY, "ldy", 7) ||
+    !clearLoad(quality, "lda", 2) ||
+    qualityStore?.opcode !== "sta" ||
+    qualityStore.mode !== "absolute" ||
+    last?.kind !== "label" ||
+    last.label !== label ||
+    last.offset !== 10 ||
+    last.addressByte !== undefined ||
+    last.transform !== undefined ||
+    last.addressTransform !== undefined ||
+    save?.opcode !== "php" ||
+    save.mode !== "implied" ||
+    save.operand !== null ||
+    mask?.opcode !== "sei" ||
+    mask.mode !== "implied" ||
+    mask.operand !== null ||
+    home === undefined ||
+    (home.kind !== "bss" && home.kind !== "global") ||
+    home.end !== home.start + 10 ||
+    home.start - 0xf6 < profile.packager.residentStart ||
+    home.end > profile.packager.residentEnd
+  )
+    return reject("Wrapping result clear lacks its exact placed construction and status exit");
+
+  const program = input.candidate.shared.layout.program;
+  if (
+    [program.startup, ...program.functions].some(({ blocks }) =>
+      blocks.some(
+        (block) =>
+          (block !== entry &&
+            block !== loop &&
+            targets(block).some((next) => next === loop.label || next === tail.label)) ||
+          block.instructions.some(
+            ({ operand }) =>
+              operand?.kind === "label" &&
+              (operand.label === loop.label || operand.label === tail.label),
+          ),
+      ),
+    )
+  )
+    return reject("Wrapping result clear has an additional entry");
+
+  const labels = new Map([[operand.label, home.start]]);
+  for (let index = 0xf6; index <= 0xff; index += 1) {
+    const accesses = instructionAccessEnvelope({
+      cpu: profile.cpu,
+      instruction: store,
+      pc: loop.origin,
+      labels,
+      index: { start: index, end: index },
+    });
+    const writes = accesses?.filter(({ kind }) => kind === "write");
+    const expected = home.start + index - 0xf6;
+    if (
+      accesses === null ||
+      !accesses.every(({ ranges }) => ranges.every(admittedRawRam)) ||
+      !accesses.some(({ role }) => role === "dummy") ||
+      writes?.length !== 1 ||
+      writes[0]?.role !== "data" ||
+      writes[0].ranges.length !== 1 ||
+      writes[0].ranges[0]?.start !== expected ||
+      writes[0].ranges[0].end !== expected
+    )
+      return reject("Wrapping result clear has an unproved effective write or discarded read");
+  }
+  return store;
+}
 
 /** Profiles qualified for this normal-RAM/startup proof; other targets retain generic fallback. */
 const RAW_RAM_PROFILES = new Set([
@@ -1153,8 +1328,12 @@ export function validateResidualEffects(input: FinalObserverInput): ResidualEffe
   const loops = new Set(
     [...(facts?.functions.values() ?? [])].flatMap((packet) => packet.objects.rangeObservers),
   );
-  const composition = validateComposedLowByte(input);
+  const wrappedWrite = wrappingResultClear(input);
+  if (wrappedWrite !== null && "reason" in wrappedWrite) return wrappedWrite;
+  const composition = validateComposedLowByte(input, wrappedWrite ?? undefined);
   if (composition !== null && "kind" in composition) return composition;
+  if (wrappedWrite !== null && composition === null)
+    return failure("rejected", "Wrapping result clear lacks the composed source and entry proof");
   const selected = composition?.loops ?? validateSelectedLoops(input);
   if ("kind" in selected) return selected;
   const remaining =

@@ -88,6 +88,7 @@ function entries(
   input: FinalObserverInput,
   view: Body["view"],
   selected: ReadonlySet<BindingId>,
+  wrappedWrite?: MachineInstruction,
 ): boolean {
   const program = view.shared.layout.program,
     all = [program.startup, ...program.functions];
@@ -184,6 +185,9 @@ function entries(
             : NaN;
         for (const [owner, bytes] of protectedCode)
           if ((address !== null && bytes.has(address)) || bytes.has(symbol)) {
+            // Its placed footprint has already proved that the indexed base
+            // cannot be used as an entry and the actual writes reach only data.
+            if (instruction === wrappedWrite) continue;
             if (!(instruction.opcode === "jsr" && target === owner && call !== undefined))
               return false;
           }
@@ -587,11 +591,13 @@ function bottomTested(elided: boolean | undefined, loop: FixedLoopFacts, after: 
  * Close the composed memory-counter class without widening the legacy five-role proof.
  * Source range values and machine changes remain distinct from atomic acceptance.
  * @param input One checked source and actual reference/selected construction pair.
+ * @param wrappedWrite The one placed indexed write already proved by the result-clear observer.
  * @returns Null outside this class, a failed obligation, or jointly closed loop premises.
  * @example const composition = validateComposedLowByte(input);
  */
 export function validateComposedLowByte(
   input: FinalObserverInput,
+  wrappedWrite?: MachineInstruction,
 ): LowByteComposition | ResidualFailure | null {
   const facts = input.candidate.lowered.program.storageSelection?.sourceFacts;
   if (
@@ -862,9 +868,8 @@ export function validateComposedLowByte(
     [...required].some((loop) => !loops.has(loop))
   )
     return reject("Composed induction group is partial");
-  for (const view of [beforeView, afterView])
-    if (!entries(input, view, owners))
-      return reject("Composed counter has an unrecorded code entry");
+  if (!entries(input, beforeView, owners) || !entries(input, afterView, owners, wrappedWrite))
+    return reject("Composed counter has an unrecorded code entry");
   const protectedRanges: StorageRange[] = [];
   for (const [source, changes] of functions) {
     for (const counter of changes.counters.values()) {

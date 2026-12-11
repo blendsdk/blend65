@@ -365,9 +365,14 @@ describe.each(sourceLibraryProfiles)("acquisition optimizer output on %s", (prof
     expect(writes.slice(-2)).toEqual([0xdc02, 0xdc03]);
     expect(cia1ReadModifyWrites(acquisition)).toEqual([]);
 
-    const branch = conditionalBranchIndex(acquisition);
+    // On PAL/6581 the snapshot clear branches before the status save, while
+    // the timer-availability decision occurs after it.
+    const branchSearchStart =
+      profile === "c64-pal-prg-kernal-6581" ? acquisition.search(/^[ \t]+php[ \t]*$/imu) : 0;
+    expect(branchSearchStart, "start of timer guard search").toBeGreaterThanOrEqual(0);
+    const branch = conditionalBranchIndex(acquisition.slice(branchSearchStart));
     expect(branch).toBeGreaterThanOrEqual(0);
-    expect(cia1Accesses(acquisition.slice(0, branch))).toEqual([
+    expect(cia1Accesses(acquisition.slice(0, branchSearchStart + branch))).toEqual([
       { operation: "read", address: 0xdc0e },
       { operation: "read", address: 0xdc0f },
     ]);

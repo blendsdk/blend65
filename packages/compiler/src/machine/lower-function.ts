@@ -83,6 +83,7 @@ import {
 import { lowerAggregatePlaceCopyLoop } from "./lower-aggregate-copy.js";
 import {
   appendConstantConstruction,
+  lowerWrappingResultClear,
   tryAppendFixedResultByteArray,
 } from "./lower-aggregate-members.js";
 import { canUseByteFillLoop, lowerAggregateByteFillLoop } from "./lower-aggregate-fill.js";
@@ -364,6 +365,11 @@ export function lowerFunction(
   const sourceFunction = input.program.semantic.functions.find(
     (candidate) => bindingIdentityKey(candidate.id) === bindingIdentityKey(owner),
   );
+  const wrappingClear =
+    sourceFunction !== undefined && input.sourceFacts?.wrappingResultClear === sourceFunction
+      ? sourceFunction
+      : undefined;
+  let loweredWrappingClear = false;
   const blocks =
     sourceFunction !== undefined &&
     originalBlocks === sourceFunction.blocks &&
@@ -739,6 +745,26 @@ export function lowerFunction(
       precedingSite = operation;
       precedingInstructions = currentInstructions.length;
       precedingBlocks = loweredBlocks.length;
+      if (
+        wrappingClear !== undefined &&
+        operation.kind === "cpu-control" &&
+        operation.control === "asm_php" &&
+        block.id === wrappingClear.entry &&
+        currentLabel === block.id &&
+        loweredBlocks.length === 0
+      ) {
+        const clear = lowerWrappingResultClear(currentInstructions, currentLabel, state);
+        if (clear === null)
+          throw loweringFailure(
+            "Selected wrapping result clear does not match the entry prefix",
+            operation.span,
+          );
+        loweredBlocks.push(...clear.blocks);
+        currentLabel = clear.continuation;
+        currentInstructions = [...clear.pending];
+        state.aggregateAddressCache = null;
+        loweredWrappingClear = true;
+      }
       if (spriteCoordinates.skip.has(operation)) continue;
       const spriteCoordinate = spriteCoordinates.stores.get(operation);
       if (spriteCoordinate !== undefined) {
@@ -1315,6 +1341,11 @@ export function lowerFunction(
     semanticExitLabels.set(block.id, currentLabel);
     aggregateAddressCacheAtExit.set(block.id, state.aggregateAddressCache);
   }
+  if (wrappingClear !== undefined && !loweredWrappingClear)
+    throw loweringFailure(
+      "Selected wrapping result clear did not reach its status save",
+      wrappingClear.source,
+    );
   appendMergeCopies(state, loweredBlocks, semanticExitLabels);
   if (boundsStopSource !== null) {
     loweredBlocks.push(

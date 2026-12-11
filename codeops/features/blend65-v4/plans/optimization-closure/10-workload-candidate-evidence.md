@@ -320,7 +320,27 @@ PAL/6581 bounds-off `size`:
 |---|---|
 | `test/rd08/optimizer-exact-output.impl.test.ts:55–58` acquisition payload and hash | Set the payload to 881 and the digest to `af529aaad73af3aecb0a5314571ecef340d0e5b6fa8301ca95c7a512ad2fb3fb`. Keep every other pin. |
 | `test/rd05/input-acquisition-construction.spec.test.ts:68–106` pre-status shape | Keep the 914-byte payload ceiling. Resolve the real routine entry and stored `saved` object through published symbols. Assert its exact 19-byte prefix through `PHP; SEI`: `A9 00 A0 F6 99 <base >base C8 D0 FA A0 07 A9 02 8D <quality >quality 08 78`, where `base = saved - $F6` and `quality = saved + 10`. Check that the branch's fallthrough PC and target lie on the same page. This replaces the unrolled-prefix assertions only. |
-| `test/rd08/optimizer-acquisition-output.spec.test.ts:368–373` timer guard locator | On PAL/6581, locate the first branch after the first `PHP`; keep collecting the complete pre-branch prefix from routine entry. The expected two control reads and every other MMIO assertion stay identical. Other profiles still select the first branch from routine entry. |
+| `test/rd08/optimizer-acquisition-output.spec.test.ts:368–373` timer guard locator | On PAL/6581, locate the first conditional branch after the first `PHP`; keep collecting the complete pre-branch prefix from routine entry. The expected two control reads and every other MMIO assertion stay identical. Other profiles still select the first branch from routine entry. |
+
+[AR-P15](00-ambiguity-register.md#ar-p15-runtime--t-145-protected-first-slice-assertions)
+approved those three replacements. The independent oracle reviewer
+cleared the applied assertions against the exact approval. All 21 affected
+integration tests in the five selected files passed, including the
+unchanged additive budget and four-profile saved-query controls.
+The unchanged M1 `none` test passed under `vitest.vice.config.ts`.
+The applied protected file digests are:
+
+| File | SHA-256 |
+|---|---|
+| `test/rd05/input-acquisition-construction.spec.test.ts` | `a043a11ec35de1788de1852d7a0214fb8aa9973eb26fed54ccdd6f978ecdedbb` |
+| `test/rd08/optimizer-exact-output.impl.test.ts` | `323512c68dd725b7d95fabafff6d325bad05d8246308ada3645a4666bb9fee0d` |
+| `test/rd08/optimizer-acquisition-output.spec.test.ts` | `9d62dbb907e9048bb5d323b4c6a83fdcf1a8af310b5a1dd924d1739d56977d93` |
+
+The shared worktree's seven compiler files and four test files match
+the verified isolate byte-for-byte, including the frozen additive source.
+Prettier would rewrap the frozen test's outer `test(...)` call and reindent
+its body. The frozen digest takes precedence over that formatting-only
+difference. All other touched source, test and plan files pass Prettier.
 
 ## Boing Ball — shared palette writes
 

@@ -77,6 +77,7 @@ import {
   tryDeadRestoreCandidate,
   tryEarlierSpriteCandidate,
   trySuffixSpriteCandidate,
+  tryWrappingResultClearCandidate,
   validateApplicationCandidateStartup,
 } from "./size-selection.js";
 import type {
@@ -743,6 +744,10 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
       if (candidate.kind === "failure") return { kind: "failure", failure: candidate.failure };
       recordCandidate(candidate);
       if (candidate.kind !== "complete") continue;
+      const wrappingClear = tryWrappingResultClearCandidate(input, candidate.value);
+      if (wrappingClear?.kind === "failure")
+        return { kind: "failure", failure: wrappingClear.failure };
+      if (wrappingClear !== null) recordCandidate(wrappingClear);
       const earlier = tryEarlierSpriteCandidate(input, candidate.value);
       if (earlier?.kind === "failure") return { kind: "failure", failure: earlier.failure };
       if (earlier !== null) recordCandidate(earlier);
