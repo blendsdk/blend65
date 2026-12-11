@@ -61,7 +61,11 @@ deferrals. 🔄 **Executing** as of 2026-12-11
 [public baseline and proof inventory](plans/optimization-closure/08-phase-1-evidence.md)
 is verified. [Proof-unit replay](plans/optimization-closure/09-proof-unit-evidence.md)
 found separate single-trip observation, predicate admission, NMI placement
-and initializer frame boundaries. [Workload pricing](plans/optimization-closure/10-workload-candidate-evidence.md)
+and initializer frame boundaries. The single-trip candidate passed its
+focused host and VICE checks. It is isolated because corrected cycle
+accounting changes both protected input `speed` outputs and the new
+saved-input startup changes CIA2 state restored after a retained NMI.
+[Workload pricing](plans/optimization-closure/10-workload-candidate-evidence.md)
 has measured acquisition and Boing Ball assembly contrasts. No original
 workload owner has closed.
 

@@ -130,6 +130,16 @@ contrast links at 1,185 bytes, but does not yet prove incoming flags,
 unchanged retained-route observations or final runtime. It is not a
 production proposal and does not request parent AR-12/29.
 
+A fresh strict link on the unchanged shared compiler confirms the
+sole emitted call is `LDA #$05; STA $D020; JSR finishRoom` at `$09D0`;
+the terminal entry is at `$0CA0`. The last border write leaves Z
+clear and the terminal body starts with a flag-preserving `NOP`.
+That supplies the ordinary-path flag premise for the proposed `BNE`.
+It does not prove that the linked relocation carries that premise
+at every entry or that the stock interrupt route cannot observe the
+missing frame. The public incumbent remains 1,189 B, SHA-256
+`596269879d3dd106bdcbc491af7b4112e9aa986412877f98d46cdedc3464d477`.
+
 In the separate ordinary `movePlayer` control route, the
 `CMP #$1D; BCS` leaves C clear when the increment at `$0AB6` is reached.
 `INC` preserves C, so strict ACME accepts `BCC` bytes `90 E3` at `$0AB8`

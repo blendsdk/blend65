@@ -134,8 +134,149 @@ separate `function main(): void { poke($C000, 7); }` `size` build the
 same contrast changes the report from 66–121 to 122–124 on identical
 PRG bytes, SHA-256
 `612cc054966586e331a220cecb26eac05bc8a8350965790bca77582dc84e7b76`.
-The isolated draft does not contain the contrast. See
+The contrast was a load-time probe with no source edit. See
 [AR-P10](00-ambiguity-register.md#ar-p10-runtime--t-119-sequential-cycle-accounting).
+
+With the approved AR-P10 production code applied in the isolated
+checkout, both public `size` builds again matched strict ACME byte for
+byte. The 114-byte single-trip PRG retained its SHA-256 and reported
+153–155 clocks; the 91-byte no-loop control retained its SHA-256 and
+reported 122–124. Each range matched the selected candidate's exact
+cost vector, with the expected `mixed:compact-looped` and
+`original:compact-looped` recipes respectively.
+The compiled cycle walker also reports 12–13 for a direct fallthrough
+to a restoration block, 15–16 for the same path via a three-cycle
+unconditional jump, and `unknown` when the jump target is missing.
+
+Final isolated `yarn typecheck` and the affected build passed. The
+compiler machine/service slice passed 2,693 tests with two existing
+skips. The eight public integration files passed 108 of 109 tests,
+including both new evidence assertions, the four single-trip shape
+cases and 13 Gap B host controls. The failure is the existing
+PAL/6581 saved-input `speed` payload pin: 809 versus 701 loaded
+bytes. The test stops there, before its acquisition `balanced` and
+`speed` checks. Both input `size` identities and the separate Boing
+Ball, acquisition-construction and NMI host controls passed.
+
+The affected runner stopped before the VICE tier. A separate serial
+invocation on the identical isolated candidate passed 6/6: the five
+single-trip cases (including active ordinary `size` and displaced
+`balanced` paths) and the existing eight-trip Gap B fill.
+`VICE-verified / hardware-unverified`. Static fix-only re-review
+cleared the cycle and debug changes, but the saved-input pin blocks
+promotion.
+
+The candidate remains in `optimization-single-trip-proof`. The final
+production-and-specification diff (tracked compiler binary diff
+followed by no-index additions for the host, evidence and VICE specs)
+has SHA-256
+`fa27088c27e32036d7f85bb602be1f0ddc603536a9d844ac31d2115584d7a028`.
+Both approved test digests and all 22 shared input/oracle digests
+were rechecked. The shared protected test has no edit.
+
+### Input ranking after AR-P10
+
+A paired public PAL/6581 build changed only the two unconditional-edge
+accounting cases at load time. All eight published PRGs matched
+independent strict ACME. The previous edge accounting matched both
+protected `speed` counts, and the corrected edge accounting changed
+both `speed` winners. `balanced` retained the compact-looped bytes
+for both inputs. The affected integration check independently retained
+both `size` pins.
+
+| Caller | Compact-looped payload / resident | Compact-unrolled `speed` payload / resident | Corrected reported cycle ranges, looped → unrolled |
+|---|---:|---:|---:|
+| Saved | 701 / 746 B | 809 / 854 B | 657–7,073 → 497–6,835 |
+| Acquisition | 935 / 983 B | 1,060 / 1,108 B | 671–7,492 → 511–7,254 |
+
+Both use the Closed `mixed` recipe. ZP stays at 14 B and scratch at
+zero. Generated stack stays at 5 B for saved and 6 B for acquisition.
+These are reported path ranges, not independently proved worst-case
+times. The previous edge accounting reported 51–7,070 and 51–7,486
+for the two looped images. The displaced startup policies trade
+108 and 125 loaded bytes for lower reported cycle bounds. The
+`speed` selector is still cycle-first; the mode's comparison policy
+was not changed.
+
+| Caller | Incumbent PRG SHA-256 | New isolated `speed` PRG SHA-256 |
+|---|---|---|
+| Saved | `0dcf3b28e8c7733734358c463ac9cffa7583a0c3164ad023da53dfc19deca8ec` | `b11444955731fc90927b4006d9351c9bd175cf42826d055f49551591ae0a3855` |
+| Acquisition | `761eb2bb4e87fed84d336d3f57a5218e5dbd07797e09f81e5846dcd2bcf5eefc` | `41bdc97bb9193a8bde57bffaa5ea3c490e05df6da9e1df02c05fa3a32aaf7a6a` |
+
+A separate walker probe still reports 2–8 for `BNE` over one `NOP`
+to a same-page return. The linked shape's two nominal paths are
+3 + 6 = 9 and 2 + 2 + 6 = 10 clocks. The conditional transfer also
+runs in sequence with its chosen successor; its accounting was
+explicitly outside AR-P10. This probe establishes a remaining lower
+and upper bound defect in the general walker. A read-only contrast
+added both bounds of the conditional transfer to the joined successor
+range. It enclosed the microprobe's two paths (8–11) and left both
+PAL/6581 `speed` winners byte-identical. Its reported ranges were
+673–7,213 → 513–6,975 for saved and 697–7,641 → 537–7,403 for
+acquisition. This is a conservative contrast, not an exact
+branch-cost correction or a worst-case proof.
+
+On the two exact saved-input hashes, one serialized PAL/6581 replay
+per image checked all 11 snapshot bytes, closed DELETE and open
+joystick result bytes, no device access in the saved work, no snapshot
+rewrite after the copy, and stack/status through the SYS return.
+With VIC DMA and external interrupts disabled for this timing probe,
+observed clocks were **1,847 → 1,662**: startup 291 → 200, work
+1,283 → 1,281, and restore 273 → 181. The 185-clock saving on this
+input is genuine. It does not prove a worst-case advantage or
+preserved behavior under all retained interrupt arrivals.
+`VICE-verified / hardware-unverified`.
+
+The two exact acquisition hashes passed four serial PAL/6581 replays:
+one all-high scan and one timer-output refusal for each image. The
+normal path preserved the 14 ordered CIA1 reads, the 15 writes
+including direction restoration, the quality-0 snapshot and both
+open inputs. The refusal read the two timer controls, issued no
+CIA1 writes and returned ten zero bytes, quality 2 and two uncertain
+inputs. SYS status and stack, and CIA1 direction, were restored.
+
+| Acquisition path | CompactLooped complete clocks | CompactUnrolled complete clocks | Work-only clocks, looped → unrolled |
+|---|---:|---:|---:|
+| All-high scan | 1,250 | 1,153 | 771 → 858 |
+| Timer refusal | 725 | 541 | 246 → 246 |
+
+Startup plus restore fell from 479 to 295 clocks in both cases.
+The normal work grew by 87 clocks, so its end-to-end gain is 97
+clocks. This replay used the same masked timing setup as saved and
+did not exercise a returning `RESTORE`. It is not the independent
+T-145 expert-parity or carry/retained-NMI gate.
+
+#### Retained NMI rejects the new saved-input startup
+
+A separate two-run PAL/6581 replay loaded both exact saved PRGs.
+The no-hook caller retained an existing NMINV owner outside compiler
+storage. At the same SYS entry checkpoint, CIA2 DDRA started at `$A7`
+and a one-shot CIA2 timer with latch 70 requested NMI. The owner
+acknowledged `$81`, cleared DDRA bit 5, returned to the stacked PC,
+and preserved A/X/Y, represented P and SP. The NMINV link and both
+input answers survived.
+
+| Saved image | DDRA capture instruction | NMI return PC | Completed capture slot | DDRA after SYS return |
+|---|---:|---:|---:|---:|
+| CompactLooped incumbent | `$0825` | `$0839` | `$0ACD = $A7` | `$A7` |
+| CompactUnrolled `speed` | `$0866` | `$0842` | `$0B39 = $87` | `$87` |
+
+The same retained event hits after the incumbent capture and before
+the new capture. Both images faithfully restore their own saved value;
+the values differ. This is a reached compatibility refusal, not a byte
+pin that can be updated to admit the candidate. It applies to this
+saved/no-hook witness. The acquisition image uses a different entry
+contract; this test does not claim an independent retained vector
+owner is permitted there. See
+[AR-P11](00-ambiguity-register.md#ar-p11-runtime--protected-input-speed-selections).
+`VICE-verified / hardware-unverified`.
+
+The bounded change keeps the fixed-loop selection source and indexed
+observer tests together. The producer's scheduling, emitted control
+operations and final proof share one per-function state. The test
+mutations share the same private source-to-placement helpers and
+exercise one observer contract. This change introduces no independent
+owner to justify splitting either file.
 
 ## Cross-join physical placement contrast
 

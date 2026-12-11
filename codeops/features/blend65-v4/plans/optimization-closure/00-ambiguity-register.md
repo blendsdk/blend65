@@ -201,7 +201,7 @@ VICE test correction in AR-P4.
 
 ### AR-P10 (runtime) — T-119 sequential cycle accounting
 
-**Reserved; scope approval pending.** AR-P9 restores the upper bound
+**Approved by the user on 2026-12-11.** AR-P9 restores the upper bound
 from 101 to 155 clocks and fixes debug attribution. The lower bound
 remains 100: `entry-path-cycles.ts` combines a fallthrough or jump and
 its successor as alternative paths, choosing the lesser of their
@@ -210,13 +210,36 @@ reports 153–155 clocks on the same single-trip PRG. A separate public
 program with no loop changes from 66–121 to 122–124 nominal clocks on
 identical bytes, so this is not limited to completed loops.
 
-**Recommended exact scope addition:** permit `walkTerminator` in
+**Exact approved scope:** update `walkTerminator` in
 `packages/compiler/src/services/entry-path-cycles.ts` to add both
 bounds for structured fallthrough and unconditional jump edges.
 Keep an unproved successor unknown and leave conditional branch and
 counted-loop handling outside this change. Verify the approved public
 specification, the separate no-loop control and affected candidate
 ranking and protected output identities. Re-review before promotion.
+
+### AR-P11 (runtime) — Protected input `speed` selections
+
+**Current candidate refused; keep both existing pins.** AR-P10 changes the PAL/6581
+saved and acquisition `speed` winners from CompactLooped to
+CompactUnrolled. Strict assembly confirms the loaded payloads change
+from 701 to 809 B and from 935 to 1,060 B. Both `size` and `balanced`
+identities are preserved. The masked timing replays observe fewer
+clocks on the new images, but the saved caller's no-hook entry also
+admits the retained NMI route. The same returning NMI changes the
+new image's completed CIA2 DDRA capture and SYS-restored value from
+`$A7` to `$87`. See the [paired ranking evidence](09-proof-unit-evidence.md#input-ranking-after-ar-p10).
+
+Do not promote this pair or request replacement oracle counts. The
+smallest next design is an admission proof at the existing startup
+candidate boundary: verify that changing startup form preserves the
+observable capture and restore contract before the cost selector may
+compare it. A refusal must retain the qualified predecessor without
+changing the cycle-first `speed` rule or feeding the selector the
+old cycle values. Keep the saved no-hook and acquisition stock-prior
+entry contracts distinct. The exact producer and write set require
+separate scope approval. Any general conditional cost correction
+is also separate from AR-P10.
 
 ## Coverage Map
 
