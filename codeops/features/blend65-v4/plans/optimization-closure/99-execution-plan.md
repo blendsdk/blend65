@@ -1,9 +1,9 @@
 # Execution plan: optimization closure
 
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-11
-> **Progress**: 0/33 tasks (0%)
-> **Status**: Plan preflighted; execution admission pending
+> **Last Updated**: 2026-12-11 11:44
+> **Progress**: 1/33 tasks (3%)
+> **Status**: Executing — Phase 1 baseline and proof inventory
 > **CodeOps Artifact Schema**: 1
 
 ## Implementation Phases
@@ -38,10 +38,12 @@
 ## Phase 1 — Rebaseline and resolve concrete dependencies
 
 > **Reasoning**: high — current identities, inherited oracles and first refusals
+> **Phase baseline tree**: `a944955700421a2c7d22f881320bc6e57f8ba488`
+> **Scope**: Strict; Phase 1 changes are limited to this plan's result, checklist and review records, plus the active feature roadmap. Public builds and disposable probes use task-owned scratch. The shared file-size registry is checked at phase exit if a source owner is affected.
 
 ### Session 1.1 — Public baselines and initial packets
 
-- [ ] 1.1.1 Build/typecheck the pinned tree. Inventory input/source, tool versions, active modes/VICE cases and frozen oracle digests in a plan-local result record; verify ST-12 and separate public failure classes.
+- [x] 1.1.1 Build/typecheck the pinned tree. Inventory input/source, tool versions, active modes/VICE cases and frozen oracle digests in a plan-local result record; verify ST-12 and separate public failure classes. ✅ (completed: 2026-12-11 11:44; Forced build/typecheck pass; 19 compiler and 3 integration boundary checks; both public failure probes retain last-good output; all 22 input and oracle hashes verified.)
 - [ ] 1.1.2 Rebuild the saved/acquisition frontier across the four cooperative profiles, including the T-145 expert comparator. Record ST-06/07 against both historical budgets and wider proof obligations. Create the [DEF-16 original guard map](03-02-workload-closure.md#def-16--current-whole-input-closure) before shared changes, including the loop-bearing ST-23 evidence and the applicable attempt-bound authority.
 - [ ] 1.1.3 Reproduce current Boing Ball and Room complete artifacts, identify the exact expert contracts, reproduce the retained-capture refusal and run the isolated Room byte gate — parent ST-10. Keep its baseline result separate from the Room cadence receipt (parent 7.3.3/AR-7).
 - [ ] 1.1.4 Reproduce the first live blocker or a current passing result for each [proof unit](03-01-proof-units.md). For #133 prove the positive's actual three-byte `JMP` or keep the unit blocked. Record the owner, exact proposed paths, target/excluded modes, named candidate-active serial witnesses, unchanged controls, dependencies and the [known protected pins](03-02-workload-closure.md#candidate-packet-and-known-protected-pins). Do not classify a historical refusal as reproduced when selection fails earlier.

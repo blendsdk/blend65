@@ -1,7 +1,7 @@
 # Blend65 v4 optimization closure
 
 > **Feature**: Blend65 v4 generated-code optimization
-> **Status**: Plan preflighted — execution admission pending
+> **Status**: Executing — Phase 1 baseline and proof inventory
 > **Created**: 2026-12-11 10:24
 > **Implements**: blend65-v4/T-119, blend65-v4/T-133, blend65-v4/T-135, blend65-v4/T-145, blend65-v4/T-152, blend65-v4/T-155, blend65-v4/T-168, blend65-v4/T-304
 > **Deferral owners**: DEF-16 and DEF-21 (mapped in the requirements; the progress parser recognizes `T-*` but not `DEF-*`)
@@ -54,6 +54,7 @@ placement search, inliner, evidence schema, runtime or test harness.
 | [Testing strategy](07-testing-strategy.md) | Independent specification cases and commands |
 | [Execution plan](99-execution-plan.md) | Dependencies, checkpoints and sole task-progress checklist |
 | [Preflight report](00-preflight-report.md) | Findings, corrections, independent rescan and the audited revision |
+| [Phase 1 evidence](08-phase-1-evidence.md) | Pinned public baselines, original guard map and proof-unit admission inputs |
 
 ## Specialist Agents
 
