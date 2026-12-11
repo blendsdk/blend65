@@ -96,6 +96,15 @@ one store to `$02` and two preserved neighbors, and reached the restore
 entry at `$085F`. The separate `none` control reconciled at 254 bytes.
 The original frozen VICE observation point still requires its own ruling.
 
+The independent correctness reviewer received the complete zero-context
+diff inline against `3af2c117` (seven tracked files and both new specs).
+The isolated checkout's diff SHA-256 is
+`297c000b1a1a1fe5c9796d956de145d4c6df41a7e39255401ea8601b88fafad6`.
+The existing implementation suite gained 109 lines with no deletions;
+the two specification hashes match the freeze above. A read-only
+`git apply --check --reverse --unidiff-zero` accepted the packet
+against all nine paths in the isolated checkout.
+
 ## Cross-join physical placement contrast
 
 The independent design review identified eager shared-tail placement as a
