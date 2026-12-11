@@ -1,8 +1,8 @@
 # Execution plan: Ledge Room parity batch
 
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-11 09:06
-> **Progress**: 7/14 tasks (50%)
+> **Last Updated**: 2026-12-11 10:05
+> **Progress**: 12/14 tasks (86%)
 > **CodeOps Artifact Schema**: 1
 
 ## Implementation Phases
@@ -47,25 +47,25 @@
 ### Session 1.3 — Qualification and measured decision
 
 - [x] 1.3.1 Reconstruct and directly replay the exact proposed probe hash; record applicable ST-2–6, proposed ST-8 state mapping, calibrated cadence and price-only limits. Keep compiler-only criteria for phase 2 — [probe graduation](03-01-measurement.md#probe-graduation), `08-batch-measurement.md`. ✅ (completed: 2026-12-11 09:06; Exact B2 hash reconstructed and passed applicable ST-4/5/6; 34 relative branches on-page, two fully IRQ-covered misses, independent receipt review clear.)
-- [!] 1.3.2 Bring one [production decision](03-02-production.md#one-production-decision) backed by the measurement record. Record the exact approved scope and oracle edits, or the no-promotion disposition, in `00-ambiguity-register.md`. 🚫 (Blocked: AR-P1 awaits explicit approval of the 1189 B B2 tuple, exact production paths and existing-oracle edits. Phases 2 and 3 remain pending.; 2026-12-11 09:06)
+- [x] 1.3.2 Bring one [production decision](03-02-production.md#one-production-decision) backed by the measurement record. Record the exact approved scope and oracle edits, or the no-promotion disposition, in `00-ambiguity-register.md`. ✅ (completed: 2026-12-11 09:12; User approved AR-P1: exact B2 tuple and post-qualification oracle edit scope at measurement checkpoint 859fef25.)
 
 ## Phase 2: Approved compiler batches only
 
-> **Phase baseline tree**: recorded after the explicit scope decision
+> **Phase baseline tree**: `0c6adf91f4e0a1537185bac8eb1e3bde9887cb98` (`859fef25`)
 > **Reasoning**: xhigh — source-to-machine and storage proof
 
 ### Session 2.1 — Specification tests
 
-- [ ] 2.1.1 [spec-author] Freeze additive specification witnesses for the exact approved public batches and show RED plus passing controls — exact `*.spec.test.ts` paths from task 1.3.2, [ST-1–8](07-testing-strategy.md#-specification-test-cases).
+- [x] 2.1.1 [spec-author] Freeze additive specification witnesses for the exact approved public batches and show RED plus passing controls — exact `*.spec.test.ts` paths from task 1.3.2, [ST-1–8](07-testing-strategy.md#-specification-test-cases). ✅ (completed: 2026-12-11 09:15; Baseline exact RED: 1196 is not <=1189; the $0700 control passed at 1196 B.)
 
 ### Session 2.2 — Implementation and public GREEN
 
-- [ ] 2.2.1 Implement the approved bounded tuple through the named existing gates; work in approved batch order and keep each exposed candidate fallback ID feasible. Run public GREEN; record actual owner files and closures in the approved implementation packet — [pipeline and refusal](03-02-production.md#existing-pipeline-and-refusal).
+- [x] 2.2.1 Implement the approved bounded tuple through the named existing gates; work in approved batch order and keep each exposed candidate fallback ID feasible. Run public GREEN; record actual owner files and closures in the approved implementation packet — [pipeline and refusal](03-02-production.md#existing-pipeline-and-refusal). ✅ (completed: 2026-12-11 09:27; Public GREEN 2/2; selected drawing tuple 1189 B, $0700 exact observer refusal retains 1196 B, build and typecheck pass.)
 
 ### Session 2.3 — Hardening and batch checkpoint
 
-- [ ] 2.3.1 Reconcile the new public hash to the approved probe. Run linked proof mutations, strict ACME, pin-free serial VICE, local expert comparison, matrix and scoped reviews before any exact approved winner edits — [verification](07-testing-strategy.md#test-slices-and-commands).
-- [ ] 2.3.2 Execute only the approved post-qualification oracle edits; rerun affected integration and active serial VICE on each selected checkpoint. Repeat the ordered sessions for each admitted batch, recording checkpoints locally with the git-commit skill — [production admission](03-02-production.md#batch-checkpoint-and-parity).
+- [x] 2.3.1 Reconcile the new public hash to the approved probe. Run linked proof mutations, strict ACME, pin-free serial VICE, local expert comparison, matrix and scoped reviews before any exact approved winner edits — [verification](07-testing-strategy.md#test-slices-and-commands). ✅ (completed: 2026-12-11 09:32; Exact public hash qualified; 10 observer tests, separate invariant no-publication controls, linked TXA mutation, four scoped independent reviews, strict ACME, matrix and serial VICE.)
+- [x] 2.3.2 Execute only the approved post-qualification oracle edits; rerun affected integration and active serial VICE on each selected checkpoint. Repeat the ordered sessions for each admitted batch, recording checkpoints locally with the git-commit skill — [production admission](03-02-production.md#batch-checkpoint-and-parity). ✅ (completed: 2026-12-11 10:05; Exact AR-P1/P2 oracles independently cleared. Ordered-fill integration 28/28, protected integration 8/8, six active serial VICE cases, and strict ACME on the unchanged 1189 B hash.)
 
 ## Phase 3: Combined artifact verdict
 

@@ -1,9 +1,11 @@
+import type { CpuFacts } from "../target/nmos6510.js";
 import type { SemanticBlock } from "../semantic/operations.js";
 import type { OrderedScreenFill } from "../semantic/ordered-raw-writes.js";
+import { plainImmediate } from "./block-tightening.js";
 import { machineCost, machineInstruction, machineState } from "./lower-control.js";
 import { requestStorage } from "./lower-state.js";
 import type { FunctionLoweringState } from "./lower-state.js";
-import type { MachineBlock, MachineTerminator } from "./machine-types.js";
+import type { MachineBlock, MachineFunction, MachineTerminator } from "./machine-types.js";
 
 /** Storage identities of the two simultaneously live aligned streams. */
 export const SCREEN_FILL_POINTERS = Object.freeze({
@@ -115,4 +117,72 @@ export function lowerPointerScreenFillBlock(
       terminator: jump(body),
     },
   ];
+}
+
+/**
+ * Enter the existing page advance with both high bytes seeded one page early.
+ * The first transfer and later Y wraps then reach the same increment, without
+ * allocating another pointer or duplicating the step.
+ */
+export function shareScreenFillAdvance(
+  functions: readonly MachineFunction[],
+  fills: readonly OrderedScreenFill[],
+  cpu: CpuFacts,
+): readonly MachineFunction[] | undefined {
+  const [fill] = fills;
+  if (fills.length !== 1 || fill?.cells !== 1000) return undefined;
+  const {
+    loop,
+    writes: [screen, color],
+  } = fill;
+  const [owner, ...other] = functions.filter(
+    ({ sourceFunction }) => sourceFunction === loop.function.id,
+  );
+  const setup = owner?.blocks.find(({ label }) => label === loop.header.id);
+  const body = owner?.blocks.find(({ label }) => label === loop.body.id);
+  const wrap = body?.terminator;
+  if (
+    owner === undefined ||
+    other.length !== 0 ||
+    setup?.instructions.length !== 7 ||
+    setup.terminator.kind !== "jump" ||
+    setup.terminator.target !== body?.label ||
+    wrap?.kind !== "branch" ||
+    wrap.opcode !== "beq" ||
+    !plainImmediate(setup.instructions[3], "ldx", screen.base >> 8) ||
+    !plainImmediate(setup.instructions[5], "lda", color.base >> 8)
+  )
+    return undefined;
+  const advance = owner.blocks.find(({ label }) => label === wrap.target);
+  if (advance?.terminator.kind !== "jump" || advance.terminator.target !== body.label)
+    return undefined;
+
+  const earlierPage = (opcode: string, base: number) =>
+    machineInstruction(
+      cpu,
+      opcode,
+      "immediate",
+      { kind: "immediate", value: (base >> 8) - 1 },
+      [],
+      loop.comparison.span,
+    );
+  const bootstrap = Object.freeze({
+    ...setup,
+    instructions: Object.freeze([
+      ...setup.instructions.slice(0, 3),
+      earlierPage("ldx", screen.base),
+      earlierPage("lda", color.base),
+      setup.instructions[6]!,
+    ]),
+    terminator: Object.freeze({ ...setup.terminator, target: advance.label }),
+  });
+  const drawing = Object.freeze({
+    ...owner,
+    blocks: Object.freeze(
+      owner.blocks.flatMap((block) =>
+        block === setup ? [bootstrap, advance] : block === advance ? [] : [block],
+      ),
+    ),
+  });
+  return Object.freeze(functions.map((fn) => (fn === owner ? drawing : fn)));
 }

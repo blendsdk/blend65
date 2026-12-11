@@ -14,7 +14,7 @@ it("reports the removed input stage as unavailable in the public debug locations
   const source = (await readFile(room, "utf8")).replace("module Room", "module Game");
   const { costs, debug } = await buildProfileSource(source, target, "size");
   expect(profileRecords(costs.decisions)[0]?.selectedCandidateId).toMatch(
-    /:frame-(?:compact-prefix:|register-state(?:$|:tight-bodies:memory-unit-updates:call-first-comparisons:actor-publication-reads:held-value-forms:zero-page-residents:resident-initializers:guarded-column-updates:private-floor-carry:frame-win-carry:enemy-reversal-branch:private-byte-arguments:guarded-support:sprite-between-bodies$))/u,
+    /:frame-(?:compact-prefix:|register-state(?:$|:tight-bodies:memory-unit-updates:call-first-comparisons:actor-publication-reads:held-value-forms:zero-page-residents:resident-initializers:guarded-column-updates:private-floor-carry:frame-win-carry:enemy-reversal-branch:drawing-bias-fill:private-byte-arguments:guarded-support:sprite-between-bodies$))/u,
   );
   const stage = profileSpan(source, "let sample: byte = c64.input.readJoystick2();");
   const symbols = profileRecords(debug.symbols);

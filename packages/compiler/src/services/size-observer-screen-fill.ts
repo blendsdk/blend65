@@ -1,7 +1,8 @@
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import type { BindingId } from "../frontend/semantic-types.js";
+import { continuationsIgnoreState } from "../machine/byte-update-continuations.js";
 import { asynchronousWritersPossible } from "../machine/fixed-loop-selection.js";
-import { machineSuccessors } from "../machine/lower-control.js";
+import { BYTE_WINDOW_CHANGED, machineSuccessors } from "../machine/lower-control.js";
 import { SCREEN_FILL_POINTERS } from "../machine/lower-pointer-screen-fill.js";
 import type {
   MachineBlock,
@@ -146,12 +147,12 @@ function pointerFillFailure(
     );
   };
   const [screenWrite, colorWrite] = fill.writes;
-  const [zero, screenLow, colorLow, seedScreen, screenPage, seedColor, colorPage] =
-    setup.instructions;
+  const sharedAdvance =
+    input.candidate.lowered.program.storageSelection?.sourceFacts.drawingBiasFill === true;
+  const [zero, screenLow, colorLow, seedScreen] = setup.instructions;
   // TAY is an exact zero seed only with one incoming edge and a zero
   // accumulator at the end of that predecessor. Stores preserve A.
-  const carriesZero =
-    implied(zero, "tay") &&
+  const oneSetupEntry =
     preheader !== undefined &&
     jumps(preheader, setup.label) &&
     ![...actual.values()].some(
@@ -159,27 +160,44 @@ function pointerFillFailure(
         block !== preheader &&
         block !== setup &&
         machineSuccessors(block).some((label) => reachesLabel(label, setup.label, actual)),
-    ) &&
+    );
+  const carriesZero =
+    implied(zero, "tay") &&
+    oneSetupEntry &&
     immediate(
       preheader.instructions.findLast(({ opcode }) => opcode !== "sta"),
       "lda",
       0,
     );
+  // The shared step has only the seeded first entry and the exact INY wrap
+  // edge. Neither the screen store nor the advance can be entered unseeded.
+  const setupMatches = (body: MachineBlock, advance: MachineBlock) =>
+    sharedAdvance
+      ? setup.instructions.length === 6 &&
+        immediate(seedScreen, "ldx", (screenWrite.base >> 8) - 1) &&
+        immediate(setup.instructions[4], "lda", (colorWrite.base >> 8) - 1) &&
+        zp(setup.instructions[5], "sta", color + 1) &&
+        setup.terminator.kind === "fallthrough" &&
+        setup.terminator.target === advance.label &&
+        advance.terminator.kind === "fallthrough" &&
+        advance.terminator.target === body.label &&
+        oneSetupEntry
+      : setup.instructions.length === 7 &&
+        immediate(seedScreen, "ldx", screenWrite.base >> 8) &&
+        zp(setup.instructions[4], "stx", screen + 1) &&
+        immediate(setup.instructions[5], "lda", colorWrite.base >> 8) &&
+        zp(setup.instructions[6], "sta", color + 1) &&
+        jumps(setup, body.label);
   if (
     work.length !== 4 ||
     advance === undefined ||
     body === undefined ||
     low === undefined ||
     high === undefined ||
-    setup.instructions.length !== 7 ||
     (!immediate(zero, "ldy", 0) && !carriesZero) ||
     !zp(screenLow, "sty", screen) ||
     !zp(colorLow, "sty", color) ||
-    !immediate(seedScreen, "ldx", screenWrite.base >> 8) ||
-    !zp(screenPage, "stx", screen + 1) ||
-    !immediate(seedColor, "lda", colorWrite.base >> 8) ||
-    !zp(colorPage, "sta", color + 1) ||
-    !jumps(setup, body.label) ||
+    !setupMatches(body, advance) ||
     advance.instructions.length !== 3 ||
     !implied(advance.instructions[0], "inx") ||
     !zp(advance.instructions[1], "stx", screen + 1) ||
@@ -245,6 +263,7 @@ export function validateScreenFills(
   const cpu = input.checked.profile.cpu;
   const facts = input.candidate.lowered.program.storageSelection?.sourceFacts;
   const usePointers = facts?.orderedScreenFillUsesPointers === true;
+  const sharedAdvance = facts?.drawingBiasFill === true;
   if (
     fills.length > 0 &&
     (facts?.loopPolicy !== "original" ||
@@ -317,7 +336,7 @@ export function validateScreenFills(
       .filter((block): block is MachineBlock => (block?.instructions.length ?? 0) > 0);
     if (
       work.length !== Math.ceil(fill.cells / 256) ||
-      !reachesLabel(setup.terminator.target, work[0]!.label, actual)
+      !reachesLabel(setup.terminator.target, (sharedAdvance ? work[3] : work[0])!.label, actual)
     )
       return unsupported("Screen fill does not begin at the first page");
     const bodyLabels = new Set(pages);
@@ -408,6 +427,7 @@ function receivesHeldTile(
   blocks: ReadonlyMap<string, MachineBlock>,
   producer: MachineBlock | undefined,
   setup: MachineBlock,
+  backEdge?: MachineBlock,
 ): boolean {
   const entry = fn.blocks[0];
   const exit = producer?.terminator;
@@ -424,7 +444,7 @@ function receivesHeldTile(
   let label = setup.label;
   while (label !== entry.label && !seen.has(label)) {
     seen.add(label);
-    const incoming = parents.get(label);
+    const incoming = parents.get(label)?.filter((parent) => parent !== backEdge?.label);
     if (incoming?.length !== 1) return false;
     const parent = blocks.get(incoming[0]!);
     if (parent === producer) return true;
@@ -505,6 +525,10 @@ export function validateHeldRawRows(
     const body = placed(row.body);
     const exit = source.get(row.exit)?.[0];
     const reusesTile = sharedTile?.consumer === row;
+    const biased = reusesTile && facts.drawingBiasFill === true;
+    const bias = biased ? sharedTile.producer.bound - row.initial.value : 0;
+    const indexStart = row.initial.value + bias;
+    const indexEnd = row.bound + bias;
     if (
       setup === undefined ||
       header === undefined ||
@@ -514,14 +538,18 @@ export function validateHeldRawRows(
       !reachesLabel(header.label, body.label, actual) ||
       (setup.terminator.kind !== "jump" && setup.terminator.kind !== "fallthrough") ||
       !reachesLabel(setup.terminator.target, body.label, actual) ||
-      setup.instructions.length !== (reusesTile ? 1 : 2) ||
-      !immediate(setup.instructions[0], "ldx", row.initial.value) ||
+      setup.instructions.length !== (biased ? 0 : reusesTile ? 1 : 2) ||
+      (!biased && !immediate(setup.instructions[0], "ldx", row.initial.value)) ||
       (!reusesTile && !immediate(setup.instructions[1], "lda", write.value))
     )
       return decline("Held row has no exact X and tile setup");
     // The consumer store does not read N/Z left by LDX. Its INX defines
     // them before the bound comparison and the branch.
-    if (reusesTile && !receivesHeldTile(fn, actual, placed(sharedTile.producer.body), setup))
+    const producer = reusesTile ? placed(sharedTile.producer.body) : undefined;
+    if (
+      reusesTile &&
+      !receivesHeldTile(fn, actual, producer, biased ? body : setup, biased ? body : undefined)
+    )
       return decline("Held tile can reach the second setup without the first row's exit");
 
     // Nothing may enter the store using registers left by another source path.
@@ -534,6 +562,7 @@ export function validateHeldRawRows(
           block !== setup &&
           block !== header &&
           block !== body &&
+          (!biased || block !== producer) &&
           machineSuccessors(block).some((label) => reachesLabel(label, body.label, actual)),
       )
     )
@@ -541,38 +570,71 @@ export function validateHeldRawRows(
 
     const [store, step, limit] = body.instructions;
     const edge = body.terminator;
+    // Removing the ledge reset makes the ground loop's source exit an
+    // empty alias. The placed branch may already name the alias's target.
+    const exitMatches =
+      edge.kind === "branch" &&
+      (reachesLabel(edge.fallthrough, exit, actual) ||
+        (facts.drawingBiasFill === true &&
+          sharedTile?.producer === row &&
+          actual.get(exit)?.origin === actual.get(edge.fallthrough)?.origin &&
+          reachesLabel(exit, edge.fallthrough, actual)));
     if (
+      (biased && (bias <= 0 || indexEnd > 0xff)) ||
       body.instructions.length !== 3 ||
       store?.opcode !== "sta" ||
       store.mode !== "absolute-x" ||
       store.operand?.kind !== "absolute" ||
-      store.operand.value !== write.base ||
+      store.operand.value !== write.base - bias ||
       store.source !== write.operation.span ||
       step?.opcode !== "inx" ||
       step.mode !== "implied" ||
-      !immediate(limit, "cpx", row.bound) ||
+      !immediate(limit, "cpx", indexEnd) ||
       edge.kind !== "branch" ||
       edge.opcode !== "bne" ||
       edge.target !== body.label ||
-      !reachesLabel(edge.fallthrough, exit, actual)
+      !exitMatches
     )
       return decline("Held row changes its store, step or exit");
     const access = instructionAccessEnvelope({
       cpu: checked.profile.cpu,
       instruction: store,
       pc: body.origin,
-      index: { start: row.initial.value, end: row.bound - 1 },
+      index: { start: indexStart, end: indexEnd - 1 },
     });
     if (
       !sameStoreEnvelope(access, write.base + row.initial.value, row.bound - 1 - row.initial.value)
     )
-      return decline("Held row changes a discarded read or effective write");
+      return decline(
+        biased
+          ? "Carried row index changes a discarded read or effective write"
+          : "Held row changes a discarded read or effective write",
+      );
     covered.add(store);
     blocks.add(row.header);
     blocks.add(row.body);
     writes.add(write.operation);
   }
   return { blocks, writes };
+}
+
+/**
+ * Check the changed physical X at the ledge exit across the actual callers.
+ * The unbiased and biased bounds both finish at equality, so flags agree.
+ * Use the final continuation view, which also proves any impossible frame edge.
+ */
+export function carriedDrawingExitCloses(
+  program: MachineProgram,
+  rows: readonly FixedLoopFacts[],
+): boolean {
+  const row = heldRowTilePair(rows)?.consumer;
+  const owner = program.functions.find(({ sourceFunction }) => sourceFunction === row?.function.id);
+  const labels = owner?.observerBlocks?.find(([block]) => block === row?.exit)?.[1];
+  const exit = owner?.blocks.find(({ label }) => label === labels?.[0]);
+  return (
+    exit !== undefined &&
+    continuationsIgnoreState(program, [{ block: exit, index: 0, changed: BYTE_WINDOW_CHANGED.x }])
+  );
 }
 
 /** The certified storage facts a counter-home proof reads from one candidate. */

@@ -12,7 +12,7 @@ import {
 } from "../machine/call-first-comparisons.js";
 import { compactFramePrefix } from "../machine/frame-prefix.js";
 import { heldValueForms } from "../machine/held-value-forms.js";
-import { reuseHeldDrawingTile } from "../machine/lower-ordered-screen-fill.js";
+import { combineDrawingLoops, reuseHeldDrawingTile } from "../machine/lower-ordered-screen-fill.js";
 import { guardSupportOnFreshFire } from "../machine/guarded-support.js";
 import { specializePrivateByteArguments } from "../machine/private-byte-arguments.js";
 import { selectPrivateFloorCarry } from "../machine/private-floor-carry.js";
@@ -37,6 +37,7 @@ import { machineStorageAccesses } from "../storage/interference.js";
 import type { StorageHome } from "../storage/storage-types.js";
 import { chooseZeroPageResidents } from "./size-zero-page-residents.js";
 import { closeHeldDrawingTileCandidates } from "./size-held-drawing-tile.js";
+import { carriedDrawingExitCloses } from "./size-observer-screen-fill.js";
 import { placedPrivateFloorCarryCloses } from "./size-private-floor-carry.js";
 import { bodySpriteReservation, suffixSpriteReservation } from "./shared-storage.js";
 import {
@@ -310,11 +311,20 @@ export function tryFrameDeliveryCandidates(
     const usesCarry = plan.sourceFacts.privateFloorCarry !== undefined;
     const usesFrameWin = plan.sourceFacts.privateFrameWinCarry !== undefined;
     const frameWin = usesFrameWin ? frameWinProof : undefined;
-    const expected = usesFrameWin
+    const expectedFrame = usesFrameWin
       ? frameWin?.functions
       : usesCarry
         ? carryProof?.functions
         : expectedDrawing;
+    const expected =
+      expectedFrame !== undefined && plan.sourceFacts.drawingBiasFill === true
+        ? combineDrawingLoops(
+            expectedFrame,
+            plan.sourceFacts.heldRawRows ?? [],
+            plan.sourceFacts.orderedScreenFills ?? [],
+            checked.profile.cpu,
+          )
+        : expectedFrame;
     // The independently closed predecessor already proved its byte-return
     // leaf. The carry proof replaces that whole body, including the internal
     // comparison and return points. Keep every obligation outside the leaf.
@@ -385,6 +395,18 @@ export function tryFrameDeliveryCandidates(
       ({ id }) => moved?.released.includes(id) !== true && !residents.has(id),
     );
     const final = result.value.frameContinuations ?? shared.layout.program;
+    if (
+      plan.sourceFacts.drawingBiasFill === true &&
+      !carriedDrawingExitCloses(final, plan.sourceFacts.heldRawRows ?? [])
+    )
+      return Object.freeze({
+        kind: "rejected",
+        plan,
+        rejectionKind: "semantics",
+        reason: "Carried row index has a live or unproved exit",
+        source: checked.program.semantic.main.span,
+        objectId: null,
+      });
     const carryResult = usesCarry ? carryProof?.result : undefined;
     const closedCarry =
       carryResult === undefined
@@ -756,13 +778,36 @@ export function tryFrameDeliveryCandidates(
     checked.profile.cpu,
   );
   if (frameWinProof === undefined) return allFloor;
-  const trial = buildInput("register-state", {
+  const frameTrial = buildInput("register-state", {
     ...columnLinks,
     privateFloorCarry: player,
     privateFrameWinCarry: frameSource,
   });
+  const frameTrials = closeHeldDrawingTileCandidates(
+    frameTrial,
+    undefined,
+    floorWinner.value,
+    validate,
+  );
+  const [frameWinner] = frameTrials;
+  if (frameWinner?.kind !== "complete") return [...allFloor, ...frameTrials];
+  const drawingTrial: SizeCandidateInput = {
+    ...frameTrial,
+    plan: Object.freeze({
+      ...frameTrial.plan,
+      id: frameTrial.plan.id.replace(
+        ":enemy-reversal-branch:",
+        ":enemy-reversal-branch:drawing-bias-fill:",
+      ),
+      sourceFacts: Object.freeze({
+        ...frameTrial.plan.sourceFacts,
+        drawingBiasFill: true as const,
+      }),
+    }),
+  };
   return [
     ...allFloor,
-    ...closeHeldDrawingTileCandidates(trial, undefined, floorWinner.value, validate),
+    ...frameTrials,
+    ...closeHeldDrawingTileCandidates(drawingTrial, undefined, frameWinner.value, validate),
   ];
 }

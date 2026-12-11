@@ -71,4 +71,5 @@ future production choice is a named execution gate owned by the user.
 
 | ID | Owner | Question | Status |
 |---|---|---|---|
-| AR-P1 | User | Approve the [B2-only tuple and exact oracle edits](08-batch-measurement.md#measured-production-decision) for the 1,189 B linked hand probe? The compiler still needs public reclosure. The measured candidate is 83 B over the frozen limit. | Awaiting decision at task 1.3.2. |
+| AR-P1 | User | Approve the [B2-only tuple and exact oracle edits](08-batch-measurement.md#measured-production-decision) for the 1,189 B linked hand probe? The compiler still needs public reclosure. The measured candidate is 83 B over the frozen limit. | Approved: “I approv” in direct response to the single recommended scope. Exact oracle edits remain post-qualification. |
+| AR-P2 (runtime) | User | Approve the [additional ordered-fill oracle correction](08-batch-measurement.md#ordered-fill-oracle-decision) in `test/rd06/ordered-screen-fill.spec.test.ts` only? AR-P1 did not cover this test. | Approved: “I approve” in direct response to the Room-only correction and its negative controls. |

@@ -172,6 +172,8 @@ export interface MachineSourceFacts {
   readonly heldRawRows?: readonly FixedLoopFacts[];
   /** Reuse one immediate tile across two consecutive held drawing rows. */
   readonly reuseHeldDrawingTile?: true;
+  /** Trial the shared fill advance and carried unsigned index as one placement. */
+  readonly drawingBiasFill?: true;
   /** One private caller with two floor calls that receive carry instead of a byte. */
   readonly privateFloorCarry?: SemanticFunction;
   /** One private frame predicate and its associated enemy reversal branch. */

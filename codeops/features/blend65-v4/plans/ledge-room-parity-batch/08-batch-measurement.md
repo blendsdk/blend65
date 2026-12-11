@@ -502,3 +502,161 @@ File-size decisions for larger production files already live in
 `a48c18737ccfe1594beed70215c9eaa03f2d8ab3a15f20e72949b42cd2fc9c4c`.
 Room, both twins, `spec/`, artifact formats and all other test oracles
 stay under their existing authority.
+
+## Public implementation result
+
+The approved tuple reclosed through the existing guarded frame recipe and
+sprite-body reservation. The unchanged public example selects
+`:frame-win-carry:enemy-reversal-branch:drawing-bias-fill:private-byte-arguments:guarded-support:sprite-between-bodies`.
+Strict ACME independently reproduced its emitted PRG:
+`596269879d3dd106bdcbc491af7b4112e9aa986412877f98d46cdedc3464d477`.
+The generated listing hashes to
+`36a94fbfa861d48e57b091023d6d85486b6a96db1c1d2a5b85b14f006ab16df7`.
+
+The public image has 1,189 complete bytes, the same `$0AC0` split and
+all 34 branch encodings as the hand trial. It differs from that trial in
+exactly 77 low operand bytes in absolute instructions, each addressing
+a resident home or startup snapshot field moved down 7 bytes from the
+old `$0CAB…$0CE9` range. The load header, code lengths and origins,
+zero-page operands, sprite data, branch pages and timing paths all
+match the hand trial. This is 1,187 loaded, 1,264 resident, 10 ZP, 6 peak
+generated stack and 0 helper scratch bytes. The separately feasible
+1,196, 1,203 and 1,209 B recipes remain in the cost record. Rebuilding
+the 32 public cases changed only Room `size`.
+
+The `$0700` control reaches the carried-index check and gets
+`Carried row index changes a discarded read or effective write`;
+the 1,196 B frame/reversal incumbent remains its winner. The ground exit
+alias resolves to the same linked address as the carried ledge loop.
+The X difference at the ledge exit is checked across actual callers
+using the existing frame continuation proof. Using the raw graph would
+follow the already disproved enemy reversal edge and reject this probe.
+
+The public SHA passed pin-free PAL VICE replay: map and two canaries,
+nine initial globals, and nine actor cases that check ordered `$D010`
+accesses, coordinates, sibling bits and pointers, including `[0,2]`
+and `[$FE,0]`. Stock and both retained-entry traces matched all 2,047
+ordered drawing addresses and values on this exact hash. The fresh
+20,577-clock calibration, 102 line-251 acceptances, 25 samples and
+two fully covered IRQ windows match the hand receipt above. The
+latch-444 and latch-454 startup observations also match their recorded
+read/write order and clocks. The exact public native trace digests:
+
+| Trace | SHA-256 |
+|---|---|
+| Stock | `554903bc6c29f848f8c19a80eb8f4c9861f3d17cf2d9d5a5176f6ec65d1c8627` |
+| Retained before capture | `7249ac837cb029399621c7f96ae6ddb2ca269aba0895be02efccfe4736d4406f` |
+| Retained after capture | `a7eae13fcfb5176a683c03d51497115053b93fe77e8bef25d2f304258e4bb1dc` |
+
+This is **VICE-verified / hardware-unverified** for the measured
+public paths. It is not the eventual parity image.
+
+### Verification before updating the approved winner assertions
+
+- The independent public witness went RED only at `1196 <= 1189`.
+  The earlier-proof-preserving control passed at 1,196 B. Both passed
+  after implementation.
+- Ten placed drawing observer tests passed. Six distinct injections
+  exercise the first page, aliased advance, first-entry bypass, wrap,
+  tail and wrong effective ledge address. The exact `$0700` source
+  control exercises the separate discarded-read mismatch. On the
+  closed frame graph, adding `TXA` immediately after drawing's single
+  counted `JSR` invalidates the carried-X continuation check.
+- Another 28 directed compiler cases covering held rows and tile,
+  sprite placement and frame carry passed. Three existing injected
+  invariant/no-publication controls passed; they test terminal
+  publication handling separately from the `$0700` fallback.
+- Three serial ordered-drawing VICE cases passed: both 40/16 logical
+  exit controls and the selected original Room fill/ground/ledge case.
+- Independent correctness, machine-code, SFA/ABI and platform reviews
+  cleared the scoped linked proof. Correctness finding RV-001 identified the missing
+  wrong-effective-address mutation; the new distinct case now passes.
+  The reviewers checked code and recorded public receipts; none
+  launched a second emulator or modified the frozen inputs.
+
+### Remaining complete-PRG gap
+
+The frozen ST-10 source was copied byte for byte to isolated test discovery
+and run against the public compiler. It failed only at `expected 1189 to
+be less than or equal to 1106`. Its source digest and both frozen expert
+hash and source pins passed. It remains isolated.
+
+| Cost bucket | Public above expert |
+|---|---:|
+| Player, frame and `main`/terminal control | 50 B |
+| Game-state initialization | 14 B |
+| Drawing after the shared advance and carried index | 3 B |
+| Actor publication | 11 B |
+| Enemy movement including reference tables | 7 B |
+| Floor helper | 1 B |
+| Loaded fill | −3 B |
+| **Total** | **83 B** |
+
+The first larger control obstacle is the terminal call: no existing
+ordinary continuation producer marks that nonreturning tail for the
+adjacent fallthrough. The private-state trials need truthful debug
+locations, and the short actor forms fail the byte-coordinate or pointer
+mutations. The measured 1,166 B cross-batch contrast remains
+non-equivalent and is still 60 B over the ceiling. T-304 remains 36/37;
+DEF-21 and final-hash parent reviews and cadence stay open.
+
+### Ordered-fill oracle decision
+
+Before AR-P2, the expanded checkpoint ran the unchanged
+[`ordered-screen-fill.spec.test.ts`](../../../../../test/rd06/ordered-screen-fill.spec.test.ts).
+Twenty cases passed. The public Room case failed at the pointer high-byte
+assertion: `pointer high byte is not set up for every cell: expected [ 5, 3 ]
+to not include 5`. This is a separate, protected specification test
+outside the six AR-P1 oracle edits.
+
+`innerLoops` treats each physical span between a backward branch and its
+target as an inner loop. In the actual public image `BEQ $0A1D` at
+`$0A2B` is immediately after `INY`. It reaches `INX; STX $05; INC $03`
+only when Y wraps. The per-cell `BNE` instructions at `$0A2F/$0A33` both
+return to `$0A22`, after those writes. Serial VICE ran the unchanged
+ordered-drawing test; all 1,000 pairs and both live-exit controls passed.
+This is a mismatch between the intended no-per-cell-setup assertion and
+the lexical span it uses, not an observed per-cell pointer update.
+
+The six AR-P1 oracle edits passed independent scope review and their
+protected checkpoints: five integration files, 8/8 cases, and two
+serial actor VICE files, 3/3 cases. Those cases reached the monitor
+checks; the wrap implementation test also checked the selected suffix
+and its unchanged 75-byte actor body and tail. The ordered-fill failure
+was the sole observed blocker. Build and typecheck passed.
+
+**Approved in AR-P2, exact path and boundary:** edit only
+`test/rd06/ordered-screen-fill.spec.test.ts`. Let only the unchanged
+Room case use the exception in `expectIndexedCells`. Exclude only the
+two matched pointer **high-byte instruction positions** from the
+per-cell write check after recognizing this shared page-advance loop:
+`INX; STX <screen high>; INC <color high>` immediately before the
+two ordered indirect stores, with no different Y definition before
+`INY; BEQ <advance>`. Require the seeded initial fallthrough, and
+require ordinary cell repeats to target the store body after the
+advance. Reject additional transfers into either update (including
+through aliases) and into the `BEQ` without executing `INY`.
+Confirm the operands resolve to those stores' distinct `pointer+1`
+addresses. Keep `innerLoops`, the low-byte assertion, unrecognized-shape
+rejection, store-coverage, scalar-store and size assertions, all other
+callers, and existing fixture expectations. Add a positive exact wrap
+fragment and three one-change negatives: invert `BEQ`, redirect an
+ordinary repeat through an alias onto a high-byte write, or add a
+same-address write on the per-cell path. Re-run the entire 21-case
+suite plus the new contrasts and independently review the exact diff.
+This scope adds no production code, runtime contract or changed PRG.
+
+The new positive fragment reproduced the original assertion failure.
+Independent review finding RV-002 found that text-only recognition could miss a
+flag-setting instruction between segments or a transfer through an
+equated address. A further control entered the routine at `BEQ`,
+bypassing `INY`. All three reproduced before their fixes. The correction
+compares contiguous linked bytes from the resolved `drawRoom` entry
+through both cell repeats and rejects alternate local transfers into
+that guarded range. Independent review cleared that exact correction.
+The full ordered-fill integration file passed **28/28**, including
+all original checks and seven new fragment controls. A fresh public
+build and strict independent ACME again matched the exact 1,189 B hash
+above. The three selected drawing VICE cases ran serially and passed,
+including the unchanged original Room path and both 40/16 live-exit
+controls.
