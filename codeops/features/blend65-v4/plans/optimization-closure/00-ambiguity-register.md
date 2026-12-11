@@ -60,3 +60,9 @@ what counts as closure. It does not settle the outcome of an experiment.
 Independent preflight and a production packet come before production edits.
 Tasks requesting new authority cover evidence and exact proposal only; they
 cannot execute the proposed exception until a direct decision is recorded.
+
+The user authorized the documented plan corrections and the preflight rerun
+on 2026-12-11. The [preflight resolution ledger](00-preflight-report.md#resolution-ledger)
+owns those verification and sequencing decisions. This is plan-document
+authority; AR-05/11 still reserve exact oracle edits, and Ledge Room parent
+AR-12/29 still reserve the terminal producer's production decision.

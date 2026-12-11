@@ -17,9 +17,9 @@ new plan owns the following residuals, not the already verified slices
 | T-155 | Deliver the [partial initializer](../partial-initializer-inlining/08-closeout.md#next-unit) win with a truthful, published evidence mapping and unchanged omitted-tail semantics. ST-05. |
 | T-145 | Close [acquisition parity](../acquisition-size-gap/99-execution-plan.md) against the 877 B payload / 912 B resident expert, while retaining status and device obligations. ST-07. |
 | T-168 | Close [Boing Ball equal-contract parity](../boing-ball-parity/99-execution-plan.md#objective). Account for application and startup separately, then on one complete artifact; a dispatch-only gain cannot close the row. ST-08. |
-| T-304 | Qualify [Ledge Room LR-1–5](../ledge-room-expert-parity/01-requirements.md) and parent 7.3.1/7.3.3 on the final hash. ST-09/10. |
+| T-304 | Qualify [Ledge Room LR-1–5](../ledge-room-expert-parity/01-requirements.md) and parent 7.3.1/7.3.3 on the final hash. Room byte gate — parent ST-10; Room cadence — parent 7.3.3/AR-7. |
 | DEF-16 | Reconcile [input cost closure](../issue-wave-delivery/99-execution-plan.md#every-open-row-in-exactly-one-group) without restarting the 29/40 historical plan. Account for all still-binding combined guards and unresolved recipe interactions. ST-06/11. |
-| DEF-21 | Remove the [Ledge Room residual](../ledge-room-parity-batch/08-batch-measurement.md#remaining-complete-prg-gap) under the unchanged complete-PRG ceiling. Share the final artifact and receipts with T-304. ST-09/10. |
+| DEF-21 | Remove the [Ledge Room residual](../ledge-room-parity-batch/08-batch-measurement.md#remaining-complete-prg-gap) under the unchanged complete-PRG ceiling. Share the final artifact and separate byte and cadence receipts with T-304. |
 
 ## Compatibility, evidence and failure
 

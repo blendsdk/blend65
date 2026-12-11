@@ -23,6 +23,11 @@ substitute for the #209 witness (AR-09; ST-01).
 ## T-133 — Predicate-proved return
 
 Carry the source-derived dominating-edge fact to the **placed** bridge.
+In Phase 1, identify a public source, profile and mode whose linked baseline
+actually emits the three-byte `JMP` for the qualifying predicate. Freeze
+the positive only after inspecting that bridge; if no such public witness
+is found, block this unit. Keep the historical #133 fallthrough as the
+no-growth refusal control, alongside alternate incoming paths.
 The admissible candidate replaces an exclusively owned, real three-byte
 `JMP` with the equivalent result and return. A fallthrough is not an
 emitted jump. Prove the return transport, alternate incoming paths,
@@ -34,13 +39,18 @@ boundary with Room's terminal experiment, not its nonreturning ABI
 ## T-135 — Early argument delivery
 
 Check whether the existing cleanup produces the early store on the
-current closed recipe. Bind one reference staging pair to one earlier
-candidate store by source occurrence, call/formal identity and placed
-home. Verify all other ordered argument and raw/MMIO occurrences.
+current closed recipe. In Phase 1 choose the viable route before freezing
+the shape oracle: early retargeting, or late delivery with the sampled
+value held in a register. In either route bind one reference staging pair
+to the single candidate store by source occurrence, call/formal identity
+and placed home. Verify all other ordered argument and raw/MMIO occurrences.
 Prove no intermediate observation or write to that home, including
 aliasing arguments and nested or asynchronous calls, and no use of
 changed A/N/Z caused by the removed reload. A late store is viable
 only if the necessary value and flags survive the actual evaluations.
+Prove that a negative with an interim home access or a flag use reaches
+the final delivery guard and refuses there. Keep upstream alias and
+interrupt refusals as separate controls.
 Do not silently expand the generic positional equivalence checks
 (AR-04/12; ST-03).
 
@@ -55,16 +65,45 @@ from the final body. Keep fallback for extra entries, unequal depth,
 clobbers and unproved interference. Preserve the single CIA2 ICR read,
 ordered writes and same-image interrupt return, including status and SP.
 Use genuine NMI on **both** arms; the existing forced-true RAM-sample
-journey cannot establish this result (AR-02/11; ST-04).
+journey cannot establish this result. Before RED, record the target and
+excluded modes and the independent expert costs for each arm on all four
+cooperative profiles. Include linked branch/page penalties, wrapper,
+entry and return terms in the same scope on both sides. A lower stack
+figure for this bounded generated entry does not bound the unrestricted
+external aggregate or firmware completion (AR-02/11; ST-04).
+
+Apply the expert interrupt-route completion gate to the packet. `CROSS_JOIN`
+uses the callback-only exclusive cooperative NMINV route. Verify actual
+variant reachability, generated D-clear entry, complete P/D/PC restoration
+by `RTI`, A/X/Y and SFA interference, and the original source acknowledgement
+and vector publication/removal contract. Retain banking visibility and
+coherent predecessor capture and storage through every live restore or
+chain use. The NMOS page-safe pointer rule applies to an indirect chain
+jump, not to the exclusive variant's direct restoration of saved vector
+bytes. Count hardware acceptance's
+seven clocks and three stack bytes (the frame counts once in the bounded
+peak). Charge the four existing-ROM bytes and seven clocks of the pinned
+`$FE43` stub separately from emitted handler bytes. An ordinary helper
+retains its own `JSR`/`RTS` ABI. Any chained or raw variant reached by a shared change keeps
+its own complete route proof; the exclusive witness cannot qualify it.
 
 ## T-155 — Partial-initializer startup inlining
 
-On the current evidence writer/validator, prove the actual placed inline
-stores can be found by source span with truthful ownership, ranges and
-availability. Do not invent a function entry or keep dead bytes to
-satisfy a lookup. Only consider existing singleton initializer shapes
-without discovered storage, helper or effect obligations beyond the
-approved stores. Preserve module order, omitted bytes and effectful-call
-fallback. If truthful ownership requires a new evidence schema or public
-consumer contract, escalate that concrete need while retaining the
-incumbent (AR-02/10/12; ST-05).
+Prove the public debug lookup finds the actual placed inline stores by source
+span, with truthful owner, ranges and availability. Verify the unchanged
+reader and validator end to end. Separately reconcile linked interval
+bytes and nominal cycles from the assembly; do not duplicate interval
+charges or require a new source-indexed cost lookup. Do not invent a
+function entry or keep dead bytes for debug attribution.
+
+Only consider existing singleton initializer shapes without additional
+storage, helper or effect obligations. Preserve module order, omitted bytes
+and effectful-call fallback. Before promotion, prove that removing the
+two-byte startup `JSR` frame cannot change contract-visible state or timing
+through any relevant stack observer or retained interrupt route. Use a
+reached observer-sensitive contrast that retains the call. A final-SP
+match alone does not disprove an intermediate observer, and a different
+in-flight SP alone is not a failure. Keep the call if the observation proof
+is unresolved. If debug attribution requires a new schema or consumer
+contract, escalate that concrete need while retaining the incumbent
+(AR-02/10/12; ST-05).

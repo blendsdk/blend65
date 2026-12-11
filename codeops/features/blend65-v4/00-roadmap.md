@@ -55,7 +55,9 @@ No oracle, source contract, behavior assertion or limit is waived or deleted.
 
 The [optimization closure plan](plans/optimization-closure/00-index.md)
 groups the remaining generated-code work across eight tasks and two
-deferrals. Independent preflight is pending; the individual rows below
+deferrals. 🔬 **Plan Preflighted** on 2026-12-11
+([report](plans/optimization-closure/00-preflight-report.md)); 0/33 execution
+tasks verified. Execution admission is pending, and the individual owners
 retain their current closure status.
 
 <!-- prettier-ignore -->

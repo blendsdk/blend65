@@ -1,11 +1,13 @@
 # Preflight report: Blend65 v4 optimization closure
 
-> **Status**: ❌ PREFLIGHT BLOCKED — 11 major findings unresolved; 4 minor findings
-> **Iteration**: 1
+> **Status**: ✅ PREFLIGHT PASSED — all 18 findings resolved
+> **Iteration**: 3 (bounded fix recheck after the full iteration 2 rescan)
 > **Date**: 2026-12-11
-> **Target**: The eight plan documents in `codeops/features/blend65-v4/plans/optimization-closure/` at `04381aa7`, Git tree `bcd5c37e915d998ed5ae3fd8907f7e42ad9ae172`
-> **Scope**: Strict; the eight tasks and two deferrals in [AR-01](00-ambiguity-register.md). This report is the preflight deliverable.
-> **Independence**: Fresh read-only reviewer contexts; model and provider effort were not independently verified.
+> **Target**: The eight plan input documents in `codeops/features/blend65-v4/plans/optimization-closure/`
+> **Passed SHA-256**: `d7bf40fed5e6aaebf53b2b9d46cd2f5f6e611bf9e9e85f921f4d526f946632a9` (SHA-256 of their `sha256sum` output in filename order, run inside the plan directory; excludes this report)
+> **Iteration 1 baseline**: `04381aa7`, plan Git tree `bcd5c37e915d998ed5ae3fd8907f7e42ad9ae172`; prior report commit `13e44b19`
+> **Scope**: Strict; the eight tasks and two deferrals in [AR-01](00-ambiguity-register.md).
+> **Independence**: Fresh read-only reviewers covered all five clusters in iteration 2. A separate challenger and a fix reviewer covered the bounded iteration 3 changes. Model and provider effort were not independently verified.
 
 ## Codebase context
 
@@ -38,7 +40,7 @@ authority is `2.0.4` at `0e2a6280ddf77e42252b7a50b85cf9ea3d732b15`,
 `ACME-097-R266`, `VICE-310-MANUAL`). Each optimization needs independent
 behavior and final assembly/resource expectations.
 
-## Verification run during preflight
+## Iteration 1 baseline verification
 
 | Check | Observed result |
 |---|---|
@@ -55,7 +57,7 @@ The control runs are baseline evidence. Feasibility and complete costs of the
 future winners remain unknown. No new code, hardware qualification, or
 phase-close evidence is inferred from these checks.
 
-## Findings
+## Iteration 1 findings
 
 Plan file paths below are relative to the audited directory. Paths beginning
 with `test/`, `packages/`, or `spec/` are relative to the repository root.
@@ -249,8 +251,8 @@ since unrestricted external aggregate stack use remains unproved
 invocation `optimization-closure-preflight-2026-12-11-04381aa7`. Eligible
 choices below refine verification, sequencing and documentation inside AR-01–12.
 The objective is a verifiable path to the ten existing closure obligations
-with independent, green checkpoints. The corrections are selected; they are
-not applied. Exact oracle changes, changed product contracts, and the
+with independent, green checkpoints. This ledger records the selected
+corrections before the user authorized applying them. Exact oracle changes, changed product contracts, and the
 proof-only Room producer's production authority remain reserved.
 
 Five independent review clusters covered the thirteen dimensions. The
@@ -316,8 +318,85 @@ bounded by the baseline evidence above.
 | 12 | Consistency | PF-001, PF-002, PF-013, PF-014 |
 | 13 | Codebase alignment | PF-001, PF-003, PF-004, PF-006–PF-012, PF-015 |
 
-The preflight is complete. There are no critical findings or waived findings.
-The plan remains at **0/33** and has not advanced to execution admission.
-Applying the plan corrections and rescanning requires explicit authorization
-to edit the audited plan. No exact oracle approval is requested before its
-required candidate evidence exists.
+## Iteration 2 verification
+
+The user authorized applying the documented corrections and rerunning
+preflight. The 19 baseline controls above are reused: the compiler, test
+corpus, example inputs and frozen authorities are unchanged. No execution
+task or new candidate was qualified during the rescan.
+
+| Check | Result |
+|---|---|
+| Plan structure and references | All eight input documents present, 46 local links resolved, 34 existing file references resolved and five test paths explicitly planned. Room byte and cadence labels are distinct. |
+| Task integrity | 33 unique tasks, phase counts 4/15/9/5, and 0 verified. Independent specification sessions still precede production sessions. |
+| Directed selector dry run | All 14 named affected root paths selected: nine integration and five serial VICE, including saved output and the Room actor replay. This checks discovery, not execution. |
+| Exact frozen-test isolation | The real root classifier found no case with the frozen Room test outside shared discovery in an isolated proof tree. It classified an exact copy under `test/` as integration with its unchanged SHA-256 `a48c18737ccfe1594beed70215c9eaa03f2d8ab3a15f20e72949b42cd2fc9c4c`. This exercised discovery without activating the test in the repository. |
+| Expert authority | The immutable content ID resolves to a commit. The live router SHA-256 is `0760ec9d73fc7ed0e8575eb22d3fa9e5bdd2388d27b3989233239342c0b35ad8`, matching the active 2.0.4 release record. |
+
+### Iteration 2 follow-up findings
+
+| Finding | Evidence and correction applied |
+|---|---|
+| PF-004 (reopened) | The first rewrite could refresh the map before a new composition changed the attempt count. Task 4.1.1 now requires the final loop-bearing replay and map refresh after composition; later attempt-affecting fixes invalidate both. The map counts applicable post-frontier attempts even when they do not produce a reported contender, or cites authority to exclude them (`packages/compiler/src/services/services.ts:623–644,678–696,881–902`). |
+| PF-007 (reopened) | The first rewrite isolated new RED files but could still strand a compiler candidate that fails an old pin or a provisional Room activation after a full-gate failure. The candidate and provisional activation now stay in the isolated proof tree until the gate passes. A failed gate returns independent work to the last green shared tree, with requalification before reactivation. Committed tests stay in force. |
+| PF-008 (reopened) | The first correction could establish a linked baseline `JMP` without requiring the candidate to remove it. ST-02 now requires the same reached edge to return the constant directly (the parent example is `LDA #$02; RTS`), with separately checked behavior and no PRG growth. |
+| PF-009 (sequencing refinement) | The first correction put new-guard reach evidence in the pre-implementation specification task. That task now freezes observable fallback only; verification of the implemented guard and mutation evidence occurs in 2.3.3. Earlier refusals cannot satisfy it. |
+| PF-016 — Minor: T-135 eligible shape | The original owner allows an early store or register-held late delivery, but the first ST-03 correction specified only an early store. Phase 1 now selects the viable shape before authoring RED. Both routes require the same bound formal, linked savings and a reached guard (`../early-raw-argument-delivery/08-closeout.md:37–45`). This keeps the original alternatives and does not qualify either by assumption. |
+| PF-017 — Minor: T-145 mode authority | The first pin table grouped T-145 with shared work that could affect other modes. The T-145-only path now explicitly protects other acquisition PRGs byte-for-byte; shared T-135/DEF-16 work must have its own admitted mode scope. Neither an exact test change nor `size` evidence authorizes a mode change (`../acquisition-size-gap/99-execution-plan.md:10–16`; `packages/compiler/src/services/services.ts:1113–1135`). |
+
+The user authorized the documented plan fixes and a rescan with `--auto-design`.
+**Authority:** AI — delegated by `--auto-design`, policy version 1, invocation
+`optimization-closure-preflight-rescan-2026-12-11-13e44b19`. The follow-up
+decisions preserve the original ten-owner objective and repair dependent
+sequencing and testability within it. Refreshing only the reported winner
+inventory would still miss unreported work. Moving just the RED test would
+still leave a failing old pin in the shared tree. The corrections keep
+existing records and proof-tree tooling. Reopen if a change can bypass
+the final attempt census, enter shared discovery without passing qualification,
+or change a protected route or mode without its required evidence and authority.
+
+## Revised plan traceability
+
+| Finding | Revised plan evidence |
+|---|---|
+| PF-001 | The [pin inventory](03-02-workload-closure.md#candidate-packet-and-known-protected-pins) names mandatory acquisition and conditional input, Boing Ball and Room conflicts. Independent proof precedes exact permission and the affected protected checks. |
+| PF-002 | The [test specification](07-testing-strategy.md) separates parent ST-10 from parent 7.3.3/AR-7 and makes the same active wait and fourth-frame sample observable. Task 4.1.2 binds them to the same hash. |
+| PF-003 | The [final evidence gate](03-02-workload-closure.md#final-candidate-evidence) invalidates dependent receipts after mutation; tasks 4.1.1–4.1.5 order the combined closeout. |
+| PF-004 | The [DEF-16 gate](03-02-workload-closure.md#def-16--current-whole-input-closure) requires the Phase 1 map, final attempt census and a refresh after any relevant change. The historical numerical bound is neither assumed nor waived. |
+| PF-005 | [Room admission](03-02-workload-closure.md#ledge-room--t-304--def-21) and task 3.2.3 preserve proof-only work pending exact parent pre-code authority. |
+| PF-006 | The [initializer proof](03-01-proof-units.md#t-155--partial-initializer-startup-inlining) separates debug lookup and unchanged reader/validator compatibility from linked interval costs. |
+| PF-007 | The [isolation rules](07-testing-strategy.md#frozen-red-isolation) and tasks 4.1.2–4.1.4 preserve a green shared tree through blocked diffs and provisional byte-test activation. |
+| PF-008 | The [predicate proof](03-01-proof-units.md#t-133--predicate-proved-return), ST-02 and task 2.1.2 require the actual placed baseline `JMP` and an independent direct-return assertion on that same reached edge. |
+| PF-009 | The [delivery proof](03-01-proof-units.md#t-135--early-argument-delivery) and tasks 2.1.3 and 2.3.3 separate the blind fallback oracle from the reached implementation guard and mutation evidence. |
+| PF-010 | The [test matrix](07-testing-strategy.md#test-slices-and-commands) distinguishes existing controls from the required candidate-active serial witnesses and verifies the actual Boing Ball publication route and bytes. |
+| PF-011 | The initializer proof requires an omitted-frame observer check, a reached contrast and incumbent fallback when contract-visible state or timing cannot be proved unchanged. |
+| PF-012 | The [Boing Ball gate](03-02-workload-closure.md#boing-ball--t-168) requires proof across affected capture boundaries; the two retained-NMI schedules only veto non-equivalent results. |
+| PF-013 | ST-07 and task 3.3.1 separate acquisition carry/status/`RESTORE`, M1 `size` and the existing M1 `none` control. |
+| PF-014 | The execution checklist defines the started/verified state and separates measured task completion from original owner closure. |
+| PF-015 | The [cross-join proof](03-01-proof-units.md#t-152--cross-join-nmi) and ST-04 require declared modes, genuine both-arm witnesses and linked per-arm cycles across all four cooperative profiles, with separate CPU, ROM and emitted-route costs. |
+| PF-016 | Phase 1 selects early retargeting or proved late delivery before the public shape oracle is frozen. |
+| PF-017 | The pin inventory preserves every non-`size` acquisition artifact for T-145-only work and requires separate mode authority for shared candidates. |
+| PF-018 | The cross-join packet keeps coherent capture and live storage for all applicable predecessor uses, but requires NMOS page-safe pointer placement only for a link used by an indirect chain jump. The exclusive route ends in `RTI`; vector restoration accesses the saved bytes directly (`spec/15-platform-profile.md:252–258`; `packages/compiler/src/machine/lower-c64-interrupt.ts:355–393`). |
+
+## Final verdict
+
+The full rescan covered all thirteen dimensions. The bounded follow-up rechecked
+the DEF-16 attempt census and isolation recovery (PF-004/PF-007), the
+discriminating linked RED and guard sequencing (PF-008/PF-009), and the
+target-mode and interrupt proof clarifications. The specialist's final minor
+finding, PF-018, was corrected and checked against the exclusive restore
+and indirect-chain contracts. The stronger alternative of imposing the same
+page constraint on every saved pair would reject legal direct restoration.
+No remaining finding, waiver, new owner, or scope exception was identified.
+
+**Disposition:** 11 major and 7 minor findings resolved in the plan.
+Independent challenge confirmed that the final census counts actual relevant
+attempts, that blocked candidates and provisional discovery stay isolated,
+and that ST-02 and ST-03 discriminate the intended paths. Confidence is high
+for plan readiness. The public placed-JMP witness, actual attempt counts,
+candidate bytes and cost, interrupt equivalence, and final Room cadence
+remain execution evidence. Exact oracle edits and the reserved terminal
+production decision still require their own proofs and authority.
+
+The feature roadmap records **Plan Preflighted**. Execution admission is
+pending; **0/33** execution tasks are verified.
