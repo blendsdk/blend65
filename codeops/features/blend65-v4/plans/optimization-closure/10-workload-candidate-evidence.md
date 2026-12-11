@@ -72,7 +72,17 @@ quality 0, and nine `$FF` bytes plus joystick 2 `$7F` and quality 1.
 The carry cases separately checked all eleven initialization writes and
 the actual pushed and restored status. Public selection still needs a
 certificate, exact old/new review, protected oracle authority and the
-explicit M1 `size` journey.
+explicit M1 `size` journey on the successor.
+
+The separate M1 `size` baseline on `85b1f93a` passes. A scratch copy of
+`test/m1/vice.spec.test.ts` supplied only the explicit `optimization: "size"`
+build option and linked-image observations; it retained the same frozen
+joystick trace, independent oracle and VICE driver. Strict ACME matches
+the public 6,657-byte PRG, SHA-256
+`ef36392e325fe40ab7568554b88ce4621b02ef1395e6cfd75c3e61ffd3dc851a`.
+All 441 frames passed, including BASIC return and restored state. This is
+a baseline control for the eventual successor replay, separate from the
+acquisition caller's returning `RESTORE` cases.
 
 The [frozen host specification](input-acquisition-resident-parity.spec.test.ts.txt)
 ran as `test/rd05/input-acquisition-resident-parity.spec.test.ts` under the
@@ -120,6 +130,34 @@ The original protected fallthrough output suite passed **5/5** on the
 shared compiler. The new RED is isolated until production qualifies.
 See [AR-P7](00-ambiguity-register.md#ar-p7-runtime--t-168-shared-palette-provenance)
 for the independently challenged production scope.
+
+### Isolated public palette candidate
+
+The public `buildProject` call on the `85b1f93a` isolate accepts the existing
+raster-dispatch publication first and compares the palette rewrite to that
+distinct 992-byte executable. The five-file production diff at this checkpoint
+has SHA-256 `0aba7c10c815e1dc395413f4ffc3ed8e34d3db0dd91920ca12ed21c89e55296e`.
+The original ST-08 source was copied byte-for-byte; reported digests and
+verification below are from the execution owner.
+
+| Boundary | Observed result |
+|---|---|
+| Strict link and load | Independent `acme --strict-segments -f cbm` against the real public listing gives the exact 974 B contrast hash above. It loads 7,167 B in a 7,169 B PRG. Main stays at `$0980`, art at `$2000` and startup at 371 B; fill absorbs all 18 B. Resident 7,247 B, ZP 10 B, generated stack 1 B and scratch 0 B remain equal. No bound is claimed for arbitrary resident interrupt service. |
+| Placed code | Seven-byte poll `AD 12 D0 49 FB D0 F9` at `$0A66`, taken retry nine nominal clocks, and `F0 14` at `$0A6F` unchanged. The palette exits at `$0B6D` with the same A, N/Z, preserved C/V and nominal 29/33 clocks including the predicate. The swapped-arm writes move three nominal clocks later under the existing bounded application-timing decision. |
+| Version-1 records | `layout/shared-sprite-palette-store`: five records, each with two original `poke` source slices (one for each color) and exactly one linked three-byte store range. `$D025`, `$D027`, `$D028`, `$D029`, `$D02A` link at `$0B5C`, `$0B61`, `$0B64`, `$0B67`, `$0B6A`, respectively. |
+| Public host controls | `yarn build` and `yarn typecheck` pass. The exact frozen ST-08 passes 3/3 and `boing-ball-branch-output` passes 4/4 under `vitest.integration.config.ts`. All four excluded mode/settings hashes and strict links match. The existing `boing-ball-fallthrough-production` test differs only at its PAL/6581 bounds-off `size` code count and digest; its other four cases pass. |
+| Reached refusals | Ten mutations refuse: both colors, missing and misplaced store provenance, missing volatile effect, changed source predicate labels, each arm's mismatched semantic jump, an extra deferred predecessor and a page-crossing forced branch. Ordinary refusal publishes the exact 992 B incumbent with one ACME invocation. |
+| Terminal failures | A reached injected final-layout invariant and a reached serialization failure report `COMPILER_LAYOUT` and `COMPILER_SERIALIZATION`. Neither invokes ACME or changes the earlier publication or its generation directory. |
+| Exact-hash serial VICE | VICE 3.10 ran the public `11d3…fc` bytes with stock IRQ and the independent source-order replay. All 100 post-poll stops were on raster 251/252, without duplicate accepted frames or observed skips in that run. Two separate CIA2 one-shots used the retained `$C800` owner. They acknowledged once with `$81`, restored live A/X/Y/status and SP `$F6`, preserved NMINV, and resumed at `$0B64` and `$0B61` before the expected palette exit. |
+
+This is `VICE-verified / hardware-unverified`. The physical raster proof bounds
+repeat acceptance; it does not promise that arbitrary interrupts cannot delay
+an acceptance. The application timing ruling does not guarantee a fixed order
+against an unsynchronized resident writer. The candidate remains isolated and
+both incumbent pins remain in force while exact oracle authority is
+pending under [AR-P13](00-ambiguity-register.md#ar-p13-runtime--t-168-protected-boing-ball-pins).
+The prior 442-byte qualified twin remains the whole-program comparator.
+This checkpoint narrows the executable gap to 532 bytes; T-168 remains open.
 
 ## Ledge Room — independent control pricing
 

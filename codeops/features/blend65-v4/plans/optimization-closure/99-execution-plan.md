@@ -1,8 +1,8 @@
 # Execution plan: optimization closure
 
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-11 14:34
-> **Progress**: 14/33 tasks (42%)
+> **Last Updated**: 2026-12-11 15:07
+> **Progress**: 15/33 tasks (45%)
 > **Status**: Executing — compiler proof units and independent workload pricing
 > **CodeOps Artifact Schema**: 1
 
@@ -95,13 +95,13 @@ Keep candidates isolated from promotion until independent evidence and exact
 oracle authority are complete. Apply the protected-pin matrix to each unit.
 
 - [!] 3.2.1 Reclose only an admitted T-145 tuple on the public caller, preserving entry/status/restore and cost rules (ST-07). The mandatory 914 B and digest pin stays in force until the exact independently qualified replacement is approved. 🚫 (Blocked: AR-P8: smallest first construction proof needs exact scope; no certified all-slice parity or protected-oracle authority.; 2026-12-11 12:39)
-- [!] 3.2.2 Reclose the admitted T-168 application and/or startup successor, keeping unaffected modes and the unchanged startup contract (ST-08). If capture equivalence is unproved, keep the incumbent startup. 🚫 (Blocked: AR-P7: paired MMIO source provenance and bounded late proof require exact scope; startup still vetoed.; 2026-12-11 12:39)
+- [x] 3.2.2 Reclose the admitted T-168 application and/or startup successor, keeping unaffected modes and the unchanged startup contract (ST-08). If capture equivalence is unproved, keep the incumbent startup. ✅ (completed: 2026-12-11 15:07; Public isolate verifies frozen ST-08 3/3, five exact paired source records and a strict 974-code-byte image with unchanged 371-byte startup and excluded modes. Ten reached refusals and both terminal fault controls pass.)
 - [!] 3.2.3 Reclose admitted Room winners through the existing final proof and placement gate and retain approved predecessor recipes. Require the exact parent AR-12/29 production decision before implementing `main → finishRoom`; only proof and pricing may proceed without it. 🚫 (Blocked: No admitted complete-PRG win; terminal experiment not proved or approved under parent AR-12/29.; 2026-12-11 12:39)
 
 ### Session 3.3 — Exact behavior, private evidence and protected checks
 
 - [!] 3.3.1 Qualify the acquisition hash with both carry/status cases and returning `RESTORE` before/during scoped ownership. Separately replay the explicit M1 `size` build against its source oracle and retain the M1 `none` control. After independent proof obtain exact approval for applicable pin updates and verify the protected checks before promotion. 🚫 (Blocked: No admitted public acquisition candidate hash or replacement pin yet.; 2026-12-11 12:39)
-- [!] 3.3.2 Qualify the actual bounds-off Boing Ball `size` winner, recording the late publication route or its refusal/fallback and replaying the published bytes. Apply only exact approved oracle changes after independent qualification; verify the protected checks before promotion. 🚫 (Blocked: No admitted public palette candidate or exact changed-pin qualification yet.; 2026-12-11 12:39)
+- [!] 3.3.2 Qualify the actual bounds-off Boing Ball `size` winner, recording the late publication route or its refusal/fallback and replaying the published bytes. Apply only exact approved oracle changes after independent qualification; verify the protected checks before promotion. 🚫 (Blocked: Exact public hash passed 100 ordered VICE checkpoints and two retained-NMI replays; independent reviews clear requesting AR-P13. Two protected literals need approval before the affected checkpoint and promotion.; 2026-12-11 15:07)
 - [!] 3.3.3 On the exact public Room hash, replay startup, drawing, wrap, win and the applicable same-wait cadence controls. Qualify independently before requesting exact changes to applicable winner or shape pins; run the protected checks before promotion. Bounded reductions can qualify while room parity remains open. 🚫 (Blocked: Room remains 1189 versus 1106 B; no eligible final hash or same-wait cadence receipt.; 2026-12-11 12:39)
 
 ## Phase 4 — Combined verdict and local closeout

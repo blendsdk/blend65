@@ -142,13 +142,13 @@ proof mechanism and its exact write set. AR-11 still reserves the
 
 ### AR-P7 (runtime) — T-168 shared palette provenance
 
-**Reserved; exact scope pending.** The 974-byte strict contrast merges
+**Approved by the user on 2026-12-11.** The 974-byte strict contrast merges
 five pairs of mutually exclusive source `poke` sites. Current raw
 correspondence assumes a single source block per range. The existing late
 alternate's canonical identity fast path would compare the alternate to
 itself, which cannot authenticate the original ten source sites.
 
-**Recommended exact scope addition:** permit a bounded before/after
+**Exact approved scope:** permit a bounded before/after
 palette proof in `packages/compiler/src/machine/branch-order-cost.ts`,
 reuse the placed and late-publication owners `layout/c64-layout.ts`,
 `services/shared-storage.ts`, and `services/services.ts`, and allow
@@ -262,6 +262,30 @@ and the serial VICE specification separately verifies the same-image effects
 and restoration. See [public selection and refusal evidence](09-proof-unit-evidence.md#t-152--public-optimized-join).
 Promotion requires independent confirmation of the exact diff and a green
 affected checkpoint.
+
+### AR-P13 (runtime) — T-168 protected Boing Ball pins
+
+**Exact approval pending.** The isolated public candidate matches the
+independently assembled 974-byte executable, passes the frozen ST-08
+specification and replays its exact published PRG in VICE. The 371-byte
+startup, 7,169-byte PRG length, raster loop, asset placement and all four
+excluded mode/settings identities are unchanged. See the
+[candidate receipt](10-workload-candidate-evidence.md#isolated-public-palette-candidate).
+
+**Recommended exact change:** in the bounds-off PAL/6581 `size` case of
+`test/rd05/boing-ball-fallthrough-production.spec.test.ts`, replace only:
+
+```diff
+-    992,
++    974,
+-    "25de6c42a32a29e7e9c32e9116fd064e75446b72b16402bdaa2a01cbf37285fc",
++    "11d3e4b9e04859e5f92f6f91c1a2c30faccfe9806cd4d8903f01a538a09b24fc",
+```
+
+The eight other cases across both protected Boing Ball output files passed;
+this one case failed at exactly those two literals. The candidate must
+remain isolated until the user approves the replacements, an independent
+review checks the exact oracle diff, and the affected gate passes.
 
 ## Coverage Map
 
