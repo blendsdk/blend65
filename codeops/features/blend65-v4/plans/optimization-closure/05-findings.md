@@ -54,3 +54,9 @@ require a distinct reached failure before another RED is admissible.
 | T-145 MC-001 — residual resource gap | Open against T-145. Independent decoding confirms the 50→17-byte prefix and 94→111 nominal clocks. The reached first slice still costs 4 loaded B, 17 resident B and one generated stack byte over the qualified expert gates. |
 | T-145 protected timer-guard locator | Closed under AR-P15. For PAL/6581 only, the locator starts at the status save and finds the conditional availability branch. The assertion still checks effects from routine entry and requires the same two ordered CIA1 control reads. |
 | T-145 applied assertions and compiler changes | The correctness reviewer found no issues in the actual shared source and verified the three applied AR-P15 replacements. The execution owner separately compared the changed-path list and seven-file compiler diff against `c5bcb1e1`, and all eleven touched source and test files byte-for-byte against the verified isolate. |
+
+## Phase 4 — Combined verification
+
+| Finding | Disposition |
+|---|---|
+| Protected Room startup extent | Blocking. The root host tier passed 6,869 tests; its sole failure expects 410 startup bytes at `$080D–$09A7` instead of 406 at `$080D–$09A3`. The unchanged test reproduced the failure on baseline `e0e179a0`. The runner exited before serial VICE. Independent correctness review cleared the one-assertion proposal; [AR-P16](00-ambiguity-register.md#ar-p16-runtime--protected-ledge-room-startup-extent) requires exact user approval. |

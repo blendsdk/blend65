@@ -69,8 +69,11 @@ T-133's PAL/6581 `size` bridge is qualified at 237 PRG bytes and
 saves 11 nominal clocks per reached return. T-152's NMI join is promoted
 at 27 handler bytes and peak 5, with both arms verified on four profiles.
 DEF-16's measured 43 attempts on the loop witness and 44 on the
-acquisition caller exceed the original ceiling of 37. The combined
-gate is open.
+acquisition caller exceed the original ceiling of 37. The combined gate
+is blocked before VICE on a protected Room startup extent assertion;
+[AR-P16](plans/optimization-closure/00-ambiguity-register.md#ar-p16-runtime--protected-ledge-room-startup-extent)
+records the exact proposed update for the already-qualified initializer
+narrowing.
 [Workload evidence](plans/optimization-closure/10-workload-candidate-evidence.md)
 records Boing Ball's promoted 974-byte executable, down from 992, with
 unchanged startup and PRG length. Acquisition's 883-byte first slice is

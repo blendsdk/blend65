@@ -344,6 +344,29 @@ existing ceilings and other modes, and the frozen additive test.
 This decision cannot close expert parity or DEF-16, change startup,
 or grant authority for another transformation.
 
+### AR-P16 (runtime) — Protected Ledge Room startup extent
+
+**Pending exact user approval.** The combined gate on `bcca37d0` stopped
+before VICE at `test/rd05/vic-sprite-prefix-placement.spec.test.ts:87`.
+The protected test expects a 410-byte executed startup ending at `$09A7`.
+The already-approved [AR-25 resident initializer narrowing][room-ar25]
+made four post-capture `STA` encodings one byte shorter. The emitted
+entry begins at `$080D` and now ends at `$09A3` (406 bytes).
+The byte-identical test reproduces the same failure on the freshly built
+execution baseline `e0e179a0`, before the optimization-closure changes.
+
+**Proposed exact exception:** in that one assertion replace
+`{ start: 0x080d, end: 0x09a7, size: 410 }` with
+`{ start: 0x080d, end: 0x09a3, size: 406 }`. Retain the exact CIA2 DDRA
+instruction addresses, absent restore interval, 58-byte snapshot,
+zero-page cost, sprite contents and placement, and complete ranking
+assertions. No compiler, Room source, expert comparator or other test
+change is part of this exception. Independent correctness review cleared
+the proposed boundary; review the applied diff and rerun the gate only
+after approval.
+
+[room-ar25]: ../ledge-room-expert-parity/39-resident-initializers-result.md
+
 ## Coverage Map
 
 > **Coverage**: 4/4 clusters · 12/12 categories examined · 11 merged material candidates · 3 evidence limits · Effort: high/xhigh → effective provider effort unverified · Independence: separate read-only sessions; uniform model routing

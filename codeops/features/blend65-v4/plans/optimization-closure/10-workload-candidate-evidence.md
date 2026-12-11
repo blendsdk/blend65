@@ -480,3 +480,26 @@ its final length comparison and reproduced `expected 1189 to be less than
 or equal to 1106`. The 83-byte gap leaves T-304 and DEF-21 open. The
 same-hash cadence gate was not run and the still-failing Room test remains
 outside normal discovery.
+
+### Combined gate interruption
+
+Install, build and typecheck completed on the same compiler and oracle
+checkpoint. The root host tier passed 6,869 tests across 381 passing files
+and stopped at the sole failure in
+`test/rd05/vic-sprite-prefix-placement.spec.test.ts:87`.
+The runner exits after a failed host tier, so serial VICE did not start.
+The byte-identical test (SHA-256
+`7dd7e3a7c26b8fe55c59123ace08259ec5b4c1530d2ec64b57281f1ffef64536`)
+reproduced that same assertion failure against compiler sources rebuilt
+in scratch from `e0e179a0`, the execution baseline.
+
+Independent strict ACME reproduced the 1,189-byte Room PRG and its
+`596269879d3dd106bdcbc491af7b4112e9aa986412877f98d46cdedc3464d477`
+digest. A disposable public-build probe checked the CIA2 DDRA read and
+write at `$0959` and `$0961`, absent restore, 58-byte snapshot, 10-byte
+zero-page cost, aligned sheet with all four frames intact, feasible
+2,373-loaded-byte incumbent and minimum loaded size. The selected
+406-byte entry at `$080D–$09A3` contains the four previously qualified
+zero-page initializer stores at `$0985`, `$098E`, `$0995` and `$099C`.
+The proposal concerns only the stale entry extent. It does not change
+the separate 1,106-byte expert gate.
