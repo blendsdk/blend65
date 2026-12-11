@@ -2,7 +2,7 @@
 
 > **Parent**: [Index](00-index.md)
 > **Progress**: 36/37 tasks (97%)
-> **Status**: The latest verified public `size` is 1,203 B against the
+> **Status**: The latest verified public `size` is 1,196 B against the
 > pinned 1,106 B ceiling. Final parity remains open.
 > **CodeOps Artifact Schema**: 1
 

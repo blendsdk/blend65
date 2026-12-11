@@ -1,0 +1,78 @@
+# Execution plan: Ledge Room parity batch
+
+> **Parent**: [Index](00-index.md)
+> **Last Updated**: 2026-12-11 08:24
+> **Progress**: 0/14 tasks (0%)
+> **CodeOps Artifact Schema**: 1
+
+## Implementation Phases
+
+| Phase | Deliverable | Prerequisite | Tasks |
+|---|---|---|---:|
+| 1 | Three-batch measured frontier and one decision packet or a proved stop | Independent plan preflight | 8 |
+| 2 | Qualified approved compiler batches | Explicit decision at 1.3.2 and review of its bound implementation packet | 4 |
+| 3 | Exact combined parity verdict and checkpoint | Approved batches verified | 2 |
+
+> The phase checkboxes are the sole progress authority. Use the
+> CodeOps `codeops_plan.py mark` operation for each `[~]`, `[x]` or
+> `[!]` transition, with the verification outcome or concrete blocker.
+> Resume the first in-progress task, otherwise the first eligible pending
+> task in order. A blocked approval prevents downstream implementation.
+> A path outside the agreed approval is explicitly declined, not counted
+> as an implemented reduction.
+>
+> When awaiting approval or when no candidate qualifies, record the
+> measured result, mark 1.3.2 blocked with the specific reason, and keep
+> phases 2–3 pending. A verified partial promotion runs phase 3 and
+> records the size-only RED as residual evidence; it does not close
+> T-304 or DEF-21.
+
+## Phase 1: Common measurement pass
+
+> **Phase baseline tree**: recorded at execution start
+> **Reasoning**: xhigh — linked placement, private state and physical timing
+
+### Session 1.1 — Independent controls
+
+- [ ] 1.1.1 Rebuild public and expert controls; verify the exact baseline hashes, existing entrant costs and 32-output inventory — [controls](03-01-measurement.md#controls-and-accounting), ST-1/7, `08-batch-measurement.md`.
+
+### Session 1.2 — Disposable measurements
+
+- [ ] 1.2.1 Price player input, guarded transfers and private frame forms — A1/A2, temporary ACME copies and `08-batch-measurement.md`.
+- [ ] 1.2.2 Price terminal adjacency, held sprite enable and raster contrasts — A3/A4, temporary ACME copies and `08-batch-measurement.md`.
+- [ ] 1.2.3 Price initializer, drawing and actor publication forms — B1–B3, temporary ACME copies and `08-batch-measurement.md`.
+- [ ] 1.2.4 Price private state and column retention or isolate each exact blocking proof or oracle — C1–C3, temporary ACME copies and `08-batch-measurement.md`.
+- [ ] 1.2.5 Price compatible bundles and the best cross-batch combination on actual linked placements — [candidate matrix](03-01-measurement.md#candidate-matrix), `08-batch-measurement.md`.
+
+### Session 1.3 — Qualification and measured decision
+
+- [ ] 1.3.1 Reconstruct and directly replay the exact proposed probe hash; record applicable ST-2–6, proposed ST-8 state mapping, calibrated cadence and price-only limits. Keep compiler-only criteria for phase 2 — [probe graduation](03-01-measurement.md#probe-graduation), `08-batch-measurement.md`.
+- [ ] 1.3.2 Bring one [production decision](03-02-production.md#one-production-decision) backed by the measurement record. Record the exact approved scope and oracle edits, or the no-promotion disposition, in `00-ambiguity-register.md`.
+
+## Phase 2: Approved compiler batches only
+
+> **Phase baseline tree**: recorded after the explicit scope decision
+> **Reasoning**: xhigh — source-to-machine and storage proof
+
+### Session 2.1 — Specification tests
+
+- [ ] 2.1.1 [spec-author] Freeze additive specification witnesses for the exact approved public batches and show RED plus passing controls — exact `*.spec.test.ts` paths from task 1.3.2, [ST-1–8](07-testing-strategy.md#-specification-test-cases).
+
+### Session 2.2 — Implementation and public GREEN
+
+- [ ] 2.2.1 Implement the approved bounded tuple through the named existing gates; work in approved batch order and keep each exposed candidate fallback ID feasible. Run public GREEN; record actual owner files and closures in the approved implementation packet — [pipeline and refusal](03-02-production.md#existing-pipeline-and-refusal).
+
+### Session 2.3 — Hardening and batch checkpoint
+
+- [ ] 2.3.1 Reconcile the new public hash to the approved probe. Run linked proof mutations, strict ACME, pin-free serial VICE, local expert comparison, matrix and scoped reviews before any exact approved winner edits — [verification](07-testing-strategy.md#test-slices-and-commands).
+- [ ] 2.3.2 Execute only the approved post-qualification oracle edits; rerun affected integration and active serial VICE on each selected checkpoint. Repeat the ordered sessions for each admitted batch, recording checkpoints locally with the git-commit skill — [production admission](03-02-production.md#batch-checkpoint-and-parity).
+
+## Phase 3: Combined artifact verdict
+
+> **Phase baseline tree**: final selected public artifact or retained incumbent
+> **Reasoning**: high — complete-cost and evidence reconciliation
+
+- [ ] 3.1.1 Run unchanged isolated ST-10 and reconcile the final public hash and complete cost. If green, complete [final admission](03-02-production.md#batch-checkpoint-and-parity); otherwise record outstanding bytes and the first unmet proof boundary — `08-batch-measurement.md` and parent T-304 verification.
+- [ ] 3.1.2 Record the outcome and update DEF-21 and both roadmap views; commit green bounded work locally using the git-commit skill and clean task-owned scratch. Only close T-304 when all parent acceptance criteria pass.
+
+**Verify:** [Testing strategy and gate](07-testing-strategy.md#test-slices-and-commands).
