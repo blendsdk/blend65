@@ -34,7 +34,7 @@ remains historical.
 | ST-20 — NMI at publication, removal and restore | `input-startup-selection.spec.test.ts`: real NMI at named startup boundaries; `input-acquisition-nmi.spec.test.ts`: live acquisition predecessor and callback. | Four-profile acquisition baseline passes. Candidate carry, `RESTORE` and timing are separate. No finite external aggregate inferred. |
 | ST-21 — observed removed/moved homes refuse; disjoint accesses survive | `input-object-facts.spec.test.ts`: captured fields and unknown-address writes; `input-size-runtime.spec.test.ts`: disjoint ordered accesses. | Mapped; repeat the affected reference/candidate interval controls on a shared change. |
 | ST-22 — complete B/R/T, padding and honest Unknown | `packages/compiler/src/services/input-size-frontier.spec.test.ts`: complete vectors and evidence validation; `optimizer-acquisition-output.spec.test.ts`: current interval/charge reconciliation. | Mapped; rerank on final linked placement. A local reduction alone cannot qualify. |
-| ST-23 — bounded outer attempts and deterministic full comparison | Loop-bearing public execution, detailed below; current repeated-site spec checks reported costs/bytes and runtime, without proving the old attempt bound. | **Unmet:** 42 actual base attempts plus one outer reference on a simple witness, exceeding 37. The later fixed mixed frontier does not supply a superseding decision for the original guard. |
+| ST-23 — bounded outer attempts and deterministic full comparison | Loop-bearing public execution, detailed below; an independent traversal-order probe compares the final decision, cost vector and artifact. | **Unmet:** the bounded order and later-winner probes pass, but 42 actual base attempts plus one outer reference exceed 37. No superseding decision was identified. |
 | ST-24 — terminal invariant/fault and last-good retention | `packages/compiler/src/services/input-size-frontier.spec.test.ts`: cancellation, source failure, prior bytes; `src/artifacts/acme.spec.test.ts` and `src/publication/publication*.test.ts` in compiler workspace: assembler and publication boundaries. | ST-12 terminal controls pass; the final combined candidate still needs its reachable internal-invariant/no-new-generation control. |
 | ST-25 — full acquisition limits and old accounting | `test/rd05/input-acquisition-output.spec.test.ts`; `optimizer-acquisition-output.spec.test.ts`; `optimizer-exact-output.impl.test.ts`. | Fresh four-profile `size` measurements meet all original limits; T-145 expert parity separately open. |
 | ST-26 — saved input limits, data and old accounting | `test/rd05/input-saved-query-output.spec.test.ts`; `optimizer-saved-output.spec.test.ts`; `optimizer-exact-output.impl.test.ts`. | Fresh four-profile `size` size/resource limits and selected saved tests pass, also the PAL native saved endpoint. |
@@ -45,10 +45,9 @@ remains historical.
 
 ## ST-23 — actual attempts versus report entries
 
-The attempt ceiling is disproved on the positive loop witness. Reverse
-traversal equivalence and a deliberately later-winning complete B/R/T
-vector remain unproved. Two clean builds in the same traversal order
-cannot establish either property.
+The attempt ceiling is disproved on the positive loop witness. The separate
+traversal probe below checks reverse-order equivalence and deliberately
+puts the eventual winner after an already feasible recipe.
 
 The old contract has `2 × 6 × 3` recipes. RD-08's
 [qualified fixed mixed frontier](../rd-08-optimizer/10-phase-5-review.md#explicit-disposition-of-remaining-issues)
@@ -107,3 +106,31 @@ unreported constructions**. There is also one outer canonical reference.
 The 66 internal shared-layout calls are three more than the 63 outer
 reference/candidate closures. Neither the 54 report entries nor the 66
 layout calls is the original outer attempt count.
+
+### Reverse traversal and later winner
+
+On shared checkpoint `b232f564`, a disposable Node loader hook changed only
+the order at the public `services.ts` `sizeSelectionPlans` loop. It recorded
+every visited recipe and captured the feasible vectors before selection.
+The 42 visited IDs were exact reversals in each loop pair; the no-loop
+control visited two. The complete reported decision, totals and PRG bytes
+matched across directions. Independent ACME 0.97 with `--strict-segments -f cbm`
+matched all eight published PRGs.
+
+On the three loop witnesses, forward order first admitted
+`direct:original:full`; the selected `closed:original:compact-looped` was
+visited at 24 of 42 (19 of 42 in reverse). Vectors below are payload bytes /
+resident bytes / reported nominal program-entry range. ZP and scratch are
+zero throughout. The loop winners use 3 generated stack bytes versus 2 for
+the first feasible recipe. Reported ranges establish selector inputs, not
+an independent linked cycle-timing result.
+
+| PAL/6581 `size` witness | First feasible (forward) | Same winner in both orders | Winning PRG SHA-256 |
+|---|---:|---:|---|
+| Ordinary loop | 707 / 768 / 471–1,380 | 171 / 186 / 100–673 | `bb2e7609a481ff48e91d2aba661ccbd0769e9dccfa07573768a84001cb471812` |
+| Loop plus 32 sites | 902 / 963 / 471–1,636 | 366 / 381 / 100–929 | `4ac7734611ab5d23e3f93be4639ef6964a7f5d650ccdfb863b59b3421b12cb22` |
+| Loop plus 64 sites | 1,094 / 1,155 / 471–1,892 | 558 / 573 / 100–1,185 | `ef6bdf86ba2be32867a3989925cb2bd85e99f7ea46ec6e93efba96aa20f21ef6` |
+| No loop / Full only | 628 / 677 / 439–832 | 628 / 677 / 439–832 | `d561aad8b88e6f6392b389536af73b29845424ad49599d7beb42aa6feb2ff30b` |
+
+This is bounded evidence on the shared checkpoint. The original maximum is
+still exceeded, and this result does not close the final mutation barrier.

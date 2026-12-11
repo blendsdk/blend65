@@ -122,7 +122,7 @@ This refusal is an eligible technical decision under `--auto-design`.
 
 ### AR-P6 (runtime) — T-152 placed join order
 
-**Reserved; exact placement scope pending.** Existing layout follows the
+**Approved by the user on 2026-12-11.** Existing layout follows the
 first reached arm's jump to the unplaced shared tail, deletes that jump,
 then charges the deferred arm a jump back. Deferring a block in input order
 or leaving an empty alias cannot reserve physical adjacency. The stable
@@ -130,7 +130,7 @@ clocks differ: the eager then-first and else-first placements cost 40/44
 and 44/40 generated clocks, respectively. Neither meets the original
 43/41 arm limits; duplicating the tail uses 29 bytes instead of 27.
 
-**Recommended exact scope addition:** permit `packages/compiler/src/machine/block-layout.ts`
+**Exact approved scope:** permit `packages/compiler/src/machine/block-layout.ts`
 to preserve a real then-to-join `JMP` for the admitted optimized NMI
 diamond when its queued false arm is explicitly proved as the join's
 fallthrough predecessor. Reuse structured edges and the current wrapper.
@@ -240,6 +240,28 @@ old cycle values. Keep the saved no-hook and acquisition stock-prior
 entry contracts distinct. The exact producer and write set require
 separate scope approval. Any general conditional cost correction
 is also separate from AR-P10.
+
+### AR-P12 (runtime) — T-152 protected balanced pins
+
+**Reserved; exact approval pending.** In
+`test/rd08/nmi-residual-forms.spec.test.ts`, allow only the following two
+`CROSS_JOIN` expectations to change after independent review:
+
+```diff
+-    await buildFormStorage(CROSS_JOIN, profile, 6);
++    await buildFormStorage(CROSS_JOIN, profile, 5);
+-    await buildForm(CROSS_JOIN, "c64-pal-prg-kernal-6581", 6, 36, "balanced");
++    await buildForm(CROSS_JOIN, "c64-pal-prg-kernal-6581", 5, 27, "balanced");
+```
+
+The first line covers the four `balanced` profiles. The second covers the
+PAL/6581 `balanced` peak and emitted size. The four `none` controls retain
+36 B, peak 6, longest path 61 clocks and their existing opcode/effect checks.
+The independent cross-join specification checks both linked arm bounds,
+and the serial VICE specification separately verifies the same-image effects
+and restoration. See [public selection and refusal evidence](09-proof-unit-evidence.md#t-152--public-optimized-join).
+The isolated successor is not promotable before exact approval and a green
+affected checkpoint.
 
 ## Coverage Map
 

@@ -394,3 +394,103 @@ the branch-specific `$C001` store followed by `$0410`, same-image CPU
 restoration and live NMINV removal back to `$FE47`. This verifies the
 strict contrast, not compiler selection, the published peak or the
 no-effect boundary for other handlers and arrival schedules.
+
+## T-152 — public optimized join
+
+The isolated compiler based on `b232f564` selects this body in `size`,
+`balanced` and `speed` on PAL/NTSC × 6581/8580. The independent specification
+reproduced 12 intended baseline failures and four `none` passes before the
+change. The final candidate includes both raw-address and typed-place guards.
+Its `git diff --binary` over `block-layout.ts`, `lower-function.ts` and
+`lower-state.ts` in path order hashes to
+`0a7ac18b10963bc67352ae9fb0f26dd2de68cbce9b5bf7add556d61a1cfef898`.
+Build, typecheck and targeted formatting pass. Both specification file
+digests match the frozen sources. Final-candidate checks:
+
+- `yarn vitest run --config vitest.integration.config.ts test/rd08/cross-join-nmi-consumption.spec.test.ts`: **16 passed**.
+- `yarn vitest run --config vitest.vice.config.ts test/rd08/cross-join-nmi-consumption-vice.spec.test.ts test/rd08/nmi-residual-forms-vice.spec.test.ts`: **18 passed**, including both genuine Timer A arms in each profile/mode plus two unchanged controls.
+
+Hardware remains unverified. The affected checkpoint after exact protected
+assertion approval is still pending.
+
+The optimized `$0A47` body occupies 27 bytes, including the save/restore of A,
+`CLD` and `RTI`. It retains the true `JMP $0A5D` and the false-arm fallthrough.
+Both arms consume one slot and enter the common output store with the same
+sample in A and zero body bytes live. X/Y are never clobbered. The reached peak
+is 5 bytes (three hardware, one saved A, one sample), with no handler private
+RAM/ZP or scratch demand. The linked arms take 43/41 generated nominal clocks,
+with no page-cross penalty, versus 61/53. Hardware acceptance and the four-byte
+`$FE43` ROM stub add 7 clocks each and no output bytes, for 57/55 versus 75/67.
+The source is callback-only; the pinned exclusive route reads `$DD0D` once
+and writes `$C001` before `$0410`. The existing installation and restoration
+own the saved predecessor; this handler has no chained exit. `RTI` restores
+the hardware frame, including P/D and PC. This is a bounded generated entry;
+external aggregate stack, unproved retained-firmware completion, and finite
+timing under VIC stalls are not established.
+
+Thirty-two post-fix public links independently matched
+`acme --strict-segments -f cbm`. Each row includes all four cooperative profiles.
+The host and VICE fixtures have different main bodies, so their hashes differ.
+
+| Fixture | `none`, unchanged: 901 B PRG, 899 loaded | Optimized: 892 B PRG, 890 loaded |
+|---|---|---|
+| Linked host and protected `CROSS_JOIN` shape | `92dfdfa72045e8042df2694be74a580ba56b288f239d274e1bf8ca6911cf251d` | `12a067631ce83313c46c8dc942925988d07b83bb4abe6ea890d3902390876ae5` |
+| Genuine Timer A VICE fixture | `485fb1750a0c3dbc30b88bac581d86ec008de734cb6dfd6ca4f5fac172d5e347` | `fe6e5a361cbe9273e0fe2fc40df65341b2ae31ba7dbc6a28cad2a6dffbce75cd` |
+
+Linked handler bytes:
+
+```text
+none       48 8A 48 D8 AD 0D DD 48 AD 00 C0 D0 0D A9 00 8D 01 C0 68 8D 10 04 68 AA 68 40 BA BD 01 01 8D 01 C0 4C 59 0A
+optimized  48 D8 AD 0D DD 48 AD 00 C0 F0 07 68 8D 01 C0 4C 5D 0A 8D 01 C0 68 8D 10 04 68 40
+```
+
+### Reached observer refusal and proof mutations
+
+The first draft changed residual page-one bytes even when architectural CPU
+state was restored. Two strict PAL/6581 `balanced` images replayed the same
+genuine NMI with interrupted SP `$F4`, X `$2F`, and CIA2 sample `$81`. A source
+`peek($01F0)` after `RTI` saw `$2F` with the guard and `$81` with only the
+source-observer guard disabled. Both restored registers, real status bits, SP
+and stock `$FE47`. The guarded 36-byte body hash is
+`65ecf78acbcb0081f325595e7fb3e10c60f96638654a1c530fca62d35dabb207`;
+the rejected 27-byte contrast hash is
+`c722a2fa911137932eb9df3f4d0f360ecb77db940811ba33f0ffca6be7d0bdea`.
+A runtime-address `peek` separately retained the 36-byte body and observed
+`$2F`. A join write to resident `$0A61` must also refuse: that is the
+successor's live `RTI`. Its guarded image matches the incumbent hash
+`57eea3149a3b3d1bd3ae033ad61f9240d728d8bece03865e9f8476cffc03a26d`.
+The guard admits fixed raw accesses only in the profile's screen RAM below
+resident code; it excludes unresolved addresses and unproved external effects.
+
+The typed-place follow-up reproduced the same difference without a raw stack
+address. The source reads index `$40F0` from screen RAM and indexes a two-byte
+array at `$C100` without bounds checks. The effective address wraps to
+`$01F0`. Under real CIA2 Timer A, the guarded 36-byte body preserves the
+source-observed `$2F`; disabling only typed-place containment selects the
+27-byte body and changes the source-observed value to `$81`. Both restore
+SP, A/X/Y, real P bits and stock NMINV. Strict PRG hashes are
+`ec9560d53d4f113d2de5cfa8592c006cc7839ba261504d2c27c4a5d013c85be8`
+and `69be0af8233ff88bc660f51c1176e71f745f9de0b6564cbd8ba8fd4aa2c3e853`,
+respectively. The optimization now requires the existing typed-place proof
+to contain the full access within its root, including aggregate destinations.
+
+Seven probes reached the live lowering proof and returned their original block
+array: wrong true and false targets, wrong slot, nonzero false value, extra
+entry and A clobbers before the true store or at the join. The actual scheduler
+helper was reached twelve times; changed false-edge kind or target, missing
+queued arm, missing publication marker and wrong wrapper demand each refused.
+Two source controls (false stores 1; two retained slots) linked byte-identical
+to the incumbent. Source variants refused earlier by mandatory reentrancy rules
+are not counted as lowering mutations.
+
+On the final guarded compiler, the unchanged protected host suite reports
+**72 passes / five expected `balanced` conflicts**. All five stop at the
+old peak-6 expectation. The PAL/6581 case stops before its later mask and
+comparison checks; the complete file must pass after approval. See
+[AR-P12](00-ambiguity-register.md#ar-p12-runtime--t-152-protected-balanced-pins).
+
+Authority: qualified expert `2.0.4` at `0e2a6280ddf77e42252b7a50b85cf9ea3d732b15`;
+`sfa-and-abi.md#interrupt-route-completion-gate`,
+`c64-memory-and-runtime.md#revision-pinned-nmi-contracts-and-costs` and
+`c64-hardware.md#interrupt-control`; `MOS-PGM-1976`, `CBM-C64-KERNAL-03`,
+`MOS-6526-1981`, `ACME-097-R266`, `VICE-310-MANUAL`.
