@@ -265,14 +265,14 @@ affected checkpoint.
 
 ### AR-P13 (runtime) — T-168 protected Boing Ball pins
 
-**Exact approval pending.** The isolated public candidate matches the
+**Approved by the user on 2026-12-11.** The isolated public candidate matches the
 independently assembled 974-byte executable, passes the frozen ST-08
 specification and replays its exact published PRG in VICE. The 371-byte
 startup, 7,169-byte PRG length, raster loop, asset placement and all four
 excluded mode/settings identities are unchanged. See the
 [candidate receipt](10-workload-candidate-evidence.md#isolated-public-palette-candidate).
 
-**Recommended exact change:** in the bounds-off PAL/6581 `size` case of
+**Approved exact change:** in the bounds-off PAL/6581 `size` case of
 `test/rd05/boing-ball-fallthrough-production.spec.test.ts`, replace only:
 
 ```diff
@@ -283,9 +283,9 @@ excluded mode/settings identities are unchanged. See the
 ```
 
 The eight other cases across both protected Boing Ball output files passed;
-this one case failed at exactly those two literals. The candidate must
-remain isolated until the user approves the replacements, an independent
-review checks the exact oracle diff, and the affected gate passes.
+this one case failed at exactly those two literals. The candidate remains
+qualified only for the reviewed scope: the independent review confirmed
+the exact diff, the affected gate passed, and the same files were promoted.
 
 ## Coverage Map
 

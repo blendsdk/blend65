@@ -333,6 +333,20 @@ Preserve the exact saved/acquisition mode pins and construction check
 named in the [protected-pin matrix](03-02-workload-closure.md#candidate-packet-and-known-protected-pins).
 Acquisition parity can proceed independently from this already-met delivery.
 
+On the `85b1f93a` compiler, a separate nested second argument
+`adjust(byte(peek($C102)))` still delivers the first sample directly before
+the nested call. A conditional second argument, with `peek($C102) == 0`
+choosing a read of `$C103` or `$C104`, exposes a different result: the
+681-byte canonical PRG stages the first sample to `$0ADE` and copies it to
+the first formal at `$02` after the join. Retargeting only the first store,
+removing that copy and replacing the affected code addresses yielded a
+strict 675-byte hand contrast
+(`3e592a5655021da91a308bd2cc9d258325599f3c6455d8dac062361f7062e6ce`).
+All six optimized recipes refused at the upstream raw/control-flow observer
+boundary. The hand price establishes a separate staging case, but it does
+not reach a final delivery guard or qualify early writes across the join.
+Keep T-135 blocked under AR-P1.
+
 ### T-152 — Cross-join consume
 
 Fresh `nmi-residual-forms.spec.test.ts`: **77/77**. The four-profile `none`

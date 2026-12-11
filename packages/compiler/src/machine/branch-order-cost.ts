@@ -1,7 +1,9 @@
+import type { SourceSpan } from "../project/types.js";
+import { literalResolver, valueDefinitions } from "../semantic/aggregate-place-proof.js";
 import { NMOS_6510 } from "../target/nmos6510.js";
 import { placeMachineBlockOrder, repairMachineBranches } from "./block-layout.js";
-import { machineCost, machineSuccessors } from "./lower-control.js";
-import type { MachineBlock, MachineFunction } from "./machine-types.js";
+import { machineCost, machineInstruction, machineSuccessors } from "./lower-control.js";
+import type { MachineBlock, MachineFunction, MachineInstruction } from "./machine-types.js";
 
 interface EdgeCost {
   readonly label: string;
@@ -95,7 +97,12 @@ function placedEdges(
 }
 
 /** Check equality of incoming work, instructions, effective edges and edge-cycle upper bounds. */
-function isTighterOrder(before: MachineFunction, after: MachineFunction, ramEnd: number): boolean {
+function isTighterOrder(
+  before: MachineFunction,
+  after: MachineFunction,
+  ramEnd: number,
+  replaced?: ReadonlySet<string>,
+): boolean {
   const originals = new Map(before.blocks.map((block) => [block.label, block]));
   const selected = new Map(after.blocks.map((block) => [block.label, block]));
   if (
@@ -112,8 +119,9 @@ function isTighterOrder(before: MachineFunction, after: MachineFunction, ramEnd:
   const a = first(before, originals);
   const b = first(after, selected);
   if (a === null || b === null || a.label !== b.label || b.cycles > a.cycles) return false;
-  const activeBefore = before.blocks.filter((block) => !transparent(block));
-  const activeAfter = after.blocks.filter((block) => !transparent(block));
+  const active = (block: MachineBlock) => !transparent(block) && !replaced?.has(block.label);
+  const activeBefore = before.blocks.filter(active);
+  const activeAfter = after.blocks.filter(active);
   return (
     activeBefore.length === activeAfter.length &&
     activeBefore.every((block) => {
@@ -340,4 +348,260 @@ export function tryDeferredTargetOrder(
     completesAfterRasterLine(repaired.function, ramEnd)
     ? repaired.function
     : baseline;
+}
+
+/** VIC-II shared sprite color followed by the four individual sprite colors. */
+const SPRITE_PALETTE = [0xd025, 0xd027, 0xd028, 0xd029, 0xd02a] as const;
+
+/** Match a direct, single volatile write to the specified palette register. */
+function isPaletteStore(instruction: MachineInstruction, address: number): boolean {
+  const [effect] = instruction.memory;
+  return (
+    instruction.opcode === "sta" &&
+    instruction.mode === "absolute" &&
+    instruction.operand?.kind === "absolute" &&
+    instruction.operand.value === address &&
+    instruction.cost.bytes === 3 &&
+    instruction.cost.minCycles === 4 &&
+    instruction.cost.maxCycles === 4 &&
+    instruction.memory.length === 1 &&
+    effect?.kind === "write" &&
+    effect.address.kind === "absolute" &&
+    effect.address.value === address &&
+    effect.volatile &&
+    effect.width === 1 &&
+    effect.order === 0
+  );
+}
+
+/** Bind one whole incumbent arm to its exact, ordered source writes. */
+function paletteArm(fn: MachineFunction, block: MachineBlock, color: number) {
+  const [first, shared, second, ...individual] = block.instructions;
+  const isLoad = (instruction: MachineInstruction | undefined, value: number) =>
+    instruction?.opcode === "lda" &&
+    instruction.mode === "immediate" &&
+    instruction.operand?.kind === "immediate" &&
+    instruction.operand.value === value &&
+    instruction.memory.length === 0 &&
+    instruction.cost.bytes === 2 &&
+    instruction.cost.minCycles === 2 &&
+    instruction.cost.maxCycles === 2;
+  if (!first || !shared || !second || !isLoad(first, color) || !isLoad(second, color ^ 3)) return;
+  const stores = [shared, ...individual];
+  if (
+    stores.length !== SPRITE_PALETTE.length ||
+    !stores.every((store, index) => isPaletteStore(store, SPRITE_PALETTE[index]!))
+  )
+    return;
+
+  const owners = fn.observerBlocks?.filter(([, labels]) => labels.includes(block.label));
+  const source = owners?.length === 1 ? owners[0]?.[0] : undefined;
+  if (
+    source?.id !== block.label ||
+    source.terminator.kind !== "jump" ||
+    source.operations.some(
+      ({ kind }) => kind !== "constant" && kind !== "convert" && kind !== "memory-write",
+    )
+  )
+    return;
+  const writes = source.operations.filter((operation) => operation.kind === "memory-write");
+  const literal = literalResolver(valueDefinitions([source]));
+  if (
+    writes.length !== stores.length ||
+    !writes.every(
+      (write, index) =>
+        write.width === 1 &&
+        write.volatile &&
+        literal(write.address) === BigInt(SPRITE_PALETTE[index]!) &&
+        literal(write.value) === BigInt(index === 0 ? color : color ^ 3),
+    )
+  )
+    return;
+  const origins = stores.map((store, index) => {
+    const [origin] = store.observerOrigins ?? [];
+    const load = index === 0 ? first : index === 1 ? second : undefined;
+    const setup = load?.observerOrigins?.[0];
+    return store.observerOrigins?.length === 1 &&
+      origin?.kind === "raw" &&
+      origin.recipe === "raw-fixed" &&
+      origin.operation === writes[index] &&
+      origin.position === Number(load !== undefined) &&
+      origin.length === (load === undefined ? 1 : 2) &&
+      origin.byte === 0 &&
+      (load === undefined ||
+        (load.observerOrigins?.length === 1 &&
+          setup?.kind === "raw" &&
+          setup.recipe === "raw-fixed" &&
+          setup.position === 0 &&
+          setup.length === 2 &&
+          setup.byte === null &&
+          setup.operation === origin.operation))
+      ? origin
+      : null;
+  });
+  if (origins.some((origin) => origin === null)) return;
+  return {
+    first,
+    second,
+    stores,
+    origins: origins.filter((origin) => origin !== null),
+    join: source.terminator.target,
+  };
+}
+
+/**
+ * Read the two source locations retained on one shared palette store.
+ * @param instruction Selected placed instruction with original source associations.
+ * @returns Exactly two source spans on an admitted shared store, or undefined.
+ */
+export function sharedPaletteSourceSpans(
+  instruction: MachineInstruction,
+): readonly [SourceSpan, SourceSpan] | undefined {
+  const [left, right] = instruction.observerOrigins ?? [];
+  if (
+    instruction.observerOrigins?.length !== 2 ||
+    left?.kind !== "raw" ||
+    right?.kind !== "raw" ||
+    left.recipe !== "raw-fixed" ||
+    right.recipe !== "raw-fixed" ||
+    left.operation.kind !== "memory-write" ||
+    right.operation.kind !== "memory-write" ||
+    left.operation === right.operation ||
+    !SPRITE_PALETTE.some((address) => isPaletteStore(instruction, address))
+  )
+    return;
+  return [left.operation.span, right.operation.span];
+}
+
+/**
+ * Share the two complementary palette arms of the admitted PAL sprite loop.
+ * Other instructions retain their identities. Reprice every other edge after
+ * re-placement, and compare the changed paths to the actual incumbent arms.
+ * @param baseline The accepted raster-dispatch layout, with original source associations.
+ * @param baselineBytes Exact incumbent executable bytes for this function.
+ * @param ramEnd Last ordinary-RAM address for discarded branch reads.
+ * @returns The proved smaller layout, or the exact incumbent on refusal.
+ */
+export function trySharedPaletteJoin(
+  baseline: MachineFunction,
+  baselineBytes: number,
+  ramEnd: number,
+): MachineFunction {
+  const { blocks } = baseline;
+  const byLabel = new Map(blocks.map((block) => [block.label, block] as const));
+  for (const [index, condition] of blocks.entries()) {
+    const term = condition.terminator;
+    if (term.kind !== "branch" || term.opcode !== "bne") continue;
+    const defaultArm = blocks[index + 1];
+    const join = blocks[index + 2];
+    const swappedArm = byLabel.get(term.target);
+    if (
+      !defaultArm ||
+      !join ||
+      !swappedArm ||
+      term.fallthrough !== defaultArm.label ||
+      swappedArm === defaultArm ||
+      defaultArm.terminator.kind !== "fallthrough" ||
+      defaultArm.terminator.target !== join.label ||
+      swappedArm.terminator.kind !== "jump" ||
+      swappedArm.terminator.target !== join.label ||
+      blocks.some(
+        (block) =>
+          block !== condition &&
+          machineSuccessors(block).some(
+            (label) => label === defaultArm.label || label === swappedArm.label,
+          ),
+      )
+    )
+      continue;
+
+    const normal = paletteArm(baseline, defaultArm, 1);
+    const swapped = paletteArm(baseline, swappedArm, 2);
+    if (!normal || !swapped || normal.join !== join.label || swapped.join !== join.label) continue;
+    const sourceCondition = baseline.observerBlocks?.find(
+      ([source]) => source.id === condition.label,
+    )?.[0].terminator;
+    if (
+      sourceCondition?.kind !== "branch" ||
+      sourceCondition.whenFalse !== defaultArm.label ||
+      sourceCondition.whenTrue !== swappedArm.label
+    )
+      continue;
+    const swappedNext = blocks[blocks.indexOf(swappedArm) + 1];
+    const sharedLabel = `${defaultArm.label}.fallthrough.palette`;
+    if (!swappedNext || byLabel.has(sharedLabel)) return baseline;
+    const sharedStores = normal.stores.map((store, ordinal) =>
+      Object.freeze({
+        ...store,
+        observerOrigins: Object.freeze([normal.origins[ordinal]!, swapped.origins[ordinal]!]),
+      }),
+    );
+    if (!sharedStores.every(sharedPaletteSourceSpans)) return baseline;
+
+    // Both arms start with their original immediate. On the deferred arm the
+    // nonzero load makes BNE unconditional, with the old JMP's three clocks.
+    // EOR replaces the second two-cycle load and yields the same A, N and Z.
+    const shared: MachineBlock = Object.freeze({
+      label: sharedLabel,
+      instructions: Object.freeze([
+        sharedStores[0]!,
+        machineInstruction(
+          NMOS_6510,
+          "eor",
+          "immediate",
+          Object.freeze({ kind: "immediate", value: 3 }),
+          [],
+          normal.second.source,
+        ),
+        ...sharedStores.slice(1),
+      ]),
+      terminator: defaultArm.terminator,
+    });
+    const placed = placeMachineBlockOrder({
+      ...baseline,
+      blocks: blocks.flatMap((block): readonly MachineBlock[] => {
+        if (block === defaultArm)
+          return [
+            Object.freeze({
+              ...defaultArm,
+              instructions: Object.freeze([normal.first]),
+              terminator: Object.freeze({ kind: "fallthrough", target: sharedLabel }),
+            }),
+            shared,
+          ];
+        if (block !== swappedArm) return [block];
+        return [
+          Object.freeze({
+            ...swappedArm,
+            instructions: Object.freeze([swapped.first]),
+            terminator: Object.freeze({
+              kind: "branch",
+              opcode: "bne",
+              target: sharedLabel,
+              fallthrough: swappedNext.label,
+              uses: term.uses,
+              cost: machineCost(NMOS_6510, "bne", "relative"),
+            }),
+          }),
+        ];
+      }),
+    });
+    if (placed.kind !== "complete" || placed.byteLength !== baselineBytes - 18) return baseline;
+    const origins = new Map(placed.function.blocks.map(({ label, origin }) => [label, origin]));
+    const swappedAt = origins.get(swappedArm.label);
+    const sharedAt = origins.get(sharedLabel);
+    const replaced = new Set([defaultArm.label, swappedArm.label, sharedLabel]);
+    return swappedAt !== undefined &&
+      sharedAt !== undefined &&
+      takenCycles(swappedAt + swapped.first.cost.bytes, sharedAt, ramEnd) === 3 &&
+      rasterPoll(placed.function)?.origin === rasterPoll(baseline)?.origin &&
+      physicalContinuationsMatch(baseline) &&
+      physicalContinuationsMatch(placed.function) &&
+      isTighterOrder(baseline, placed.function, ramEnd, replaced) &&
+      completesAfterRasterLine(baseline, ramEnd) &&
+      completesAfterRasterLine(placed.function, ramEnd)
+      ? placed.function
+      : baseline;
+  }
+  return baseline;
 }

@@ -43,6 +43,7 @@ import {
   closeSharedStorage,
   suffixSpriteReservation,
   tryShorterRasterDispatch,
+  trySharedRasterPalette,
 } from "./shared-storage.js";
 import { tryRetainedAddressFallback } from "./size-fallback-address.js";
 import { tryActorPublicationCandidates } from "./size-actor-publication.js";
@@ -388,7 +389,39 @@ function tryRasterDispatchPublication(
   )
     return fallback;
   const encoded = serializeAcme({ layout, certificate: certificate.certificate, profile });
-  return encoded.kind === "complete" ? { layout, serialization: encoded } : fallback;
+  if (encoded.kind !== "complete") return fallback;
+
+  const accepted = { layout, serialization: encoded };
+  // Compare the shared writes with the accepted dispatch image. A comparison
+  // between two views of the new layout would never see the removed stores.
+  const palette = trySharedRasterPalette(alternate, lowered.program, lowered.binder, profile);
+  if (
+    palette === alternate ||
+    JSON.stringify(sizeCostVector(palette.layout, certificate.certificate)) !==
+      JSON.stringify(sizeCostVector(layout, certificate.certificate))
+  )
+    return accepted;
+
+  const proof = validateFinalRepresentation(program, profile, palette.layout, certificate);
+  if (proof.kind === "invariant")
+    return {
+      kind: "failure" as const,
+      failure: failure("compiler", [serviceDiagnostic("COMPILER_LAYOUT", proof.reason)]),
+    };
+  if (proof.kind !== "valid") return accepted;
+  const packed = serializeAcme({
+    layout: palette.layout,
+    certificate: certificate.certificate,
+    profile,
+  });
+  if (packed.kind !== "complete")
+    return {
+      kind: "failure" as const,
+      failure: failure("compiler", [
+        serviceDiagnostic("COMPILER_SERIALIZATION", packed.diagnostic),
+      ]),
+    };
+  return { layout: palette.layout, serialization: packed };
 }
 
 /** Price the final predicate-return image as a separate entrant in the existing size decision. */
@@ -1286,15 +1319,18 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
       : undefined;
   if (predicate?.kind === "failure") return predicate;
   if (predicate !== undefined) sizeDecision = predicate.decision;
-  const { layout, serialization } =
-    predicate ??
-    (mode === "size" &&
+  const raster =
+    predicate === undefined &&
+    mode === "size" &&
     !snapshot.manifest.boundsCheck &&
     reference.kind === "feasible" &&
     selectedPipeline === reference.checked &&
     selectedShared === reference.shared
       ? tryRasterDispatchPublication(source.value, reference, baselineSerialization)
-      : { layout: baselineLayout, serialization: baselineSerialization });
+      : undefined;
+  if (raster !== undefined && "kind" in raster) return raster;
+  const { layout, serialization } = predicate ??
+    raster ?? { layout: baselineLayout, serialization: baselineSerialization };
   const diagnostics = Object.freeze([
     ...selectedDiagnostics,
     ...rawWriteOwnershipWarnings(selectedPipeline.program, profile, layout),

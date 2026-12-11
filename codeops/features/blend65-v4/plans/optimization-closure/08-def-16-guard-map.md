@@ -134,3 +134,13 @@ an independent linked cycle-timing result.
 
 This is bounded evidence on the shared checkpoint. The original maximum is
 still exceeded, and this result does not close the final mutation barrier.
+
+The Boing Ball palette isolate still reaches 42 base constructors, 43
+reference/candidate closures and 43 internal shared-layout calls on a
+loop-bearing PAL/6581 `size` control. This control uses the eight-byte
+word-indexed loop above with a separate `bounded` manifest and no bounds or
+division checks. A precise-coverage count enclosed one public build. Its
+42 reported candidates selected `closed:original:compact-looped`; strict ACME
+matched the published 157-byte PRG
+(`4f7a4027c1fb9d272bde6fd1e705b524b57afd53e0d69bc26bfaa1c35f06204c`).
+The palette unit does not resolve the construction-attempt blocker.

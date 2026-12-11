@@ -5,6 +5,7 @@ import { repairMachineBranches, tryPlacedPredicateReturn } from "../machine/bloc
 import {
   tryDeferredTargetOrder,
   tryRasterDispatchFallthrough,
+  trySharedPaletteJoin,
 } from "../machine/branch-order-cost.js";
 import { validateMachineProgram } from "../machine/bind.js";
 import { asynchronousWritersPossible } from "../machine/fixed-loop-selection.js";
@@ -1122,11 +1123,20 @@ export function shortenC64RasterDispatch(
   const admitted = rasterMain(layout, bound, profile);
   if (admitted === null) return layout;
   const { baseline } = admitted;
+  if (observesRasterInterior(layout, baseline)) return layout;
+  const bytes = functionBytes(baseline);
+  if (bytes === null) return layout;
+  const next = tryRasterDispatchFallthrough(baseline, bytes, profile.packager.residentEnd);
+  return publishRasterOrder(layout, baseline, next);
+}
+
+/** Repositioned labels may only be reached by structured edges inside main. */
+function observesRasterInterior(layout: CompleteLayout, baseline: MachineFunction): boolean {
   const internalLabels = new Set(baseline.blocks.map(({ label }) => label));
   const { startup } = layout.program;
   // An unchanged instruction can still emit different data if its operand
   // names any rebased block. Startup may enter the function, not an internal label.
-  if (
+  return (
     startup.blocks.some((block) =>
       machineSuccessors(block).some((label) => internalLabels.has(label)),
     ) ||
@@ -1139,11 +1149,27 @@ export function shortenC64RasterDispatch(
           ),
       ),
     )
-  )
-    return layout;
+  );
+}
 
+/**
+ * Share complementary palette writes inside the same accepted code and data envelope.
+ * @param layout Exact accepted layout after raster-dispatch fallthrough.
+ * @param bound Corresponding bound program with the ordinary raster admission proof.
+ * @param profile Selected machine facts for physical branch and placement checks.
+ * @returns The proved shared palette layout, or the exact incumbent.
+ */
+export function shareC64RasterPalette(
+  layout: CompleteLayout,
+  bound: MachineProgram,
+  profile: TargetProfile,
+): CompleteLayout {
+  const admitted = rasterMain(layout, bound, profile);
+  if (admitted === null) return layout;
+  const { baseline } = admitted;
+  if (observesRasterInterior(layout, baseline)) return layout;
   const bytes = functionBytes(baseline);
   if (bytes === null) return layout;
-  const next = tryRasterDispatchFallthrough(baseline, bytes, profile.packager.residentEnd);
+  const next = trySharedPaletteJoin(baseline, bytes, profile.packager.residentEnd);
   return publishRasterOrder(layout, baseline, next);
 }

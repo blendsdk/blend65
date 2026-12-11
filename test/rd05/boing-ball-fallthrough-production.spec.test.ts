@@ -64,8 +64,8 @@ it("matches the independently assembled Boing Ball program in a size-optimized p
   // The fallthrough saves code bytes and must match the independently assembled program.
   expectBoingBallOutput(
     artifacts,
-    992,
-    "25de6c42a32a29e7e9c32e9116fd064e75446b72b16402bdaa2a01cbf37285fc",
+    974,
+    "11d3e4b9e04859e5f92f6f91c1a2c30faccfe9806cd4d8903f01a538a09b24fc",
     false,
   );
 

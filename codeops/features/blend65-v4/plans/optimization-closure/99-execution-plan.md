@@ -1,8 +1,8 @@
 # Execution plan: optimization closure
 
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-11 15:07
-> **Progress**: 15/33 tasks (45%)
+> **Last Updated**: 2026-12-11 17:17
+> **Progress**: 16/33 tasks (48%)
 > **Status**: Executing — compiler proof units and independent workload pricing
 > **CodeOps Artifact Schema**: 1
 
@@ -101,7 +101,7 @@ oracle authority are complete. Apply the protected-pin matrix to each unit.
 ### Session 3.3 — Exact behavior, private evidence and protected checks
 
 - [!] 3.3.1 Qualify the acquisition hash with both carry/status cases and returning `RESTORE` before/during scoped ownership. Separately replay the explicit M1 `size` build against its source oracle and retain the M1 `none` control. After independent proof obtain exact approval for applicable pin updates and verify the protected checks before promotion. 🚫 (Blocked: No admitted public acquisition candidate hash or replacement pin yet.; 2026-12-11 12:39)
-- [!] 3.3.2 Qualify the actual bounds-off Boing Ball `size` winner, recording the late publication route or its refusal/fallback and replaying the published bytes. Apply only exact approved oracle changes after independent qualification; verify the protected checks before promotion. 🚫 (Blocked: Exact public hash passed 100 ordered VICE checkpoints and two retained-NMI replays; independent reviews clear requesting AR-P13. Two protected literals need approval before the affected checkpoint and promotion.; 2026-12-11 15:07)
+- [x] 3.3.2 Qualify the actual bounds-off Boing Ball `size` winner, recording the late publication route or its refusal/fallback and replaying the published bytes. Apply only exact approved oracle changes after independent qualification; verify the protected checks before promotion. ✅ (completed: 2026-12-11 17:17; Exact AR-P13 pin diff independently cleared. Affected gate passes: 2845 compiler tests, 118 host, 6 serial VICE; build/typecheck and source identities match. The exact candidate separately passed 100 ordered checkpoints and retained NMI on both arms. Promoted 974 B with unchanged startup.)
 - [!] 3.3.3 On the exact public Room hash, replay startup, drawing, wrap, win and the applicable same-wait cadence controls. Qualify independently before requesting exact changes to applicable winner or shape pins; run the protected checks before promotion. Bounded reductions can qualify while room parity remains open. 🚫 (Blocked: Room remains 1189 versus 1106 B; no eligible final hash or same-wait cadence receipt.; 2026-12-11 12:39)
 
 ## Phase 4 — Combined verdict and local closeout

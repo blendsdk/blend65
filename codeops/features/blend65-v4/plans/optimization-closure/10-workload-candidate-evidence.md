@@ -150,14 +150,32 @@ verification below are from the execution owner.
 | Terminal failures | A reached injected final-layout invariant and a reached serialization failure report `COMPILER_LAYOUT` and `COMPILER_SERIALIZATION`. Neither invokes ACME or changes the earlier publication or its generation directory. |
 | Exact-hash serial VICE | VICE 3.10 ran the public `11d3…fc` bytes with stock IRQ and the independent source-order replay. All 100 post-poll stops were on raster 251/252, without duplicate accepted frames or observed skips in that run. Two separate CIA2 one-shots used the retained `$C800` owner. They acknowledged once with `$81`, restored live A/X/Y/status and SP `$F6`, preserved NMINV, and resumed at `$0B64` and `$0B61` before the expected palette exit. |
 
+A separate linked instruction check on both exact PRGs covered all 256
+entry status bytes with each of four predicate samples (`$00`, `$01`, `$80`,
+`$FF`). All 1,024 cases retained the same join, output A/status, register
+write addresses and values, and 29/33 nominal path clocks. Only the swapped
+arm's write times moved, by the expected three clocks.
+
 This is `VICE-verified / hardware-unverified`. The physical raster proof bounds
 repeat acceptance; it does not promise that arbitrary interrupts cannot delay
 an acceptance. The application timing ruling does not guarantee a fixed order
-against an unsynchronized resident writer. The candidate remains isolated and
-both incumbent pins remain in force while exact oracle authority is
-pending under [AR-P13](00-ambiguity-register.md#ar-p13-runtime--t-168-protected-boing-ball-pins).
-The prior 442-byte qualified twin remains the whole-program comparator.
-This checkpoint narrows the executable gap to 532 bytes; T-168 remains open.
+against an unsynchronized resident writer. The prior 442-byte qualified twin
+remains the whole-program comparator. This checkpoint narrows the executable
+gap to 532 bytes; T-168 remains open.
+
+The user approved the two exact
+[AR-P13](00-ambiguity-register.md#ar-p13-runtime--t-168-protected-boing-ball-pins)
+pin replacements. Independent review cleared that one hunk. The changed
+protected file hashes to
+`eaf7804beee98e3d8d4395c7a7446c9ae23586d50c8c7115a11087b0f2cb2d24`;
+the additive spec matches its frozen source. The isolated affected checkpoint
+passed build, typecheck, Prettier, 2,845 compiler tests (two existing skips),
+118 public host tests and six serial VICE tests. `yarn test:changed` selected
+compiler layout, machine and services, public Boing Ball output, acquisition
+and Room pins, debug evidence, and serial Boing Ball and actor-wrap controls.
+The exact-hash palette replay above is separate from those VICE controls.
+The five source files and both test files promoted to the shared branch match
+the verified isolate byte-for-byte. The combined plan gate remains open.
 
 ## Ledge Room — independent control pricing
 
