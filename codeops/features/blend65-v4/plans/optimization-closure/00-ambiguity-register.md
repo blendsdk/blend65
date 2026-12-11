@@ -181,6 +181,24 @@ shifted window before using the 863-byte scratch figure as production
 evidence. The direct OR, dead stages and shared quality tail are separate
 proofs; no general async deletion rule or protected pin change follows.
 
+### AR-P9 (runtime) — T-119 published evidence after completion
+
+**Reserved; exact scope approval pending.** The independent correctness
+review and the [linked reproduction](09-proof-unit-evidence.md#single-trip-trial)
+found that the completed single trip still enters counted-loop cycle
+accounting and is labelled `fixed-counter:x` in debug evidence.
+
+**Recommended exact scope addition:** permit changes to
+`packages/compiler/src/services/entry-path-cycles.ts` to exclude that
+completed loop from both proof and source-fact counted indexing, and to
+`packages/compiler/src/services/evidence-records.ts` to report a distinct
+single-trip completion rule using the existing source spans and ranges.
+Add only `test/rd08/finite-loop-single-trip-evidence.spec.test.ts` to pin
+the public reported path against the linked instructions through `RTS`
+and verify the truthful debug record. Keep counted controls, the debug
+schema and existing assertions intact. This is separate from the exact
+VICE test correction in AR-P4.
+
 ## Coverage Map
 
 > **Coverage**: 4/4 clusters · 12/12 categories examined · 11 merged material candidates · 3 evidence limits · Effort: high/xhigh → effective provider effort unverified · Independence: separate read-only sessions; uniform model routing

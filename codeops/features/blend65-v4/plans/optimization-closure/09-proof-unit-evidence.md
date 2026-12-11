@@ -105,6 +105,18 @@ the two specification hashes match the freeze above. A read-only
 `git apply --check --reverse --unidiff-zero` accepted the packet
 against all nine paths in the isolated checkout.
 
+The reviewer cleared the additive tests and found two publication defects.
+Rebuilding the original PAL/6581 `size` witness in the isolated checkout
+reproduced the exact 114-byte hash above, with strict ACME byte equality.
+An independent decode of the actual straight-line instructions from
+`$080D` through `RTS` gives 100 nominal clocks for startup entry, six
+for the direct store body, and 47 for restoration: **153 nominal clocks**,
+excluding external interrupt and VIC stalls. Both linked indexed loads use
+page-aligned bases. `.costs.json` instead reports **100–101 clocks** for
+`program.entry-to-return`, and `.debug.json` contains the rule
+`fixed-counter:x` even though the body has no counter. See
+[AR-P9](00-ambiguity-register.md#ar-p9-runtime--t-119-published-evidence-after-completion).
+
 ## Cross-join physical placement contrast
 
 The independent design review identified eager shared-tail placement as a
