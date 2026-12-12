@@ -1022,6 +1022,139 @@ prove that route. Require separate proof before admitting the changed
 startup. The proposed two-owner scope is recorded under
 [AR-P11](00-ambiguity-register.md#ar-p11-runtime--protected-input-speed-selections).
 
+#### AR-P11 — applied startup admission
+
+On `ce75867c` plus the applied ST-01 changes, the public PAL/6581
+`speed` build checks the actual size-quality incumbent before cycle
+ranking. It needs a returning cooperative capture and restore loop,
+including the two `BPL` targets, fallthroughs and returning tail. A
+requested policy is insufficient. As in C and Rust, removing private
+induction work is legal only where no observation depends on it. Blend65
+also requires the explicit status, effect order and selected entry
+contract to survive.
+
+| Strict ACME image | PRG / loaded / resident B | ZP / generated stack / scratch B | Reported clocks | SHA-256 |
+|---|---|---|---|---|
+| Plain single trip | 114 / 112 / 123 | 0 / 3 / 0 | 153–155 | `f155fb9766c1f4cc464d3b5cc6628b3b1e4b781140fed5a6f22ad2b1c4d1b105` |
+| Displaced single trip | 88 / 86 / 106 | 0 / 3 / 0 | 119–121 | `b88c9c60c94c1130d97eb84fd194357ab6aaa9b5d5a8d18470bfa00b485e0b6f` |
+| Eight trips | 121 / 119 / 130 | 0 / 3 / 0 | **Incorrect: 223–225** | `b999e23164591e3f09d9a5f63225ac8fc77755bc6e8e45ffaefabb588e31d1c3` |
+| Saved `speed` | 703 / 701 / 746 | 14 / 5 / 0 | 657–7,073 | `0dcf3b28e8c7733734358c463ac9cffa7583a0c3164ad023da53dfc19deca8ec` |
+| Acquisition `speed` | 937 / 935 / 983 | 14 / 6 / 0 | 671–7,492 | `761eb2bb4e87fed84d336d3f57a5218e5dbd07797e09f81e5846dcd2bcf5eefc` |
+
+Twelve strict `acme --strict-segments -f cbm` reconciliations of the
+three loop sources cover all four modes. The three optimized modes
+agree per source; `none` is 200 / 174 / 200 PRG B respectively.
+The single trips select `closed:mixed:compact-looped`: `A9 07 8D 71 08`
+or `A9 07 8D 60 08` falls through to `SEI`. Both cost 5 B / 6 clocks,
+or 6 B / 12 clocks with a separate `RTS` when required. An independent
+instruction walk from `$080D` through `RTS` gives 48 instructions / 153
+clocks and 39 / 119. Neither requires loop storage or a new helper.
+
+**Counted control MC-001.** The unchanged `closed:x-first:compact-looped`
+image executes 80 instructions: 100 startup clocks, 4 setup clocks,
+eight 9-clock store/update/compare groups, seven 3-clock branches at
+`$085C` to `$0856`, one 2-clock exit to `$085E`, then 47 restore clocks.
+The sum is **246**, excluding interrupt service and VIC stalls. The
+same PRG on the pre-ST-01 Room compiler reports 100–225. Sequential
+addition changes the lower endpoint, not the missing 23 clocks:
+`entry-path-cycles.ts:397–423` prices the header instructions without
+its branch. Counted handling and general conditional costs are outside
+AR-P10. Retain the finding, not the range as a valid bound. The input
+ranges are also reports, not deadlines.
+
+**Competition and faults.** Forward and reverse enumeration give
+identical decisions, totals and PRGs for both input callers. Of 42
+distinct IDs each, 8 saved and 5 acquisition challengers become single
+`semantics` rejections without vectors; `closed:mixed:compact-looped`
+alone remains feasible. Removing capture, restore or tail, changing
+initializer/restore/policy metadata, or crossing an indexed reload or
+branch page fails the appropriate domain/comparison check. A safe
+one-byte private state rebase passes. Real startup construction excludes
+`[]` and `[2]`, includes `[3]` and `[2,3,4,4]` only without initializers,
+and rejects `[3,5]` as noncontiguous. A gapped public placement at
+`$03` and `$80` selects unrolled startup with zero new refusals.
+
+For `zeropage { place(at: $03) owned: byte[9]; }` with
+`owned[3] = 7; poke($C100, owned[3]);` the pre-ranking probe independently
+compared the actual startup blocks, constructor facts and state interval
+for Direct and Closed. All three are deeply equal. Of six feasible
+entrants **both** `original:compact-looped` candidates compete in the
+stable-ID tie. Each has 115 loaded B; four other records are refused.
+Both traversals select Closed, 117 PRG B, SHA-256
+`6e0d9116023b38a0934705a678e8ad9a9dc56d093ac771b56224f34a3f1da8cd`.
+Deleting only the Direct map entry while retaining its feasible row
+before admission yields `COMPILER_INCOMPLETE` at startup selection.
+The publication directory and the prior PRG remain identical.
+
+**Interrupt witnesses.** Four serialized `placed-startup` replays on
+VICE 3.10 `x64sc`, `-model c64 -pal -VICIImodel 6569 -sidmodel 0
+-ciamodel 0`, KERNAL 901227-03, used the two exact guarded hashes and
+the [unguarded pair](#input-ranking-after-ar-p10). CIA1 IRQ disabled,
+`$DD02=$A7`, CIA2 Timer A latch 70 armed at `$080D`. Each reached
+`$FE43`, one `$DD0D` acknowledgement, stacked P `$24`, resumed at
+`$0839` guarded or `$0842` unguarded with registers, status and stack
+restored, then returned to `$E147` with original I/D and stack.
+Saved uses the retained `$C800` owner. It persists `$81`, clears bit 5
+of DDRA with a read and a separate store, and returns via `PLA; RTI`.
+The 17 external bytes cost 31 nominal clocks plus 14 for CPU entry and
+the four existing ROM stub bytes, four incremental stack bytes, zero
+emitted bytes. Saved returns `[0,1]`, DDRA `$A7` versus `$87`.
+Acquisition has the required stock `$FE47` predecessor and returns
+`[1,1]`, DDRA `$A7` on both. This observation does not establish
+equivalence for different arrivals. No new sink, vector link or
+interrupt wrapper. The existing acquisition route retains its own
+[qualification](10-workload-candidate-evidence.md); external stack,
+firmware completion and all-arrival timing remain unknown.
+VICE-verified / hardware-unverified.
+
+**Applied verification.** The `ce75867c` compiler diff followed by the
+three added specs in path order hashes to
+`3b78728006f7f5ec407693b72e65b7973d744fd9cc5059eea70ea15b02a1aab9`.
+The two host digests match the independent freezes. Removing only the
+approved five-line AR-P4 drain from `ca76e0a3` recovers `c05ebeb9`.
+`yarn build`, `yarn typecheck` and targeted Prettier passed. The selector
+widened to the complete checkpoint; the validated direct slice used:
+
+- `yarn workspace @blend65/compiler test` with `--maxWorkers=1
+  --minWorkers=1` on `src/machine/fixed-loop-selection` (both files),
+  `optimization-cost.spec.test.ts`, and the service files
+  `size-observer-register-index`, `size-observer-selected-loops`,
+  `size-observer-loops`, `size-selection` (implementation tests) and
+  `input-size-frontier.spec.test.ts`: **323/323**, 142.61 s.
+- `yarn vitest run --config vitest.integration.config.ts` on the two
+  new host specs, `finite-loop-invariant-load.spec.test.ts`,
+  `optimizer-exact-output.impl.test.ts`, `optimizer-acquisition-output.spec.test.ts`
+  and `test/rd05/input-acquisition-construction.spec.test.ts`:
+  **35/35**, 387.54 s. The protected `speed` assertions ran.
+  `test/rd05/input-saved-query-output.spec.test.ts` belongs to this
+  tier and passed **4/4** separately, 4.72 s.
+- `yarn vitest run --config vitest.vice.config.ts` ran **27/27** in
+  four files, 229.63 s. Under `test/rd08/`, `finite-loop-single-trip-vice`
+  ran both completed stores, `none`, zero trips and three raster reads;
+  `finite-loop-invariant-load-vice` ran the eight-trip fill.
+  `optimizer-saved-output` and `input-acquisition-nmi` ran 17 and four
+  cases respectively. The host-only saved-query file in the filter
+  contributed zero cases to this count. All root slices used
+  `BLEND65_TEST_WORKERS=1` and the existing deadlines.
+
+**Size assessment.** Function modules, no class over the project limit.
+Counts are 90-day / all-time commits. Block depths include function bodies.
+
+| Owner | Evidence and verdict |
+|---|---|
+| `fixed-loop-selection.ts` | 976 / 700 lines, 14 / 14 commits. Preparation 99–347, emission 356–562, completion 570–668, longest `finishFixedLoops` 671–976, depth five at 378–390. `lower-function` and `lower-control` share one schedule; recent hoist and liveness changes span the same state. Keep whole: separating completion would expose private block substitutions and proof state. |
+| `size-observer-register-index.impl.test.ts` | 780 / 300 lines, 4 / 4 commits. One suite 197–780, longest nested group 198–305, depth four at 321–378. Completion, indexing and hoist mutations consume the same private helpers at 33–195; no importers. Keep whole to avoid exporting the linked pair and proof editors. |
+| `size-selection.ts` | 1,848 / 700 lines, 40 / 40 commits. Longest `closeCanonicalStorage` 364–568; depth five at 919–934. Canonical and trial construction share closure, failure and finishing. Startup equivalence at 1473–1634 now has a distinct consumer in `services.ts` as well as application candidates. Split preview only: `size-startup-equivalence.ts` could take the two layout/profile predicates plus private `sameBorrowedBytes`, using a type-only layout import and retaining re-exports for callers. No refactor or registry change under the two-owner AR-P11 scope. |
+
+`machine-types.ts`, `evidence-records.ts` and `services.ts` have current
+retention decisions. Expert 2.0.4, `0e2a6280ddf77e42252b7a50b85cf9ea3d732b15`,
+`il-and-optimization.md#two-oracle-proof`,
+`mos-6502-family.md#status-flags-as-dataflow`,
+`sfa-and-abi.md#interrupt-route-completion-gate`,
+`c64-memory-and-runtime.md#interrupt-entry-and-exit-contracts`;
+`BLEND65-SPEC-4-038b70e9`, `MOS-PGM-1976`, `CBM-C64-KERNAL-03`,
+`MOS-6526-1981`, `ACME-097-R266`, `VICE-310-MANUAL`.
+
 ## T-133 — Public predicate-proved return
 
 The user approved [AR-P3](00-ambiguity-register.md#ar-p3-runtime--t-133-mode-admission).

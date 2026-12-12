@@ -111,6 +111,7 @@ function exitKind(
  * @param loop Exact checked source loop.
  * @param counter This construction's memory-counter request, or null for a held register.
  * @param firstTestElided Whether the proved positive register loop enters its body directly.
+ * @param completedSingleTrip Whether the body reaches the exit without a back edge.
  * @returns Actual/symbolic role correspondence, or null for unsupported topology.
  * @example const original = side(before, loop, proof.originalRequestId);
  */
@@ -119,8 +120,10 @@ export function side(
   loop: FixedLoopFacts,
   counter: string | null,
   firstTestElided = false,
+  completedSingleTrip = false,
 ) {
-  if ((counter === null) !== firstTestElided) return null;
+  if ((counter === null) !== firstTestElided || (completedSingleTrip && !firstTestElided))
+    return null;
   const owner = loop.function.id;
   const symbolic = current.lowered.program.functions.filter((fn) => fn.sourceFunction === owner);
   const physical = current.program.functions.filter((fn) => fn.sourceFunction === owner);
@@ -171,13 +174,18 @@ export function side(
     )
   )
     return null;
-  const jump = (index: number, target: number) => {
-    const block = ordered[index]!,
-      original = symbols[index]!.terminator,
-      edge = block.terminator;
+  const symbolicEdge = (index: number, target: number): boolean => {
+    const edge = symbols[index]!.terminator;
     return (
-      (original.kind === "jump" || original.kind === "fallthrough") &&
-      original.target === ordered[target]!.label &&
+      (edge.kind === "jump" || edge.kind === "fallthrough") &&
+      edge.target === ordered[target]!.label
+    );
+  };
+  const jump = (index: number, target: number) => {
+    const block = ordered[index]!;
+    const edge = block.terminator;
+    return (
+      symbolicEdge(index, target) &&
       (edge.kind === "jump" || edge.kind === "fallthrough") &&
       edge.target === ordered[target]!.label &&
       (edge.kind !== "fallthrough" ||
@@ -187,30 +195,56 @@ export function side(
   };
   const test = ordered[1]!.terminator,
     originalTest = symbols[1]!.terminator;
-  if (
-    !jump(0, firstTestElided ? 2 : 1) ||
-    !jump(2, 3) ||
-    !jump(3, 1) ||
-    ordered[4]!.instructions.length !== 0 ||
-    exitKind(symbols[4]!.terminator, ordered[4]!.terminator) === null ||
-    [test, originalTest].some(
+  // Placement threads the empty control aliases onto the exit address. The
+  // symbolic handoff proves their order; the physical side proves that no
+  // control instruction or unrelated successor has taken their place.
+  const exactSingleTrip = () => {
+    const exit = ordered[4]!;
+    const exitLabels = new Set([ordered[1]!.label, ordered[3]!.label, exit.label]);
+    return (
+      symbolicEdge(2, 3) &&
+      symbolicEdge(3, 1) &&
+      symbolicEdge(1, 4) &&
+      [0, 1, 3].every((role) => symbols[role]!.instructions.length === 0) &&
+      [1, 2, 3].every((role) => {
+        const block = ordered[role]!;
+        const edge = block.terminator;
+        if (edge.kind !== "fallthrough" || !exitLabels.has(edge.target)) return false;
+        const target = actual.blocks.find(({ label }) => label === edge.target)!;
+        return (
+          actual.blocks.indexOf(target) > actual.blocks.indexOf(block) &&
+          block.origin! + block.instructions.reduce((bytes, item) => bytes + item.cost.bytes, 0) ===
+            exit.origin
+        );
+      })
+    );
+  };
+  const exactBackEdge = () =>
+    [test, originalTest].every(
       (edge) =>
-        edge.kind !== "branch" ||
-        edge.opcode !== "bcc" ||
-        edge.target !== ordered[2]!.label ||
-        edge.fallthrough !== ordered[4]!.label ||
-        edge.uses.flags.length !== 1 ||
-        edge.uses.flags[0] !== "c",
-    ) ||
-    test.kind !== "branch" ||
-    test.cost.bytes !== 2 ||
+        edge.kind === "branch" &&
+        edge.opcode === "bcc" &&
+        edge.target === ordered[2]!.label &&
+        edge.fallthrough === ordered[4]!.label &&
+        edge.uses.flags.length === 1 &&
+        edge.uses.flags[0] === "c",
+    ) &&
+    test.kind === "branch" &&
+    test.cost.bytes === 2 &&
     ordered[1]!.origin! +
       ordered[1]!.instructions.reduce((n, item) => n + item.cost.bytes, 0) +
-      2 !==
-      ordered[4]!.origin ||
-    current.labels.get(actual.id) !== ordered[0]!.origin ||
-    ordered[2]!.origin! - ordered[4]!.origin! < -128 ||
-    ordered[2]!.origin! - ordered[4]!.origin! > 127
+      2 ===
+      ordered[4]!.origin &&
+    ordered[2]!.origin! - ordered[4]!.origin! >= -128 &&
+    ordered[2]!.origin! - ordered[4]!.origin! <= 127;
+  if (
+    !jump(0, firstTestElided ? 2 : 1) ||
+    ordered[4]!.instructions.length !== 0 ||
+    exitKind(symbols[4]!.terminator, ordered[4]!.terminator) === null ||
+    (completedSingleTrip
+      ? ordered[0]!.terminator.kind !== "fallthrough" || !exactSingleTrip()
+      : !jump(2, 3) || !jump(3, 1) || !exactBackEdge()) ||
+    current.labels.get(actual.id) !== ordered[0]!.origin
   )
     return null;
   const continues = exitKind(symbols[4]!.terminator, ordered[4]!.terminator) === "continuation";

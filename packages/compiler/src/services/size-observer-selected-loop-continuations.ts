@@ -112,6 +112,7 @@ function continuationEntry(
   seen: Set<object>,
   representation: FixedCounterProof["representation"],
   originalYChanged: boolean,
+  extraState: number,
 ): boolean {
   const edge = block.terminator;
   const main = input.checked.program.semantic.main;
@@ -150,7 +151,7 @@ function continuationEntry(
     representation === "low-byte"
       ? TEST_STATE
       : STATE.a | STATE.v | STATE[representation] | (originalYChanged ? STATE.y : 0);
-  if (!restoration("startup.restore", 0, mask)) return false;
+  if (!restoration("startup.restore", 0, mask | extraState)) return false;
   seen.add(call.operation);
   return true;
 }
@@ -161,6 +162,7 @@ function callers(
   current: Side,
   representation: FixedCounterProof["representation"],
   originalYChanged = false,
+  extraState = 0,
 ): boolean {
   const reached = new Set(input.checked.program.reachableFunctions);
   const calls = input.checked.program.semantic.functions
@@ -227,7 +229,17 @@ function callers(
               : [];
       if (
         targets.some((label) => !passThrough.has(label) && inside(current.labels.get(label))) &&
-        !continuationEntry(input, current, fn, block, calls, seen, representation, originalYChanged)
+        !continuationEntry(
+          input,
+          current,
+          fn,
+          block,
+          calls,
+          seen,
+          representation,
+          originalYChanged,
+          extraState,
+        )
       )
         return false;
       let pc = block.origin!;
@@ -263,6 +275,7 @@ function callers(
                   index + 1,
                   representation,
                   originalYChanged,
+                  extraState,
                 ))
           )
             return false;
@@ -298,6 +311,7 @@ function callers(
  * @param hoisted Whether the selected side loads its invariant byte ahead of the
  * loop. The accumulator is then live from that load through every trip, so the
  * mask narrows at the test and the body, where it is live by construction.
+ * @param completedSingleTrip Whether the selected side omits the final false test.
  * @returns True when nothing outside the loop observes the difference.
  * @example continuations(input, before, after, "x", true, true);
  */
@@ -308,8 +322,10 @@ export function continuations(
   representation: FixedCounterProof["representation"],
   indexed = false,
   hoisted = false,
+  completedSingleTrip = false,
 ): boolean {
   const state = indexed ? UPDATE_STATE & ~STATE.v : UPDATE_STATE;
+  const exitFlags = completedSingleTrip ? STATE.n | STATE.z | STATE.c : 0;
   // Both constructions leave the loop owner the same way, or nothing is compared.
   if (before.continues !== after.continues) return false;
   for (const current of [before, after]) {
@@ -340,14 +356,19 @@ export function continuations(
     if (
       (hoisted && current === after && !query(current.blocks[0]!.label, 1, state)) ||
       !query(current.blocks[2]!.label, 0, representation === "low-byte" ? TEST_STATE : carried) ||
-      !query(current.blocks[4]!.label, 0, TEST_STATE) ||
-      !query(current.blocks[1]!.label, 0, carried) ||
+      !query(current.blocks[4]!.label, 0, TEST_STATE | exitFlags) ||
+      !query(
+        current.blocks[1]!.label,
+        0,
+        completedSingleTrip && current === after ? TEST_STATE | exitFlags : carried,
+      ) ||
       current.shared.certificate.inventory.results.some(
         ({ function: owner }) => owner === current.actual.sourceFunction,
       )
     )
       return false;
-    if (!callers(input, current, representation, indexed) || !startup(current)) return false;
+    if (!callers(input, current, representation, indexed, exitFlags) || !startup(current))
+      return false;
   }
   return true;
 }

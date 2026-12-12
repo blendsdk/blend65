@@ -73,6 +73,8 @@ import {
   closeCanonicalReference,
   closeCanonicalStorage,
   closeSizeCandidate,
+  hasReturningStartupLoops,
+  sameWrappingClearStartup,
   sizeSelectionPlans,
   tryDeadRestoreCandidate,
   tryEarlierSpriteCandidate,
@@ -1221,6 +1223,35 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
     }
     const selectionBaselineId = mode === "size" ? baselineId : sizeWinnerId;
     const baselineEntry = feasible.get(selectionBaselineId)!;
+    // A faster startup can sample a different byte across a returning NMI.
+    // Check the actual size-quality incumbent before comparing cycle costs,
+    // and remove refused recipes from both ranking and tie participation.
+    const startupBaseline = baselineEntry.shared.layout;
+    if (mode === "speed" && hasReturningStartupLoops(startupBaseline, source.value.profile)) {
+      for (const [index, row] of evidenceCandidates.entries()) {
+        if (row.id === selectionBaselineId || row.feasibility.kind !== "feasible") continue;
+        const challenger = feasible.get(row.id);
+        if (!challenger) return { kind: "failure", failure: incompleteStage("startup selection") };
+        if (
+          sameWrappingClearStartup(startupBaseline, challenger.shared.layout, source.value.profile)
+        )
+          continue;
+        feasible.delete(row.id);
+        evidenceCandidates[index] = {
+          id: row.id,
+          feasibility: {
+            kind: "rejected",
+            reasons: [
+              {
+                kind: "semantics",
+                detail: "Startup capture and restoration equivalence is unproved",
+                sourceSites: costSourceSites(source.value.program.semantic.main.span),
+              },
+            ],
+          },
+        };
+      }
+    }
     // The evidence baseline is the actual canonical reference shape for size.
     // Balanced/speed record the validated size-quality recipe they start from.
     const recordedBaselineId =

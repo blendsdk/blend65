@@ -61,10 +61,12 @@ deferrals. 🔄 **Executing** as of 2026-12-11
 [public baseline and proof inventory](plans/optimization-closure/08-phase-1-evidence.md)
 is verified. [Proof-unit replay](plans/optimization-closure/09-proof-unit-evidence.md)
 found separate single-trip observation, predicate admission, NMI placement
-and initializer frame boundaries. The single-trip candidate passed its
-focused host and VICE checks. It is isolated because corrected cycle
-accounting changes both protected input `speed` outputs and the new
-saved-input startup changes CIA2 state restored after a retained NMI.
+and initializer frame boundaries. The [single-trip checkpoint](plans/optimization-closure/09-proof-unit-evidence.md#ar-p11--applied-startup-admission)
+reduces the ordinary PRG from 121 to 114 B and writes the displaced
+element directly. Startup admission preserves both protected input
+`speed` images. The eight-trip control still works, but the reported
+225-clock upper bound omits the header branches: the linked path costs
+246 nominal clocks. Counted and conditional path accounting remain open.
 T-133's PAL/6581 `size` bridge is qualified at 237 PRG bytes and
 saves 11 nominal clocks per reached return. T-152's NMI join is promoted
 at 27 handler bytes and peak 5, with both arms verified on four profiles.

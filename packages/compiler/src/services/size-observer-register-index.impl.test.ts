@@ -195,6 +195,115 @@ function withProof(
 }
 
 describe("final held-counter typed stores", () => {
+  describe("a completed single trip", () => {
+    it("should authenticate the direct store with the original counter identity", () => {
+      const input = effectFixture(source(9, 1), "size", false, "mixed");
+      const { proof } = owner(input);
+      expect(proof.completedSingleTrip).toBe(true);
+      expect(validateSelectedLoops(input)).toEqual(new Set([proof.loop]));
+      expect(validateSizeObservers(input).kind).toBe("complete");
+    });
+
+    it("should use a zero-page store when the entire destination is in zero page", () => {
+      const sourceWithZeroPage = source(0, 1).replace(
+        "let rows:byte[8]=[;0];",
+        "zeropage { rows:byte[8]; }",
+      );
+      const input = effectFixture(sourceWithZeroPage, "size", false, "mixed");
+      const { proof } = owner(input);
+      const after = side(
+        view(input.candidate.shared, input.candidate.lowered),
+        proof.loop,
+        null,
+        true,
+        true,
+      );
+      expect(after?.blocks[2]?.instructions[1]).toMatchObject({
+        opcode: "sta",
+        mode: "zero-page",
+        cost: { bytes: 2, minCycles: 3, maxCycles: 3 },
+      });
+      expect(validateSelectedLoops(input)).toEqual(new Set([proof.loop]));
+    });
+
+    it("should refuse when the real caller observes carry before overwriting it", () => {
+      const input = effectFixture(source(9, 1), "size", false, "mixed");
+      const changed = withFunction(input, "after", (fn, placed) =>
+        !placed || fn.sourceFunction !== input.checked.program.semantic.main
+          ? fn
+          : {
+              ...fn,
+              blocks: fn.blocks.map((block) =>
+                block.instructions.some(({ opcode }) => opcode === "jsr")
+                  ? {
+                      ...block,
+                      instructions: [
+                        ...block.instructions,
+                        machineInstruction(input.checked.profile.cpu, "lda", "immediate", {
+                          kind: "immediate",
+                          value: 0,
+                        }),
+                        machineInstruction(input.checked.profile.cpu, "adc", "immediate", {
+                          kind: "immediate",
+                          value: 0,
+                        }),
+                      ],
+                    }
+                  : block,
+              ),
+            },
+      );
+      expect(validateSelectedLoops(changed)).toMatchObject({
+        kind: "rejected",
+        reason: "Selected loop state, caller or startup continuation is unresolved",
+      });
+    });
+
+    it("should refuse a completion claim for a loop with more than one trip", () => {
+      const input = effectFixture(source(9, 4), "size", false, "mixed");
+      const changed = withProof(input, (proof) => ({ ...proof, completedSingleTrip: true }));
+      expect(validateSelectedLoops(changed)).toMatchObject({
+        kind: "rejected",
+        reason: "Selected loop source, read or context premises are unresolved",
+      });
+    });
+
+    it("should refuse a direct store into the neighboring byte", () => {
+      const input = effectFixture(source(9, 1), "size", false, "mixed");
+      const changed = instruction(input, "after", "body", 1, (item) =>
+        item.operand?.kind === "label"
+          ? { ...item, operand: { ...item.operand, offset: (item.operand.offset ?? 0) + 1 } }
+          : item,
+      );
+      invalid(changed);
+    });
+
+    it("should refuse a placed body whose exit no longer reaches the proved continuation", () => {
+      const input = effectFixture(source(9, 1), "size", false, "mixed");
+      const { proof } = owner(input);
+      const changed = withFunction(input, "after", (fn, physical) =>
+        !physical || fn.sourceFunction !== proof.loop.function.id
+          ? fn
+          : {
+              ...fn,
+              blocks: fn.blocks.map((block) =>
+                block.label !==
+                fn.observerBlocks?.find(([blockSource]) => blockSource === proof.loop.body)?.[1][0]
+                  ? block
+                  : {
+                      ...block,
+                      terminator: { kind: "fallthrough", target: block.label },
+                    },
+              ),
+            },
+      );
+      expect(validateSelectedLoops(changed)).toMatchObject({
+        kind: "rejected",
+        reason: "Selected loop needs exactly five unshared actual source blocks",
+      });
+    });
+  });
+
   it.each(["x-first", "y-first"] as const)(
     "should discharge the exact %s packed-byte store without inventing snapshot storage",
     (policy) => {

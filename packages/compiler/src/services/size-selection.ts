@@ -1471,11 +1471,51 @@ export function tryWrappingResultClearCandidate(
 }
 
 /**
+ * A requested looped policy emits straight-line code when no BASIC bytes
+ * are borrowed. A gap prevents that loop from closing. Compare replacements
+ * against a real returning capture/restore pair without initializer calls.
+ * @param layout Validated size-quality incumbent in this speed build.
+ * @param profile Selected machine and firmware ownership.
+ * @returns Whether this startup is in the placed loop comparison's domain.
+ */
+export function hasReturningStartupLoops(
+  layout: ClosedSizeCandidate["shared"]["layout"],
+  profile: TargetProfile,
+): boolean {
+  const { c64Startup, startup } = layout.program;
+  if (
+    profile.machine.ownership !== "cooperative" ||
+    c64Startup?.startupPolicy !== "compact-looped" ||
+    c64Startup.restoreRequired === false ||
+    c64Startup.initializers?.length
+  )
+    return false;
+  const edge = (label: string) => startup.blocks.find((block) => block.label === label)?.terminator;
+  const capture = edge("startup.capture");
+  const restore = edge("startup.restore.borrow");
+  return (
+    capture?.kind === "branch" &&
+    capture.opcode === "bpl" &&
+    capture.target === "startup.capture" &&
+    capture.fallthrough === "startup.entry.main" &&
+    restore?.kind === "branch" &&
+    restore.opcode === "bpl" &&
+    restore.target === "startup.restore.borrow" &&
+    restore.fallthrough === "startup.restore.tail" &&
+    edge("startup.restore.tail")?.kind === "return"
+  );
+}
+
+/**
  * Keep the placed startup and handback paths, allowing only relocation of their
  * own private saved-state object. Check the indexed reload for every X used by
  * the restore loop so a rebase cannot introduce a page penalty.
+ * @param before Validated incumbent with a returning looped startup.
+ * @param after Challenger after final placement.
+ * @param profile Selected machine's resident address window.
+ * @returns Whether both paths and their capture timing are proved equivalent.
  */
-function sameWrappingClearStartup(
+export function sameWrappingClearStartup(
   before: ClosedSizeCandidate["shared"]["layout"],
   after: ClosedSizeCandidate["shared"]["layout"],
   profile: TargetProfile,

@@ -31,6 +31,11 @@ function controls(
 ): boolean {
   const register = proof.representation;
   if (register !== "x" && register !== "y") return false;
+  if (proof.completedSingleTrip === true)
+    return (
+      hoisted === null &&
+      [0, 1, 3].every((role) => current.symbols[role]!.instructions.length === 0)
+    );
   if (hoisted !== null && current.symbols[0]!.instructions[1] !== hoisted) return false;
   for (const [role, opcode, value, source] of [
     [0, `ld${register}`, 0, proof.loop.initialization.span],
@@ -335,7 +340,13 @@ export function registerCounterIndex(
   // position that runs once and still reaches every trip.
   const storeAlone = after.symbols[2]!.instructions.length === 1;
   const hoisted = storeAlone ? hoistedLoad(after) : null;
-  if (storeAlone !== (hoisted !== null) || !controls(proof, after, hoisted)) return null;
+  const singleTrip = proof.completedSingleTrip === true;
+  if (
+    (singleTrip && (source.maximum !== 0 || source.mode !== "immediate")) ||
+    storeAlone !== (hoisted !== null) ||
+    !controls(proof, after, hoisted)
+  )
+    return null;
   const id = pointer.requestId;
   const request = before.requests.get(id);
   if (
@@ -348,6 +359,10 @@ export function registerCounterIndex(
   )
     return null;
   const label = bindingLabel("global", source.root);
+  const address = after.labels.get(label);
+  if (singleTrip && address === undefined) return null;
+  const directMode =
+    address !== undefined && address + source.offset <= 0xff ? "zero-page" : "absolute";
   const reference: readonly (readonly [string, string, MachineInstruction["operand"]])[] = [
     ["lda", "storage", { kind: "storage", requestId: before.counter, offset: 0 }],
     ["clc", "implied", null],
@@ -362,7 +377,11 @@ export function registerCounterIndex(
   ];
   const selected: typeof reference = [
     ["lda", source.mode, source.operand],
-    ["sta", `absolute-${proof.representation}`, { kind: "label", label, offset: source.offset }],
+    [
+      "sta",
+      singleTrip ? directMode : `absolute-${proof.representation}`,
+      { kind: "label", label, offset: source.offset },
+    ],
   ];
   if (
     hoisted !== null &&
@@ -379,9 +398,9 @@ export function registerCounterIndex(
     [
       after,
       hoisted === null ? selected : selected.slice(1),
-      "typed-indexed",
-      proof.representation,
-      1,
+      singleTrip ? "typed-fixed" : "typed-indexed",
+      singleTrip ? null : proof.representation,
+      singleTrip ? 0 : 1,
     ],
   ] as const) {
     const items = current.symbols[2]!.instructions;
@@ -470,6 +489,7 @@ export function registerCounterIndex(
  * @param start First instruction after the call.
  * @param register Counter register whose final value may differ from the reference.
  * @param originalYChanged Carry the removed indirect-store Y setup to this caller only.
+ * @param extraState Differences no longer overwritten by the final counter test.
  * @returns True only when the restricted main-to-restore continuation closes.
  * @example registerMainContinuation(input, current, caller, block, index + 1, "x");
  */
@@ -481,6 +501,7 @@ export function registerMainContinuation(
   start: number,
   register: "x" | "y",
   originalYChanged = false,
+  extraState = 0,
 ): boolean {
   const main = input.checked.program.semantic.main;
   const source = input.checked.program.semantic.functions.find(({ id }) => id === main);
@@ -518,6 +539,6 @@ export function registerMainContinuation(
   return byteContinuationQuery(blocks, { registers: [], flags: ["n", "z", "c", "v"] })(
     block.label,
     start,
-    STATE.a | STATE.v | STATE[register] | (originalYChanged ? STATE.y : 0),
+    STATE.a | STATE.v | STATE[register] | (originalYChanged ? STATE.y : 0) | extraState,
   );
 }

@@ -314,6 +314,12 @@ function eligible(input: FinalObserverInput, proof: FixedCounterProof): boolean 
     loop.exit.terminator.kind !== "return" ||
     loop.exit.terminator.value !== null ||
     loop.outsideAccesses.length !== 0 ||
+    (proof.completedSingleTrip === true &&
+      (proof.representation !== "x" ||
+        facts.loopPolicy !== "mixed" ||
+        index === undefined ||
+        loop.exactIterations !== 1 ||
+        loop.bound !== 1)) ||
     loop.members.size !== 2 ||
     !loop.members.has(loop.body.id) ||
     !loop.members.has(loop.update.id) ||
@@ -454,7 +460,13 @@ export function validateSelectedLoops(input: FinalObserverInput): SelectedLoopVa
     )
       return reject("Selected loop source, read or context premises are unresolved");
     const before = side(beforeView, proof.loop, proof.originalRequestId),
-      after = side(afterView, proof.loop, proof.requestId, proof.representation !== "low-byte");
+      after = side(
+        afterView,
+        proof.loop,
+        proof.requestId,
+        proof.representation !== "low-byte",
+        proof.completedSingleTrip === true,
+      );
     if (before === null || after === null)
       return reject("Selected loop needs exactly five unshared actual source blocks");
     const scratch = controls(before, proof.loop, false);
@@ -487,6 +499,7 @@ export function validateSelectedLoops(input: FinalObserverInput): SelectedLoopVa
         proof.representation,
         index !== null,
         index?.hoisted === true,
+        proof.completedSingleTrip === true,
       )
     )
       return reject("Selected loop state, caller or startup continuation is unresolved");

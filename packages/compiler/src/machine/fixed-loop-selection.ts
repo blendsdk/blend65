@@ -15,6 +15,7 @@ import { bodyValuesStayLocal } from "./lower-aggregate.js";
 import { hoistFixedCounterInvariantLoads } from "./fixed-counter-invariant-load.js";
 import { derivedIndicesAreInBounds } from "../semantic/aggregate-place-proof.js";
 import {
+  bindingLabel,
   semanticSuccessors,
   machineInstruction,
   selectFixedCounterHeaderState,
@@ -249,6 +250,18 @@ export function prepareFixedLoops(
   return {
     observerEvidence: input.observerEvidence === true,
     cpu: input.profile.cpu,
+    ...(policy === "mixed" && counterFacts.length > 0
+      ? {
+          zeroPageStoreLabels: new Set(
+            input.program.semantic.globals.flatMap(({ id, type, zeropage, placement }) =>
+              zeropage === true ||
+              (placement?.at != null && placement.at + typeBytes(type) <= 0x100)
+                ? [bindingLabel("global", id)]
+                : [],
+            ),
+          ),
+        }
+      : {}),
     interruptObservers: asynchronousWritersPossible(input.program),
     counterFacts,
     registers: new Map(),
@@ -548,6 +561,112 @@ export function finishFixedLoopBlock(
   runtime.emitted.set(occurrence.loop, emitted);
 }
 
+/**
+ * Finish the sole execution of an already selected, private zero-based counter.
+ * The empty control blocks retain their source identities for the placed proof.
+ * The mixed schedule can remove control here; the explicit counted policies
+ * still offer their original form if the final observer rejects this candidate.
+ */
+function completeSingleTrip(
+  fn: MachineFunction,
+  runtime: FixedLoopRuntime,
+  byLabel: ReadonlyMap<string, MachineBlock>,
+  entries: ReadonlyMap<string, string>,
+): {
+  readonly loop: FixedLoopFacts;
+  readonly replacements: ReadonlyMap<string, MachineBlock>;
+} | null {
+  const [counter] = runtime.counters.values();
+  const [index] = runtime.indexViews.values();
+  if (
+    runtime.policy !== "mixed" ||
+    runtime.interruptObservers ||
+    runtime.counters.size !== 1 ||
+    runtime.indexViews.size !== 1 ||
+    fn.blocks.length !== 5 ||
+    counter?.register !== "x" ||
+    index?.counter !== counter
+  )
+    return null;
+  const { loop } = counter;
+  if (
+    loop.exactIterations !== 1 ||
+    loop.initial.kind !== "constant" ||
+    loop.initial.value !== 0 ||
+    loop.bound !== 1 ||
+    loop.outsideAccesses.length !== 0 ||
+    entries.get(loop.preheader.id) !== loop.body.id
+  )
+    return null;
+  const roles = [loop.preheader, loop.body, loop.update, loop.header].map(({ id }) =>
+    byLabel.get(id),
+  );
+  const [entry, body, update, header] = roles;
+  if (
+    entry?.instructions.length !== 1 ||
+    entry.instructions[0]?.opcode !== "ldx" ||
+    update?.instructions.length !== 1 ||
+    update.instructions[0]?.opcode !== "inx" ||
+    update.terminator.kind !== "jump" ||
+    update.terminator.target !== loop.header.id ||
+    header?.instructions[0]?.opcode !== "cpx" ||
+    body?.instructions.length !== 2
+  )
+    return null;
+  const [value, store] = body.instructions;
+  const [origin] = store?.observerOrigins ?? [];
+  if (
+    value?.opcode !== "lda" ||
+    value.mode !== "immediate" ||
+    store?.opcode !== "sta" ||
+    store.mode !== "absolute-x" ||
+    store.operand?.kind !== "label" ||
+    store.observerOrigins?.length !== 1 ||
+    origin?.kind !== "typed" ||
+    origin.recipe !== "typed-indexed" ||
+    origin.operation !== index.consumer
+  )
+    return null;
+
+  const direct = machineInstruction(
+    runtime.cpu,
+    "sta",
+    runtime.zeroPageStoreLabels?.has(store.operand.label) ? "zero-page" : "absolute",
+    store.operand,
+    [],
+    store.source,
+  );
+  const replacements = new Map(
+    [
+      { ...entry, instructions: Object.freeze([]) },
+      {
+        ...body,
+        instructions: Object.freeze([
+          value,
+          Object.freeze({
+            ...direct,
+            observerOrigins: Object.freeze([
+              Object.freeze({
+                ...origin,
+                recipe: "typed-fixed" as const,
+                indexRegister: null,
+                stride: 0,
+              }),
+            ]),
+          }),
+        ]),
+      },
+      { ...update, instructions: Object.freeze([]) },
+      {
+        ...header,
+        instructions: Object.freeze([]),
+        terminator: Object.freeze({ kind: "fallthrough" as const, target: loop.exit.id }),
+      },
+    ].map((block) => [block.label, Object.freeze(block)] as const),
+  );
+  return { loop, replacements };
+}
+
 /** Attach conditional loop records without discharging old-home, read or asynchronous A/P obligations. */
 export function finishFixedLoops(fn: MachineFunction, runtime: FixedLoopRuntime): MachineFunction {
   if (runtime.observerEvidence) {
@@ -741,6 +860,7 @@ export function finishFixedLoops(fn: MachineFunction, runtime: FixedLoopRuntime)
       pendingObservers: true,
     }),
   );
+  const singleTrip = completeSingleTrip(selected, runtime, byLabel, entries);
   const counters: FixedCounterProof[] = [...runtime.counters.values()].map((counter) =>
     Object.freeze({
       loop: counter.loop,
@@ -749,6 +869,7 @@ export function finishFixedLoops(fn: MachineFunction, runtime: FixedLoopRuntime)
       originalRequestId: counter.originalRequestId,
       requestId: counter.home?.requestId ?? null,
       firstTestElided: entries.has(counter.loop.preheader.id),
+      ...(singleTrip?.loop === counter.loop ? { completedSingleTrip: true as const } : {}),
       ...(runtime.observerEvidence
         ? {
             indexUses: Object.freeze(
@@ -768,10 +889,10 @@ export function finishFixedLoops(fn: MachineFunction, runtime: FixedLoopRuntime)
     }),
   );
   /** Place each proved bottom-tested loop as preheader, body, update, header, exit. */
-  const blocks = [...selected.blocks];
+  const blocks = selected.blocks.map((block) => singleTrip?.replacements.get(block.label) ?? block);
   for (const counter of runtime.counters.values()) {
     const { loop } = counter;
-    if (!bottomTested.has(loop.preheader.id)) continue;
+    if (singleTrip?.loop === loop || !bottomTested.has(loop.preheader.id)) continue;
     const roles = [loop.preheader.id, loop.header.id, loop.body.id, loop.update.id, loop.exit.id];
     const at = blocks.findIndex((block) => block.label === roles[0]);
     if (at < 0 || !roles.every((id, index) => blocks[at + index]?.label === id)) continue;

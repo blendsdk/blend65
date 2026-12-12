@@ -321,6 +321,8 @@ export interface FixedCounterProof {
   readonly requestId: string | null;
   /** The positive first comparison is omitted; its source state interval still needs final proof. */
   readonly firstTestElided?: boolean;
+  /** The sole trip stores at its exact first element and leaves without any remaining counter work. */
+  readonly completedSingleTrip?: true;
   /** Original source value reads and any retained two-byte argument stages. */
   readonly reads: readonly { readonly value: string; readonly stagingRequestId: string | null }[];
   /** Conservative control/read intervals whose architectural differences remain to be checked. */
@@ -353,6 +355,8 @@ export interface FixedLoopRuntime {
   readonly observerEvidence?: boolean;
   /** Selected CPU. */
   readonly cpu: CpuFacts;
+  /** Source globals stored entirely in zero page by construction. */
+  readonly zeroPageStoreLabels?: ReadonlySet<string>;
   /**
    * Whether anything may write this program's storage while an ordinary loop runs.
    *

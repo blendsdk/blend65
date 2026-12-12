@@ -419,7 +419,9 @@ export function deriveDebugRecords(input: DebugDerivationInput): DerivedDebugRec
         addOptimization(`fixed-loop:${proof.policy}`, [proof.loop.comparison.span], proof.context);
       for (const proof of fn.fixedCounterProofs ?? [])
         addOptimization(
-          `fixed-counter:${proof.representation}`,
+          proof.completedSingleTrip === true
+            ? "fixed-counter:single-trip-completed"
+            : `fixed-counter:${proof.representation}`,
           [proof.loop.comparison.span],
           proof.context,
         );

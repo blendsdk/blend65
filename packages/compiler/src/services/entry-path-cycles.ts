@@ -58,11 +58,14 @@ class EntryPathAnalysis {
       this.functions.set(fn.id, fn);
       for (const block of fn.blocks) this.blocks.set(block.label, block);
     }
-    for (const fn of program.functions) this.collectLoops(fn);
+    const completedHeaders = new Set<string>();
+    for (const fn of program.functions) this.collectLoops(fn, completedHeaders);
     // Original (non-fixed) loops retain their checked source facts without a
-    // fixed-counter proof; they are still proved induction facts, not guesses.
+    // fixed-counter proof. Do not revive a source loop whose machine body
+    // already runs straight through; the normal walk visits its placed edges.
     for (const packet of program.storageSelection?.sourceFacts?.functions.values() ?? [])
-      for (const loop of packet.loops) this.addSourceLoop(loop);
+      for (const loop of packet.loops)
+        if (!completedHeaders.has(loop.header.id)) this.addSourceLoop(loop);
     this.collectMachineCountedLoops();
   }
 
@@ -82,7 +85,7 @@ class EntryPathAnalysis {
   }
 
   /** Index every loop that can be recognised by its machine header label. */
-  private collectLoops(fn: MachineFunction): void {
+  private collectLoops(fn: MachineFunction, completedHeaders: Set<string>): void {
     const add = (loop: {
       readonly header: { readonly id: string };
       readonly body: { readonly id: string };
@@ -127,7 +130,10 @@ class EntryPathAnalysis {
       this.loops.set(loop.header.id, bound);
       this.loopEntries.set(loop.body.id, bound);
     };
-    for (const proof of fn.fixedCounterProofs ?? []) add(proof.loop);
+    for (const proof of fn.fixedCounterProofs ?? []) {
+      if (proof.completedSingleTrip === true) completedHeaders.add(proof.loop.header.id);
+      else add(proof.loop);
+    }
     for (const proof of fn.fixedLoopProofs ?? []) add(proof.loop);
   }
 
@@ -325,10 +331,15 @@ class EntryPathAnalysis {
       this.failed = true;
       return null;
     }
-    if (terminator.kind === "fallthrough")
-      return this.join(base, this.walkSuccessor(terminator.target, state, depth));
-    if (terminator.kind === "jump")
-      return this.join(base, this.walkSuccessor(terminator.target, state, depth));
+    if (terminator.kind === "fallthrough" || terminator.kind === "jump") {
+      // The transfer and its successor execute on the same path.
+      const successor = this.walkSuccessor(terminator.target, state, depth);
+      if (successor === null) return null;
+      return {
+        minimum: base.minimum + successor.minimum,
+        maximum: base.maximum + successor.maximum,
+      };
+    }
     if (terminator.kind === "long-branch")
       return this.join(
         base,
