@@ -78,6 +78,19 @@ function bounds(
   return null;
 }
 
+/** A symbolic measurement is identical only on the same variable domain. */
+function sameFormula(
+  left: OptimizationCycleMeasurement,
+  right: OptimizationCycleMeasurement,
+): boolean {
+  return (
+    left.kind === "symbolic" &&
+    right.kind === "symbolic" &&
+    left.expression === right.expression &&
+    JSON.stringify(left.variables) === JSON.stringify(right.variables)
+  );
+}
+
 /**
  * Compare two measurements. Unknown terms and crossing ranges are incomparable;
  * a range that is no worse at both its best and worst bound is a real win.
@@ -87,13 +100,7 @@ function compareMeasurement(
   right: OptimizationCycleMeasurement,
 ): number | null {
   if (left.kind === "unknown" || right.kind === "unknown") return null;
-  if (
-    left.kind === "symbolic" &&
-    right.kind === "symbolic" &&
-    left.expression === right.expression &&
-    JSON.stringify(left.variables) === JSON.stringify(right.variables)
-  )
-    return 0;
+  if (sameFormula(left, right)) return 0;
   const leftBounds = bounds(left);
   const rightBounds = bounds(right);
   if (leftBounds === null || rightBounds === null) return null;
@@ -193,29 +200,7 @@ export function compareOptimizationCosts(
   left: OptimizationCostVector,
   right: OptimizationCostVector,
 ): CostComparison {
-  if (mode === "balanced") {
-    const bytes = left.programBytes - right.programBytes;
-    const resources = compareResources(left, right);
-    const cycles = compareCycles(left, right);
-    return bytes === 0 && resources.kind === "equal" && cycles.kind === "equal"
-      ? { kind: "equal" }
-      : {
-          kind: "incomparable",
-          components: [
-            ...(bytes === 0 ? [] : ["B"]),
-            ...(resources.kind === "equal"
-              ? []
-              : resources.kind === "incomparable"
-                ? resources.components
-                : []),
-            ...(cycles.kind === "equal"
-              ? []
-              : cycles.kind === "incomparable"
-                ? cycles.components
-                : ["T:cycles"]),
-          ],
-        };
-  }
+  if (mode === "balanced") return compareBalanced(left, right);
   if (mode === "size") {
     if (left.programBytes < right.programBytes) return { kind: "less" };
     if (left.programBytes > right.programBytes) return { kind: "greater" };
@@ -232,32 +217,102 @@ export function compareOptimizationCosts(
   return { kind: "equal" };
 }
 
-/** Return whether left is weakly no worse and strictly better somewhere. */
-function dominates(left: OptimizationCandidate, right: OptimizationCandidate): boolean {
-  if (left.cost.programBytes > right.cost.programBytes) return false;
-  let strict = left.cost.programBytes < right.cost.programBytes;
-  const leftResources = resourceValues(left.cost);
-  const rightResources = resourceValues(right.cost);
-  if (leftResources === null || rightResources === null) return false;
+/** Balanced compares each named path in place: a cheaper main cannot pay for a slower IRQ. */
+function compareBalanced(
+  left: OptimizationCostVector,
+  right: OptimizationCostVector,
+): CostComparison {
+  const differences: string[] = [];
+  const unproved: string[] = [];
+  let better = false;
+  let worse = false;
+  // An unproved comparison blocks dominance in both directions, including exact ties.
+  function record(component: string, order: number | null): void {
+    if (order === 0) return;
+    if (order === null) {
+      unproved.push(component);
+      return;
+    }
+    differences.push(component);
+    better ||= order < 0;
+    worse ||= order > 0;
+  }
+  record("B", left.programBytes - right.programBytes);
+  const leftResources = resourceValues(left);
+  const rightResources = resourceValues(right);
   for (const id of RESOURCE_ORDER) {
-    const leftValue = leftResources.get(id)!;
-    const rightValue = rightResources.get(id)!;
-    if (leftValue > rightValue) return false;
-    strict ||= leftValue < rightValue;
+    record(
+      `R:${id}`,
+      leftResources && rightResources ? leftResources.get(id)! - rightResources.get(id)! : null,
+    );
   }
-  const leftPaths = new Map(left.cost.pathCycles.map(({ pathId, cycles }) => [pathId, cycles]));
-  const rightPaths = new Map(right.cost.pathCycles.map(({ pathId, cycles }) => [pathId, cycles]));
-  if (
-    leftPaths.size !== rightPaths.size ||
-    [...leftPaths.keys()].some((pathId) => !rightPaths.has(pathId))
-  )
-    return false;
-  for (const [pathId, leftCycles] of leftPaths) {
-    const compared = compareMeasurement(leftCycles, rightPaths.get(pathId)!);
-    if (compared === null || compared > 0) return false;
-    strict ||= compared < 0;
+  const leftPaths = new Map(left.pathCycles.map(({ pathId, cycles }) => [pathId, cycles]));
+  const rightPaths = new Map(right.pathCycles.map(({ pathId, cycles }) => [pathId, cycles]));
+  const unique =
+    leftPaths.size === left.pathCycles.length && rightPaths.size === right.pathCycles.length;
+  for (const id of new Set([...leftPaths.keys(), ...rightPaths.keys()])) {
+    const leftCycles = leftPaths.get(id);
+    const rightCycles = rightPaths.get(id);
+    // Symbol domains do not bound the value of an arbitrary expression over them.
+    if (!unique || !leftCycles || !rightCycles) {
+      record(`T:${id}`, null);
+    } else if (leftCycles.kind === "symbolic" || rightCycles.kind === "symbolic") {
+      record(`T:${id}`, sameFormula(leftCycles, rightCycles) ? 0 : null);
+    } else {
+      record(`T:${id}`, compareMeasurement(leftCycles, rightCycles));
+    }
   }
-  return strict;
+  // When all known differences favor one side, only the missing proof
+  // blocks selection. Opposing improvements are a separate real tradeoff.
+  if (better && worse) unproved.push(...differences);
+  if (unproved.length > 0) return { kind: "incomparable", components: unproved.sort() };
+  if (better) return { kind: "less" };
+  if (worse) return { kind: "greater" };
+  return { kind: "equal" };
+}
+
+/**
+ * Keep exactly those alternatives no peer strictly improves on. A tied pair
+ * may beat the baseline yet still trade off with a third, smaller recipe.
+ * Only the surviving alternatives contribute to the conflict explanation.
+ */
+function selectBalanced(all: readonly OptimizationCandidate[]): OptimizationSelection {
+  const frontier: OptimizationCandidate[] = [];
+  const unknown: OptimizationCandidate[] = [];
+  // Strict dominance is transitive, so discarded recipes need no further
+  // comparisons. Unknowns cannot dominate or be dominated; set them aside.
+  next: for (const candidate of all) {
+    if (candidate.cost.pathCycles.some(({ cycles }) => cycles.kind === "unknown")) {
+      unknown.push(candidate);
+      continue;
+    }
+    for (let i = frontier.length - 1; i >= 0; i--) {
+      const comparison = compareBalanced(candidate.cost, frontier[i]!.cost);
+      if (comparison.kind === "greater") continue next;
+      if (comparison.kind === "less") frontier.splice(i, 1);
+    }
+    frontier.push(candidate);
+  }
+  const survivors = frontier.concat(unknown);
+  const conflicts = new Set<string>();
+  // A third recipe can expose a tradeoff hidden by an unknown on the
+  // first. Collect every surviving pair, independent of discovery order.
+  for (const [index, candidate] of survivors.entries()) {
+    for (let i = 0; i < index; i++) {
+      const comparison = compareBalanced(candidate.cost, survivors[i]!.cost);
+      if (comparison.kind === "incomparable") {
+        for (const component of comparison.components) conflicts.add(component);
+      }
+    }
+  }
+  if (conflicts.size > 0) return { kind: "none", incomparableComponents: [...conflicts].sort() };
+  const ids = survivors.map(({ id }) => id).sort();
+  return {
+    kind: "selected",
+    candidateId: ids[0]!,
+    tieBreak: ids.length > 1 ? "stableId" : "none",
+    incomparableComponents: [],
+  };
 }
 
 /** Select one candidate without inventing a preference for a real tradeoff. */
@@ -266,78 +321,7 @@ export function selectOptimizationCandidate(
   baseline: OptimizationCandidate,
   candidates: readonly OptimizationCandidate[],
 ): OptimizationSelection {
-  const all = [baseline, ...candidates];
-  if (mode === "balanced") {
-    const winner = all.find(
-      (candidate) =>
-        candidate !== baseline &&
-        dominates(candidate, baseline) &&
-        all.every((other) => other === candidate || dominates(candidate, other)),
-    );
-    if (winner !== undefined)
-      return {
-        kind: "selected",
-        candidateId: winner.id,
-        tieBreak: "none",
-        incomparableComponents: [],
-      };
-    if (all.every((other) => other === baseline || dominates(baseline, other)))
-      return {
-        kind: "selected",
-        candidateId: baseline.id,
-        tieBreak: "none",
-        incomparableComponents: [],
-      };
-    // Several candidates may each dominate the baseline and tie each other
-    // exactly. That is a complete-cost tie, not a tradeoff.
-    const beatingBaseline = all.filter(
-      (candidate) => candidate !== baseline && dominates(candidate, baseline),
-    );
-    const undominated = beatingBaseline.filter((candidate) =>
-      all.every((other) => other === candidate || !dominates(other, candidate)),
-    );
-    if (
-      undominated.length > 1 &&
-      undominated.every(
-        (candidate) =>
-          compareOptimizationCosts("balanced", undominated[0]!.cost, candidate.cost).kind ===
-          "equal",
-      )
-    ) {
-      const ids = undominated.map(({ id }) => id).sort();
-      return {
-        kind: "selected",
-        candidateId: ids[0]!,
-        tieBreak: "stableId",
-        incomparableComponents: [],
-      };
-    }
-    // Exact complete-cost ties are not a tradeoff; the stable id closes them.
-    if (
-      all.every(
-        (other) =>
-          other === baseline ||
-          compareOptimizationCosts("balanced", baseline.cost, other.cost).kind === "equal",
-      )
-    ) {
-      const ids = all.map(({ id }) => id).sort();
-      return {
-        kind: "selected",
-        candidateId: ids[0]!,
-        tieBreak: ids.length > 1 ? "stableId" : "none",
-        incomparableComponents: [],
-      };
-    }
-    const pathIds = new Set(all.flatMap(({ cost }) => cost.pathCycles.map(({ pathId }) => pathId)));
-    return {
-      kind: "none",
-      incomparableComponents: [
-        "B",
-        ...RESOURCE_ORDER.map((id) => `R:${id}`),
-        ...[...pathIds].map((pathId) => `T:${pathId}`),
-      ].sort(),
-    };
-  }
+  if (mode === "balanced") return selectBalanced([baseline, ...candidates]);
   let best = baseline;
   let tied: OptimizationCandidate[] = [baseline];
   const incomparable: string[] = [];
