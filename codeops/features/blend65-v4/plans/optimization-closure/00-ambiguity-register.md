@@ -692,6 +692,75 @@ Another production owner, new support machinery or a change to the
 terminal edge requires separate consideration. Neither parent parity
 nor any selector edit is approved here.
 
+### AR-P26 (runtime) — Room selected recipe and predecessor pins
+
+**Pending exact authority.** The [isolated AR-P25 result](10-workload-candidate-evidence.md#isolated-room-successor--actual-linked-result)
+on `78874d17` saves 5 B on PAL/6581 `size`. The complete PRG changes
+from `596269879d3dd106bdcbc491af7b4112e9aa986412877f98d46cdedc3464d477`
+to `e65b4f18487686c11693bc13b3524abde6428132dd8c84117e492da30dd4b25b`.
+The 54 incumbent rows all survive. The new split is row 33 of 55 in the
+published decision. It requires two extra constructions (63 → 65 including reference).
+Neither 65 versus 37 attempts nor 1,184 versus 1,106 PRG bytes passes
+its original limit. The bounded checkpoint keeps both owners open.
+
+**Proposed authority:** promote only the five AR-P25 production files,
+one adjacent implementation test and two frozen specifications after
+the applied-diff review and affected checkpoint. Permit exactly these
+six fixture/selector changes. No change to a previous entrant,
+`main → finishRoom`, negative case, deadline or parent test.
+
+1. `packages/compiler/test-support/sprite-suffix-cost-fixture.ts:294–299`:
+   after `drawingBiasFillPlacement`, add `privateBooleanTransitionsPlacement()`
+   returning the same `frameEntrant` call with the single suffix insertion
+   below. Reuse the cached candidate list. Keep the existing method.
+2. `test/rd05/vic-sprite-cost-reversal.impl.test.ts:102–106,155,205–206,236`:
+   add the separate assembly after `drawing` and change these assertions:
+
+   ```diff
+   +    const transitions = await assemble(
+   +      root,
+   +      "private-boolean-transitions",
+   +      contenders.privateBooleanTransitionsPlacement(),
+   +    );
+   -    expect(published.equals(drawing.bytes)).toBe(true);
+   +    expect(drawing.bytes).toHaveLength(1189);
+   +    expect(published.length).toBeLessThan(drawing.bytes.length);
+   +    expect(transitions.bytes).toHaveLength(1184);
+   +    expect(published.equals(transitions.bytes)).toBe(true);
+   -            entrant(selected, drawing.bytes),
+   +            entrant(drawingIncumbent, drawing.bytes),
+   +            entrant(selected, transitions.bytes),
+   ```
+
+   Rename the old `selected` regex to `drawingIncumbent` without changing
+   its pattern. Define `selected` with the same pattern and the one
+   insertion below. Thus both separate assemblies must match feasible
+   reported costs, 1,187 and 1,182 loaded bytes respectively.
+3. In `test/rd06/actor-publication-wrap-vice.impl.test.ts:37`,
+   `test/rd06/frame-delivery-evidence.impl.test.ts:17`,
+   `test/rd06/frame-register-evidence.impl.test.ts:36` and
+   `test/rd06/held-drawing-tile-placement.impl.test.ts:69` replace
+   exactly one substring in the selected-ID expectation per file:
+
+   ```diff
+   -:drawing-bias-fill:private-byte-arguments:
+   +:drawing-bias-fill:private-boolean-transitions:private-byte-arguments:
+   ```
+
+   Preserve all other alternatives and anchors, unavailable-local checks,
+   75-byte actor body and pointer wrap, branch timing refusal, earlier
+   costs and equal-fill count. `guarded-room-support-vice.impl.test.ts`
+   already matches the generic suffix. The compiler screen-fill test
+   intentionally selects the predecessor.
+
+**Confidence:** high in the measured intermediate gain; qualification
+of a future parity image remains separate. **Hardening:** the
+[independent reviews](05-findings.md#phase-3--bounded-workload-reviews)
+cover the supplied proof and artifact. Verify every authorized delta
+against its original file, run the protected tests with unchanged
+deadlines and bind shared copies to the qualified source hashes. A
+further change reopens this packet and the combined gate.
+
 ## Coverage Map
 
 > **Coverage**: 4/4 clusters · 12/12 categories examined · 11 merged material candidates · 3 evidence limits · Effort: high/xhigh → effective provider effort unverified · Independence: separate read-only sessions; uniform model routing

@@ -543,7 +543,7 @@ The only changed opcode is two bytes / two clocks in either form.
 | Hand-linked boundary | Linked observation |
 |---|---|
 | `$0BC0` `moveEnemy` | `$0BC9` `C9 12 D0 03 EE A4 0C` skips or performs the left turn. The two forms take the same edge for all 256 column bytes and either incoming C. `$0BD0` reloads feet, overwriting A/N/Z. |
-| `$0C3B` `playFrame` | `JSR moveEnemy` at `$0C47` returns to the note test. `$0C4F` writes `$10` to `$D404`, then decrements `$0CA7`. `$0C57` loads X from `$0CA6`; the taken guard reaches `$0C7F`. |
+| `$0C3B` `playFrame` | `JSR moveEnemy` at `$0C47` returns to the note test. `$0C4F` loads `$10`; `$0C51` stores it to `$D404`; `$0C54` decrements `$0CA7`. `$0C57` loads X from `$0CA6`; the taken guard reaches `$0C7F`. |
 | `$0C6E` collection | `INX; STX $0CA6`, erase `$068D` with 32, gate `$D404` with `$11`, then `STX $0CA7`. No added device access. |
 | `$0BF0` `publishActors` | The new compare changes C. After the left edge, the collision and release paths do not consume it. The `CMP #17` at `$0C64` replaces it on the row check; paths skipping that check reach `ASL` at `$0BF2` before a carry use. |
 | `$0C9B` `finishRoom` | The original terminal `JSR` stays in place. The main-loop `BCC` still consumes the result following publication. |
@@ -658,6 +658,419 @@ VICE-verified / hardware-unverified. Expert 2.0.4,
 `6502-lowering-casebook.md#equality-and-unsigned-comparison`;
 `BLEND65-SPEC-4-038b70e9`, `MOS-PGM-1976`, `CBM-C64-KERNAL-03`,
 `MOS-6526-1981`, `ACME-097-R266`, `VICE-310-MANUAL`.
+
+### Isolated Room successor — actual linked result
+
+**Verified partial, AR-P25.** In a separate proof tree based on `78874d17`
+the public `buildProject` call with the original project and
+`optimization: "size"` selected a **1,184 B** PRG. This is a 5 B improvement over the
+drawing incumbent. The unchanged parent ST-10 case, copied byte-for-byte
+to isolated `test/measurements/ledge-room-size-parity.spec.test.ts`, reached
+its final comparison at line 89: **1,184 > 1,106 B**. T-304 and DEF-21
+still need 78 B. No promotion or terminal change.
+
+| Input or output | SHA-256 |
+|---|---|
+| `examples/ledge-room/blend65.json` | `dd26ea8d5bc64a715871f2087c41d75320c73833319b61fec3a3ff01cca0cb6c` |
+| `src/room.blend` | `90edfbf5640ee8992ee44b6469a7a50c2476b113b2c6385e152c44a4daa5a4f0` |
+| `test/measurements/ledge-room-equivalent.asm` | `600121d68ab585ad8ba852fa4476f5ef6ccb441a362fafce71252f4ac2238998` |
+| Parent ST-10 | `a48c18737ccfe1594beed70215c9eaa03f2d8ab3a15f20e72949b42cd2fc9c4c` |
+| Public PRG and separate `acme --strict-segments -f cbm` link | `e65b4f18487686c11693bc13b3524abde6428132dd8c84117e492da30dd4b25b` |
+
+Selected ID, including source identity:
+
+```text
+24bbde608070dc59049be5e64fa464767257ef094c3502396c7a3e6254dc9650:c64-pal-prg-kernal-6581:direct:original:full:dead-restore:sprite-coordinates:sprite-pointers:raw-ordinal-rows:ordered-screen-fill:two-pointers:comparison-tail-return:held-raw-rows:saved-input-guards:direct-actor-publication:byte-unit-updates:frame-register-state:tight-bodies:memory-unit-updates:call-first-comparisons:actor-publication-reads:held-value-forms:zero-page-residents:resident-initializers:guarded-column-updates:private-floor-carry:frame-win-carry:enemy-reversal-branch:drawing-bias-fill:private-boolean-transitions:private-byte-arguments:guarded-support:sprite-between-bodies
+```
+
+The drawing ordinary/split pair costs 1,215/1,187 loaded B; the new
+pair costs 1,215/1,182. The ordinary placement absorbs the five saved
+bytes in fill. Only the earliest better split enters ranking. Both
+`node --no-opt` traversal probes reversed the two base plans relative to
+one another. The reverse process wrote its strict link and receipt before
+the forward receipt existed; a separate comparison of those saved results
+passed for reversed visits, bytes, digest, entire decision, totals and
+call counts. The new winner was feasible entrant 53 in both orders.
+Removing only that entrant reproduces all 54 prior rows. Precise coverage
+recorded 32 `closeSizeCandidate`, 64 `finishSizeCandidate`, one reference,
+65 `closeCanonicalReference` and 68 internal `closeSharedLayout` calls.
+**65 attempts versus 37**; 55 reported rows omit nine constructions.
+
+| Linked inclusive interval | Bytes | Owner |
+|---|---:|---|
+| `$0801–080C` | 12 | BASIC (two more bytes in the file for load address) |
+| `$080D–0ABF` | 691 | 406 startup, 285 application |
+| `$0AC0–0BBF` | 256 | Four sprite blocks, VIC bank 0, no fill |
+| `$0BC0–0C9E` | 223 | Remaining application, including terminal loop |
+| `$0C9F–0CA3` | 5 | Direction, previous fire, token, note, animation |
+| `$0CA4–0CDD` | 58 | Startup captures |
+| `$0CDE–0CE1` | 4 | Two two-byte static frame overlays |
+
+Loaded 1,182 B; executable 914 B; resident 1,259 B including ten
+zero-page bytes `$02–0B`. `$02–05` are shared overlays; player/feet
+`$06/$07`, sample parameter `$08`, enemy `$09`, previous feet `$0A`
+and jump count `$0B`. The closed previous-feet request is
+`src/room.blend:5935:6524:local:src/room.blend:6017:6047`. Six generated
+stack bytes and zero scratch. Entry-to-return clocks remain `unknown`.
+
+A fresh strict link with the final storage certificate captured on the
+split produced identical costs, homes and PRG. Inventory hash
+`079a5142cbe37b9372aa20eaf748a2466db31fcb6989b899f391e086e55db641`,
+graph hash `5026867cd7a13bdb4245b581aea521ba9500a8f00230742c3d47d906499a466c`.
+The closed certificate has 16 homes, 43 interference edges and no helper
+calls. Its six zero-page and four ordinary RAM bytes exclude globals.
+The previous-feet byte has eleven call-overlap edges: two floor parameters,
+two player stages, two player locals, the `$08` sample and four actor locals.
+The sole `5935:6524` result in the main domain is a `private-frame-predicate`
+for `function:src/room.blend:6681:7156:b6:while-end` (`BCC` at `$09CE`).
+Three return addresses on `main → playFrame → movePlayer → floorAt`
+account for the generated peak.
+
+The 77 differences from the 1,184 B `increment-cmp` price are all low
+address operands moved five bytes earlier. All 34 relative branches stay
+on page. The following bytes are from the compiler image, not the price:
+
+```text
+09A3 20ea09a9038d27d0a9028d28d020f00ba9038d15d0a004ad12d0c9fbf0f9ad12d0c9fbd0f988d0ef203b0c90e8a9058d20d0209b0c
+09D8 a507c911d007a506e90bc90560a913c50760
+0A72 a000a5082910d013c8ada00cd00da50bd00920d809b004a904850ba508290cc908d017a506c9039002c6068ca00ca50bd01720d8099002e60760c904d0eda506c91db0e7e6064c9d0ac607c60b60
+0BC0 ad9f0cd01ec609a509c912d003ee9f0ca5074914d00ca5064509d006a2048606850b60e609a5094917d0e58d9f0cf0e0
+0BF0 a5070a0a0a18691da8a5061869030a0a0a8d00d08c01d0ad10d029fe69008d10d0a50969030a0a0a8d02d0a9bd8d03d0ad10d029fd900269018d10d0a92b6da30c8df8071869028df90760
+0C3B ac00dca507850a840820720a20c00bada20cf008a9108d04d4cea20caea10cd023a506490dd01da50ac911b017a5074911d011e88ea10ca9208d8d06a9118d04d48ea20cada30c49018da30c20f00bada10c4a900aa506c91d9004a507c91460ea4c9b0c
+```
+
+The winning arm reaches the unchanged terminal loop without using X.
+On a miss, the return through `$09CE` and the next poll, player and floor
+paths do not read X. Enemy contact loads its own 4 before storing X;
+otherwise `$0C57` overwrites X before `INX` or either `STX`. Thus the
+new X need not be restored on a miss. This claim concerns foreground
+uses. For each relative branch in the ACME report, the two bytes at
+`PC−$07FF` in the PRG match the listing and the target has the same
+high byte as `PC+2`:
+
+```text
+09BF:F0F9→09BA 09C6:D0F9→09C1 09C9:D0EF→09BA 09CE:90E8→09B8 09DC:D007→09E5
+0A2B:F0F0→0A1D 0A2F:D0F1→0A22 0A33:D0ED→0A22 0A3F:D0F8→0A39 0A47:D0F8→0A41
+0A78:D013→0A8D 0A7E:D00D→0A8D 0A82:D009→0A8D 0A87:B004→0A8D 0A93:D017→0AAC
+0A99:9002→0A9D 0AA2:D017→0ABB 0AA7:9002→0AAB 0AAE:D0ED→0A9D 0AB4:B0E7→0A9D
+0BC3:D01E→0BE3 0BCB:D003→0BD0 0BD4:D00C→0BE2 0BDA:D006→0BE2 0BE9:D0E5→0BD0
+0BEE:F0E0→0BD0 0C25:9002→0C29 0C4D:F008→0C57 0C5A:D023→0C7F 0C60:D01D→0C7F
+0C66:B017→0C7F 0C6C:D011→0C7F 0C8E:900A→0C9A 0C94:9004→0C9A
+```
+
+#### Proof boundaries and reached controls
+
+Only the following isolated files under `packages/compiler/src/` differ
+from the shared compiler. Ranges refer to the isolated files.
+
+| Owner | SHA-256 |
+|---|---|
+| `machine/machine-types.ts` | `976216905e23fdc65dc783c95356ed22fc4f4cc3517619299b3cc8799959a374` |
+| `machine/lower.ts` | `46b30245a6fbc9534320c3938bf56c0a7582270b8c886fe27b20f73cea6569f9` |
+| `machine/private-frame-win.ts` | `04d97b33bbb0d403bd344917816a06d10ac711732f6de62501fbbe4211782f2e` |
+| `services/size-private-frame-win.ts` | `f83493bcb45ea8edace3db974eed5b52cbd9949d111a7cdbbed7d8c06711adfa` |
+| `services/size-frame-delivery.ts` | `f8b1e5bb4cfcdf951543015f57ea1eb4c885a7fd32ba8b80b02cdf5b4ba3e0fe` |
+| New `machine/private-boolean-transitions.impl.test.ts` | `9885ad206fb04d6f0cb6b766a958d01633d1e03616a3501d8f5af0d052c3b246` |
+
+`machine-types.ts:183–184` adds `readonly privateBooleanTransitions?: true`.
+`lower.ts:893` supplies `input.sourceFacts.privateBooleanTransitions === true`
+to `selectPrivateFrameWin` before drawing combination and storage projection.
+The default is false. `private-frame-win.ts:601–604` requests the extra
+proof **after** `winStateCloses` verifies the original literal token store.
+A requested but unproved transition does not supply a frame proof.
+
+| Isolated producer | Required facts before replacement |
+|---|---|
+| `private-frame-win.ts:199–257` | `exclusiveArm` takes only the specified branch polarity, non-entry destination, one reachable predecessor equal to the branch. `privateAccess` adds absolute mode and empty memory to `directByte`. `constantWrite` requires immediate `LDA` without memory then absolute `STA` with exactly one volatile, width-one absolute write to the operand. `initializedWriters` counts every labelled writer with `writesTo`, requires one startup first-block absolute `STA` from `storedLiteral` and all remaining writers by instruction identity. |
+| `:264–301` | Enemy entry `LDA direction; BNE right` (one load under existing `enemyReversal`). Left is `DEC column; LDA column; EOR #limit; BEQ turn`. Distinct column/direction, no memory effects on step or read. Turn is `LDA #1; STA direction; JMP`; the right equality still has the original `STA direction`. Direction seed 1 and just those two writers. |
+| `:303–359` | Frame entry ends in `LDA note; BNE release`. Release has one constant write, `LDA #0; STA note; JMP guard`. Guard is `LDA token; BEQ` followed on success by exactly three two-instruction checks: `LDA zp; EOR #; BEQ`, `LDA storage+0; CMP #; BCC`, `LDA zp; EOR #; BEQ`. No observed loads, all misses through the same empty transfer to the join. Collection is `LDX #1; STX token`, two constant writes, `STX note; JMP join`. Note seed 0, only release and collection write it. |
+| `:360–429` | Three distinct, private, module scalar Booleans without placement, zero-page, VIC fetch or address-taking in any function or global. Replace only `EOR` on the left with `CMP` of the same immediate, the literal turn with `INC`, the clear with `DEC`, guard load with `LDX`, and collection producer with `INX`. Preserve source spans, all device instructions and both `STX` stores. Keep labels and the exact snapshot request. |
+| `:689–716` | Recount placed direction, note and token writers, including startup values 1, 0, 0. Match the actual turn, clear, release and collection instructions. |
+
+`size-private-frame-win.ts:76–186,305–315` checks distinct symbolic
+endpoints, two-byte physical branches with actual adjacent fallthrough,
+`branchTo` with either polarity, and the same exclusive guard-chain inputs.
+Original jumps must physically fall through to the same endpoint.
+Instruction arrays compare exactly except the four bound prefix operations
+and first previous-row load. That load must itself be `LDA zp`, absolute
+operand, no memory effects or observer origins. The existing proof-only
+graph removes just the impossible right-turn edge. The new continuation
+starts on that graph are:
+
+```ts
+return continuationsIgnoreState(view, [
+  { block: left, index: left.instructions.length, changed: a | n | c },
+  { block: turn, index: turn.instructions.length, changed: a },
+  { block: release, index: release.instructions.length, changed: a },
+  { block: guard, index: guard.instructions.length, changed: a },
+  { block: join, index: 0, changed: x },
+]);
+```
+
+Z is equal after the comparison, both private updates preserve the literal
+N/Z results, and the token loads agree on N/Z. The exact X-preserving
+comparisons reach `INX` with zero; X may differ on the miss paths.
+The pre-existing carry-result proof still checks both main successors.
+`size-frame-delivery.ts:222,314–315,451–482,526,843–892` retains all
+earlier results. Only after a complete drawing winner, PAL/6581, both
+requested and effective `size`, and no source status save, it replays
+from the same floor proof, inserts the marker after `:drawing-bias-fill:`
+and calls `closeHeldDrawingTileCandidates(successor, undefined, winner.value, validate)`.
+The startup anchor is still `initializerIncumbent`. The mirror selects
+the new proof only for the marked trial. In each placement it requires
+the same transition receipt, snapshot request and bound `LDA` address.
+Each of the three byte intervals must occur once, be single-byte `bss`
+at a safe integer in `$0801..residentEnd`, and intersect no other
+interval. Existing original-sprite, raw and typed effect, frame prefix,
+required-storage, register, caller and ABI checks still apply.
+
+The isolated compiler built with `tsc --build`. The adjacent Vitest
+run passed **29/29**. An earlier mutation replaced the bound snapshot
+load by `LDX`; the physical continuation helper had accepted it even
+though the frame owner checked the bound operand. The explicit `LDA`
+check now rejects it. Further mutations cover noncanonical seeds, extra
+writers and predecessors, X clobbers, all four stores, moved blocks,
+live A/flags/X, missing raw associations and exported globals.
+
+Process-only faults in the public build reached the ordinary guard and
+the split note interval (redirected to direction) once each. Both
+published the strict **1,189 B** incumbent with identical selection,
+totals and all 54 old rows plus one semantics rejection. Injecting a
+lowering error and final invariant on the marked trial instead produced
+`COMPILER_INCOMPLETE` and `COMPILER_LAYOUT` respectively. The full
+last-good output tree, including file names and SHA-256s, survived each.
+
+Three further public pairs, six strict links, tested the guard boundary.
+Explicit `boundsCheck: true` reproduces both original PRG hashes and all
+54 earlier rows, plus the same selected successor. Containment is proved
+at the use, independent of the requested bounds setting. Replacing only
+the release `poke(SID_VOICE_1_CONTROL, TRIANGLE);` with `poke($0CA2, 2);`
+on the original project produced the same 2,375 B canonical image on both
+compilers (`8c134b8190a2d1d6968d78e8b014002f34784800c38b5837cac1abf9b95940d4`).
+This is an upstream refusal, not a reached Boolean guard. The disjoint
+`poke($C302, 2);` still selects the new form, 1,189 → 1,184 B
+(`a32e366a4cae0df915bc2684243d684a8cbe052af70e930a6cac2e167ea7dd9e` →
+`8e06ecbaf8f70d7ae6c6d42f475a74f13118875519b304178694e37120fc4fce`).
+`size-observer-raw-layout.ts:475–502` checks actual owned intervals on
+both layouts; `size-observers.ts:448–464` requires each typed access
+to stay inside its source object. Callable and interrupt roots are
+excluded before selection.
+
+#### Serial behavior
+
+Both [frozen incremental tests](#private-boolean-transitions--frozen-checks-and-comparison-price)
+ran unchanged in isolation. The linked test passed in 38.196 s alone
+at its original 60 s deadline after timing out during concurrent builds.
+The serial `size` run used the project's 180 s VICE default, one worker
+and `--no-file-parallelism`. The earlier launch with a 5 s generic
+default timed out. The final five-file run passed the ordered screen
+fill, 28-update win, nine-update transition specification, guarded fresh
+fire and direct PRG probe. The public win reported the hash above.
+Its stopped raster spans reached eight; stopped spans are not evidence
+for uninterrupted cadence. The unmodified actor publication case
+separately passed both ninth-bit updates, sibling bits, art and pointers.
+
+The direct probe compared loaded memory at SYS with the entire payload,
+seeded all nine mutable homes to `$AA`, and applied the
+[parent canaries and nine ST-5 stimuli](../ledge-room-parity-batch/08-batch-measurement.md#exact-probe-behavior-and-timing).
+At drawing return it verified the exact 1,000 screen bytes, 1,000
+color nibbles, both guards and eight pointer canaries. At first
+publication the globals were `4,20,18,1,0,0,0,0,0`. Each stimulus checked
+the ten ordered accesses, both X/Y pairs, `$D010` including siblings,
+the two pointer bytes and six untouched slots. Wrap results were
+`00 02` and `FE 00`. All four seeded variables were restored before resuming.
+
+The [natural reversal probe](#natural-reversal--retained-interrupt-controls)
+also ran against the actual 1,184 B compiler image. Only the image,
+digest and relocated homes changed. Latches 10 and 13 reached exactly
+the `CMP` row above: X=0, stacked PC/A/P `$0BCB/12/23` before the
+direction write and `$0BD0/12/21` after it. Both acknowledged `$81`
+once, returned via `RTI` and reached `$0BF0` with the expected state.
+
+#### Seeded capture replay
+
+The 406 startup bytes differ at exactly 63 absolute store low operands,
+one for each of the 58 captures and five non-ZP initializer destinations.
+Each moved five bytes earlier. Startup SHA-256:
+`70bf14877dfdfb51ed8e5868ffcf824c976b02ceb512fc6372276a54fff58a9e` →
+`184f900e09130b6220464ae2ac051cdb351af2b07b40aee5c759f097bb8c993b`.
+
+Six additional serial monitor runs stopped at the 2,971,800-clock limit.
+Seed at `$080D` with A/X/Y=`$53/$31/$24`, `$03–0B` =
+`17 21 32 41 52 61 72 83 94`, the eight pointer canaries above,
+`$D010/$D017` = `$A4/$55`, `$D01B–1D` = `33 42 1A`, `$D027–2E` =
+`01 02 03 04 05 06 07 08` and `$DD02=$A7`. Retained runs also use
+the startup owner below. The first execution tracepoint precedes the
+monitor seed; the first three stored bytes verify the seeded registers.
+
+Check all 150 execution records through `main` against the loaded bytes
+at successive PCs. Check 53 loads and 78 stores against the expected
+122 capture/use events and nine global stores, including the final
+store delivered with `main` entry. The first five captures are
+`53 31 24 30 F6`; the processor port changes from `$2F/$37` to
+`$2F/$36`. Compare the entire sequence including registers, status,
+SP and clocks, pairing private addresses by offset. All three pairs
+matched: 281 records each without NMI, 287 each with the six external
+events. Each retained run included exactly one `$DD0D` read of `$81`.
+Offsets below are from SYS, for this 51-clock owner.
+
+| Seeded schedule | Foreground `$DD02` read → write | Owner write | Incumbent / selected trace SHA-256 |
+|---|---|---|---|
+| Stock IRQ only | `$A7` +456 → `$A4` +466 | — | `fc9a66a4e0a14904916d1b683aa0e9a72cdd6dd597ef391a6b9f7afd020e6f0b` / `35e6c78b934ee72c522d318181f03a77165403cb7751e3a8c781a4464045a568` |
+| Latch 444 | `$87` +507 → `$84` +517 | `$87` +487 | `07cd9af8954a971c2a0ad03a7456c530ec3ee391a16d13e77ca45063ea4eae16` / `1b22acaa5a7c16c6950f37bff27600096347c2dc14c1ff3346d9c136be16b0d3` |
+| Latch 454 | `$A7` +456 → `$A4` +517 | `$87` +495 | `93307608863dbc599cbfaf1b3f02c7fc2dd4d01609b649082bec2d7ce3c832bb` / `6fe7b953876194dd4ce350a95f688027dbc15a1586f674455b0880d2ff07628b` |
+
+#### Uninterrupted cadence and startup on the compiler image
+
+The forward strict link and the 1,189 B incumbent were replayed
+serially under the [parent monitor and calibration protocol](../ledge-room-parity-batch/08-batch-measurement.md#exact-probe-behavior-and-timing).
+VICE 3.10 `x64sc` SHA-256
+`f148b33869c634964a75bcf3055f7415a6e87ef5984b66ecd486541a51c3fd74`
+and all three ROM pins matched. Append execution tracepoints for
+`$09A3,$09A6,$0BC5,$0BE3` (incumbent right arm `$0BE5`), store `$07F8`,
+load `$DD0D`, execution `$C813` and store `$0CAB` (incumbent `$0CB0`)
+before `x`. Each run ended at the intended cycle limit. Every trace
+record from SYS parsed, in nondecreasing clock order, with
+`clock mod 19656 = line × 63 + phase`. Calibration gave
+2,991,190 − 2,970,613 = 20,577 clocks.
+
+| Trace | SHA-256 |
+|---|---|
+| Calibration | `6fa9a6c445686e265a479124d3b99da68118ddeadfbea9143ec83229a1944fd3` |
+| Selected, stock | `3d8253dfd35fce526041ea9135a36e3d3d79705e1349f1a68df11935b6fb6914` |
+| Selected, latch 444 | `310564df8d66c1142df53551305b9682f8c119ea1eea8d7ce19cc20d7c3ae196` |
+| Selected, latch 454 | `79a2f6fd9d28bc34fb7dbe08199fad0b683c67e6fcf10f8dca01d41235bd3791` |
+| Incumbent, stock | `453d3352081880f1e8a2960fe9aebeddd98f8baf1a5db975aa78078eb5610dcb` |
+| Incumbent, latch 444 | `ab4158f3658240de24c2ff4fa9d06a6a943a2573719af62e5aac2fb3ac7ed968` |
+| Incumbent, latch 454 | `86c4de5e5563ab66cd41c88d9acb52393100132fd386aa65a8f9dfccc2171ff7` |
+
+| Both images | SYS / main / drawing return | `$DD02` read / captured / written | First / last sample |
+|---|---|---|---|
+| Stock | 2970597 / 2971143 / 2999096 | `$3F / 3F / 3C` | 3062512 / 4988807 |
+| Latch 444 | 2970597 / 2971194 / 2999145 | `$87 / 87 / 84` | 3062516 / 4988803 |
+| Latch 454 | 2970597 / 2971194 / 2999145 | `$A7 / A7 / A4` | 3062516 / 4988803 |
+
+The `$095C` store trace was stamped 2971057, 2971108 and 2971064
+respectively. The first parser assumed the same 51-clock delay for
+both retained stores. At latch 454 the monitor reports that store with
+the `$FE43` entry timestamp. The corrected parser checks the actual
+PC, register value, paired stamp and subsequent `$0961` write. These
+are monitor timestamps, not the physical write cycle. The startup
+external owner is distinct from the turn probe. Its 20 bytes at `$C800`
+save A, read `$DD0D` once (`$81`), store it, clear bit 5 of `$DD02`,
+increment `$C100`, restore A and return. X/Y are untouched. This costs
+37 nominal clocks plus 7 hardware and 7 for the four ROM bytes at
+`$FE43`, four live stack bytes including the CPU frame, two external
+data bytes, no generated code or scratch. No generated interrupt sink,
+variant or saved link. This probe uses a single external CIA2 event,
+mapping `$06` at the capture and no nesting there.
+
+All six traces matched 2,047 expected drawing writes in order. The
+2,282 tracked foreground stores, including 2,071 before drawing return
+and excluding the separately checked DDRA and capture, agreed by
+address, value and timestamp within each pair. The two retained cases
+also agree on all acceptance, sample and stock IRQ times. Each run
+recorded 15 right and 10 left updates. Exactly 102 distinct accepted
+`$09C1` reads at line 251 reached `$09C8` four clocks later, with Y
+cycling 4,3,2,1. All 25 foreground `$DC00` samples (`$0C3B`, formerly
+`$0C3D`) followed the fourth read by 18 clocks in the same frame.
+The last two accepts form the expected tail at the limit. The only
+misses, after accepts 8 and 73, satisfy the same-wait rule: same
+`$09C1` poll and Y on both sides, no intervening accept or sample,
+one complete stock IRQ spanning the entire window.
+
+| Run | Frame / line-251 window | Poll before / after | `$FF48 / $EA31 / $EA86` |
+|---|---|---|---|
+| Stock | 160 / `[3160773,3160836)` | 3160698 / 3160919 | 3160698 / 3160727 / 3160904 |
+| Stock | 226 / `[4458069,4458132)` | 4458036 / 4458257 | 4458036 / 4458065 / 4458242 |
+| Both retained | 160 / `[3160773,3160836)` | 3160686 / 3160914 | 3160695 / 3160724 / 3160901 |
+| Both retained | 226 / `[4458069,4458132)` | 4458033 / 4458254 | 4458033 / 4458062 / 4458239 |
+
+The following lossless clock record covers both images. Use stock `S`
+or either retained run `R`. Each accept digit is the phase in physical
+frames 152 through 255, omitting 160 and 226. For frame `f` the monitor
+stamp is `19656 × f + 251 × 63 + phase`; add 18 to every fourth stamp
+for the 25 samples. For zero-based IRQ index `i`, the entry stamp is
+`2980056 + 16422 × i + offset[i]`. Each letter indexes the listed
+dispatch/RTI deltas from entry, starting at A. For any stamp `t` the
+raster position is `floor(t / 63) mod 312`, phase `t mod 63`.
+
+```text
+S accepts 483191236429294815268375429723458615486159411594726118377294159537268372194872948375594826155372264859
+R accepts 837545679753537248613729864267893837618372644837159442611537483194835948761548594831159472611837729415
+S offsets 0,-1,-2,-3,-3,-1,0,-3,11,0,-2,0,-3,1,-2,0,-1,-3,0,-2,12,-3,-2,0,-1,-3,-1,-3,-3,-2,-2,-3,12,-2,1,-2,-2,-2,0,-2,-2,-1,-3,-3,14,-1,-2,-1,-3,-3,-2,-3,1,-1,0,-2,12,-3,1,-3,-1,-1,-3,-2,-2,-2,-3,-2,12,-2,-1,-3,-1,-1,-3,-2,-3,-3,1,-3,12,-3,-1,-2,0,-3,1,-2,-2,-2,0,-2,14,-1,-3,-2,0,-1,-2,-3,0,-2,-2,-2,13,-2,-1,-1,-2,-2,-2,-3,0,-2,-1,-3,13,-2,-3,-3,-3,-2,-2,-1,-2
+R offsets 0,-1,-2,1,-1,-1,-3,-1,15,-3,-3,-3,-1,-3,-1,-1,-2,0,-1,-2,15,-2,-2,-1,-3,-1,-2,-1,-1,-3,-2,1,14,-2,-2,-3,-3,-3,-3,-2,0,-2,1,-3,12,-2,-2,-2,-3,-3,-2,-1,-1,1,-2,-2,15,0,-3,-2,-3,-3,-2,-1,1,-1,-2,-2,15,-2,-2,0,-3,-3,0,1,0,-2,-3,-2,12,1,0,-2,-3,-1,-2,-1,-3,-2,-3,-1,11,-2,1,-1,-3,0,1,-2,-2,-1,1,-1,11,-1,-3,-3,-2,-1,1,-2,-2,1,-1,-2,11,-1,0,-2,0,-1,1,-3,-2
+S deltas 29/206 29/226 29/227 29/247 29/248 29/249 34/225 34/269 36/284 72/249 72/259 72/263 79/277
+R deltas 29/206 29/226 29/227 29/247 29/249 34/225 34/269 36/277 72/249 72/259 72/263 78/276 79/277
+S routes AJAAAAIAAAAABJAAAAHAAFAAGKAAAAFAAFAAAJAAAAFAAFAAAJAAAAEAAFAAAJAAAAFAAFAAALAAAADBAFAAAMAAAAACAFAAAMAAFAACAFAAAJAAFAAAAFAAAJAAF
+R routes AIAAAAHAAAAAFIAAAAGAAEAABJAAAAEAAEAAAIAAAADAAEAAAIAAAAEAAEAAAIAAAAEAAEAAAKAAAAECAEAAAMAAAAACAEAAALAAEAACAEAAAIAAEAAAAEAAAIAAE
+```
+
+The KERNAL's existing 16-byte IRQ entry saves A/X/Y after hardware
+entry, six stack bytes through dispatch. The stock handler owns CIA1
+acknowledgement and the six-byte restore tail ending at `$EA86`.
+No extra PRG bytes. Firmware path costs, external aggregate stack,
+load time and untested arrivals remain unknown. No added loader.
+The same-hash measurement is **VICE-verified / hardware-unverified**
+for this intermediate image. It cannot certify a later parity image.
+
+#### Unaffected profiles and verification scope
+
+The six matched public builds on each compiler used the same project
+bytes per pair. All twelve strict links matched. The paired PRGs,
+complete decisions and totals were identical, with no transition marker.
+
+| Target / optimization | PRG / resident B | ZP / generated stack / scratch B | PRG SHA-256 |
+|---|---:|---|---|
+| PAL/6581 `none` | 2,335 / 2,424 | 2 / 6 / 0 | `c89bd57c89eb43cb30837f80af589b4455280ed42ebb546b0903742ef7f32327` |
+| PAL/6581 `speed`, `balanced` | 1,589 / 1,670 | 10 / 6 / 0 | `cc599d2cab102975d92eb79613131a08ad98b28e47e7c3db210a40967f2c5ccc` |
+| PAL/8580, NTSC/6581 and NTSC/8580 `size` | 2,375 / 2,473 | 10 / 6 / 0 | `f9da076f18d0a81951cb205d35fe9a5ebd4732bd45ee75ff983fb0db3622f2d1` |
+
+Use the isolated root as `$proof`. Separate directed runs used
+`node_modules/.bin/vitest run --root "$proof" --no-cache --maxWorkers=1 --minWorkers=1 --no-file-parallelism`
+with the following paths. Serial runs used `--testTimeout 180000` when
+needed for the VICE tier default. Explicit case deadlines take precedence.
+
+| Check | Path or invocation |
+|---|---|
+| Build, mutation suite | `node_modules/.bin/tsc --build "$proof/packages/compiler"`; `packages/compiler/src/machine/private-boolean-transitions.impl.test.ts` |
+| Unchanged linked cases | `test/rd06/private-boolean-cost.spec.test.ts`; separately `test/measurements/ledge-room-size-parity.spec.test.ts` (parent RED) |
+| Actor publication | `test/rd06/actor-publication-vice.spec.test.ts -t 'publishes both Room actors'` |
+| Fifth file, startup and both pointer wraps | `test/rd06/placed.probe.test.ts -t 'checks actual relocated startup stores and both independent pointer wraps'` (separate exact-hash replay: 1/1 in 1.883 s, PRG `e65b4f18…`; disposable probe SHA-256 `7f18907ed45026361dff1ed5dccd0428163969352c21148e8477b9c153e79b9f`) |
+| Reversal interrupt | `test/rd06/placed-nmi.probe.test.ts` (2/2; disposable probe SHA-256 `b2d5e902637b990233b0f3868c1c99e43f5b876d2691f1a95db5086a628fb1c7`) |
+| Winning, guarded and transition cases | `test/measurements/ledge-room-vice.spec.test.ts test/rd06/{ordered-screen-fill-vice.spec,private-boolean-vice.spec,guarded-room-support-vice.impl}.test.ts -t 'fixed winning playthrough in size\|executes the unchanged example in size\|preserves Room turns\|guards support on fresh fire'` |
+
+The separate standalone `tsc --noEmit --ignoreConfig --strict` probe
+with ES2023, NodeNext, Node types, `--skipLibCheck --noUnusedLocals
+--noUnusedParameters` failed identically on the shared
+`private-frame-win.impl.test.ts` and isolated new test. Both diagnostics
+refer to `sprite-suffix-cost-fixture.ts:61–62`: `.find` on `Iterable`
+and its implicit-any callback. With `--exactOptionalPropertyTypes` both
+produce the same 15 diagnostics, all in that shared fixture. These
+are pre-existing standalone failures, not a passing test typecheck.
+
+**File size.** The proof tree has no Git metadata. The size helper
+therefore reports `not a git repository` there. Its shared `78874d17`
+measurements, history and the isolated source counts are separate:
+
+| Source under `packages/compiler/src/` | Shared → isolated lines | Commits in 90 days / total | Disposition |
+|---|---:|---|---|
+| `machine/lower.ts` | 1,037 → 1,038 | 65 / 65 | Current keep-whole. One argument in the existing lowering transaction at 893. |
+| `machine/machine-types.ts` | 956 → 958 | 69 / 69 | Current keep-whole. One documented optional selection field at 183–184. |
+| `services/size-frame-delivery.ts` | 813 → 892 | 17 / 17 | Current keep-whole. The experiment shares the same trial, mirror, incumbent and validation state in `tryFrameDeliveryCandidates` (60–892). |
+| `machine/private-frame-win.ts` | 449 → 716 | 1 / 1 | Shared file below 700. Reassess the actual candidate in Git before promotion. |
+
+For the last file the sole baseline change was `d9730df3`. The isolated
+producer `selectPrivateFrameWin` (448–684, longest function) consumes
+the optional transition proof (199–429) in the same replacement map.
+Its placed replay (690–716) shares the direct-writer inventory (46–70,
+241–257). Maximum nested control depth is two, including conditional
+expressions at 97, 103, 339 and 342. Lowering and the frame mirror use
+the same selector; the placed checker consumes its exact receipt and
+writer check. Moving the optional step alone would expose private
+matcher helpers and the mutable replacement map. No split or registry
+change in this isolated checkpoint. Neither the 316-line placed checker
+nor the 271-line adjacent test crosses its threshold (700 / 300).
 
 ## Same-compiler workload reconciliation
 
