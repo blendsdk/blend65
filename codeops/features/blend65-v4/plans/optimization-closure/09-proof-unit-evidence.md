@@ -1613,3 +1613,127 @@ Authority: qualified expert `2.0.4` at `0e2a6280ddf77e42252b7a50b85cf9ea3d732b15
 `c64-memory-and-runtime.md#revision-pinned-nmi-contracts-and-costs` and
 `c64-hardware.md#interrupt-control`; `MOS-PGM-1976`, `CBM-C64-KERNAL-03`,
 `MOS-6526-1981`, `ACME-097-R266`, `VICE-310-MANUAL`.
+
+## Combined proof-unit replay
+
+**Verified partial — fact.** At the [combined checkpoint](10-workload-candidate-evidence.md#combined-compiler-17570472)
+`17570472`, seven public PAL/6581 `size` rebuilds from the actual fixture
+strings used `src/game.blend` and a `profile-build` manifest with both
+safety fields explicitly false. Each published PRG matched a separate
+`acme --strict-segments -f cbm` link and the complete SHA-256 from the
+linked receipt. These builds used ordinary selection, without traversal
+instrumentation. The candidate ID is `<prefix>:c64-pal-prg-kernal-6581:<suffix>`.
+
+| Witness | ID prefix | Suffix | PRG / loaded / resident B | ZP / generated stack / scratch B | PRG digest prefix |
+|---|---|---|---:|---:|---|
+| [Single trip](#ar-p11--applied-startup-admission) | `b671954d41dc1773a14a35cf8b25bfdf38479439f1405372b08dfa8457c657dc` | `closed:mixed:compact-looped` | 114 / 112 / 123 | 0 / 3 / 0 | `f155fb97` |
+| Displaced | `6c8ab230038e7c1573daf5647872c28cde011f5e2624a23a693ae8023b094f22` | `closed:mixed:compact-looped` | 88 / 86 / 106 | 0 / 3 / 0 | `b88c9c60` |
+| [Placed return](#t-133--public-predicate-proved-return) | `7663217d2c0f17e7911cdcb95d4e29195ab0b085102fde50ba8b745a61d877e1` | `closed:original:compact-looped:predicate-return` | 237 / 235 / 253 | 0 / 3 / 0 | `ea16f63c` |
+| [Nested arguments](#ar-p24--applied-fixed-argument-protection) | `5cc7e165ee7f4bff71ef2a21372e6cf2659faa5895a69be4d872392b6d6f32b1` | `closed:original:compact-unrolled` | 136 / 134 / 142 | 2 / 3 / 0 | `516b77c6` |
+| [NMI host](#t-152--public-optimized-join) | `303bfaafdeb08c153183bc17fe3a4377316abc2435ade0ce6ebb771130f7eb06` | `canonical` | 892 / 890 / 943 | 0 / 5 / 0 | `12a06763` |
+| NMI Timer A | `3fa82c6ed98c7270039a31fc939186af11961b85c49dd45b33ec43fd62df8f17` | `canonical` | 892 / 890 / 943 | 0 / 5 / 0 | `fe6e5a36` |
+| [Initializer](08-phase-1-evidence.md#t-155--partial-initializer) | `21ec6979a8175687f2704edb02abe2a1ac496bd20878f9b81078d7bc993cb083` | `closed:original:compact-looped` | 101 / 99 / 105 | 0 / 3 / 0 | `9bbefb3c` |
+
+The two NMI fixtures have 204 and 160 loaded fill bytes respectively;
+the other five have none. Each NMI fixture reports two bytes for the
+generated program and five for the separate NMI entry. The five-byte
+charge does not bound total interrupted execution. The 27-byte handler and the two genuine arm
+costs are unchanged. The two single-trip reports are 153–155 and
+119–121 nominal clocks. The return still saves 11 clocks locally; its
+current 706–734 whole-program report is not a verified execution bound.
+The [initializer frame veto](#partial-initializer-frame-contrast) still
+applies to the exact 101-byte incumbent: `JSR $0844`, followed at the
+target by `LDA #9; STA $0864; RTS`. The two-byte frame remains observable.
+
+The unchanged isolated `partial-initializer-evidence.spec.test.ts`
+reproduced both expected failures (`:145:25` function owner instead
+of startup, `:87:59` missing inline sequence). Its six retained-call
+controls passed. Use `vitest run --root "$proof" --dir "$proof/test"
+--no-cache --testTimeout 120000 --maxWorkers=1 --minWorkers=1
+--no-file-parallelism --reporter=verbose` with this basename and
+`input-acquisition-resident-parity.spec.test.ts`. The latter's 90 s
+setup hook timed out in this invocation; none of its four cases counts.
+The [separate acquisition run](10-workload-candidate-evidence.md#workload-comparisons-at-the-barrier)
+reached both original limits.
+
+### Original test manifest
+
+`test/rd05/profile-fixture.ts:63–76,114–122` omits both safety fields
+and passes `size` to `buildProject`. Its PAL/6581 manifest hashes to
+`c5d4b9532e07080500dea5c1f1359fc155ea774b71d4ef7b43aa9a615e9f7033`.
+For all seven witnesses and both input callers on all four cooperative
+profiles (15 builds), the resulting options still disable both checks.
+Strict ACME matched the public PRGs. They match the explicit-setting
+builds, including totals and all decision fields after substituting
+only the input prefix. The following original prefixes use the same
+profile and recipe suffix as the corresponding explicit-setting row.
+
+```text
+2ca266ca7f7ed0efa34d8789b200197bd10ee5bf893048b9c3f8f4ff3d1d2343  acq-c64-ntsc-prg-kernal-6581
+a4da13d76ef6c1e4830b44c2bad4438aea6c99d21951fb2c76e5ac7d4e383008  acq-c64-ntsc-prg-kernal-8580
+bd2e73d6a39fa4cd352e556bce0e02a9c814fbd7fc1e91462d84764da263c570  acq-c64-pal-prg-kernal-6581
+87feec23241c0aa7b47346c779c6b1401bc51ddc07edd15d3d19bed020d7b3a0  acq-c64-pal-prg-kernal-8580
+8a232db0a37ff6b8b1b6b193d336627f50deaced5e6f168db7d66f6858a3bd2a  initializer-c64-pal-prg-kernal-6581
+e42f690413e6ce5276506223591baf69c423287910410909b52a382b0f5c9d15  join-c64-pal-prg-kernal-6581
+fb83cd23513a46860ab36370e85c19f87d7329918012e37133716de8c4d47a3e  member-c64-pal-prg-kernal-6581
+77269f47cf985d607377654c566e738d41c99a4b5525838254e23d881b59119d  nested-c64-pal-prg-kernal-6581
+ea21c80702c116cef583305e2978d78fa490a052895750bed9d572f32cb8e7a3  plain-c64-pal-prg-kernal-6581
+5d6ea326dbbbe0fdac8f7c08e62526dcb01f5b077ade0795357de967aed16281  predicate-c64-pal-prg-kernal-6581
+2d2571284439efb7caac261a8d06bccaf05b0ee83fed1a701c90aeba58bc9b53  saved-c64-ntsc-prg-kernal-6581
+f4cdb54c0f64c6c4f9b665511974e2dad56cde24dc54dc8d3bca51fdffef2f17  saved-c64-ntsc-prg-kernal-8580
+f66dab8b4da39d1ceb4851a36cfb36f64722adb3835985b5598924400e120e45  saved-c64-pal-prg-kernal-6581
+128804252cca24492f7ab8cbacd0073b7eba614feeab0d30da1093b115accb95  saved-c64-pal-prg-kernal-8580
+d44cf584432d2987ce41ee00fcdfafa9cda17d9e5785d4719ba623b16ccd363a  timer-c64-pal-prg-kernal-6581
+```
+
+`plain` and `member` are the ordinary and displaced single trips;
+`join` and `timer` are the two NMI fixtures. The digest of these lines,
+including the last LF, is `43ce59aeb39029f1d20d6eed368c091a946542944bf6939ec0206f696cc832a5`.
+Checked the published file sizes and digests against `.build.json`,
+the primary digest against `.debug.json`, and the resource charges
+against disjoint CPU intervals and per-domain peaks in `.memory.json`.
+
+### Reduced lowering input
+
+The combined run on `17570472` exposed four `TypeError` failures in the
+existing `src/machine/lowering.spec.test.ts`. Its reduced one-function
+program omits load-unit metadata. Optional admission must establish
+an empty list before assuming no nonresident code. Refuse admission
+when the list is absent, without treating it as proof of emptiness.
+This changes only line 69 of `optimization-argument-delivery.ts`. A
+failure after reliance on separation still returns `null`, preserving
+the mandatory closure check. No fixture or public type changed.
+
+Git binary diff from `17570472` for this file:
+`557ef03ad83b79e2e5271b6ef32dca13649202e907c099da0120ef8ff5f4d88d`.
+Corrected source SHA-256:
+`05d2b6006510d63b614cb68c560a1dd3346af51c6d6dd73b44ca895ce16de16e`.
+The 1,041-line file retains the [same ownership assessment](#applied-size-assessment).
+Targeted Prettier, frozen install, `yarn build` (4/4) and `yarn typecheck`
+(7/7) passed. The following affected checks ran after the correction:
+
+```shell
+yarn workspace @blend65/compiler test src/machine/lowering.spec.test.ts \
+  src/machine/optimization-argument-delivery.impl.test.ts \
+  --maxWorkers=1 --minWorkers=1 --reporter=verbose
+BLEND65_TEST_WORKERS=1 yarn vitest run --config vitest.integration.config.ts \
+  test/rd08/early-argument-{alias,status}.spec.test.ts --reporter=verbose
+BLEND65_TEST_WORKERS=1 yarn vitest run --config vitest.vice.config.ts \
+  test/rd08/early-argument-{alias,none,status}-vice.spec.test.ts --reporter=verbose
+```
+
+Compiler **39/39** (4.40 s), integration **6/6** (10.75 s), serial
+VICE **13/13** (34.71 s). The affected witnesses exercise the real
+byte-group path with proved load-unit metadata, including `none`.
+`yarn test:changed --dry-run` with those five `--include` paths selected
+the same root files and the entire `src/machine/` directory. The two
+direct files cover the reduced fixture and the changed admission owner;
+the combined gate includes the entire directory.
+
+The [source reviews](05-findings.md#phase-4--combined-verification)
+traced public inputs from `frontend/service.ts:504–521` through
+`semantic/lower.ts:294`. Projection retains the program, so valid
+empty and nonempty lists reach the same predicate as before.
+`pendingArgumentReads` still distinguishes absence before admission
+from contradiction after reliance. `storage/closure.ts:415–416`
+rejects the latter before discovery or allocation.

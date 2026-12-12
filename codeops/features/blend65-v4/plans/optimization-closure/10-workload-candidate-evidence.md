@@ -1117,7 +1117,7 @@ on the final compiler.
 
 ## Same-compiler workload reconciliation
 
-The final source and oracle checkpoint is
+The earlier source and oracle checkpoint was
 `bcca37d098dd5b82ab85042dfc6a27b9d75e5a09`. Both public PAL/6581
 bounds-off `size` rebuilds reproduced the previously qualified PRG bytes
 under independent strict ACME. Evidence remains bounded by the original
@@ -1128,9 +1128,11 @@ runtime receipts for those exact hashes.
 | Acquisition | 883 PRG / 881 loaded / 929 resident B, 14 ZP / 6 generated stack / 0 scratch; `af529aaad73af3aecb0a5314571ecef340d0e5b6fa8301ca95c7a512ad2fb3fb` | 4 loaded B, 17 resident B and one generated stack byte over the expert. |
 | Boing Ball | 7,169 PRG B; 974 executable B including unchanged 371 B startup; `11d3e4b9e04859e5f92f6f91c1a2c30faccfe9806cd4d8903f01a538a09b24fc` | 532 executable B over the qualified 442 B twin. |
 
-Acquisition selected
-`5f34a4db3fc088a0adb15563270ff6ddb9a5234d28e587f9a5c43cc2c8e2346a317`
-with suffix `c64-pal-prg-kernal-6581:closed:mixed:compact-looped:wrapping-result-clear`.
+Acquisition selected the suffix
+`c64-pal-prg-kernal-6581:closed:mixed:compact-looped:wrapping-result-clear`.
+The historical transcription of its input prefix had 67 hex digits,
+so it cannot establish a SHA-256 identity. Use the [new measured ID](#final-pal6581-selections)
+with its specified manifest for reproduction.
 Boing Ball retained the `canonical` recipe with the qualified late palette
 rewrite.
 
@@ -1298,3 +1300,215 @@ file passed in 74.030 s using `BLEND65_TEST_WORKERS=1` and
 `vitest run --config vitest.host.config.ts` without a deadline override.
 The executable inputs still matched `20f52c67`. The serial tier did
 not start; the directed pass cannot close the combined gate.
+
+## Combined compiler 17570472
+
+**Verified partial — fact.** The compiler and oracle checkpoint is
+`17570472e66559e667519350e80a7a2c1389957f`, `packages/compiler/src`
+tree `39221d818303c6ef5ee75bf7ecf1f5600e5affb9`. Rebuilds used the public
+`buildProject` entry, `optimization: "size"`, both safety checks off and
+the cooperative C64 KERNAL PRG target. The original source files, art
+and expert fixtures match the [baseline inventory](08-phase-1-evidence.md#input-and-oracle-custody).
+The following comparisons bind the published bytes after late layout.
+The [attempt receipt](08-def-16-guard-map.md#combined-compiler-replay)
+records the independent links, both traversal orders and ranking data.
+
+### Input and oracle custody at the barrier
+
+Of the 22 inventory entries, 12 retain their original SHA-256. For each
+of the ten changes, the parent of the named commit has the baseline bytes
+and the current file equals that commit's version:
+
+| Authorized revision | Count | Inventory entries |
+|---|---:|---|
+| `85b1f93a` | 1 | NMI residual forms |
+| `a6b50e87` | 1 | Boing Ball fallthrough production |
+| `bcca37d0` | 2 | Optimizer exact output and acquisition construction |
+| `ce75867c` | 6 | Sprite cost reversal and suffix fixture, actor wrap, frame delivery, frame register and held tile |
+
+SHA-256 of the current inventory, sorted by path, one UTF-8 line
+`<lowercase digest>  <path>` including final LF:
+`000f31d5b1fef7cac6b9e76a58d74b27cdf035ea75176c9f80dedc60d6a67538`.
+Separate comparisons matched the acquisition output test to `bcca37d0`,
+sprite prefix to `3b89fd0d`, fixed read to `ce370da9`, timer masks to
+`20f52c67` and single-trip VICE to `fa1b699c`. The actual root classifier
+found 50 fast, 337 integration and 190 serial files. Seven integration
+and eight serial files match this plan's frozen `.txt` files byte for
+byte. Discovery alone does not count as a run. The nested cost,
+acquisition parity and two initializer specifications remain outside
+shared discovery, as does the separate parent Room test.
+
+### Final PAL/6581 selections
+
+For each ID join the digest, `c64-pal-prg-kernal-6581` and suffix with
+colons. The exact Room ID is [recorded above](#isolated-room-successor--actual-linked-result).
+The local-loop input is [the second declaration](08-def-16-guard-map.md#loop-identity-reconciliation).
+Full only uses `module Game; function main(): void { poke($C100, peek($D011)); }`
+without a trailing LF. It and both input callers use `src/game.blend`
+and the `profile-build` manifest with both safety fields explicitly false,
+SHA-256
+`c4b7d3e7cda8af827045d1cbfe30add248475c181c726b1d93945310a7566bd1`.
+Use the unmodified example manifests for Boing Ball and Room. Serialized
+manifest bytes affect candidate IDs even for identical machine code.
+
+| Source | ID prefix | Suffix |
+|---|---|---|
+| Local loop | `e9f16b97bb125cc8c167cdbc26d3d97305e2bff7f925b2e64789521412da92fa` | `closed:original:compact-looped` |
+| Saved | `b72411930e2b0dc1dd7ee1c89172066902411c5eaf9bd614b6c056d43c1f0542` | `closed:mixed:compact-looped` |
+| Acquisition | `1e158db17cf3c22244d6a2c351f77eb891b7b162c6a5bbb7485a135d1f4ec2ce` | `closed:mixed:compact-looped:wrapping-result-clear` |
+| Full only | `d0c7cb448e7a3e099de294aa552b51c0353ec74d7831e67a9b7cc6e6b75e96c4` | `closed:original:full` |
+| Boing Ball | `4419aa01c47208155b07de305659ac1cb8b545eca85a8a811e80f7b146102688` | `canonical` |
+
+The file includes its two-byte load word. Loaded bytes comprise the
+12-byte BASIC stub, executable bytes, data and fill. Resident RAM sums
+non-reservation CPU intervals once, including zero page. Stack is the
+generated charge. All six report zero scratch.
+
+| Source | PRG / loaded / resident B | Executable / data / fill B | ZP / stack B | PRG SHA-256 |
+|---|---:|---:|---:|---|
+| Local loop | 157 / 155 / 170 | 143 / 0 / 0 | 0 / 2 | `4f7a4027c1fb9d272bde6fd1e705b524b57afd53e0d69bc26bfaa1c35f06204c` |
+| Saved | 703 / 701 / 746 | 689 / 0 / 0 | 14 / 5 | `0dcf3b28e8c7733734358c463ac9cffa7583a0c3164ad023da53dfc19deca8ec` |
+| Acquisition | 883 / 881 / 929 | 868 / 0 / 1 | 14 / 6 | `af529aaad73af3aecb0a5314571ecef340d0e5b6fa8301ca95c7a512ad2fb3fb` |
+| Full only | 630 / 628 / 677 | 616 / 0 / 0 | 0 / 1 | `d561aad8b88e6f6392b389536af73b29845424ad49599d7beb42aa6feb2ff30b` |
+| Boing Ball | 7,169 / 7,167 / 7,247 | 974 / 1,024 / 5,157 | 10 / 1 | `11d3e4b9e04859e5f92f6f91c1a2c30faccfe9806cd4d8903f01a538a09b24fc` |
+| Ledge Room | 1,184 / 1,182 / 1,259 | 914 / 256 / 0 | 10 / 6 | `e65b4f18487686c11693bc13b3524abde6428132dd8c84117e492da30dd4b25b` |
+
+### Four-profile input checks
+
+Six additional strict links covered the other three targets, using
+`c64-<video>-prg-kernal-<chip>` and the same explicit manifest settings.
+Append the profile and `closed:mixed:compact-looped` to each prefix below.
+
+| Target | Saved prefix | Acquisition prefix |
+|---|---|---|
+| PAL/8580 | `dc80408a90634dfecbeff0bb4a29c9222c5b3fce07e1192d7f00075eea2bd102` | `6627ab583f5e1a5d593f91e81ca35f4895bf51a8d18f7e0ca8e165f6a81e67c6` |
+| NTSC/6581 | `db45bb35d59575b692afc1075549142c38be0c1db1e5ae3d3d4548bb1b2983b2` | `4b62add1968db293f1b074f06fbb48e71952b97a084a80071dc6c697f324bacb` |
+| NTSC/8580 | `11fe40809c7fe00c9bd6287c727213424a7e59c7d2eb51a75b1ae2e71f1b7e73` | `9d67c00cded5e2a7e88f99b3d046e5743815793358f9204ea8c4161322dc650c` |
+
+For each caller, comparison by recipe suffix found identical feasibility
+records, including costs and refusals, for all 42 common candidates on
+every profile. The 21 Direct variants refuse named borrowing. Twelve
+Closed register and flat-eight variants lack the required scalar loop
+proof. Acquisition also refuses the three Closed low-byte variants for
+ambiguous counter reads. Only PAL/6581 adds the 881-byte clear successor.
+
+All four saved PRGs are identical. The three other acquisition PRGs
+retain `8e9746e9c8c450cc53719d439d25c40b02b11bea119fa3f188b8ee8b6dca6e9b`,
+916 file / 914 loaded / 962 resident B, 14 ZP / six generated stack /
+zero scratch B, reported 657–7,478 clocks. General RAM excluding ZP
+is 732 B for saved and 915 or 948 B for acquisition. All satisfy the
+original [ST-06 limits](08-phase-1-evidence.md#112--four-profile-input-frontier).
+The [applied tests](09-proof-unit-evidence.md#applied-verification) include
+the four live acquisition NMI cases and the saved endpoint. The original
+attempt limit and expert parity are independent gates.
+
+### Workload comparisons at the barrier
+
+**Acquisition.** The current strict assembly of `input-whole-small.a`
+repeats the [879-byte expert digest](08-phase-1-evidence.md#112--four-profile-input-frontier).
+Against 877 loaded, 912 resident and five generated stack bytes the
+published deficits are **4 / 17 / 1 B**. The first slice still has the
+[qualified acquisition hash](#ar-p14--separately-ranked-public-first-slice).
+Its carry, `RESTORE`, scoped-interrupt and input receipts apply to these
+bytes. M1 remains a separate control. The full entry-to-return cost
+is `unknown`.
+
+After the [isolated setup timeout](09-proof-unit-evidence.md#combined-proof-unit-replay),
+the unchanged `input-acquisition-resident-parity.spec.test.ts` ran
+alone with the same options and original 90 s hook limit. In 83.16 s of
+tests both profile/link and resource controls passed. Only `:51:59`
+and `:55:67` failed: **881 > 877** and **929 > 912**. The resource
+control's stack limit is ten, distinct from the five-byte expert target.
+
+**Boing Ball.** The selected canonical ID includes the late palette
+rewrite. The five `layout` / `shared-sprite-palette-store` records each
+link both source writes to a single three-byte store at `$0B5C`, `$0B61`,
+`$0B64`, `$0B67` and `$0B6A`. The poll at `$0A66` is still
+`AD 12 D0 49 FB D0 F9` (7 B, nine nominal clocks on retry), followed
+at `$0A6F` by `F0 14`. Startup is 371 B, application 603 B and the
+original art occupies `$2000` onward. The [100 checkpoints and both
+retained interruptions](#isolated-public-palette-candidate) cover this
+exact published PRG. Strict ACME on `examples/boing-ball/twin.asm`
+reproduced 7,169 B, SHA-256
+`1623eaa9fa6b717623c02d371fe3cfb3adbeb7ff50558c0c691f7b85c00587f2`.
+`codeEnd − start = $09C7 − $080D = 442` executable bytes. Equal file
+sizes still leave **532 executable B**. The retained `$0B` and `$DD02`
+observations still veto the smaller startup.
+
+**Room byte gate.** Strict ACME on the unchanged expert produced 1,106 B,
+SHA-256 `4e364c74fee291269a61e569e0161a713160c23c1a0f3e07b8791e3633212fe5`.
+The original test and assembly match the [parent pins](#isolated-room-successor--actual-linked-result).
+An isolated invocation using Vitest's 5 s default timed out. With the
+existing integration limit (`--testTimeout 120000`, one worker, no file
+parallelism or cache), the test reached `ledge-room-size-parity.spec.test.ts:89:30`
+in 52.348 s: **1,184 > 1,106 B**. The 78 B gap remains. The public
+assembly, labels, memory, costs and debug records are byte-identical to
+both the qualified isolated and promoted Room outputs.
+
+**Room timing.** Repeated the [native cadence](#uninterrupted-cadence-and-startup-on-the-compiler-image)
+and [seeded capture](#seeded-capture-replay) protocols in a fresh directory
+using the final strict PRG and the 1,189 B predecessor. Calibration again
+gave 20,577 clocks. Each of six cadence traces recorded 102 unique accepts,
+25 samples after four accepts each and two final accepts, with 125 stock
+IRQ routes. Both missed windows, frames 160 and 226, satisfied the full
+same-wait IRQ rule. Six seeded entry replays matched the qualified
+observations. Raw logs vary before SYS and in playback paths. All 54,224
+two-line VICE trace events from execution at `$080D` matched the respective
+earlier traces exactly. Joining those events with LF, no trailing LF,
+gives `1aba4315d6801299c9055c55cf1e23d4c028cc35565ec193bcca5f922894236e`
+(cadence base then trial at stock, 444, 454; calibration; seeded entry in
+the same order). This qualifies the intermediate image only. A future
+parity image needs its own parent review and cadence.
+
+Runtime claims are VICE-verified / hardware-unverified. The
+[pinned authority](00-index.md#specialist-agents) and the original
+workload-specific banking, entry and interrupt contracts apply.
+
+## Reopened barrier — reduced lowering input
+
+The first one-worker gate on `17570472` stopped in the compiler
+workspace. The [metadata correction](09-proof-unit-evidence.md#reduced-lowering-input)
+is the sole change to compiler or test inputs. The corrected checkpoint
+is `e8d0772219095ff499796d09750889ef5660a60c`, `packages/compiler/src`
+tree `b077bc2dfccf758462144da3a13e2e17fba38f9a`. Replacing just that
+file's digest in the 15-file applied manifest gives SHA-256
+`f1dbfe8950fb58fd36e7cf1b6eba91c94427629f67202f2bd2dd10c1fb4361db`.
+The 22-entry inventory still hashes to `000f31d5b1fef7cac6b9e76a58d74b27cdf035ea75176c9f80dedc60d6a67538`.
+
+The [six forward/reverse pairs](08-def-16-guard-map.md#combined-compiler-replay)
+matched all twelve earlier PRGs and all sixty assembly, label, memory,
+cost and debug files byte for byte. Checked the primary debug digest,
+disjoint resident CPU intervals, zero-page addresses and generated
+stack domains. In Room, four of the ten zero-page bytes are classified
+as `bss` (`$06`, `$07`, `$09`, `$0B`). Counting only `zeroPage`
+intervals would miss them. No proof input, protected assertion or
+published image changed. The [workload comparisons and runtime evidence](#workload-comparisons-at-the-barrier)
+therefore apply to the corrected images, including the 1,184 B Room
+cadence and the Boing Ball palette output.
+
+The unchanged isolated Room test, SHA-256
+`a48c18737ccfe1594beed70215c9eaa03f2d8ab3a15f20e72949b42cd2fc9c4c`,
+again reached only the original comparison at `:89:30` in 39.235 s
+with the corrected compiler: **1,184 > 1,106 B**. It remains outside
+shared discovery. The 120 s integration deadline was unchanged.
+
+All 15 [original-manifest builds](09-proof-unit-evidence.md#original-test-manifest)
+were repeated on the corrected compiler. Each independently assembled
+PRG and its `.asm`, `.labels`, `.memory.json`, `.costs.json` and
+`.debug.json` matched `17570472` byte for byte, without normalizing IDs.
+For each witness in the linked table order, hash the `sha256sum` lines
+for `strict.prg` and those five files in the order above. Use
+`<witness>-<profile>/<filename>` and a final LF. The 90 lines hash to
+`23c6cb3c405e4d10869a225365417d82809a4024a0371ca6fcf9408c067c2f46`.
+
+Two more strict links reproduced the [441-frame M1 control images](#ar-p14--separately-ranked-public-first-slice).
+The original PAL/6581 manifest, source and sprites were unchanged.
+`size` selected `df3201ce1d216028b6542d8011984341d4564381a10f31e36cbb84d523b5c27c:c64-pal-prg-kernal-6581:canonical`;
+`none` has no selection record. Both PRGs are 6,657 B with 6,655 B
+loaded, including 24 initialized data and 512 sprite bytes. Code
+including the stub / fill is 2,919 / 3,200 B for `size` and
+3,165 / 2,954 B for `none`. Resident RAM / ZP is 6,795 / 10 B
+and 6,790 / 4 B respectively. Both charge six generated stack
+bytes and zero scratch, with unknown entry-to-return time. This
+revalidates image identity; the earlier runtime receipt applies to
+the same images.

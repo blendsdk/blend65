@@ -1,11 +1,10 @@
 # DEF-16 — original whole-input guards
 
 > **Baseline**: `ef0266958142992afd2bf7e3e06a8037d4503f6d` compiler tree.
-> **Final mutation barrier**: compiler at `ba7e823d`, with its AR-P16 and
-> AR-P17 evidence. The four public witnesses were replayed with the exact
-> AR-P17 compiler files. The only later executable changes are the AR-P18
-> fixed-read VICE predicate and the AR-P19 `none` timer fixture. Neither
-> changes the compiler, the four `size` inputs or their construction counts.
+> **Compiler checkpoints**: [Six traversal pairs](#combined-compiler-replay) on
+> `17570472` include the Room, single-trip and argument-placement changes.
+> [The reduced-input fix](10-workload-candidate-evidence.md#reopened-barrier--reduced-lowering-input)
+> reopened the barrier at `e8d07722`. The original maximum remains 37.
 
 The [original ST-1–ST-30](../whole-input-cost-closure/07-testing-strategy.md)
 and [finite-search contract](../whole-input-cost-closure/03-03-closure-and-modes.md#finite-alternatives-and-termination)
@@ -34,15 +33,15 @@ remains historical.
 | ST-16 — access-complete lifetimes and shared homes | `input-loop-storage.spec.test.ts`: dead writes, nested scopes and argument delivery; `input-size-runtime.spec.test.ts` and `input-acquisition-nmi.spec.test.ts`: live links and async interference. | The four-profile acquisition link tests and first-slice exact-image alias review pass at `bcca37d0`. Other slices remain mapped for the combined gate. |
 | ST-17 — compact startup caller state and no CIA2 PRA/ICR | `input-startup-selection.spec.test.ts`: varied caller P/SP, CPU ports, DDRA, borrowed bytes and stack charge. | Mapped. |
 | ST-18 — contiguous and separated borrowed bytes | `input-startup-selection.spec.test.ts`: seven contiguous and discontiguous bytes, safe startup shape. | Mapped. |
-| ST-19 — observers, display, opaque initializer and banking | `input-startup-selection.spec.test.ts`: stack-page observer, display dependency, opaque address, mapping and nested status saves. | Mapped; T-155 separately needs the reached initializer-call frame observer. |
+| ST-19 — observers, display, opaque initializer and banking | `input-startup-selection.spec.test.ts`: stack-page observer, display dependency, opaque address, mapping and nested status saves. | Mapped; the [T-155 retained frame observer](09-proof-unit-evidence.md#partial-initializer-frame-contrast) separately vetoes startup inlining. |
 | ST-20 — NMI at publication, removal and restore | `input-startup-selection.spec.test.ts`: real NMI at named startup boundaries; `input-acquisition-nmi.spec.test.ts`: live acquisition predecessor and callback. | Four-profile acquisition anchors pass. The candidate's independent carry/`RESTORE`, matched-window and IRQ receipts are bound to `bcca37d0`; no external aggregate stack or hardware timing bound is inferred. |
 | ST-21 — observed removed/moved homes refuse; disjoint accesses survive | `input-object-facts.spec.test.ts`: captured fields and unknown-address writes; `input-size-runtime.spec.test.ts`: disjoint ordered accesses. | Mapped; repeat the affected reference/candidate interval controls on a shared change. |
 | ST-22 — complete B/R/T, padding and honest Unknown | `packages/compiler/src/services/input-size-frontier.spec.test.ts`: complete vectors and evidence validation; `optimizer-acquisition-output.spec.test.ts`: current interval/charge reconciliation. | Both suites pass at `bcca37d0`. The first slice wins on the complete loaded payload; the cycle field remains `unknown` and does not decide the ranking. |
-| ST-23 — bounded outer attempts and deterministic full comparison | Loop-bearing public execution, detailed below; a traversal-order probe compares the final decision, cost vector and artifact. | **Unmet:** both traversal orders agree at `bcca37d0`. The loop and saved witnesses make 43 attempts, and acquisition makes 44, against the original 37. No superseding decision was identified. |
+| ST-23 — bounded outer attempts and deterministic full comparison | Loop-bearing public execution, detailed below; a traversal-order probe compares the final decision, cost vector and artifact. | **Unmet:** both orders agree at `17570472` and `e8d07722`. Loop, 32/64 sites and saved make 43 attempts each, acquisition 44 and Room 65. No superseding decision was identified. |
 | ST-24 — terminal invariant/fault and last-good retention | `packages/compiler/src/services/input-size-frontier.spec.test.ts`: cancellation, source failure, prior bytes; `src/artifacts/acme.spec.test.ts` and `src/publication/publication*.test.ts` in compiler workspace: assembler and publication boundaries. | The trial-only malformed-prefix, final-observer and startup-layout faults preserve the last-good publication on the compiler diff promoted as `bcca37d0`. The broader assembler and publication controls stay in the combined gate. |
 | ST-25 — full acquisition limits and old accounting | `test/rd05/input-acquisition-output.spec.test.ts`; `optimizer-acquisition-output.spec.test.ts`; `optimizer-exact-output.impl.test.ts`. | The affected accounting tests pass across four profiles at `bcca37d0`; the selected PAL/6581 image is 881 loaded / 929 resident B with generated stack 6. The original size limits pass; T-145 expert parity remains open. |
 | ST-26 — saved input limits, data and old accounting | `test/rd05/input-saved-query-output.spec.test.ts`; `optimizer-saved-output.spec.test.ts`; `optimizer-exact-output.impl.test.ts`. | Four-profile size/resource limits and the PAL native saved endpoint pass at `bcca37d0`, with the exact saved and excluded-mode pins unchanged. |
-| ST-27 — original `none` behavior plus independent `size` and cycle bound | Original `test/rd05/` keyboard/joystick acquisition journeys; `input-size-runtime.spec.test.ts`: released/key/ghost/grounded/invalid/joystick/coexistence/return. | Existing controls retained; only the Phase 1 saved and NMI subset was executed here. The full unchanged behavior/cycle matrix needs final gate evidence if affected. |
+| ST-27 — original `none` behavior plus independent `size` and cycle bound | Original `test/rd05/` keyboard/joystick acquisition journeys; `input-size-runtime.spec.test.ts`: released/key/ghost/grounded/invalid/joystick/coexistence/return. | The original 76 cases and the separate `size` matrix belong to the combined gate. Its saved-simple fixture requests `none`; verify `size` separately under the [same launch limit](#saved-simple-cycle-control). |
 | ST-28 — truthful fixed-object/loop debug locations and availability | `input-loop-storage.spec.test.ts`: public location/access ranges; `test/rd09/debug-evidence.spec.test.ts`: version-1 reader guards. | Mapped. |
 | ST-29 — legal 72-function rejected reference and feasible selected fit | `packages/compiler/src/services/input-size-frontier.spec.test.ts`: active 72-function, mandatory source failure and rejected-reference controls; `input-object-facts.spec.test.ts`: retained-home observations. | Mapped; no rescue of an unrelated source failure or use of missing intervals as empty. |
 | ST-30 — v1 evidence round-trip, invalid alternatives rejected | `packages/compiler/src/services/input-size-frontier.spec.test.ts`: exact version-1 invalid cases, selected/reference vectors and no fabricated attempt field. | Mapped; ST-12 rechecked terminal publication independently. |
@@ -260,3 +259,106 @@ and proof identities, terminal errors and reverse traversal. A loop with
 an eight-trip expandable body alongside an independent four-trip counter
 can distinguish register choices. No existing guard authorizes deleting
 a policy, skipping a required placement or raising the ceiling.
+
+## Combined compiler replay
+
+**Verified partial — fact.** At `17570472`, each bounds-off PAL/6581
+`size` build used one fresh Node `--no-opt` process. The visitor captured
+the base IDs and the order of successful insertions into the feasible
+map. The second build reversed only the base enumeration. The actual
+visits were exact reversals. In each pair the complete decision, totals,
+construction counts and PRG agreed. Independent ACME 0.97 with
+`--strict-segments -f cbm` matched all twelve publications.
+
+| Witness | Base visits | Feasible / refused rows | Winning insertion forward / reverse | Finished candidates + reference | Shared layouts |
+|---|---:|---:|---:|---:|---:|
+| [Local array](#loop-identity-reconciliation) | 42 | 6 / 36 | 6 / 1 | 42 + 1 | 43 |
+| Saved | 42 | 9 / 33 | 9 / 1 | 42 + 1 | 43 |
+| Acquisition | 42 | 7 / 36 | 7 / 2 | 43 + 1 | 44 |
+| Full only | 2 | 2 / 0 | 2 / 1 | 2 + 1 | 3 |
+| Boing Ball | 2 | 1 / 2 | canonical reference | 2 + 1 | 3 |
+| Ledge Room | 2 | 53 / 2 | 53 / 53 | 64 + 1 | 68 |
+
+`finishSizeCandidate` counts the additional acquisition clear and Room
+placements. `closeCanonicalReference` gives the total including the
+reference. Room reached `closeSizeCandidate` 32 times; counting only
+those entries, only the 55 published rows, or all 68 internal layouts
+would each give a different answer. Its two recorded refusals concern
+startup equivalence and the held-tile taken branch crossing a page.
+The [earlier lower bound](#room-lower-bound-under-the-existing-placement-rules)
+still applies because the qualified predecessors are retained.
+
+The four original winners retain their [PRG digests](#final-traversal-and-attempt-receipt).
+Against the prior local-loop and two caller captures, the only decision
+differences were reported cycle endpoints in six, nine and six vectors
+respectively. The selected local loop now reports 716–734, saved
+657–7,073 and acquisition `unknown`. Treat these as selector inputs.
+The separate [counted control](09-proof-unit-evidence.md#ar-p11--applied-startup-admission)
+disproves a general upper-bound claim. No new equivalent winner or
+requirement for wider mixed selection emerged from these comparisons.
+
+For reproducibility, SHA-256 of UTF-8 compact JSON `[decisions, totals]`
+with recursively sorted object keys, original array order, no ASCII escaping
+and no trailing newline:
+
+```text
+a0528454aa505443ed6ea28643fc5e07e998686d86bd08921ee443e68ff89fbb  local loop
+b9aef7d11f67dbbcaad889c63a47d501810758e300ce9bd7a54184d5f2cbc4d7  saved
+14131c99d14f5433106cdad79c7c654bde8f9ef45ff5d61c8ad866f72c01b6a0  acquisition
+ed58f4010ab3360f0722217b132116ccbef0c167611896773c932b25903b6805  full
+60da7a357b078eb0b6ea4057a97f11058136d6bc57f5d58723b6fe1a9b8fc670  Boing Ball
+1177c8484efdf2d526caa1456a989f03b916945c6485940cd9907f71a4b402a6  Ledge Room
+```
+
+See the [combined workload receipt](10-workload-candidate-evidence.md#combined-compiler-17570472)
+for exact selected IDs, profile controls and artifact accounting.
+
+After the [lowering correction](10-workload-candidate-evidence.md#reopened-barrier--reduced-lowering-input),
+all six pairs ran again on `e8d07722`. For each of the twelve public
+builds, the base visit sequence, winning ordinal, construction and
+layout counts, decisions, totals and independent strict PRG matched
+the corresponding `17570472` result. The six digests above were
+recomputed on both orders and agree. The additional site-count
+checks below cover the growth part of ST-23.
+
+### Repeated sites after the lowering correction
+
+On `e8d07722`, take the [module-level array](#loop-identity-reconciliation)
+and insert `cells[i] = byte(peek($C100)); ` before the last `}` for
+each site, replacing `i` with the decimal site index modulo eight.
+The same bounds-off PAL/6581 `size` build selected
+`<prefix>:c64-pal-prg-kernal-6581:closed:original:compact-looped`.
+
+| Sites | Input prefix | PRG / loaded / resident B | Reported clocks |
+|---|---|---:|---:|
+| 32 | `d60f0b59eea1c98c2c4385c29d05a4685c3f678d2208fc8db0b3b9197715a31f` | 368 / 366 / 381 | 930–932 |
+| 64 | `1f3a0208224994328be2e22f52b626e28e2cdd64ae25608e7dce8c93a685008f` | 560 / 558 / 573 | 1,186–1,188 |
+
+Both orders reproduced the [earlier PRG hashes](#reverse-traversal-and-later-winner)
+and strict ACME bytes. Each has 11 B of uninitialized data, four bytes
+of function storage, three generated stack bytes and zero ZP, fill or
+scratch. The two directions agree on all decisions and totals for each
+input. Both selected the sixth feasible entry forward and first in reverse.
+Each run had six feasible and 36 rejected rows, 42 constructions plus
+one reference, and 43 shared layouts. Doubling the sites adds no
+constructions, but **43 still exceeds 37**.
+
+### Saved-simple cycle control
+
+The twelve original behavior files are the inputs named in
+[keyboard tasks 2.1.1–2.1.12](../rd-05-keyboard-input/99-execution-plan.md).
+The root classifier assigns one to fast and eleven to serial VICE.
+At `e8d07722` their sorted `sha256sum` lines hash to
+`b894966fa84cdcfb56ca8b852bacddc7e805102a1515f24d377969a0178020b6`.
+
+The [original ST-27](../whole-input-cost-closure/07-testing-strategy.md)
+requires the saved-simple workload in `size` under 100,000,000 cycles.
+`test/rd05/source-library-fixture.ts:43` requests `none`, while
+`test/rd08/input-size-runtime.spec.test.ts:127–163` uses a different
+set of queries. In the isolated proof tree, keep the exact
+`input-saved-simple.spec.test.ts` (SHA-256
+`7e3e2b394ecbcb1d9e5885aecc63f45ba0ad1b9bd66f3a7309c3115921788d19`).
+Change only the scratch helper's `cachedBuildProject` option from `none`
+to `size` (helper SHA-256 `740ba3076fe67a318bbbb0b535c761fbda4f2de7d1692b8072452534e01f7ed1`).
+Keep the original VICE driver, per-profile limit, 74 answers and 11
+preserved snapshot bytes for each of 1,089 observations per profile.
