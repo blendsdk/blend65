@@ -3,7 +3,7 @@
 > **Feature-Set**: Blend65 v4
 > **Status**: Done
 > **Created**: 2026-09-10
-> **Last Updated**: 2026-12-11
+> **Last Updated**: 2026-12-12
 > **Progress**: 10 / 10 (100%)
 > **Execution Prerequisite**: Phase 0 complete; see
 > [bootstrap and session handoff](00-phase-0-handoff.md)
@@ -66,7 +66,8 @@ reduces the ordinary PRG from 121 to 114 B and writes the displaced
 element directly. Startup admission preserves both protected input
 `speed` images. The eight-trip control still works, but the reported
 225-clock upper bound omits the header branches: the linked path costs
-246 nominal clocks. Counted and conditional path accounting remain open.
+246 nominal clocks. [T-326](plans/cycle-accounting-correctness/99-execution-plan.md)
+owns the counted and conditional path corrections and ranking checks.
 T-133's PAL/6581 `size` bridge is qualified at 237 PRG bytes and
 saves 11 nominal clocks per reached return. T-152's NMI join is promoted
 at 27 handler bytes and peak 5, with both arms verified on four profiles.
@@ -227,6 +228,7 @@ No original workload owner has closed.
 | T-323 | Reuse the drawing tile with one equal-fill layout trial | T-322 | [Plan](plans/ledge-room-expert-parity/43-held-drawing-tile-plan.md) · [Compiled result](plans/ledge-room-expert-parity/44-held-drawing-tile-result.md) | Done (bounded) | ✅ | 2026-12-11 | 6/6. Public `size` 1,211→1,209 B, no taken page crossings. Independent ACME, exact artifact replay, 111/111 serial VICE and four reviews pass. |
 | T-324 | Trial the private floor carry result | T-323 | [Plan and preflight](plans/ledge-room-expert-parity/45-private-floor-carry-plan.md) · [Compiled result](plans/ledge-room-expert-parity/46-private-floor-carry-result.md) | Done (bounded) | ✅ | 2026-12-11 | 5/5. Public `size` 1,209→1,203 B; exact ACME, 111/111 serial VICE, 7/7 host and four reviews pass. The 1,209 B fallback and both held-tile trials remain. AR-10/28 changes verified. |
 | T-325 | Trial the private frame win result and enemy reversal | T-324 | [Trial design](plans/ledge-room-expert-parity/47-frame-win-control-design.md) · [Execution](plans/ledge-room-frame-win/99-execution-plan.md) · [Linked result](plans/ledge-room-expert-parity/48-private-frame-win-result.md) | Done (bounded) | ✅ | 2026-12-11 | 5/5. Public `size` 1,203→1,196 B; exact ACME, 9 focused serial VICE tests, 8 final host tests, 31/32 artifacts unchanged and four reviews. Both predecessors remain feasible; AR-10/30 changes verified. |
+| T-326 | Cycle accounting for branches and counted loops | RD-08 | [Plan](plans/cycle-accounting-correctness/99-execution-plan.md) | Plan Created | 📋 | 2026-12-12 | 0/6. After optimization closure, correct entry-to-return bounds and verify ranking and published costs. Eight trips take 246 clocks against a reported maximum of 225. |
 | T-124 | Return-result forwarding (#124) | — | [Plan](plans/return-result-forwarding/99-execution-plan.md) · [Preflight](plans/return-result-forwarding/00-preflight-report-99-execution-plan.md) · [Closeout](plans/return-result-forwarding/08-closeout.md) | Done (bounded) | ✅ | 2026-11-15 | 5/5 tasks. A last-operation return value is returned in its register without a private staging home: byte 242→236 (bounds on), 226→220 (off); helper 155→149, each 6 bytes. Assembly oracle 8/8; cost pins 220/236/149; compiler 233 files/3,916; host 232/5,012. The #157 pin became 707/705/693 and M1 padding 2930→2936. Word high-byte staging remains the measured 0-byte residual; #124 stays open. |
 | T-154 | Private element forwarding (#154) | — | [Plan](plans/private-element-forwarding/99-execution-plan.md) · [Preflight](plans/private-element-forwarding/00-preflight-report-99-execution-plan.md) · [Closeout](plans/private-element-forwarding/08-closeout.md) | Done (bounded) | ✅ | 2026-11-15 | 5/5 tasks. The last supplied constant element of a partial private array is forwarded from A into an adjacent read: `lda #7; sta a[0]; sta $C000`, saving 3 bytes / 4 cycles. Global/parameter elements, runtime indices, dynamic raw destinations and non-adjacent consumers keep the reload. The BigInt place-signature crash is fixed. Oracle 16/16; cost 634/632/620, ZP 0; compiler 233 files/3,916; host 234/5,029. Word elements remain the residual; #154 stays open. |
 | T-155 | Partial-initializer startup inlining (#155) | — | [Evidence](plans/partial-initializer-inlining/08-closeout.md) | Executing (documented non-win) | 🔄 | 2026-11-15 | Measured 9 bytes / 18 cycles against the inline 5 bytes / 6 cycles: 4 bytes / 12 cycles. The inline selection was implemented and reached the witness form, but dropping the initializer routine breaks `ARTIFACT_EVIDENCE` because the initializer source spans no longer map to an emitted machine function. Reverted; the evidence mapping is the missing unit. Witness artifact 639 bytes. |
