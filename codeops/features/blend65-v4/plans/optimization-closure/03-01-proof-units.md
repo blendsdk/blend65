@@ -143,3 +143,9 @@ in-flight SP alone is not a failure. Keep the call if the observation proof
 is unresolved. If debug attribution requires a new schema or consumer
 contract, escalate that concrete need while retaining the incumbent
 (AR-02/10/12; ST-05).
+
+**Disposition for this plan:** [AR-P29](00-ambiguity-register.md#ar-p29-runtime--t-155-disposition-before-final-qualification)
+accepts a verified refusal for the tested cooperative entry. Check the
+real call's source attribution, the retained handler observations and
+the fallback and publication controls. The original inline target and
+both frozen tests remain with #155; neither test enters shared discovery.
