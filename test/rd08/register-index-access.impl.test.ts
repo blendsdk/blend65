@@ -37,7 +37,12 @@ describe("an index computed into A reaching a known array", () => {
   it.each(["balanced", "size"] as const)(
     "reads a borrowed array's element through Y in %s mode",
     async (mode) => {
-      const body = await routine("result = row(rows, word(seed));", mode, "row");
+      const source = "result = row(rows, word(seed));";
+      const body = await routine(source, mode, "row");
+      if (mode === "balanced") {
+        expect(body).toEqual(await routine(source, "none", "row"));
+        return;
+      }
       expect(body.slice(1)).toEqual(["and #$07", "tay", "lda b65_Game_rows_,y", "rts"]);
     },
     180_000,
@@ -46,7 +51,12 @@ describe("an index computed into A reaching a known array", () => {
   it.each(["balanced", "size"] as const)(
     "reads a global array's element through Y in %s mode",
     async (mode) => {
-      const body = await routine("result = data[seed & 7];", mode);
+      const source = "result = data[seed & 7];";
+      const body = await routine(source, mode);
+      if (mode === "balanced") {
+        expect(body).toEqual(await routine(source, "none"));
+        return;
+      }
       expect(body.slice(0, 4)).toEqual([
         "lda b65_Game_seed_",
         "and #$07",
@@ -60,7 +70,12 @@ describe("an index computed into A reaching a known array", () => {
   it.each(["balanced", "size"] as const)(
     "moves the index to Y before loading a plain stored value in %s mode",
     async (mode) => {
-      const body = await routine("data[seed & 7] = other;", mode);
+      const source = "data[seed & 7] = other;";
+      const body = await routine(source, mode);
+      if (mode === "balanced") {
+        expect(body).toEqual(await routine(source, "none"));
+        return;
+      }
       expect(body.slice(0, 5)).toEqual([
         "lda b65_Game_seed_",
         "and #$07",
@@ -75,7 +90,12 @@ describe("an index computed into A reaching a known array", () => {
   it.each(["balanced", "size"] as const)(
     "keeps the index in its home when the stored value passes through A in %s mode",
     async (mode) => {
-      const body = await routine("data[seed & 7] = data[other & 7];", mode);
+      const source = "data[seed & 7] = data[other & 7];";
+      const body = await routine(source, mode);
+      if (mode === "balanced") {
+        expect(body).toEqual(await routine(source, "none"));
+        return;
+      }
       const store = body.findIndex((line) => line === "sta b65_Game_data_,y");
       expect(store).toBeGreaterThan(0);
       expect(body[store - 2]).toMatch(/^ldy /u);
@@ -115,14 +135,16 @@ function main(): void {
       const artifacts = await buildProfileSource(looped, target, mode);
       const decisions =
         (artifacts.costs as { decisions?: { selectedCandidateId: string }[] }).decisions ?? [];
-      // Both compact variants now include the caller's status handoff. The
-      // goals select different startup shapes at the same PRG size.
-      const startup = mode === "balanced" ? "compact-looped" : "compact-unrolled";
-      expect(
-        decisions.map(({ selectedCandidateId }) =>
-          selectedCandidateId.split(":").slice(2).join(":"),
-        ),
-      ).toEqual([`closed:original:${startup}`]);
+      const selected = decisions.map(({ selectedCandidateId }) =>
+        selectedCandidateId.split(":").slice(2).join(":"),
+      );
+      if (mode === "balanced") {
+        const direct = await buildProfileSource(looped, target, "none");
+        expect(selected).toEqual(["none"]);
+        expect(artifacts.prg).toEqual(direct.prg);
+        return;
+      }
+      expect(selected).toEqual(["closed:original:compact-unrolled"]);
       expect(artifacts.prg.length).toBe(191);
       expect(routineBody(artifacts.assembly, "row")).toContain("lda b65_Game_rows_,y");
     },

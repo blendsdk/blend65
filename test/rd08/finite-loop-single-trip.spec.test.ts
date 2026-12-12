@@ -5,6 +5,7 @@ import {
   libraryGlobalAddress,
   libraryStartup,
 } from "../rd05/source-library-fixture.js";
+import { isIndirectYStore, namedRoutine } from "./word-update-support.js";
 
 const PROFILE = "c64-pal-prg-kernal-6581";
 const SOURCE_ID = "src/game.blend";
@@ -54,7 +55,7 @@ function workEnd(debug: Record<string, unknown>, entry: number): number {
   throw new Error(`No machine range starts at the entry for ${WORK}`);
 }
 
-describe.each(["size", "balanced"] as const)("single-trip work bytes with %s", (optimization) => {
+describe.each(["size"] as const)("single-trip work bytes with %s", (optimization) => {
   it.each(destinations)("directly stores at the placed $name", async (destination) => {
     const source = `module Game;
 ${destination.types}
@@ -91,4 +92,31 @@ function main(): void { work(); }`;
       expect(end).toBe(restore);
     }
   });
+});
+
+describe("balanced single-trip work", () => {
+  it.each(destinations)(
+    "retains the canonical loaded pointer store for $name",
+    async (destination) => {
+      const source = `module Game;
+${destination.types}
+${destination.declaration}
+function work(): void {
+  for (let i: word = 0; i < 1; i += 1) { ${destination.target}[i] = 7; }
+}
+function main(): void { work(); }`;
+      const direct = await buildProfileSource(source, PROFILE, "none");
+      const balanced = await buildProfileSource(source, PROFILE, "balanced");
+      expect(balanced.costs.mode).toBe("balanced");
+      const expected = namedRoutine(direct, "work");
+      const actual = namedRoutine(balanced, "work");
+      expect(
+        expected.decoded.filter(({ instruction }) => isIndirectYStore(instruction)),
+        "the direct form really uses a loaded indirect pointer",
+      ).toHaveLength(1);
+      expect(actual.decoded.map(({ instruction }) => instruction.text)).toEqual(
+        expected.decoded.map(({ instruction }) => instruction.text),
+      );
+    },
+  );
 });

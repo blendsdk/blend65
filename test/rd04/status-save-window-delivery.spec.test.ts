@@ -166,57 +166,73 @@ function statusWindows(body: readonly string[]): readonly (readonly string[])[] 
 
 describe.each(sourceLibraryProfiles)("a saved and restored status register on %s", (profile) => {
   it("should deliver directly where the restore follows the delivery", async () => {
-    const body = await build(restoreFollowsDelivery, profile, "balanced");
+    const body = await build(restoreFollowsDelivery, profile, "size");
     expect(delivery(body)).toBe("sta b65_Game_answer_");
     expect(stagedPairs(body)).toEqual([]);
   }, 120_000);
 
   it("should deliver directly where the install prologue follows the delivery", async () => {
-    const body = await build(installFollowsDelivery, profile, "balanced");
+    const body = await build(installFollowsDelivery, profile, "size");
     expect(delivery(body)).toBe("sta b65_Game_answer_");
     expect(stagedPairs(body)).toEqual([]);
   }, 120_000);
 
   it("should deliver both results either side of the restore", async () => {
-    const body = await build(deliveriesEitherSideOfRestore, profile, "balanced");
+    const body = await build(deliveriesEitherSideOfRestore, profile, "size");
     expect(delivery(body)).toBe("sta b65_Game_answer_");
     expect(body).toContain("sta b65_Game_other_");
     expect(stagedPairs(body)).toEqual([]);
   }, 120_000);
 
   it("should deliver directly where the window is reached through a return", async () => {
-    const body = await build(deliveryInCallee, profile, "balanced", { routine: "apply" });
+    const body = await build(deliveryInCallee, profile, "size", { routine: "apply" });
     expect(delivery(body)).toBe("sta b65_Game_answer_");
     expect(stagedPairs(body)).toEqual([]);
     expect(body.at(-1)).toBe("rts");
   }, 120_000);
 
   it("should deliver directly whatever the installed handler's own shape is", async () => {
-    const body = await build(handlerBodyBranches, profile, "balanced");
+    const body = await build(handlerBodyBranches, profile, "size");
     expect(delivery(body)).toBe("sta b65_Game_answer_");
     expect(stagedPairs(body)).toEqual([]);
   }, 120_000);
 
-  it("should deliver the same way at every optimized goal", async () => {
-    for (const goal of ["speed", "size"] as const) {
-      const body = await build(restoreFollowsDelivery, profile, goal);
-      expect(delivery(body)).toBe("sta b65_Game_answer_");
-      expect(stagedPairs(body)).toEqual([]);
-    }
+  it("should deliver directly in speed mode", async () => {
+    const body = await build(restoreFollowsDelivery, profile, "speed");
+    expect(delivery(body)).toBe("sta b65_Game_answer_");
+    expect(stagedPairs(body)).toEqual([]);
   }, 120_000);
 
   it("should deliver directly with bounds checks on", async () => {
-    const body = await build(restoreFollowsDelivery, profile, "balanced", { boundsCheck: true });
+    const body = await build(restoreFollowsDelivery, profile, "size", { boundsCheck: true });
     expect(delivery(body)).toBe("sta b65_Game_answer_");
     expect(stagedPairs(body)).toEqual([]);
   }, 120_000);
 
-  it("should keep the canonical reference staging the result", async () => {
-    const body = await build(restoreFollowsDelivery, profile, "none");
-    const delivered = delivery(body);
-    expect(delivered).toMatch(/^sta \$[0-9a-f]+$/u);
-    expect(stagedPairs(body)).toEqual([delivered.slice(4)]);
-  }, 120_000);
+  it.each([
+    ["a following restore", restoreFollowsDelivery, 1, {}],
+    ["a following install", installFollowsDelivery, 1, {}],
+    ["deliveries on both sides of restore", deliveriesEitherSideOfRestore, 2, {}],
+    ["a delivery in a callee", deliveryInCallee, 1, { routine: "apply" }],
+    ["a handler that branches", handlerBodyBranches, 1, {}],
+    ["bounds checks enabled", restoreFollowsDelivery, 1, { boundsCheck: true }],
+  ] as const)(
+    "should keep canonical result staging in balanced mode for %s",
+    async (_case, source, pairCount, options) => {
+      const [canonical, balanced] = await Promise.all([
+        build(source, profile, "none", options),
+        build(source, profile, "balanced", options),
+      ]);
+      const delivered = delivery(canonical);
+      expect(delivered).toMatch(/^sta \$[0-9a-f]+$/u);
+      const pairs = stagedPairs(canonical);
+      expect(pairs).toHaveLength(pairCount);
+      expect(pairs[0]).toBe(delivered.slice(4));
+      expect(delivery(balanced)).toBe(delivered);
+      expect(stagedPairs(balanced)).toEqual(pairs);
+    },
+    120_000,
+  );
 
   it("should leave the interrupt-ownership bookkeeping intact", async () => {
     const body = await build(restoreFollowsDelivery, profile, "balanced");

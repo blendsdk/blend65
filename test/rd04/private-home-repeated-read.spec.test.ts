@@ -126,13 +126,33 @@ function repeatedHomeReads(body: readonly string[]): readonly string[] {
 }
 
 describe.each(sourceLibraryProfiles)("a private home read twice on %s", (profile) => {
-  it("should read a local once and keep using the byte it already holds", async () => {
-    const body = await build(localReadTwice, profile, "balanced");
+  it("should read a local once and keep using the byte it already holds in size mode", async () => {
+    const body = await build(localReadTwice, profile, "size");
     expect(repeatedHomeReads(body)).toEqual([]);
   }, 120_000);
 
-  it("should read an incoming parameter once and store it to both destinations", async () => {
-    const body = await build(parameterReadTwice, profile, "balanced", { routine: "use" });
+  it.each([
+    { label: "local", source: localReadTwice, options: {} },
+    {
+      label: "local with bounds checks",
+      source: localReadTwice,
+      options: { boundsCheck: true },
+    },
+    { label: "parameter", source: parameterReadTwice, options: { routine: "use" } },
+    { label: "both live homes", source: bothHomesReadAgain, options: {} },
+  ])(
+    "should retain direct $label reads in balanced mode when fewer bytes need more zero page",
+    async ({ source, options }) => {
+      const body = await build(source, profile, "balanced", options);
+      const reference = await build(source, profile, "none", options);
+      expect(repeatedHomeReads(body)).toHaveLength(1);
+      expect(body).toEqual(reference);
+    },
+    120_000,
+  );
+
+  it("should read an incoming parameter once and store it to both destinations in size mode", async () => {
+    const body = await build(parameterReadTwice, profile, "size", { routine: "use" });
     expect(repeatedHomeReads(body)).toEqual([]);
     expect(body.slice(0, 4)).toEqual([
       expect.stringMatching(/^lda \$[0-9a-f]+$/u),
@@ -144,21 +164,21 @@ describe.each(sourceLibraryProfiles)("a private home read twice on %s", (profile
     ]);
   }, 120_000);
 
-  it("should read the home once while both homes stay live", async () => {
-    const body = await build(bothHomesReadAgain, profile, "balanced");
+  it("should read the home once while both homes stay live in size mode", async () => {
+    const body = await build(bothHomesReadAgain, profile, "size");
     expect(repeatedHomeReads(body)).toEqual([]);
     expect(body).toContain("sta b65_Game_other_");
   }, 120_000);
 
-  it("should read the home once at every optimized goal", async () => {
+  it("should read the home once at the speed and size goals", async () => {
     for (const goal of ["speed", "size"] as const) {
       const body = await build(localReadTwice, profile, goal);
       expect(repeatedHomeReads(body)).toEqual([]);
     }
   }, 120_000);
 
-  it("should read the home once with bounds checks enabled", async () => {
-    const body = await build(localReadTwice, profile, "balanced", { boundsCheck: true });
+  it("should read the home once with bounds checks enabled in size mode", async () => {
+    const body = await build(localReadTwice, profile, "size", { boundsCheck: true });
     expect(repeatedHomeReads(body)).toEqual([]);
   }, 120_000);
 
@@ -167,21 +187,21 @@ describe.each(sourceLibraryProfiles)("a private home read twice on %s", (profile
     expect(repeatedHomeReads(body)).toHaveLength(1);
   }, 120_000);
 
-  it("should keep both reads where the store writes the home itself", async () => {
-    const plain = await build(storeToTheHome, profile, "balanced");
+  it("should keep both reads where the store writes the home itself in size mode", async () => {
+    const plain = await build(storeToTheHome, profile, "size");
     const reference = await build(storeToTheHome, profile, "none");
     // Nothing is claimed about how this one is lowered, only that the optimized
     // build does not reach past a write to the very byte it would re-read.
     expect(repeatedHomeReads(plain)).toEqual(repeatedHomeReads(reference));
   }, 120_000);
 
-  it("should keep both reads under an installed handler", async () => {
-    const body = await build(installedHandler, profile, "balanced");
+  it("should keep both reads under an installed handler in size mode", async () => {
+    const body = await build(installedHandler, profile, "size");
     expect(repeatedHomeReads(body)).toHaveLength(1);
   }, 120_000);
 
-  it("should keep both reads where a call stands between them", async () => {
-    const body = await build(callBetweenReads, profile, "balanced");
+  it("should keep both reads where a call stands between them in size mode", async () => {
+    const body = await build(callBetweenReads, profile, "size");
     const call = body.findIndex((line) => line.startsWith("jsr "));
     expect(call).toBeGreaterThan(1);
     // The callee can write anything it reaches, so the read after it stays. The

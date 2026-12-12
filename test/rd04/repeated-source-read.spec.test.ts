@@ -138,7 +138,7 @@ const SEED = "b65_Game_seed_";
 
 describe.each(sourceLibraryProfiles)("repeated source read on %s", (profile) => {
   it("should read a source once and store it to both destinations", async () => {
-    const body = await build(twoPlainReads, profile, "balanced");
+    const body = await build(twoPlainReads, profile, "size");
     expect(reads(body, SEED)).toBe(1);
     expect(body.slice(0, 3)).toEqual([
       `lda ${SEED}`,
@@ -148,7 +148,7 @@ describe.each(sourceLibraryProfiles)("repeated source read on %s", (profile) => 
   }, 120_000);
 
   it("should mask the byte it already holds instead of fetching it again", async () => {
-    const body = await build(maskedSecondRead, profile, "balanced");
+    const body = await build(maskedSecondRead, profile, "size");
     expect(reads(body, SEED)).toBe(1);
     expect(body.slice(0, 4)).toEqual([
       `lda ${SEED}`,
@@ -159,46 +159,59 @@ describe.each(sourceLibraryProfiles)("repeated source read on %s", (profile) => 
   }, 120_000);
 
   it("should read one source once when an operand and its count share it", async () => {
-    const body = await build(shiftedOperand, profile, "balanced");
+    const body = await build(shiftedOperand, profile, "size");
     expect(reads(body, SEED)).toBe(1);
   }, 120_000);
 
-  it("should read the source once at every optimized goal", async () => {
-    const [speed, size] = await Promise.all([
-      build(twoPlainReads, profile, "speed"),
-      build(twoPlainReads, profile, "size"),
-    ]);
-    expect(reads(speed, SEED)).toBe(1);
-    expect(reads(size, SEED)).toBe(1);
+  it("should read the source once in speed mode", async () => {
+    const body = await build(twoPlainReads, profile, "speed");
+    expect(reads(body, SEED)).toBe(1);
   }, 120_000);
 
   it("should read the source once with bounds checks enabled", async () => {
-    const body = await build(twoPlainReads, profile, "balanced", { boundsCheck: true });
+    const body = await build(twoPlainReads, profile, "size", { boundsCheck: true });
     expect(reads(body, SEED)).toBe(1);
   }, 120_000);
 
-  it("should keep the canonical reference reading the source twice", async () => {
-    const body = await build(twoPlainReads, profile, "none");
-    expect(reads(body, SEED)).toBe(2);
-  }, 120_000);
+  it.each([
+    ["two plain reads", twoPlainReads, {}],
+    ["a masked second read", maskedSecondRead, {}],
+    ["a shared operand and shift count", shiftedOperand, {}],
+    ["bounds checks enabled", twoPlainReads, { boundsCheck: true }],
+  ] as const)(
+    "should keep the canonical source read sequence in balanced mode for %s",
+    async (_case, source, options) => {
+      const [canonical, balanced] = await Promise.all([
+        build(source, profile, "none", options),
+        build(source, profile, "balanced", options),
+      ]);
+      expect(reads(canonical, SEED)).toBe(2);
+      expect(reads(balanced, SEED)).toBe(2);
+      const end = canonical.lastIndexOf(`lda ${SEED}`) + 1;
+      expect(balanced.slice(0, end)).toEqual(canonical.slice(0, end));
+    },
+    120_000,
+  );
 
-  it("should read the source again after a store to that same source", async () => {
-    const body = await build(storeToSource, profile, "balanced");
-    expect(reads(body, SEED)).toBe(2);
-  }, 120_000);
+  describe.each(["balanced", "size"] as const)("with %s optimization", (goal) => {
+    it("should read the source again after a store to that same source", async () => {
+      const body = await build(storeToSource, profile, goal);
+      expect(reads(body, SEED)).toBe(2);
+    }, 120_000);
 
-  it("should read the source again after a call", async () => {
-    const body = await build(callBetween, profile, "balanced");
-    expect(reads(body, SEED)).toBe(2);
-  }, 120_000);
+    it("should read the source again after a call", async () => {
+      const body = await build(callBetween, profile, goal);
+      expect(reads(body, SEED)).toBe(2);
+    }, 120_000);
 
-  it("should read the source again when a handler is installed", async () => {
-    const body = await build(installedHandler, profile, "balanced");
-    expect(reads(body, SEED)).toBe(2);
-  }, 120_000);
+    it("should read the source again when a handler is installed", async () => {
+      const body = await build(installedHandler, profile, goal);
+      expect(reads(body, SEED)).toBe(2);
+    }, 120_000);
 
-  it("should keep both accesses to a volatile hardware source", async () => {
-    const body = await build(volatileSource, profile, "balanced");
-    expect(reads(body, "$d012")).toBe(2);
-  }, 120_000);
+    it("should keep both accesses to a volatile hardware source", async () => {
+      const body = await build(volatileSource, profile, goal);
+      expect(reads(body, "$d012")).toBe(2);
+    }, 120_000);
+  });
 });

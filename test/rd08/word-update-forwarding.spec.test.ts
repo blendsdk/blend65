@@ -1,7 +1,8 @@
 /**
- * Private word increments commit directly without scratch copies while retaining
- * full-width guards and reachable carry. Global word increments preserve ordered
- * ordinary stores rather than introducing NMOS read-modify-write bus effects.
+ * Size-mode private word increments commit directly without scratch copies.
+ * Balanced retains canonical staging when the direct loop's timing is unknown.
+ * Both preserve full-width guards and reachable carry. Global word increments
+ * preserve ordered ordinary stores rather than NMOS read-modify-write bus effects.
  */
 import { describe, expect, it } from "vitest";
 import { buildProfileSource } from "../rd05/profile-fixture.js";
@@ -82,7 +83,7 @@ function expectDirectPrivateStep(view: RoutineView, step: WordStep): void {
 }
 
 /**
- * Preserve the old two-byte staging and reloads when optimization is disabled.
+ * Preserve canonical two-byte staging and reloads.
  *
  * Merely finding extra stores would not prove preservation: both staged bytes
  * must actually be read back before their destination bytes are committed.
@@ -153,7 +154,7 @@ function expectGlobalWordStores(view: RoutineView, low: number): void {
 }
 
 describe("direct full-width word updates", () => {
-  it.each(["balanced", "size"] as const)(
+  it.each(["size"] as const)(
     "updates a private word home without a scratch copy in %s mode",
     async (mode) => {
       const artifacts = await buildProfileSource(scanSource(), target, mode);
@@ -162,6 +163,20 @@ describe("direct full-width word updates", () => {
     },
     180_000,
   );
+
+  it("retains the canonical staged private word update in balanced mode", async () => {
+    const source = scanSource();
+    const direct = await buildProfileSource(source, target, "none");
+    const balanced = await buildProfileSource(source, target, "balanced");
+    expect(balanced.costs.mode).toBe("balanced");
+    const expected = namedRoutine(direct, "scan");
+    const actual = namedRoutine(balanced, "scan");
+    expectStagedStep(expected, wordStep(expected));
+    expectStagedStep(actual, wordStep(actual));
+    expect(actual.decoded.map(({ instruction }) => instruction.text)).toEqual(
+      expected.decoded.map(({ instruction }) => instruction.text),
+    );
+  }, 180_000);
 
   it("preserves reachable counter carry across the byte boundary", async () => {
     const source = `module Game;
@@ -231,7 +246,7 @@ function main(): void { work(250); }
     }
   }, 180_000);
 
-  it.each(["balanced", "size"] as const)(
+  it.each(["size"] as const)(
     "updates the global with an eighteen-byte ordinary-store chain in %s mode",
     async (mode) => {
       const artifacts = await buildProfileSource(totalSource(), target, mode);
@@ -257,6 +272,17 @@ function main(): void { work(250); }
     },
     180_000,
   );
+
+  it("keeps the staged global word update when balanced cannot prove a win", async () => {
+    const source = totalSource();
+    const direct = await buildProfileSource(source, target, "none");
+    const balanced = await buildProfileSource(source, target, "balanced");
+    expect(balanced.prg).toEqual(direct.prg);
+    const view = namedRoutine(balanced, "touch");
+    const step = wordStep(view);
+    expect(step.low).toBe(globalAddress(view.labels, "total"));
+    expectStagedStep(view, step);
+  }, 180_000);
 
   it("keeps ordered full-width global stores while a sharing NMI is installed", async () => {
     const artifacts = await buildProfileSource(totalSource(true), target, "balanced");

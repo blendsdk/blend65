@@ -123,7 +123,16 @@ it("keeps the unoptimized fixed-snapshot caller byte-identical", async () => {
   expect(createHash("sha256").update(prg).digest("hex")).toBe(NONE_SHA256);
 });
 
-it.each(["balanced", "size", "speed"] as const)(
+it("retains the direct fixed-snapshot caller in balanced mode without a proved timing win", async () => {
+  const artifacts = await build("balanced");
+  const reference = await build("none");
+  expect(artifacts.prg).toEqual(reference.prg);
+  expect(createHash("sha256").update(artifacts.prg).digest("hex")).toBe(NONE_SHA256);
+  const main = libraryEntry(artifacts, MAIN);
+  expect(libraryBytes(artifacts, main, RAW_PREFIX.length)).toEqual(RAW_PREFIX);
+});
+
+it.each(["size", "speed"] as const)(
   "%s retains the same high address in X across the two deliveries",
   async (mode) => {
     const artifacts = await build(mode);

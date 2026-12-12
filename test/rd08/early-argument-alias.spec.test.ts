@@ -47,7 +47,13 @@ it.each(["size", "speed", "balanced"] as const)(
     const expectedLoad = loadOpcode === 0xa5 ? [0xa5, 0x02] : [0xad, 0x02, 0x00];
     expect(libraryBytes(artifacts, pc, expectedLoad.length)).toEqual(expectedLoad);
 
-    // Count the entire delivered PRG, including its two-byte load address.
-    expect(artifacts.prg.byteLength).toBeLessThanOrEqual(656);
+    // Size and speed can choose the smaller, faster form despite its extra zero page.
+    if (optimization !== "balanced") expect(artifacts.prg.byteLength).toBeLessThanOrEqual(656);
   },
 );
+
+it("retains direct argument capture in balanced mode when the faster form needs more zero page", async () => {
+  const balanced = await buildProfileSource(SOURCE, "c64-pal-prg-kernal-6581", "balanced");
+  const reference = await buildProfileSource(SOURCE, "c64-pal-prg-kernal-6581", "none");
+  expect(balanced.prg).toEqual(reference.prg);
+});

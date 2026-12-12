@@ -50,6 +50,12 @@ describe("the entry's continuation keeps the selected construction", () => {
     "for a loop in the continued callee in %s mode",
     async (mode) => {
       const artifacts = await buildProfileSource(loopInCallee, target, mode);
+      if (mode === "balanced") {
+        const direct = await buildProfileSource(loopInCallee, target, "none");
+        expect(selected(artifacts.costs)).toEqual(["none"]);
+        expect(artifacts.prg).toEqual(direct.prg);
+        return;
+      }
       expect(selected(artifacts.costs)).toEqual(["closed:flat-eight-x-first:compact-looped"]);
       expect(artifacts.prg.length).toBe(126);
     },
@@ -60,6 +66,12 @@ describe("the entry's continuation keeps the selected construction", () => {
     "for a loop in the entry before its last call in %s mode",
     async (mode) => {
       const artifacts = await buildProfileSource(loopInEntry, target, mode);
+      if (mode === "balanced") {
+        const direct = await buildProfileSource(loopInEntry, target, "none");
+        expect(selected(artifacts.costs)).toEqual(["none"]);
+        expect(artifacts.prg).toEqual(direct.prg);
+        return;
+      }
       expect(selected(artifacts.costs)).toEqual(["closed:original:compact-looped"]);
       // The eight-byte cooperative handoff preserves the caller's IRQ mask.
       expect(artifacts.prg.length).toBe(199);

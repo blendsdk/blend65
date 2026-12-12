@@ -2,52 +2,64 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildProject } from "@blend65/compiler";
+import { routineBody } from "../rd04/routine-reader.js";
 import { withProject } from "./project-fixture.js";
 
-describe("proved ordinal raw-write selection", () => {
-  it("should emit sta absolute,x for a bounded byte index in an optimized mode", async () => {
-    await withProject(
-      `module Game;
+/** Build the same bounded write for each goal, changing only the stored value. */
+async function withBoundedWriteAssembly(
+  value: "byte(index)" | "$55",
+  mode: "none" | "balanced" | "size",
+  check: (assembly: string) => void | Promise<void>,
+): Promise<void> {
+  await withProject(
+    `module Game;
 function main(): void {
   for (let index: word = 0; index < 8; index += 1) {
-    poke($0C00 + index, byte(index));
+    poke($0C00 + index, ${value});
   }
 }
 `,
-      [],
-      async (project) => {
-        const built = await buildProject({ project });
-        if (built.kind !== "success") throw new Error(JSON.stringify(built.diagnostics));
-        const assembly = await readFile(join(built.generation.directory, ".asm"), "utf8");
-        expect(assembly).toMatch(/sta(?:\+\d+)? \$0c00,x\b/iu);
-        expect(assembly).not.toMatch(/sta \(/iu);
-      },
-      "c64-pal-prg-kernal-6581",
-      "balanced",
-    );
-  }, 60_000);
+    [],
+    async (project) => {
+      const built = await buildProject({ project });
+      if (built.kind !== "success") throw new Error(JSON.stringify(built.diagnostics));
+      await check(await readFile(join(built.generation.directory, ".asm"), "utf8"));
+    },
+    "c64-pal-prg-kernal-6581",
+    mode,
+  );
+}
 
-  it("should write a constant value with a bounded counter", async () => {
-    await withProject(
-      `module Game;
-function main(): void {
-  for (let index: word = 0; index < 8; index += 1) {
-    poke($0C00 + index, $55);
-  }
-}
-`,
-      [],
-      async (project) => {
-        const built = await buildProject({ project });
-        if (built.kind !== "success") throw new Error(JSON.stringify(built.diagnostics));
-        const assembly = await readFile(join(built.generation.directory, ".asm"), "utf8");
+describe("proved ordinal raw-write selection", () => {
+  it.each(["byte(index)", "$55"] as const)(
+    "should emit sta absolute,x for a bounded write of %s in size mode",
+    async (value) => {
+      await withBoundedWriteAssembly(value, "size", (assembly) => {
         expect(assembly).toMatch(/sta(?:\+\d+)? \$0c00,x\b/iu);
         expect(assembly).not.toMatch(/sta \(/iu);
-      },
-      "c64-pal-prg-kernal-6581",
-      "balanced",
-    );
-  }, 60_000);
+      });
+    },
+    60_000,
+  );
+
+  it.each(["byte(index)", "$55"] as const)(
+    "should keep the canonical indirect store for a bounded write of %s in balanced mode",
+    async (value) => {
+      await withBoundedWriteAssembly(value, "none", async (canonical) => {
+        const stores = routineBody(canonical, "main").filter((line) => /sta \(/iu.test(line));
+        expect(stores).toHaveLength(1);
+        await withBoundedWriteAssembly(value, "balanced", (assembly) => {
+          expect(assembly).not.toMatch(/sta(?:\+\d+)? \$0c00,x\b/iu);
+          const body = routineBody(assembly, "main");
+          expect(
+            body.filter((line) => /sta \(/iu.test(line)),
+            body.join("\n"),
+          ).toEqual(stores);
+        });
+      });
+    },
+    60_000,
+  );
 
   it("should store directly through an asset and a local address", async () => {
     await withProject(

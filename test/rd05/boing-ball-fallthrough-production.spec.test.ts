@@ -82,7 +82,12 @@ it("matches the independently assembled Boing Ball program in a size-optimized p
 }, 120_000);
 
 it.each([
-  { optimization: "balanced", boundsCheck: false, codeBytes: 995, sha256: GUARDED_PRG_SHA256 },
+  {
+    optimization: "balanced",
+    boundsCheck: false,
+    codeBytes: 1100,
+    sha256: "2cba40b864f8bc4b0db8cf5988850c06b06a3d27fa2bec9f063994b699f56cbd",
+  },
   { optimization: "speed", boundsCheck: false, codeBytes: 995, sha256: GUARDED_PRG_SHA256 },
   { optimization: "size", boundsCheck: true, codeBytes: 995, sha256: GUARDED_PRG_SHA256 },
   {

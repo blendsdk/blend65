@@ -341,7 +341,8 @@ function referenceRejectionKind(stage: string): string {
 
 /** Convert one rejected canonical reference into an exact rejected candidate. */
 function referenceRejection(
-  reference: Extract<CanonicalReferenceOutcome, { readonly kind: "resource-rejected" }>,
+  reference: Pick<RejectedReference, "stage" | "failure">,
+  id = "reference",
 ): SizeEvidenceCandidate {
   const detail =
     reference.failure.diagnostics
@@ -349,7 +350,7 @@ function referenceRejection(
       .filter((message) => message.length > 0)
       .join("; ") || `${reference.stage} resource rejection`;
   return Object.freeze({
-    id: "reference",
+    id,
     feasibility: Object.freeze({
       kind: "rejected" as const,
       reasons: Object.freeze([
@@ -362,6 +363,9 @@ function referenceRejection(
     }),
   });
 }
+
+/** A rejected reference carries partial storage facts for optimized observers. */
+type RejectedReference = Extract<CanonicalReferenceOutcome, { readonly kind: "resource-rejected" }>;
 
 /**
  * Validate and serialize the optional layout without replacing the accepted
@@ -517,82 +521,125 @@ function comparisonTailOwners(checked: CheckedSourceInput) {
   return functions.filter((fn) => !loops.has(fn) && comparisonTailReturnSchedule(fn) !== undefined);
 }
 
+/** Stop after storage on cancellation, before constructing a layout or optional candidate. */
+function closeBuildReference(
+  checked: CheckedSourceInput,
+  signal: AbortSignal | undefined,
+  optimizationFacts?: ReturnType<typeof deriveOptimizationFacts>,
+): CanonicalReferenceOutcome {
+  const storage = closeCanonicalStorage(checked, optimizationFacts);
+  if (
+    storage.kind === "failure" ||
+    (storage.kind === "resource-rejected" && checked.snapshot.manifest.optimization === "none")
+  )
+    return storage;
+  if (isCancelled(signal)) return { kind: "failure", failure: cancelled() };
+  return storage.kind === "resource-rejected" ? storage : closeCanonicalReference(storage.value);
+}
+
+/**
+ * Close the exact direct representation before assembly. A restricted returned
+ * local can replace the generic pointer only after comparison with a metadata-only
+ * copy of that same generic construction.
+ */
+function closeDirectBuild(
+  source: CheckedSourceInput,
+  signal: AbortSignal | undefined,
+):
+  | Exclude<CanonicalReferenceOutcome, RejectedReference>
+  | Pick<RejectedReference, "kind" | "stage" | "failure"> {
+  const { loopNesting: _loopNesting, ...directSource } = source;
+  const checked: CheckedSourceInput =
+    source.snapshot.manifest.optimization === "none"
+      ? source
+      : Object.freeze({
+          ...directSource,
+          snapshot: Object.freeze({
+            ...source.snapshot,
+            manifest: Object.freeze({ ...source.snapshot.manifest, optimization: "none" }),
+          }),
+        });
+  const reference = closeBuildReference(checked, signal);
+  if (reference.kind === "failure") return reference;
+  if (reference.kind === "resource-rejected") {
+    const { kind, stage, failure } = reference;
+    return { kind, stage, failure };
+  }
+  if ((checked.program.returnedLocalDestinations?.length ?? 0) === 0) return reference;
+
+  const object = closeCanonicalObjectStorage(checked);
+  if (object?.kind === "failure") return object;
+  if (object?.kind !== "complete") return reference;
+  const annotated = closeCanonicalStorage(checked, undefined, undefined, true);
+  if (annotated.kind === "failure") return annotated;
+  if (annotated.kind !== "complete") return reference;
+  const annotatedReference = closeCanonicalReference(annotated.value);
+  if (annotatedReference.kind === "failure") return annotatedReference;
+  if (annotatedReference.kind !== "feasible") return reference;
+  const alternative = closeCanonicalReference(object.value, true);
+  if (alternative.kind === "failure") return alternative;
+  if (alternative.kind !== "feasible") return reference;
+
+  const observers = validateSizeObservers({
+    checked,
+    reference: annotatedReference,
+    candidate: { lowered: object.value.lowered, shared: alternative.shared },
+  });
+  if (observers.kind === "error")
+    return {
+      kind: "failure",
+      failure: failure("compiler", [
+        projectDiagnostic("COMPILER_INCOMPLETE", observers.reason, observers.source),
+      ]),
+    };
+  return observers.kind === "complete" ? alternative : reference;
+}
+
+/** Give each cost dimension a user-facing name for an unresolved tradeoff. */
+function tradeoffComponent(component: string): string {
+  switch (component) {
+    case "B":
+      return "loaded bytes";
+    case "R:hardwareStack":
+      return "hardware stack";
+    case "R:residentRam":
+      return "resident RAM";
+    case "R:zeroPage":
+      return "zero page";
+    case "R:scratch":
+      return "scratch storage";
+    default:
+      return component.startsWith("T:") ? `cycles on ${component.slice(2)}` : component;
+  }
+}
+
 /** Compile, assemble, reconcile and publish one fresh generation. */
 async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<PreparedBuildResult> {
   const source = await checkSource(options);
   if (source.kind === "failure") return source;
-  const mode = source.value.snapshot.manifest.optimization;
-  const optimized = mode !== "none";
-  // The canonical reference is the same rule pipeline's baseline: optimized
-  // candidates must be compared against an equally cleaned reference, never
-  // against an unoptimized fallback that would make ordinary cleanup look like a
-  // representation win.
-  const optimizationFacts = optimized
-    ? deriveOptimizationFacts({ checked: source.value, mode })
-    : undefined;
-  const storage = closeCanonicalStorage(source.value, optimizationFacts);
-  if (storage.kind === "failure") return storage;
-  if (!optimized && storage.kind === "resource-rejected")
-    return { kind: "failure", failure: storage.failure };
-  // Keep the original checkpoint after direct storage proof and before layout.
-  // A cancelled size attempt must not enter the later candidate constructor.
-  if (isCancelled(options.signal)) return { kind: "failure", failure: cancelled() };
+  const { snapshot, profile } = source.value;
+  const mode = snapshot.manifest.optimization;
+  const direct =
+    mode === "none" || mode === "balanced"
+      ? closeDirectBuild(source.value, options.signal)
+      : undefined;
+  if (direct?.kind === "failure") return direct;
+  if (mode === "none" && direct?.kind === "resource-rejected")
+    return { kind: "failure", failure: direct.failure };
+  // The cleaned reference proves changes in optimized constructions. It does
+  // not decide which complete representation is the balanced fallback.
+  const optimizationFacts =
+    mode === "none" ? undefined : deriveOptimizationFacts({ checked: source.value, mode });
   const reference =
-    storage.kind === "resource-rejected" ? storage : closeCanonicalReference(storage.value);
-  if (reference.kind === "failure") return reference;
-  // Unoptimized builds have no later frontier that can repair a rejected
-  // physical layout. Preserve its source-associated resource diagnostic.
-  if (!optimized && reference.kind === "resource-rejected")
-    return { kind: "failure", failure: reference.failure };
-  let selectedPipeline: CanonicalPipeline | null =
-    reference.kind === "feasible" ? reference.checked : null;
-  let selectedShared: ClosedSizeCandidate["shared"] | null =
-    reference.kind === "feasible" ? reference.shared : null;
-  let selectedDiagnostics: readonly ProjectDiagnostic[] | null =
-    reference.kind === "feasible" ? reference.diagnostics : null;
-  /**
-   * Canonical `none` may replace the generic hidden-result pointer only for the
-   * restricted returned-local group. The published generic reference remains the
-   * fallback and identity baseline; the object attempt is compared against a
-   * metadata-only copy of that same generic construction.
-   */
-  if (!optimized && reference.kind === "feasible") {
-    const object = closeCanonicalObjectStorage(source.value);
-    if (object?.kind === "failure") return object;
-    if (object?.kind === "complete") {
-      const annotatedStorage = closeCanonicalStorage(source.value, undefined, undefined, true);
-      if (annotatedStorage.kind === "failure") return annotatedStorage;
-      if (annotatedStorage.kind === "complete") {
-        const annotatedReference = closeCanonicalReference(annotatedStorage.value);
-        if (annotatedReference.kind === "failure") return annotatedReference;
-        if (annotatedReference.kind === "feasible") {
-          const objectReference = closeCanonicalReference(object.value, true);
-          if (objectReference.kind === "failure") return objectReference;
-          if (objectReference.kind === "feasible") {
-            const observers = validateSizeObservers({
-              checked: source.value,
-              reference: annotatedReference,
-              candidate: { lowered: object.value.lowered, shared: objectReference.shared },
-            });
-            if (observers.kind === "error")
-              return {
-                kind: "failure",
-                failure: failure("compiler", [
-                  projectDiagnostic("COMPILER_INCOMPLETE", observers.reason, observers.source),
-                ]),
-              };
-            if (observers.kind === "complete") {
-              selectedPipeline = object.value;
-              selectedShared = objectReference.shared;
-              selectedDiagnostics = objectReference.diagnostics;
-            }
-          }
-        }
-      }
-    }
-  }
+    optimizationFacts === undefined
+      ? undefined
+      : closeBuildReference(source.value, options.signal, optimizationFacts);
+  if (reference?.kind === "failure") return reference;
+  let selectedPipeline = direct?.kind === "feasible" ? direct.checked : null;
+  let selectedShared = direct?.kind === "feasible" ? direct.shared : null;
+  let selectedDiagnostics = direct?.kind === "feasible" ? direct.diagnostics : null;
   let sizeDecision: SizeEvidenceDecision | undefined;
-  if (optimized) {
+  if (mode !== "none" && reference !== undefined) {
     const evidenceCandidates: SizeEvidenceCandidate[] = [];
     const feasible = new Map<
       string,
@@ -938,11 +985,26 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
         });
       }
     }
-    if (feasible.size === 0) {
+    const directId = `${snapshot.inputSha256}:${profile.id}:none`;
+    const directEntry =
+      direct?.kind === "feasible"
+        ? {
+            pipeline: direct.checked,
+            shared: direct.shared,
+            diagnostics: direct.diagnostics,
+            cost: sizeCostVector(direct.shared.layout, direct.shared.certificate.certificate),
+          }
+        : undefined;
+    if (feasible.size === 0 && directEntry === undefined) {
+      if (direct?.kind === "resource-rejected") return { kind: "failure", failure: direct.failure };
       if (reference.kind === "resource-rejected")
         return { kind: "failure", failure: reference.failure };
       return { kind: "failure", failure: incompleteStage("size cost selection") };
     }
+    // Let a feasible direct build carry the empty optimized frontier through
+    // to selection, without making it the incumbent for any construction.
+    const directOnly = feasible.size === 0;
+    if (directOnly && directEntry !== undefined) feasible.set(directId, directEntry);
     // Prefer Closed Original/full as the validated baseline. Exact canonical
     // reuse enters this set only through the empty-frontier validation above.
     const fallbackBaseline = [...feasible.keys()].sort((left, right) =>
@@ -952,10 +1014,8 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
       baselineRecipe !== undefined && feasible.has(baselineRecipe)
         ? baselineRecipe
         : fallbackBaseline;
-    // The size-quality recipe is the production baseline for balanced/speed:
-    // it is a validated candidate, so the default mode never publishes a larger
-    // canonical recipe merely because the canonical shape is a Pareto tradeoff.
-    // Size itself still compares against the Closed Original/full canonical.
+    // The size-quality recipe seeds construction and speed admission.
+    // Balanced selects against the separate direct build after construction.
     let sizeWinnerId = [...feasible.entries()].sort(([leftId, left], [rightId, right]) => {
       const bytes = left.cost.programBytes - right.cost.programBytes;
       if (bytes !== 0) return bytes;
@@ -966,7 +1026,7 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
       return Buffer.compare(Buffer.from(leftId), Buffer.from(rightId));
     })[0]![0];
     const incumbent = feasible.get(sizeWinnerId)!;
-    const returnBase = incumbent.plan ?? fullFallback;
+    const returnBase = directOnly ? undefined : (incumbent.plan ?? fullFallback);
     if (
       comparisonTailReturns.length > 0 &&
       returnBase?.loopPolicy === "original" &&
@@ -1221,7 +1281,20 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
         }
       }
     }
-    const selectionBaselineId = mode === "size" ? baselineId : sizeWinnerId;
+    if (directEntry !== undefined) {
+      feasible.set(directId, directEntry);
+      evidenceCandidates.push({
+        id: directId,
+        feasibility: { kind: "feasible", vector: directEntry.cost },
+      });
+    } else if (direct?.kind === "resource-rejected") {
+      evidenceCandidates.push(referenceRejection(direct, directId));
+    }
+    const selectionBaselineId = directEntry
+      ? directId
+      : mode === "size"
+        ? baselineId
+        : sizeWinnerId;
     const baselineEntry = feasible.get(selectionBaselineId)!;
     // A faster startup can sample a different byte across a returning NMI.
     // Check the actual size-quality incumbent before comparing cycle costs,
@@ -1252,14 +1325,14 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
         };
       }
     }
-    // The evidence baseline is the actual canonical reference shape for size.
-    // Balanced/speed record the validated size-quality recipe they start from.
+    // Evidence names the direct baseline even when that build cannot fit and
+    // only the remaining feasible competitors participate in selection.
     const recordedBaselineId =
-      mode !== "size"
-        ? selectionBaselineId
-        : reference.kind === "feasible"
-          ? baselineId
-          : "reference";
+      mode === "balanced"
+        ? directId
+        : mode === "size" && reference.kind === "resource-rejected"
+          ? "reference"
+          : selectionBaselineId;
     const selection = selectOptimizationCandidate(
       mode,
       { id: selectionBaselineId, cost: baselineEntry.cost },
@@ -1267,6 +1340,20 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
         .filter(([id]) => id !== selectionBaselineId)
         .map(([id, value]) => ({ id, cost: value.cost })),
     );
+    if (selection.kind === "none" && direct?.kind === "resource-rejected") {
+      const components = selection.incomparableComponents.map(tradeoffComponent).join(", ");
+      return {
+        kind: "failure",
+        failure: failure(direct.failure.category, [
+          projectDiagnostic(
+            "COMPILER_BALANCED_TRADEOFF",
+            `Direct lowering does not fit, and the feasible alternatives trade off ${components}; choose --optimization speed or --optimization size`,
+            source.value.program.semantic.main.span,
+          ),
+          ...direct.failure.diagnostics,
+        ]),
+      };
+    }
     const selectedEntry =
       selection.kind === "selected" ? feasible.get(selection.candidateId) : undefined;
     const chosen =
@@ -1316,7 +1403,6 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
   }
   if (selectedPipeline === null || selectedShared === null || selectedDiagnostics === null)
     return { kind: "failure", failure: incompleteStage("size cost selection") };
-  const { snapshot, profile } = selectedPipeline;
   if (isCancelled(options.signal)) return { kind: "failure", failure: cancelled() };
   const { layout: baselineLayout, certificate } = selectedShared;
   // Selection may have chosen a different representation than the one the
@@ -1359,7 +1445,7 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
     predicate === undefined &&
     mode === "size" &&
     !snapshot.manifest.boundsCheck &&
-    reference.kind === "feasible" &&
+    reference?.kind === "feasible" &&
     selectedPipeline === reference.checked &&
     selectedShared === reference.shared
       ? tryRasterDispatchPublication(source.value, reference, baselineSerialization)

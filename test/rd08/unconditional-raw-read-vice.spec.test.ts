@@ -115,13 +115,18 @@ describe.sequential("unconditional fixed-address word reads", () => {
           `whole-program ${optimization} selection`,
         );
         const candidate = selection.selectedCandidateId;
-        expect
-          .soft(
-            typeof candidate === "string" &&
-              /:closed:original:full(?::dead-restore)?$/u.test(candidate),
-            `selected whole-program candidate: ${String(candidate)}`,
-          )
-          .toBe(true);
+        if (optimization === "balanced") {
+          expect(candidate).toBe(selection.baselineCandidateId);
+          expect(candidate).toMatch(/:none$/u);
+        } else {
+          expect
+            .soft(
+              typeof candidate === "string" &&
+                /:closed:original:full(?::dead-restore)?$/u.test(candidate),
+              `selected whole-program candidate: ${String(candidate)}`,
+            )
+            .toBe(true);
+        }
 
         const mainEntry = libraryEntry(artifacts, "src/game.blend::Game.main");
         const rowEntry = libraryEntry(artifacts, "src/game.blend::Game.row");
@@ -151,12 +156,17 @@ describe.sequential("unconditional fixed-address word reads", () => {
           "fixed high-byte load in main",
         );
         expect(head.pc).toBeLessThan(high.pc);
-        const backEdge = exactlyOne(
-          caller.filter(
-            ({ pc, opcode, operand }) => pc > head.pc && opcode === 0x4c && operand === head.pc,
-          ),
-          "backward JMP to the physical low-byte load",
-        );
+        // Only the compact loop promises a jump straight to the low-byte load.
+        const backEdge =
+          optimization === "size"
+            ? exactlyOne(
+                caller.filter(
+                  ({ pc, opcode, operand }) =>
+                    pc > head.pc && opcode === 0x4c && operand === head.pc,
+                ),
+                "backward JMP to the physical low-byte load",
+              )
+            : undefined;
 
         await withLibraryVice(built, artifacts, PROFILE, async (monitor, stopAt) => {
           await stopAt(mainEntry);
@@ -195,7 +205,7 @@ describe.sequential("unconditional fixed-address word reads", () => {
                 `${context}: at observed entry`,
               ).toEqual(Uint8Array.of(expected));
 
-              await stopAt(backEdge.pc);
+              if (backEdge !== undefined) await stopAt(backEdge.pc);
               await stopAt(head.pc);
               expect(
                 await monitor.readMemory(RESULT, RESULT),

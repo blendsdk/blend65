@@ -150,20 +150,21 @@ async function build(
 
 /** How many times the array is loaded into the accumulator, at any element. */
 function elementReads(body: readonly string[]): number {
-  return body.filter((line) => /^lda b65_Game_data_/u.test(line)).length;
+  return body.filter((line) => ELEMENT_LOAD.test(line)).length;
 }
 
+const ELEMENT_LOAD = /^lda b65_Game_data_/u;
 const ELEMENT_TWO = "lda b65_Game_data_ + $0002";
 
 describe.each(sourceLibraryProfiles)("a fixed element read twice on %s", (profile) => {
   it("should read the element once and store it to both destinations", async () => {
-    const body = await build(twoBareStores, profile, "balanced");
+    const body = await build(twoBareStores, profile, "size");
     expect(body.slice(0, 3)).toEqual([ELEMENT_TWO, "sta b65_Game_first_", "sta b65_Game_second_"]);
     expect(elementReads(body)).toBe(1);
   }, 120_000);
 
   it("should mask the byte it already holds instead of fetching it again", async () => {
-    const body = await build(maskedSecondRead, profile, "balanced");
+    const body = await build(maskedSecondRead, profile, "size");
     expect(body.slice(0, 4)).toEqual([
       ELEMENT_TWO,
       "sta b65_Game_value_",
@@ -174,7 +175,7 @@ describe.each(sourceLibraryProfiles)("a fixed element read twice on %s", (profil
   }, 120_000);
 
   it("should read the element once for three readers", async () => {
-    const body = await build(threeReads, profile, "balanced");
+    const body = await build(threeReads, profile, "size");
     expect(body.slice(0, 4)).toEqual([
       ELEMENT_TWO,
       "sta b65_Game_first_",
@@ -185,44 +186,60 @@ describe.each(sourceLibraryProfiles)("a fixed element read twice on %s", (profil
   }, 120_000);
 
   it("should read element zero once, where the address carries no offset", async () => {
-    const body = await build(elementZero, profile, "balanced");
+    const body = await build(elementZero, profile, "size");
     expect(elementReads(body)).toBe(1);
   }, 120_000);
 
-  it("should read the element once at every optimized goal", async () => {
-    for (const goal of ["speed", "size"] as const) {
-      const body = await build(twoBareStores, profile, goal);
-      expect(elementReads(body)).toBe(1);
-    }
+  it("should read the element once in speed mode", async () => {
+    const body = await build(twoBareStores, profile, "speed");
+    expect(elementReads(body)).toBe(1);
   }, 120_000);
 
   it("should read the element once with bounds checks enabled", async () => {
-    const body = await build(twoBareStores, profile, "balanced", { boundsCheck: true });
+    const body = await build(twoBareStores, profile, "size", { boundsCheck: true });
     expect(elementReads(body)).toBe(1);
   }, 120_000);
 
-  it("should keep the canonical reference reading the element twice", async () => {
-    const body = await build(twoBareStores, profile, "none");
-    expect(elementReads(body)).toBe(2);
-  }, 120_000);
+  it.each([
+    ["two stores", twoBareStores, 2, {}],
+    ["a masked second read", maskedSecondRead, 2, {}],
+    ["three readers", threeReads, 3, {}],
+    ["element zero", elementZero, 2, {}],
+    ["bounds checks enabled", twoBareStores, 2, { boundsCheck: true }],
+  ] as const)(
+    "should keep the canonical element read sequence in balanced mode for %s",
+    async (_case, source, readCount, options) => {
+      const [canonical, balanced] = await Promise.all([
+        build(source, profile, "none", options),
+        build(source, profile, "balanced", options),
+      ]);
+      expect(elementReads(canonical)).toBe(readCount);
+      expect(elementReads(balanced)).toBe(readCount);
+      const end = canonical.findLastIndex((line) => ELEMENT_LOAD.test(line)) + 1;
+      expect(balanced.slice(0, end)).toEqual(canonical.slice(0, end));
+    },
+    120_000,
+  );
 
-  it("should keep both reads where the element is chosen at run time", async () => {
-    const body = await build(runtimeIndex, profile, "balanced");
-    expect(elementReads(body)).toBeGreaterThanOrEqual(2);
-  }, 120_000);
+  describe.each(["balanced", "size"] as const)("with %s optimization", (goal) => {
+    it("should keep both reads where the element is chosen at run time", async () => {
+      const body = await build(runtimeIndex, profile, goal);
+      expect(elementReads(body)).toBeGreaterThanOrEqual(2);
+    }, 120_000);
 
-  it("should keep both reads where the store writes the array itself", async () => {
-    const body = await build(storeIntoArray, profile, "balanced");
-    expect(elementReads(body)).toBe(2);
-  }, 120_000);
+    it("should keep both reads where the store writes the array itself", async () => {
+      const body = await build(storeIntoArray, profile, goal);
+      expect(elementReads(body)).toBe(2);
+    }, 120_000);
 
-  it("should keep both reads under an installed handler", async () => {
-    const body = await build(installedHandler, profile, "balanced");
-    expect(elementReads(body)).toBe(2);
-  }, 120_000);
+    it("should keep both reads under an installed handler", async () => {
+      const body = await build(installedHandler, profile, goal);
+      expect(elementReads(body)).toBe(2);
+    }, 120_000);
 
-  it("should keep both reads where a call stands between them", async () => {
-    const body = await build(callBetweenReads, profile, "balanced");
-    expect(elementReads(body)).toBe(2);
-  }, 120_000);
+    it("should keep both reads where a call stands between them", async () => {
+      const body = await build(callBetweenReads, profile, goal);
+      expect(elementReads(body)).toBe(2);
+    }, 120_000);
+  });
 });

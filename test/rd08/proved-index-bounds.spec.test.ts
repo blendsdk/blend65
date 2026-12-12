@@ -189,10 +189,9 @@ loop:
 });
 
 describe.each(optimizing)("proved indices with bounds enabled in %s mode", (mode) => {
-  it("should remove the repeated check across a call without increasing the PRG", async () => {
+  it("should select the repeated-check form allowed by the optimization goal", async () => {
     const source = guardedSource();
     const checked = await build(source, mode);
-    const unchecked = await build(source, mode, false);
     const main = linkedRoutine(checked, "main");
     const touch = linkedRoutine(checked, "touch");
     const shown = main.lines.join("\n");
@@ -200,31 +199,55 @@ describe.each(optimizing)("proved indices with bounds enabled in %s mode", (mode
     const call = main.decoded.findIndex(
       ({ instruction }) => instruction.mnemonic === "jsr" && instruction.address === touch.entry,
     );
-    expect(
-      main.decoded
-        .slice(call + 1)
-        .filter(
-          ({ instruction }) =>
-            ["cmp", "cpx", "cpy"].includes(instruction.mnemonic) && instruction.immediate === 8,
-        ),
-      `no repeated extent comparison after touch:\n${shown}`,
-    ).toEqual([]);
+    const repeatedChecks = main.decoded
+      .slice(call + 1)
+      .filter(
+        ({ instruction }) =>
+          ["cmp", "cpx", "cpy"].includes(instruction.mnemonic) && instruction.immediate === 8,
+      );
+    if (mode === "balanced") {
+      const direct = await build(source, "none");
+      expect(checked.prg).toEqual(direct.prg);
+      expect(
+        repeatedChecks,
+        `repeated direct extent comparison after touch:\n${shown}`,
+      ).not.toEqual([]);
+      return;
+    }
+    expect(repeatedChecks, `no repeated extent comparison after touch:\n${shown}`).toEqual([]);
     expectNoSafetyStop(checked, shown);
+    const unchecked = await build(source, mode, false);
     expect(checked.prg.length, `checked PRG costs no more:\n${shown}`).toBeLessThanOrEqual(
       unchecked.prg.length,
     );
   }, 180_000);
 
-  it("should prove a guarded ordinal shifted right by three is below eight", async () => {
+  it("should select the guarded shifted-index form allowed by the optimization goal", async () => {
     const artifacts = await build(guardedSource(true), mode);
     const main = linkedRoutine(artifacts, "main");
     const touch = linkedRoutine(artifacts, "touch");
     const shown = main.lines.join("\n");
-    expectNoSafetyStop(artifacts, shown);
     expect(calls(main, touch.entry), shown).toHaveLength(1);
     const call = main.decoded.findIndex(
       ({ instruction }) => instruction.mnemonic === "jsr" && instruction.address === touch.entry,
     );
+    if (mode === "balanced") {
+      // Unknown timing cannot justify replacing the feasible direct build.
+      const reference = await build(guardedSource(true), "none");
+      expect(artifacts.prg).toEqual(reference.prg);
+      const following = main.decoded.slice(call + 1).map(({ instruction }) => instruction);
+      expect(
+        following.some(
+          (instruction) =>
+            ["cmp", "cpx", "cpy"].includes(instruction.mnemonic) && instruction.immediate === 8,
+        ),
+        `direct post-call extent comparison:\n${shown}`,
+      ).toBe(true);
+      expect(transfersToStop(artifacts, following).length, shown).toBeGreaterThan(0);
+      expect(safetyEvidence(artifacts).stops.length, shown).toBeGreaterThan(0);
+      return;
+    }
+    expectNoSafetyStop(artifacts, shown);
     // Unsigned ordinal < 64 implies ordinal >> 3 <= 7. The call cannot write
     // this caller-owned local, so neither a fresh extent check nor an index
     // reload belongs between the call and its indexed delivery.
@@ -271,10 +294,17 @@ describe.each(optimizing)("proved indices with bounds enabled in %s mode", (mode
     ["narrowed word", "let c: byte = byte(seed); data[c] = 42;", 256, "word"],
     ["loop condition", "for (let i: word = 0; i < 8; i += 1) { data[i] = byte(i); }", 8, "byte"],
   ] as const)(
-    "should omit checks justified by the %s proof",
-    async (_name, body, extent, type) => {
-      const artifacts = await build(singleAccess(body, extent, type), mode);
+    "should select the %s bounds checks allowed by the optimization goal",
+    async (name, body, extent, type) => {
+      const source = singleAccess(body, extent, type);
+      const artifacts = await build(source, mode);
       const main = linkedRoutine(artifacts, "main");
+      if (mode === "balanced" && name !== "narrowed word") {
+        const direct = await build(source, "none");
+        expect(artifacts.prg).toEqual(direct.prg);
+        expect(safetyEvidence(artifacts).stops.length, main.lines.join("\n")).toBeGreaterThan(0);
+        return;
+      }
       expectNoSafetyStop(artifacts, main.lines.join("\n"));
     },
     180_000,

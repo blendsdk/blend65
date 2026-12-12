@@ -13,6 +13,7 @@ import {
   routineCycles,
 } from "./emitted-routine-support.js";
 import type { Decoded, Loop, StoredValue } from "./emitted-routine-support.js";
+import { isIndirectYStore } from "./word-update-support.js";
 
 /** The one selected target every witness and control below is built for. */
 const target = "c64-pal-prg-kernal-6581";
@@ -21,9 +22,8 @@ const target = "c64-pal-prg-kernal-6581";
  * Build a module that fills successive elements of an array held inside an object.
  *
  * The padding field in front of the array decides the displacement the generated
- * store has to carry, which is the point of these witnesses: the stored byte must
- * be loaded once whether the destination starts at the object's own home or well
- * inside it.
+ * store has to carry. In size mode the stored byte must be loaded once whether
+ * the destination starts at the object's own home or well inside it.
  */
 function sheetSource(padding: string, bound: number, rhs: string, globals = ""): string {
   return `module Game;
@@ -204,7 +204,7 @@ function expectAccumulatorWorkInLoop(
 }
 
 describe("invariant byte stores in finite counted loops", () => {
-  it.each(["balanced", "size"] as const)(
+  it.each(["size"] as const)(
     "loads the stored constant once before a displaced four-element fill in %s mode",
     async (mode) => {
       const source = sheetSource("byte", 4, "7");
@@ -230,7 +230,7 @@ describe("invariant byte stores in finite counted loops", () => {
 
   it("loads a byte global once before an eight-element fill", async () => {
     const source = sheetSource("byte[255]", 8, "value", valueGlobal(255));
-    const artifacts = await buildProfileSource(source, target, "balanced");
+    const artifacts = await buildProfileSource(source, target, "size");
 
     const { lines, decoded, labels } = owner(artifacts);
     const loop = innermostLoop(lines, decoded);
@@ -245,7 +245,7 @@ describe("invariant byte stores in finite counted loops", () => {
 
   it("loads a byte global once before a four-element fill", async () => {
     const source = sheetSource("byte[127]", 4, "value", valueGlobal(128));
-    const artifacts = await buildProfileSource(source, target, "balanced");
+    const artifacts = await buildProfileSource(source, target, "size");
 
     const { lines, decoded, labels } = owner(artifacts);
     const loop = innermostLoop(lines, decoded);
@@ -262,7 +262,7 @@ describe("invariant byte stores in finite counted loops", () => {
     // A destination that starts at its own home needs the same treatment: the
     // displacement decides the store's operand, never how often the stored
     // byte is read. The size and cycle figures follow from that one shape.
-    const artifacts = await buildProfileSource(arraySource(4, "rows[i] = 7;"), target, "balanced");
+    const artifacts = await buildProfileSource(arraySource(4, "rows[i] = 7;"), target, "size");
 
     const { lines, decoded, labels } = owner(artifacts);
     const loop = innermostLoop(lines, decoded);
@@ -408,13 +408,66 @@ function main(): void { setNMI(&handler); work(); restoreNMI(); }
     180_000,
   );
 
+  it.each([
+    {
+      label: "a displaced constant fill",
+      source: sheetSource("byte", 4, "7"),
+      literal: 7,
+    },
+    {
+      label: "an eight-element global fill",
+      source: sheetSource("byte[255]", 8, "value", valueGlobal(255)),
+      literal: undefined,
+    },
+    {
+      label: "a four-element global fill",
+      source: sheetSource("byte[127]", 4, "value", valueGlobal(128)),
+      literal: undefined,
+    },
+    {
+      label: "an undisplaced constant fill",
+      source: arraySource(4, "rows[i] = 7;"),
+      literal: 7,
+    },
+    {
+      label: "a single-trip constant fill",
+      source: arraySource(1, "rows[i] = 7;"),
+      literal: 7,
+    },
+  ])(
+    "retains the canonical direct loop for $label in balanced mode",
+    async ({ source, literal }) => {
+      const direct = await buildProfileSource(source, target, "none");
+      const balanced = await buildProfileSource(source, target, "balanced");
+      expect(balanced.costs.mode).toBe("balanced");
+      const expected = owner(direct);
+      const actual = owner(balanced);
+      expect(
+        expected.decoded.filter(({ instruction }) => isIndirectYStore(instruction)),
+        "the direct loop really uses an indirect element store",
+      ).toHaveLength(1);
+      expect(actual.decoded.map(({ instruction }) => instruction.text)).toEqual(
+        expected.decoded.map(({ instruction }) => instruction.text),
+      );
+      expectReadKeptInLoop(
+        actual.lines,
+        actual.decoded,
+        innermostLoop(actual.lines, actual.decoded),
+        literal === undefined
+          ? { kind: "global", address: globalAddress(actual.labels, "value") }
+          : { kind: "immediate", literal },
+      );
+    },
+    180_000,
+  );
+
   it("leaves a single-trip fill with only the read it already needs", async () => {
     // A loop that runs once has no repeated read to remove, so there is nothing
     // for a hoist to save: exactly one read of the stored byte and one store,
     // wherever the lowering decides to place them. Stated as that property
     // rather than as an artifact digest, because the shape a single trip lowers
     // to is free to change while the property holds.
-    const artifacts = await buildProfileSource(arraySource(1, "rows[i] = 7;"), target, "balanced");
+    const artifacts = await buildProfileSource(arraySource(1, "rows[i] = 7;"), target, "size");
 
     const { lines, decoded } = owner(artifacts);
     const emitted = `emitted as:\n${lines.join("\n")}`;

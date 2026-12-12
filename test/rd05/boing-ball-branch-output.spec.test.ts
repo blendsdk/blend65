@@ -12,14 +12,14 @@ import {
 } from "./profile-fixture.js";
 
 const TARGET = "c64-pal-prg-kernal-6581";
-const OPTIMIZED = ["balanced", "size", "speed"] as const;
+const OPTIMIZED = ["size", "speed"] as const;
 const STARTUP_SHA256 =
   "ee3e3456480b4a844d317e3d6d1792e4800be33f0a740410517bc955fdff2c9d";
 const NONE_PRG_SHA256 =
   "2cba40b864f8bc4b0db8cf5988850c06b06a3d27fa2bec9f063994b699f56cbd";
 const APPLICATION = 0x0980;
 
-type Mode = (typeof OPTIMIZED)[number] | "none";
+type Mode = (typeof OPTIMIZED)[number] | "none" | "balanced";
 
 /** Build and detach the artifacts before removing the test's owned workload copy. */
 async function build(mode: Mode) {
@@ -174,4 +174,20 @@ it.each(OPTIMIZED)(
 it("preserves the canonical bounds-off PRG", async () => {
   const { prg } = await build("none");
   expect(createHash("sha256").update(prg).digest("hex")).toBe(NONE_PRG_SHA256);
+}, 120_000);
+
+it("uses the canonical image and layout when balanced timing is unknown", async () => {
+  const { prg, costs } = await build("balanced");
+  expect(prg.length).toBe(7_169);
+  expect(prg.length - 2).toBe(7_167);
+  expect(createHash("sha256").update(prg).digest("hex")).toBe(NONE_PRG_SHA256);
+  const code = profileRecords(costs.entries).filter(
+    ({ component }) => component === "code",
+  );
+  expect(code.reduce((sum, entry) => sum + Number(entry.bytes), 0)).toBe(1_100);
+  const resources = profileRecords(profileRecord(costs.totals).resources);
+  expect(resources.find(({ id }) => id === "residentRam")?.value).toBe(7_238);
+  expect(resources.find(({ id }) => id === "zeroPage")?.value).toBe(0);
+  expect(resources.find(({ id }) => id === "hardwareStack")?.value).toBe(1);
+  expect(resources.find(({ id }) => id === "scratch")?.value).toBe(0);
 }, 120_000);

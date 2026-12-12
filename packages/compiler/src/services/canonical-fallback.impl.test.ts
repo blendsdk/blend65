@@ -46,13 +46,12 @@ async function decision(source: string, optimization: "size" | "balanced" | "spe
 }
 
 describe("authenticated canonical fallback", () => {
-  it.each(["size", "balanced", "speed"] as const)(
+  const indirectStore = "module Game;function main():void{poke(peekw($C110),42);}";
+
+  it.each(["size", "speed"] as const)(
     "should publish exact canonical reuse only after every transformed %s recipe rejects",
     async (mode) => {
-      const selected = await decision(
-        "module Game;function main():void{poke(peekw($C110),42);}",
-        mode,
-      );
+      const selected = await decision(indirectStore, mode);
       expect(selected.selectedCandidateId).toMatch(/:canonical$/u);
       const candidates = selected.candidates;
       if (!Array.isArray(candidates)) throw new Error("Expected candidate evidence");
@@ -66,6 +65,22 @@ describe("authenticated canonical fallback", () => {
     },
     30_000,
   );
+
+  it("compares authenticated canonical reuse against the feasible direct baseline in balanced", async () => {
+    const selected = await decision(indirectStore, "balanced");
+    expect(selected.baselineCandidateId).toMatch(/:none$/u);
+    expect(selected.selectedCandidateId).toMatch(/:canonical$/u);
+    const candidates = selected.candidates;
+    if (!Array.isArray(candidates)) throw new Error("Expected candidate evidence");
+    const feasible = candidates
+      .map(record)
+      .filter((candidate) => record(candidate.feasibility).kind === "feasible");
+    expect(feasible.map(({ id }) => id)).toEqual([
+      selected.selectedCandidateId,
+      selected.baselineCandidateId,
+    ]);
+    for (const candidate of feasible) expect(record(candidate.feasibility).vector).toBeDefined();
+  });
 
   it("should not admit a canonical fallback when a transformed recipe is feasible", async () => {
     const selected = await decision("module Game;function main():void{}", "size");

@@ -125,52 +125,77 @@ function stagedPairs(body: readonly string[]): readonly string[] {
 
 describe.each(sourceLibraryProfiles)("a next call that delegates its opening on %s", (profile) => {
   it("should deliver directly where the next callee is a wrapper", async () => {
-    const body = await build(nextCalleeIsWrapper, profile, "balanced");
+    const body = await build(nextCalleeIsWrapper, profile, "size");
     expect(delivery(body)).toBe("sta b65_Game_answer_");
     expect(stagedPairs(body)).toEqual([]);
   }, 120_000);
 
   it("should deliver directly through a chain of wrappers", async () => {
-    const body = await build(nextCalleeIsWrapperChain, profile, "balanced");
+    const body = await build(nextCalleeIsWrapperChain, profile, "size");
     expect(delivery(body)).toBe("sta b65_Game_answer_");
     expect(stagedPairs(body)).toEqual([]);
   }, 120_000);
 
-  it("should deliver directly at every optimized goal", async () => {
-    for (const goal of ["speed", "size"] as const) {
-      const body = await build(nextCalleeIsWrapper, profile, goal);
-      expect(delivery(body)).toBe("sta b65_Game_answer_");
-      expect(stagedPairs(body)).toEqual([]);
-    }
+  it("should deliver directly in speed mode", async () => {
+    const body = await build(nextCalleeIsWrapper, profile, "speed");
+    expect(delivery(body)).toBe("sta b65_Game_answer_");
+    expect(stagedPairs(body)).toEqual([]);
   }, 120_000);
 
   it("should deliver directly with bounds checks enabled", async () => {
-    const body = await build(nextCalleeIsWrapper, profile, "balanced", { boundsCheck: true });
+    const body = await build(nextCalleeIsWrapper, profile, "size", { boundsCheck: true });
     expect(delivery(body)).toBe("sta b65_Game_answer_");
     expect(stagedPairs(body)).toEqual([]);
   }, 120_000);
 
-  it("should keep the canonical reference staging the result", async () => {
-    const body = await build(nextCalleeIsWrapper, profile, "none");
-    const delivered = delivery(body);
-    expect(delivered).toMatch(/^sta \$[0-9a-f]+$/u);
-    expect(stagedPairs(body)).toEqual([delivered.slice(4)]);
-  }, 120_000);
+  it.each([
+    ["one wrapper", nextCalleeIsWrapper, {}],
+    ["a chain of wrappers", nextCalleeIsWrapperChain, {}],
+    ["bounds checks enabled", nextCalleeIsWrapper, { boundsCheck: true }],
+  ] as const)(
+    "should keep canonical result staging in balanced mode for %s",
+    async (_case, source, options) => {
+      const [canonical, balanced] = await Promise.all([
+        build(source, profile, "none", options),
+        build(source, profile, "balanced", options),
+      ]);
+      const delivered = delivery(canonical);
+      expect(delivered).toMatch(/^sta \$[0-9a-f]+$/u);
+      const pairs = stagedPairs(canonical);
+      expect(pairs).toEqual([delivered.slice(4)]);
+      expect(delivery(balanced)).toBe(delivered);
+      expect(stagedPairs(balanced)).toEqual(pairs);
+    },
+    120_000,
+  );
 
-  it("should keep the staging home where the chain reaches a status save", async () => {
-    const body = await build(wrapperInnerSavesStatus, profile, "balanced");
-    expect(delivery(body)).toMatch(/^sta \$[0-9a-f]+$/u);
-    expect(stagedPairs(body)).toHaveLength(1);
-  }, 120_000);
+  it.each(["balanced", "size"] as const)(
+    "should keep the staging home where the chain reaches a status save in %s mode",
+    async (goal) => {
+      const body = await build(wrapperInnerSavesStatus, profile, goal);
+      expect(delivery(body)).toMatch(/^sta \$[0-9a-f]+$/u);
+      expect(stagedPairs(body)).toHaveLength(1);
+    },
+    120_000,
+  );
 
   // The wrapper's call is in tail position, so it leaves through its callee;
   // the delivery above still follows the chain to `inner`'s opening load.
   it("should leave the wrapper through its callee", async () => {
-    const body = await build(nextCalleeIsWrapper, profile, "balanced", {
+    const body = await build(nextCalleeIsWrapper, profile, "size", {
       routine: "wrap",
       allowEmpty: true,
     });
     // The wrapper leaves by a jump to its callee, or holds nothing and falls into it.
     expect(body).toEqual([expect.stringMatching(/^(jmp|falls into) b65_Game_inner_$/u)]);
+  }, 120_000);
+
+  it("should keep the wrapper's canonical call and return in balanced mode", async () => {
+    const [canonical, balanced] = await Promise.all([
+      build(nextCalleeIsWrapper, profile, "none", { routine: "wrap" }),
+      build(nextCalleeIsWrapper, profile, "balanced", { routine: "wrap" }),
+    ]);
+    expect(canonical).toEqual(["jsr b65_Game_inner_", "rts"]);
+    expect(balanced).toEqual(canonical);
   }, 120_000);
 });

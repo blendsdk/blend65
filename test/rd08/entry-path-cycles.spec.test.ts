@@ -90,7 +90,7 @@ function checkVector(
 it.each(["none", "size", "balanced", "speed"] as const)(
   "publishes the cost of the linked counted program in %s",
   async (mode) => {
-    const original = mode === "none";
+    const original = mode === "none" || mode === "balanced";
     const { prg, costs } = await buildProfileSource(SOURCE, PROFILE, mode);
     expect(prg.length).toBe(original ? 200 : 121);
     expect(prg.toString("hex")).toBe(original ? ORIGINAL : OPTIMIZED);
@@ -105,11 +105,12 @@ it.each(["none", "size", "balanced", "speed"] as const)(
     const entry = profileRecord(entries[0]);
     expect(entry).toMatchObject({ kind: "cycles", pathId: PATH });
     const cycles = profileRecord(entry.cycles);
+    if (mode === "balanced") expect(cycles.kind).toBe("unknown");
     checkClocks(cycles, original);
     checkVector(profileRecord(costs.totals), cycles, original);
 
     const decisions = profileRecords(costs.decisions);
-    if (original) {
+    if (mode === "none") {
       expect(decisions).toEqual([]);
       return;
     }
@@ -127,7 +128,26 @@ it.each(["none", "size", "balanced", "speed"] as const)(
     expect(selected).toHaveLength(1);
     const feasibility = profileRecord(profileRecord(selected[0]).feasibility);
     expect(feasibility.kind).toBe("feasible");
-    checkVector(profileRecord(feasibility.vector), cycles, false);
+    checkVector(profileRecord(feasibility.vector), cycles, original);
+    if (mode === "balanced") {
+      expect(decision.baselineCandidateId).toBe(decision.selectedCandidateId);
+      expect(decision.tieBreak).toEqual({ kind: "none" });
+      expect(decision.incomparableComponents).toContain(`T:${PATH}`);
+
+      // Unknown timing cannot win or tie, even when a smaller competitor has a bound.
+      const competitor = profileRecords(decision.candidates).find((candidate) => {
+        const feasible = profileRecord(candidate.feasibility);
+        return feasible.kind === "feasible" && profileRecord(feasible.vector).programBytes === 119;
+      });
+      expect(competitor, "the feasible optimized competitor remains published").toBeDefined();
+      const competitorVector = profileRecord(profileRecord(competitor?.feasibility).vector);
+      const competitorPaths = profileRecords(competitorVector.pathCycles);
+      expect(competitorPaths).toHaveLength(1);
+      const competitorCycles = profileRecord(competitorPaths[0]?.cycles);
+      expect(competitorCycles).toEqual({ kind: "range", minimum: 246, maximum: 248 });
+      checkClocks(competitorCycles, false);
+      checkVector(competitorVector, competitorCycles, false);
+    }
   },
   30_000,
 );

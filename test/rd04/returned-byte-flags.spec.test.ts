@@ -130,53 +130,67 @@ function afterTheCall(body: readonly string[]): readonly string[] {
 
 describe.each(sourceLibraryProfiles)("a returned byte tested by its caller on %s", (profile) => {
   it("should branch straight on the flags the callee settled", async () => {
-    const body = await build(maskedReturned, profile, "balanced");
+    const body = await build(maskedReturned, profile, "size");
     expect(afterTheCall(body)).toEqual([]);
   }, 120_000);
 
   it("should branch straight where the callee returns a plain load", async () => {
-    const body = await build(loadReturned, profile, "balanced");
+    const body = await build(loadReturned, profile, "size");
     expect(afterTheCall(body)).toEqual([]);
   }, 120_000);
 
   it("should branch straight where every exit settles the flags", async () => {
-    const body = await build(twoExitsAgree, profile, "balanced");
+    const body = await build(twoExitsAgree, profile, "size");
     expect(afterTheCall(body)).toEqual([]);
   }, 120_000);
 
-  it("should branch straight at every optimized goal", async () => {
-    for (const goal of ["speed", "size"] as const) {
-      const body = await build(maskedReturned, profile, goal);
-      expect(afterTheCall(body)).toEqual([]);
-    }
+  it("should branch straight in speed mode", async () => {
+    const body = await build(maskedReturned, profile, "speed");
+    expect(afterTheCall(body)).toEqual([]);
   }, 120_000);
 
   it("should branch straight with bounds checks enabled", async () => {
-    const body = await build(maskedReturned, profile, "balanced", { boundsCheck: true });
+    const body = await build(maskedReturned, profile, "size", { boundsCheck: true });
     expect(afterTheCall(body)).toEqual([]);
   }, 120_000);
 
-  it("should keep the canonical reference staging the returned byte", async () => {
-    const body = await build(maskedReturned, profile, "none");
-    expect(afterTheCall(body)).toEqual([
-      expect.stringMatching(/^sta \$[0-9a-f]+$/u),
-      expect.stringMatching(/^lda \$[0-9a-f]+$/u),
-    ]);
-  }, 120_000);
+  it.each([
+    ["a masked return", maskedReturned, {}],
+    ["a plain load", loadReturned, {}],
+    ["two exits that settle the flags", twoExitsAgree, {}],
+    ["bounds checks enabled", maskedReturned, { boundsCheck: true }],
+  ] as const)(
+    "should keep canonical returned-byte staging in balanced mode for %s",
+    async (_case, source, options) => {
+      const [canonical, balanced] = await Promise.all([
+        build(source, profile, "none", options),
+        build(source, profile, "balanced", options),
+      ]);
+      const staged = afterTheCall(canonical);
+      expect(staged).toEqual([
+        expect.stringMatching(/^sta \$[0-9a-f]+$/u),
+        expect.stringMatching(/^lda \$[0-9a-f]+$/u),
+      ]);
+      expect(afterTheCall(balanced)).toEqual(staged);
+    },
+    120_000,
+  );
 
-  it("should keep the reload where the returned byte leaves a loop", async () => {
-    const body = await build(shiftReturned, profile, "balanced");
-    expect(afterTheCall(body)).toEqual([
-      expect.stringMatching(/^sta \$[0-9a-f]+$/u),
-      expect.stringMatching(/^lda \$[0-9a-f]+$/u),
-    ]);
-  }, 120_000);
+  describe.each(["balanced", "size"] as const)("with %s optimization", (goal) => {
+    it("should keep the reload where the returned byte leaves a loop", async () => {
+      const body = await build(shiftReturned, profile, goal);
+      expect(afterTheCall(body)).toEqual([
+        expect.stringMatching(/^sta \$[0-9a-f]+$/u),
+        expect.stringMatching(/^lda \$[0-9a-f]+$/u),
+      ]);
+    }, 120_000);
 
-  it("should keep the reload where one exit settles nothing", async () => {
-    const body = await build(twoExitsDisagree, profile, "balanced");
-    expect(afterTheCall(body)).toEqual([
-      expect.stringMatching(/^sta \$[0-9a-f]+$/u),
-      expect.stringMatching(/^lda \$[0-9a-f]+$/u),
-    ]);
-  }, 120_000);
+    it("should keep the reload where one exit settles nothing", async () => {
+      const body = await build(twoExitsDisagree, profile, goal);
+      expect(afterTheCall(body)).toEqual([
+        expect.stringMatching(/^sta \$[0-9a-f]+$/u),
+        expect.stringMatching(/^lda \$[0-9a-f]+$/u),
+      ]);
+    }, 120_000);
+  });
 });

@@ -4,11 +4,15 @@ import {
   expectLibraryAccounting,
   libraryBytes,
   libraryEntry,
+  libraryFunctionBytes,
+  libraryStartup,
 } from "../rd05/source-library-fixture.js";
 
 const PROFILE = "c64-pal-prg-kernal-6581";
 const MARSHAL_BYTES = 16;
 const RECEIVER_BYTES = 18;
+const BALANCED_MARSHAL_BYTES = 21;
+const BALANCED_RECEIVER_BYTES = 21;
 
 /** The receiver saves the incoming status before observing either argument. */
 const SOURCE = `
@@ -37,7 +41,7 @@ function absolute(opcode: number, address: number): number[] {
 }
 
 describe("late argument delivery to a status-reading receiver", () => {
-  it.each(["size", "speed", "balanced"] as const)(
+  it.each(["size", "speed"] as const)(
     "%s keeps the second argument's N and Z live through entry PHP",
     async (optimization) => {
       const artifacts = await buildProfileSource(SOURCE, PROFILE, optimization);
@@ -100,4 +104,77 @@ describe("late argument delivery to a status-reading receiver", () => {
       ]);
     },
   );
+
+  it("balanced delivers to RAM without changing the status observed by entry PHP", async () => {
+    const artifacts = await buildProfileSource(SOURCE, PROFILE, "balanced");
+    expectLibraryAccounting(artifacts);
+    const mainName = "src/game.blend::Game.main";
+    const main = libraryEntry(artifacts, mainName);
+    const deliver = libraryEntry(artifacts, "src/game.blend::Game.deliver");
+    const restore = libraryStartup(artifacts, "startup.restore");
+
+    // Locate the call in main's own range, regardless of where the receiver is placed.
+    const caller = libraryFunctionBytes(artifacts, mainName);
+    expect(libraryBytes(artifacts, main, caller.length)).toEqual(caller);
+    const jumpToRestore = absolute(0x4c, restore);
+    const endsWithJump = jumpToRestore.every(
+      (byte, offset) => caller.at(offset - jumpToRestore.length) === byte,
+    );
+    const marshalEnd = caller.length - (endsWithJump ? jumpToRestore.length : 0);
+    expect(marshalEnd).toBeGreaterThan(BALANCED_MARSHAL_BYTES);
+    const marshal = caller.slice(marshalEnd - BALANCED_MARSHAL_BYTES, marshalEnd);
+    const receiver = libraryBytes(artifacts, deliver, BALANCED_RECEIVER_BYTES);
+
+    // Read the stage addresses from marshaling and the formal addresses from the receiver loads.
+    const marshalOperands = new DataView(Uint8Array.from(marshal).buffer);
+    const receiverOperands = new DataView(Uint8Array.from(receiver).buffer);
+    const secondStage = marshalOperands.getUint16(4, true);
+    const firstStage = marshalOperands.getUint16(7, true);
+    const firstFormal = receiverOperands.getUint16(8, true);
+    const secondFormal = receiverOperands.getUint16(14, true);
+
+    // The last LDA sets N and Z. Both STA and JSR preserve them on the way to PHP.
+    expect(marshal, "main delivers the last stage through a real JSR").toEqual([
+      ...absolute(0xad, 0xc102),
+      ...absolute(0x8d, secondStage),
+      ...absolute(0xad, firstStage),
+      ...absolute(0x8d, firstFormal),
+      ...absolute(0xad, secondStage),
+      ...absolute(0x8d, secondFormal),
+      ...absolute(0x20, deliver),
+    ]);
+    expect(receiver).toEqual([
+      0x08,
+      ...absolute(0xad, 0x01f6),
+      ...absolute(0x8d, 0xc122),
+      ...absolute(0xad, firstFormal),
+      ...absolute(0x8d, 0xc120),
+      ...absolute(0xad, secondFormal),
+      ...absolute(0x8d, 0xc121),
+      0x28,
+      0x60,
+    ]);
+
+    // RTS resumes at restoration itself or at a direct jump to its published label.
+    const resume = main + marshalEnd;
+    if (resume !== restore) {
+      expect(libraryBytes(artifacts, resume, jumpToRestore.length)).toEqual(jumpToRestore);
+    }
+
+    const homes = [firstStage, secondStage, firstFormal, secondFormal];
+    expect(new Set(homes).size).toBe(homes.length);
+    for (const home of homes) {
+      const ordinaryRam = (home >= 0x0200 && home < 0xa000) || (home >= 0xc000 && home < 0xd000);
+      expect(ordinaryRam).toBe(true);
+      expect([0xc100, 0xc102, 0xc120, 0xc121, 0xc122]).not.toContain(home);
+      expect(home < main || home >= main + caller.length).toBe(true);
+      expect(home < deliver || home >= deliver + BALANCED_RECEIVER_BYTES).toBe(true);
+    }
+  });
+
+  it("balanced emits the same full PRG as none for this call", async () => {
+    const balanced = await buildProfileSource(SOURCE, PROFILE, "balanced");
+    const none = await buildProfileSource(SOURCE, PROFILE, "none");
+    expect(balanced.prg).toEqual(none.prg);
+  });
 });

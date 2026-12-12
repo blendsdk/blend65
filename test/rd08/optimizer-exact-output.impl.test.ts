@@ -36,18 +36,33 @@ describe("measured optimizer output identity", () => {
     );
   }, 180_000);
 
-  it("selects the size-quality baseline in balanced and speed", async () => {
-    const saved = await fixture("input-saved-caller.blend");
-    for (const mode of ["balanced", "speed"] as const) {
-      const artifacts = await buildProfileSource(saved, PROFILE, mode);
-      expect(artifacts.prg.length - 2, `saved ${mode} payload`).toBe(701);
-    }
-    const acquisition = await fixture("input-caller.blend");
-    for (const mode of ["balanced", "speed"] as const) {
-      const artifacts = await buildProfileSource(acquisition, PROFILE, mode);
-      expect(artifacts.prg.length - 2, `acquisition ${mode} payload`).toBe(935);
-    }
-  }, 600_000);
+  it.each([
+    {
+      label: "saved",
+      sourceFile: "input-saved-caller.blend",
+      balancedBytes: 2159,
+      balancedSha256: "f40c0fa82e77b7ab74fc932d8267d84934724851be65170c71282f757271f6e6",
+      speedBytes: 701,
+    },
+    {
+      label: "acquisition",
+      sourceFile: "input-caller.blend",
+      balancedBytes: 2386,
+      balancedSha256: "f1a80e5f9254604d27fcdedf81f0e43ab9995cf37e8c83d8fe91b04f633a84ba",
+      speedBytes: 935,
+    },
+  ])(
+    "keeps the direct fallback and speed output for $label",
+    async ({ sourceFile, balancedBytes, balancedSha256, speedBytes }) => {
+      const source = await fixture(sourceFile);
+      const balanced = await buildProfileSource(source, PROFILE, "balanced");
+      expect(balanced.prg.length - 2, "balanced payload").toBe(balancedBytes);
+      expect(digest(balanced.prg), "balanced PRG").toBe(balancedSha256);
+      const speed = await buildProfileSource(source, PROFILE, "speed");
+      expect(speed.prg.length - 2, "speed payload").toBe(speedBytes);
+    },
+    600_000,
+  );
 
   it("pins the acquisition size artifact byte-for-byte", async () => {
     const source = await fixture("input-caller.blend");

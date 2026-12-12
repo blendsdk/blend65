@@ -6,11 +6,13 @@ import { describe, expect, it } from "vitest";
 import { profileRecord, profileRecords, readProfileArtifacts } from "../rd05/profile-fixture.js";
 import { sourceLibraryProfiles } from "../rd05/source-library-fixture.js";
 
-/** The modes whose existing candidate policies must remain unchanged. */
+/** The direct mode and the three modes that report a candidate decision. */
 type Optimization = "none" | "size" | "balanced" | "speed";
 
 /** Actual public artifacts belonging to one successful generation. */
 type Artifacts = Awaited<ReturnType<typeof readProfileArtifacts>>;
+
+const policyProfile = "c64-pal-prg-kernal-6581";
 
 /** Nest every push before its matching pull to reach exactly 188 source bytes. */
 function pressureSource(): string {
@@ -135,27 +137,53 @@ describe("stored-status startup whole-artifact resource bounds", () => {
   }
 
   for (const mode of ["size", "balanced", "speed"] as const) {
-    it(`keeps the established ${mode} candidate policy`, async () => {
-      await withArtifacts("c64-pal-prg-kernal-6581", mode, async (artifacts) => {
+    it(`reports the ${mode} candidates without optimizing to stored status`, async () => {
+      await withArtifacts(policyProfile, mode, async (artifacts) => {
         const decisions = profileRecords(artifacts.costs.decisions);
         expect(decisions).toHaveLength(1);
         const decision = decisions[0]!;
         expect(decision.mode).toBe(mode);
+        const { selectedCandidateId } = decision;
+        if (typeof selectedCandidateId !== "string") {
+          throw new TypeError("Missing selected candidate ID.");
+        }
         const candidates = profileRecords(decision.candidates);
-        expect(candidates.length).toBeGreaterThan(0);
-        for (const candidate of candidates) {
+        expect(candidates.some((row) => row.id === selectedCandidateId)).toBe(true);
+
+        let optimizedCandidates = candidates;
+        if (mode === "balanced") {
+          const { baselineCandidateId } = decision;
+          if (typeof baselineCandidateId !== "string") {
+            throw new TypeError("Missing balanced baseline candidate ID.");
+          }
+          expect(baselineCandidateId).toMatch(/:none$/u);
+          const baseline = candidates.filter(({ id }) => id === baselineCandidateId);
+          expect(baseline).toHaveLength(1);
+          optimizedCandidates = candidates.filter(({ id }) => id !== baselineCandidateId);
+
+          // Measure the direct build instead of trusting reported fallback costs.
+          await withArtifacts(policyProfile, "none", async (direct) => {
+            const { programBytes, resources, pathCycles } = profileRecord(direct.costs.totals);
+            const feasibility = profileRecord(baseline[0]?.feasibility);
+            expect(feasibility.kind).toBe("feasible");
+            expect(feasibility.vector).toStrictEqual({ programBytes, resources, pathCycles });
+            if (selectedCandidateId === baselineCandidateId) {
+              expect(artifacts.prg).toEqual(direct.prg);
+            }
+          });
+        }
+
+        expect(optimizedCandidates.length).toBeGreaterThan(0);
+        for (const candidate of optimizedCandidates) {
           expect(typeof candidate.id).toBe("string");
           if (typeof candidate.id !== "string") throw new TypeError("Missing candidate ID.");
           expect(candidate.id.endsWith(":compact-stored")).toBe(false);
           expect(candidate.id).toMatch(/:(?:full|compact-unrolled|compact-looped)$/u);
         }
-        expect(typeof decision.selectedCandidateId).toBe("string");
-        if (typeof decision.selectedCandidateId !== "string") {
-          throw new TypeError("Missing selected candidate ID.");
+        if (mode !== "balanced" || selectedCandidateId !== decision.baselineCandidateId) {
+          expect(selectedCandidateId.endsWith(":compact-stored")).toBe(false);
+          expect(selectedCandidateId).toMatch(/:(?:full|compact-unrolled|compact-looped)$/u);
         }
-        expect(decision.selectedCandidateId.endsWith(":compact-stored")).toBe(false);
-        expect(decision.selectedCandidateId).toMatch(/:(?:full|compact-unrolled|compact-looped)$/u);
-        expect(candidates.some((row) => row.id === decision.selectedCandidateId)).toBe(true);
       });
     }, 120_000);
   }

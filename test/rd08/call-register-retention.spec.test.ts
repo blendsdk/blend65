@@ -1,7 +1,8 @@
 /**
- * A caller's byte index can enter an untouched register before a direct call.
- * A direct or transitive clobber, or a function-value call, instead requires
- * re-establishing that index after the call. Local debugger homes are allowed.
+ * Size mode can move a caller's byte index into an untouched register before
+ * a direct call. Balanced mode keeps the canonical reload for these callers.
+ * A direct or transitive clobber, or a function-value call, requires
+ * re-establishing the index after the call. Local debugger homes are allowed.
  */
 import { describe, expect, it } from "vitest";
 import { buildProfileSource } from "../rd05/profile-fixture.js";
@@ -108,12 +109,35 @@ function reloadsIndex(instructions: readonly Instruction[], register: "x" | "y")
 
 describe.each(optimizing)("call-surviving index registers in %s mode", (mode) => {
   it.each(["leaf", "wrapper"] as const)(
-    "should transfer the byte before an untouched-register %s call",
+    "should use the selected mode's index handling for an untouched-register %s call",
     async (kind) => {
       const artifacts = await buildProfileSource(source(kind), target, mode);
       const { instructions, call, store, shown, register } = delivery(artifacts);
       const touch = linkedRoutine(artifacts, "touch");
       expect(instructions[call]!.address, shown).toBe(touch.entry);
+
+      if (mode === "balanced") {
+        const reference = await buildProfileSource(source(kind), target, "none");
+        const canonical = delivery(reference);
+        const window = instructions.slice(call + 1, store + 1);
+        const canonicalWindow = canonical.instructions.slice(
+          canonical.call + 1,
+          canonical.store + 1,
+        );
+        expect(reloadsIndex(canonicalWindow, canonical.register), canonical.shown).toBe(true);
+        expect(reloadsIndex(window, register), shown).toBe(true);
+        // Compare the reload and store forms without depending on their linked addresses.
+        const forms = (instructions: readonly Instruction[]) =>
+          instructions.map(({ mnemonic, mode, index, immediate }) => ({
+            mnemonic,
+            mode,
+            index,
+            immediate,
+          }));
+        expect(forms(window), shown).toEqual(forms(canonicalWindow));
+        return;
+      }
+
       let transfer = call - 1;
       const beforeCall = instructions[transfer];
       // A debugger home may be committed on either side of the transfer.

@@ -52,7 +52,7 @@ export function main(): void {
 }
 
 /** Read artifacts from the exact successful build; source or setup failures are not cost evidence. */
-async function buildArtifacts(declaration: string, mode: Mode): Promise<Artifacts> {
+async function buildArtifacts(declaration: string, mode: Mode | "none"): Promise<Artifacts> {
   return withProfileProject(sourceWithInput(declaration), target, async (project) => {
     const built = await buildProject({
       project,
@@ -252,25 +252,42 @@ function expectMainLoop(main: Cia2CodeSlice, row: number, observed: number): voi
   }
 }
 
-// A volatile word read must execute in order on every lap; the selected lookup
-// must fit the direct indexed leaf budget without changing the source contract.
+// The compact lookup must meet its leaf budget and still read the volatile word
+// in order on every lap.
+for (const { name, declaration } of positiveCases) {
+  it(`emits the compact direct row loop in size mode with ${name}`, async () => {
+    const artifacts = await buildArtifacts(declaration, "size");
+    const { selectedCandidateId } = wholeProgramDecision(artifacts, "size");
+    expect.soft(fullSelection.test(selectedCandidateId), selectedCandidateId).toBe(true);
+    expect
+      .soft(artifacts.prg.length, "serialized PRG bytes, including load word")
+      .toBeLessThanOrEqual(683);
+
+    const row = emittedBody(artifacts, "row");
+    expectRowLeaf(row);
+    const observed = emittedBody(artifacts, "observed");
+    expectMainLoop(emittedBody(artifacts, "main"), row.start, observed.start);
+  }, 120_000);
+
+  it(`retains the direct output in balanced mode with ${name}`, async () => {
+    const artifacts = await buildArtifacts(declaration, "balanced");
+    const direct = await buildArtifacts(declaration, "none");
+    const { decision, selectedCandidateId } = wholeProgramDecision(artifacts, "balanced");
+    expect(selectedCandidateId).toBe(decision.baselineCandidateId);
+    expect(selectedCandidateId).toMatch(/:none$/u);
+    const baseline = profileRecords(decision.candidates).filter(
+      ({ id }) => id === selectedCandidateId,
+    );
+    expect(baseline).toHaveLength(1);
+    const feasibility = profileRecord(baseline[0]?.feasibility);
+    const { programBytes, resources, pathCycles } = profileRecord(direct.costs.totals);
+    expect(feasibility.kind).toBe("feasible");
+    expect(feasibility.vector).toStrictEqual({ programBytes, resources, pathCycles });
+    expect(artifacts.prg).toEqual(direct.prg);
+  }, 120_000);
+}
+
 for (const mode of modes) {
-  for (const { name, declaration } of positiveCases) {
-    it(`emits the compact direct row loop in ${mode} mode with ${name}`, async () => {
-      const artifacts = await buildArtifacts(declaration, mode);
-      const { selectedCandidateId } = wholeProgramDecision(artifacts, mode);
-      expect.soft(fullSelection.test(selectedCandidateId), selectedCandidateId).toBe(true);
-      expect
-        .soft(artifacts.prg.length, "serialized PRG bytes, including load word")
-        .toBeLessThanOrEqual(683);
-
-      const row = emittedBody(artifacts, "row");
-      expectRowLeaf(row);
-      const observed = emittedBody(artifacts, "observed");
-      expectMainLoop(emittedBody(artifacts, "main"), row.start, observed.start);
-    }, 120_000);
-  }
-
   it(`builds but rejects the full construction in ${mode} mode when only the high byte is owned`, async () => {
     const artifacts = await buildArtifacts("place(at: $3201) let partial: byte;", mode);
     const { decision, selectedCandidateId } = wholeProgramDecision(artifacts, mode);

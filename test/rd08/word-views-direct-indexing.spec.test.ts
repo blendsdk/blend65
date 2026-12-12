@@ -1,7 +1,8 @@
 /**
- * Bounded word indices address ordinary byte arrays directly without narrowing
- * their source storage. Reusing the index byte as the value requires identical
- * storage; wider and unchecked indices retain their full address contribution.
+ * In size mode bounded word indices address byte arrays directly without
+ * narrowing their source storage. Balanced retains canonical pointer construction
+ * when direct-loop timing is unknown. Reusing an index byte as the value requires
+ * identical storage; wider and unchecked indices retain their full contribution.
  */
 import { describe, expect, it } from "vitest";
 import { buildProfileSource } from "../rd05/profile-fixture.js";
@@ -119,7 +120,7 @@ function windowCost(instructions: readonly Instruction[]): { bytes: number; cycl
   );
 }
 
-/** Preserve both pointer-byte construction and its indirect store in none mode. */
+/** Preserve both pointer-byte construction and its indirect store. */
 function expectPointerForm(view: RoutineView, base: number): void {
   const stores = view.decoded.filter(({ instruction }) => isIndirectYStore(instruction));
   expect(stores, "canonical indirect-indexed element store").toHaveLength(1);
@@ -146,12 +147,12 @@ function expectPointerForm(view: RoutineView, base: number): void {
         instruction.index === "y" &&
         instruction.address === base,
     ),
-    "none mode does not introduce direct absolute-Y indexing",
+    "the canonical pointer form has no direct absolute-Y indexing",
   ).toEqual([]);
 }
 
 describe("word views for direct byte-array indexing", () => {
-  it.each(["balanced", "size"] as const)(
+  it.each(["size"] as const)(
     "uses a direct nested-word store window within nine bytes and thirteen cycles in %s mode",
     async (mode) => {
       const artifacts = await buildProfileSource(nestedSource, target, mode);
@@ -174,7 +175,7 @@ describe("word views for direct byte-array indexing", () => {
     180_000,
   );
 
-  it.each(["balanced", "size"] as const)(
+  it.each(["size"] as const)(
     "reads a shared index/value byte once within seven bytes and eleven cycles in %s mode",
     async (mode) => {
       const artifacts = await buildProfileSource(scanSource(), target, mode);
@@ -194,6 +195,26 @@ describe("word views for direct byte-array indexing", () => {
     180_000,
   );
 
+  it.each([
+    { label: "nested counters", source: nestedSource, name: "main" },
+    { label: "a parameter-seeded counter", source: scanSource(), name: "scan" },
+  ])(
+    "retains canonical pointer construction for $label in balanced mode",
+    async ({ source, name }) => {
+      const direct = await buildProfileSource(source, target, "none");
+      const balanced = await buildProfileSource(source, target, "balanced");
+      expect(balanced.costs.mode).toBe("balanced");
+      const expected = namedRoutine(direct, name);
+      const actual = namedRoutine(balanced, name);
+      expectPointerForm(expected, globalAddress(expected.labels, "data"));
+      expectPointerForm(actual, globalAddress(actual.labels, "data"));
+      expect(actual.decoded.map(({ instruction }) => instruction.text)).toEqual(
+        expected.decoded.map(({ instruction }) => instruction.text),
+      );
+    },
+    180_000,
+  );
+
   it("loads the index and a different stored variable separately", async () => {
     const source = `module Game;
 let data: byte[8];
@@ -203,7 +224,13 @@ function scan(seed: word): void {
 }
 function main(): void { k = word(peek($D012)); scan(0); }
 `;
-    const artifacts = await buildProfileSource(source, target, "balanced");
+    const direct = await buildProfileSource(source, target, "none");
+    const balanced = await buildProfileSource(source, target, "balanced");
+    expect(balanced.prg).toEqual(direct.prg);
+    const directScan = namedRoutine(balanced, "scan");
+    expectPointerForm(directScan, globalAddress(directScan.labels, "data"));
+
+    const artifacts = await buildProfileSource(source, target, "size");
     const view = namedRoutine(artifacts, "scan");
     const step = wordStep(view);
     const store = directStore(view, globalAddress(view.labels, "data"));

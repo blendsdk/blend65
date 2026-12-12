@@ -1,17 +1,17 @@
 /**
- * The entry function continues into its sole void leaf.
+ * Size mode can continue from the entry function into its sole void leaf.
  *
  * The program entry has no caller to return to: its continuation is the
  * startup restoration. When the entry function ends by calling a void function
- * that nothing else calls, an optimized build may drop both the call and the
+ * that nothing else calls, size mode may drop both the call and the
  * entry function's own jump to the restoration. Control then continues into the
  * function and leaves it into the restoration. Every exit of that function must
  * reach the restoration, never a return that would skip it.
  *
  * A function called more than once must return after each call, so its calls
- * stay ordinary. The leaf's stores are unchanged either way, and the
- * unoptimized reference keeps the ordinary call followed by the jump to the
- * restoration.
+ * stay ordinary. The leaf's stores are unchanged either way. Balanced mode
+ * and the unoptimized reference keep the ordinary call followed by the jump
+ * to the restoration.
  *
  * These checks read the published assembly and labels. That the restoration
  * actually runs, and leaves the stack balanced, is left to emulator execution.
@@ -33,7 +33,7 @@ import {
 /** Selected NMOS C64 target. */
 const target = "c64-pal-prg-kernal-6581";
 
-/** Optimizing goals that may continue into the sole leaf. */
+/** Optimizing goals covered by the call and store checks. */
 const optimizing = ["balanced", "size"] as const;
 
 /** Build one witness for the selected target. */
@@ -66,13 +66,31 @@ function main(): void { ${callsFromMain === 1 ? "work();" : "work(); work();"} }
 
 describe("the entry function continues into its sole void leaf", () => {
   it.each(optimizing)(
-    "continues into the leaf and leaves it into the restoration in %s mode",
+    "uses the selected call form for the sole leaf and reaches restoration in %s mode",
     async (mode) => {
-      const restore = restorationLabel(await build(soleLeafSource(1), "none"));
+      const reference = await build(soleLeafSource(1), "none");
+      const restore = restorationLabel(reference);
       const artifacts = await build(soleLeafSource(1), mode);
       const main = linkedRoutine(artifacts, "main");
       const work = linkedRoutine(artifacts, "work");
       const restoration = labelAddress(main, restore);
+
+      if (mode === "balanced") {
+        const canonicalMain = linkedRoutine(reference, "main");
+        const canonicalWork = linkedRoutine(reference, "work");
+        expect(calls(main, work.entry), shown(main)).toHaveLength(1);
+        expect(
+          main.decoded.map(({ instruction }) => instruction.mnemonic),
+          shown(main),
+        ).toEqual(canonicalMain.decoded.map(({ instruction }) => instruction.mnemonic));
+        expect(
+          exits(work).map((exit) => exit.kind),
+          shown(work),
+        ).toEqual(exits(canonicalWork).map((exit) => exit.kind));
+        expectContinuation(main, restoration, []);
+        return;
+      }
+
       expect(
         calls(main, work.entry).map(({ instruction }) => instruction.text),
         `no call to the leaf:\n${shown(main)}`,

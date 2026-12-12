@@ -49,17 +49,25 @@ function main(): void { result = row(rows, word(seed)); }
 `;
 
 describe.each(optimizing)("known-object register indexing in %s mode", (mode) => {
-  it("should read the sole borrowed object in exactly five instructions", async () => {
+  it("should use the selected mode's sequence for the sole borrowed object", async () => {
     const artifacts = await buildProfileSource(borrowed, target, mode);
     const body = routineBody(artifacts.assembly, "row");
     const shown = body.join("\n");
-    expect(body, shown).toEqual([
+    const compactRead = [
       expect.stringMatching(/^lda (?:\$[0-9a-f]+|[A-Za-z_][\w]*)$/u),
       "and #$07",
       "tay",
       "lda b65_Game_rows_,y",
       "rts",
-    ]);
+    ];
+    if (mode === "balanced") {
+      const reference = await buildProfileSource(borrowed, target, "none");
+      expect(body, shown).toEqual(routineBody(reference.assembly, "row"));
+      expect(body, shown).not.toEqual(compactRead);
+      return;
+    }
+
+    expect(body, shown).toEqual(compactRead);
     const row = linkedRoutine(artifacts, "row");
     expect(row.decoded[0]!.instruction.mode, shown).toMatch(/^(zeroPage|absolute)$/u);
     expect(row.decoded[3]!.instruction.mode, shown).toBe("absoluteIndexed");

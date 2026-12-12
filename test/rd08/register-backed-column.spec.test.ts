@@ -280,7 +280,7 @@ function expectColumnDebug(
 }
 
 for (const boundsChecks of [false, true]) {
-  for (const optimization of ["balanced", "size", "speed"] as const) {
+  for (const optimization of ["size", "speed"] as const) {
     test(`${optimization}, bounds checks ${boundsChecks}: column stays in Y across touch`, async () => {
       const artifacts = await buildWitness(optimization, boundsChecks);
       const ranges = rows(artifacts.debug.ranges);
@@ -288,6 +288,13 @@ for (const boundsChecks of [false, true]) {
       expectColumnDebug(artifacts, ranges, window);
     });
   }
+
+  test(`balanced, bounds checks ${boundsChecks}: retains direct column storage without a proved timing win`, async () => {
+    const artifacts = await buildWitness("balanced", boundsChecks);
+    const reference = await buildWitness("none", boundsChecks);
+    expect(artifacts.prg).toEqual(reference.prg);
+    expect(createHash("sha256").update(artifacts.prg).digest("hex")).toBe(NONE_SHA256);
+  });
 
   test(`none, bounds checks ${boundsChecks}: preserves the canonical PRG`, async () => {
     const { prg } = await buildWitness("none", boundsChecks);

@@ -87,69 +87,83 @@ function routineText(assembly: string, name: string): string {
 
 // Serialized: a second emulator instance may not run alongside this one.
 describe.sequential("call and return linkage computes what the source says", () => {
-  it("delivers every result and leaves the stack where the program found it", async () => {
-    await withProfileProject(source, target, async (project) => {
-      const built = await buildProject({ project, optimization: "balanced" });
-      expect(built.kind, JSON.stringify(built.diagnostics)).toBe("success");
-      if (built.kind !== "success") throw new Error("Expected a complete build");
-      const artifacts = await readProfileArtifacts(built);
+  it.each(["balanced", "size"] as const)(
+    "delivers every result and restores the stack in %s mode",
+    async (optimization) => {
+      await withProfileProject(source, target, async (project) => {
+        const direct =
+          optimization === "balanced"
+            ? await buildProject({ project, optimization: "none" })
+            : undefined;
+        const built = await buildProject({ project, optimization });
+        expect(built.kind, JSON.stringify(built.diagnostics)).toBe("success");
+        if (built.kind !== "success") throw new Error("Expected a complete build");
+        const artifacts = await readProfileArtifacts(built);
 
-      // The constructions under test, confirmed before anything is executed:
-      // a program that kept its calls would compute the same values, and this
-      // oracle would then pass while testing none of them.
-      for (const name of ["touch", "outer", "drop"]) {
-        const text = routineText(artifacts.assembly, name);
-        expect(text, `${name} makes no call:\n${text}`).not.toMatch(/^\s+jsr/mu);
-        expect(text, `${name} leaves by a jump:\n${text}`).toMatch(/^\s+jmp\S*\s+b65_Game_/mu);
-      }
-      const calculate = routineText(artifacts.assembly, "calculate");
-      expect(calculate, `calculate makes no call:\n${calculate}`).not.toMatch(/^\s+jsr/mu);
-      // Only `next`'s own body: the startup restoration may be placed right after it.
-      const nextText = routineText(artifacts.assembly, "next");
-      const next = nextText.slice(0, nextText.search(/^\s+rts\s*$/mu));
-      expect(next, `next stores only its low byte:\n${nextText}`).toMatch(/^\s+tax\s*$/mu);
-      expect([...next.matchAll(/^\s+sta\b/gmu)], `next stores once:\n${nextText}`).toHaveLength(1);
+        if (direct !== undefined) {
+          if (direct.kind !== "success") throw new Error("Expected a complete direct build");
+          expect(artifacts.prg).toEqual((await readProfileArtifacts(direct)).prg);
+        } else {
+          // Confirm the optimized construction before running the shared runtime
+          // checks: the direct calls compute the same values.
+          for (const name of ["touch", "outer", "drop"]) {
+            const text = routineText(artifacts.assembly, name);
+            expect(text, `${name} makes no call:\n${text}`).not.toMatch(/^\s+jsr/mu);
+            expect(text, `${name} leaves by a jump:\n${text}`).toMatch(/^\s+jmp\S*\s+b65_Game_/mu);
+          }
+          const calculate = routineText(artifacts.assembly, "calculate");
+          expect(calculate, `calculate makes no call:\n${calculate}`).not.toMatch(/^\s+jsr/mu);
+          // Only `next`'s own body: restoration may be placed right after it.
+          const nextText = routineText(artifacts.assembly, "next");
+          const next = nextText.slice(0, nextText.search(/^\s+rts\s*$/mu));
+          expect(next, `next stores only its low byte:\n${nextText}`).toMatch(/^\s+tax\s*$/mu);
+          expect([...next.matchAll(/^\s+sta\b/gmu)], `next stores once:\n${nextText}`).toHaveLength(
+            1,
+          );
+        }
 
-      const labels = labelAddresses(artifacts.labels);
-      const mainEntry = functionEntry(artifacts.labels, "main");
-      const returnAddress = programReturnAddress(artifacts.labels);
-      const started = await startVice(
-        join(built.generation.directory, built.generation.primaryArtifact),
-      );
-      if ("kind" in started) throw new Error(`VICE qualification is Unknown: ${started.reason}`);
-      const read = async (address: number, length: number) => [
-        ...(await started.monitor.readMemory(address, address + length - 1)),
-      ];
-      try {
-        await started.monitor.setExecuteCheckpoint(mainEntry);
-        const entered = started.monitor.waitForStop(20_000);
-        await started.monitor.resume();
-        expect(await entered).toBe(mainEntry);
-        const entry = await started.monitor.readCpuRegisters();
+        const labels = labelAddresses(artifacts.labels);
+        const mainEntry = functionEntry(artifacts.labels, "main");
+        const returnAddress = programReturnAddress(artifacts.labels);
+        const started = await startVice(
+          join(built.generation.directory, built.generation.primaryArtifact),
+        );
+        if ("kind" in started) throw new Error(`VICE qualification is Unknown: ${started.reason}`);
+        const read = async (address: number, length: number) => [
+          ...(await started.monitor.readMemory(address, address + length - 1)),
+        ];
+        try {
+          await started.monitor.setExecuteCheckpoint(mainEntry);
+          const entered = started.monitor.waitForStop(20_000);
+          await started.monitor.resume();
+          expect(await entered).toBe(mainEntry);
+          const entry = await started.monitor.readCpuRegisters();
 
-        await started.monitor.setExecuteCheckpoint(returnAddress);
-        const finished = started.monitor.waitForStop(20_000);
-        await started.monitor.resume();
-        expect(await finished).toBe(returnAddress);
-        const exit = await started.monitor.readCpuRegisters();
-        expect(exit.sp, "stack pointer back where main found it").toBe(entry.sp);
+          await started.monitor.setExecuteCheckpoint(returnAddress);
+          const finished = started.monitor.waitForStop(20_000);
+          await started.monitor.resume();
+          expect(await finished).toBe(returnAddress);
+          const exit = await started.monitor.readCpuRegisters();
+          expect(exit.sp, "stack pointer back where main found it").toBe(entry.sp);
 
-        expect(await read(globalAddress(labels, "total"), 2), "touch").toEqual([
-          300 & 0xff,
-          300 >> 8,
-        ]);
-        expect(await read(globalAddress(labels, "product"), 1), "calculate").toEqual([221]);
-        expect(await read(globalAddress(labels, "lows"), 4), "outer").toEqual([254, 255, 0, 1]);
-        expect(await read(globalAddress(labels, "counter"), 2), "bump").toEqual([1, 1]);
-        expect(await read(globalAddress(labels, "ticks"), 1), "drop").toEqual([2]);
-        expect(await read(globalAddress(labels, "words"), 4), "next").toEqual([
-          0x00, 0x13, 0x00, 0x00,
-        ]);
-      } finally {
-        await stopVice(started);
-      }
-    });
-  }, 180_000);
+          expect(await read(globalAddress(labels, "total"), 2), "touch").toEqual([
+            300 & 0xff,
+            300 >> 8,
+          ]);
+          expect(await read(globalAddress(labels, "product"), 1), "calculate").toEqual([221]);
+          expect(await read(globalAddress(labels, "lows"), 4), "outer").toEqual([254, 255, 0, 1]);
+          expect(await read(globalAddress(labels, "counter"), 2), "bump").toEqual([1, 1]);
+          expect(await read(globalAddress(labels, "ticks"), 1), "drop").toEqual([2]);
+          expect(await read(globalAddress(labels, "words"), 4), "next").toEqual([
+            0x00, 0x13, 0x00, 0x00,
+          ]);
+        } finally {
+          await stopVice(started);
+        }
+      });
+    },
+    180_000,
+  );
   it("keeps the three shapes a review found the first form got wrong", async () => {
     // An anonymous aggregate passed by address must keep every byte it stores;
     // two functions sharing one multiply helper must both still reach it; and a

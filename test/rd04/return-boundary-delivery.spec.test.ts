@@ -164,7 +164,7 @@ function stagedPairs(body: readonly string[]): readonly string[] {
 
 describe.each(sourceLibraryProfiles)("delivery across a callee's return on %s", (profile) => {
   it("should store the result straight into its destination before returning", async () => {
-    const body = await build(calledOnce, profile, "balanced");
+    const body = await build(calledOnce, profile, "size");
     expect(delivery(body)).toBe("sta b65_Game_answer_");
     expect(stagedPairs(body)).toEqual([]);
     // It returns, or — called last by the entry function — continues into the
@@ -175,66 +175,82 @@ describe.each(sourceLibraryProfiles)("delivery across a callee's return on %s", 
   }, 120_000);
 
   it("should deliver directly when the next instruction is another call", async () => {
-    const body = await build(calledTwice, profile, "balanced");
+    const body = await build(calledTwice, profile, "size");
     expect(delivery(body)).toBe("sta b65_Game_answer_");
     expect(stagedPairs(body)).toEqual([]);
   }, 120_000);
 
   it("should deliver directly when the caller carries on with its own work", async () => {
-    const body = await build(callerContinues, profile, "balanced");
+    const body = await build(callerContinues, profile, "size");
     expect(delivery(body)).toBe("sta b65_Game_answer_");
     expect(stagedPairs(body)).toEqual([]);
   }, 120_000);
 
   it("should deliver directly across two returns", async () => {
-    const body = await build(calledIndirectlyThroughOuter, profile, "balanced");
+    const body = await build(calledIndirectlyThroughOuter, profile, "size");
     expect(delivery(body)).toBe("sta b65_Game_answer_");
     expect(stagedPairs(body)).toEqual([]);
   }, 120_000);
 
-  it("should deliver the same way at every optimized goal", async () => {
-    const [speed, size] = await Promise.all([
-      build(calledOnce, profile, "speed"),
-      build(calledOnce, profile, "size"),
-    ]);
-    expect(delivery(speed)).toBe("sta b65_Game_answer_");
-    expect(delivery(size)).toBe("sta b65_Game_answer_");
+  it("should deliver directly in speed mode", async () => {
+    const body = await build(calledOnce, profile, "speed");
+    expect(delivery(body)).toBe("sta b65_Game_answer_");
   }, 120_000);
 
   it("should deliver the same way with bounds checks enabled", async () => {
-    const body = await build(calledOnce, profile, "balanced", { boundsCheck: true });
+    const body = await build(calledOnce, profile, "size", { boundsCheck: true });
     expect(delivery(body)).toBe("sta b65_Game_answer_");
     expect(stagedPairs(body)).toEqual([]);
-  }, 120_000);
-
-  it("should keep the canonical reference staging the result", async () => {
-    const body = await build(calledOnce, profile, "none");
-    const delivered = delivery(body);
-    expect(delivered).toMatch(/^sta \$[0-9a-f]+$/u);
-    expect(stagedPairs(body)).toEqual([delivered.slice(4)]);
   }, 120_000);
 
   it("should deliver directly where the caller saves and restores the status register", async () => {
-    const body = await build(callerPushesStatus, profile, "balanced");
+    const body = await build(callerPushesStatus, profile, "size");
     expect(delivery(body)).toBe("sta b65_Game_answer_");
     expect(stagedPairs(body)).toEqual([]);
-  }, 120_000);
-
-  it("should keep the staging home where a run-time dispatch may reach the body", async () => {
-    const body = await build(dispatchCandidate, profile, "balanced");
-    expect(delivery(body)).toMatch(/^sta \$[0-9a-f]+$/u);
-    expect(stagedPairs(body)).toHaveLength(1);
   }, 120_000);
 
   it("should deliver directly where the next call delegates its own opening", async () => {
-    const body = await build(nextCalleeOpensWithCall, profile, "balanced");
+    const body = await build(nextCalleeOpensWithCall, profile, "size");
     expect(delivery(body)).toBe("sta b65_Game_answer_");
     expect(stagedPairs(body)).toEqual([]);
   }, 120_000);
 
-  it("should keep the staging home where the body's address is taken", async () => {
-    const body = await build(addressTaken, profile, "balanced");
-    expect(delivery(body)).toMatch(/^sta \$[0-9a-f]+$/u);
-    expect(stagedPairs(body)).toHaveLength(1);
-  }, 120_000);
+  it.each([
+    ["one caller", calledOnce, {}],
+    ["a second call", calledTwice, {}],
+    ["work after the call", callerContinues, {}],
+    ["two returns", calledIndirectlyThroughOuter, {}],
+    ["bounds checks enabled", calledOnce, { boundsCheck: true }],
+    ["a status save and restore", callerPushesStatus, {}],
+    ["a call that opens with a call", nextCalleeOpensWithCall, {}],
+  ] as const)(
+    "should keep canonical result staging in balanced mode for %s",
+    async (_case, source, options) => {
+      const [canonical, balanced] = await Promise.all([
+        build(source, profile, "none", options),
+        build(source, profile, "balanced", options),
+      ]);
+      const delivered = delivery(canonical);
+      expect(delivered).toMatch(/^sta \$[0-9a-f]+$/u);
+      const pairs = stagedPairs(canonical);
+      expect(pairs).toEqual([delivered.slice(4)]);
+      expect(delivery(balanced)).toBe(delivered);
+      expect(stagedPairs(balanced)).toEqual(pairs);
+    },
+    120_000,
+  );
+
+  describe.each(["balanced", "size"] as const)("with %s optimization", (goal) => {
+    it("should keep the staging home where a run-time dispatch may reach the body", async () => {
+      const body = await build(dispatchCandidate, profile, goal);
+      expect(delivery(body)).toMatch(/^sta \$[0-9a-f]+$/u);
+      expect(stagedPairs(body)).toHaveLength(1);
+    }, 120_000);
+
+    it("should keep the staging home where the body's address is taken", async () => {
+      const body = await build(addressTaken, profile, goal);
+      expect(delivery(body)).toMatch(/^sta \$[0-9a-f]+$/u);
+      expect(stagedPairs(body)).toHaveLength(1);
+    }, 120_000);
+  });
 });

@@ -143,19 +143,43 @@ function stagedPairs(body: readonly string[]): readonly string[] {
 }
 
 describe.each(sourceLibraryProfiles)("runtime-count shift result delivery on %s", (profile) => {
-  it("should store a left-shifted result straight into its destination", async () => {
-    const body = await build(leftShift, profile, "balanced");
+  it("should store a left-shifted result straight into its destination in size mode", async () => {
+    const body = await build(leftShift, profile, "size");
     expect(delivery(body)).toBe("sta b65_Game_answer_");
     expect(stagedPairs(body)).toEqual([]);
   }, 120_000);
 
-  it("should store a right-shifted result straight into its destination", async () => {
-    const body = await build(rightShift, profile, "balanced");
+  it.each([
+    { label: "left shift", source: leftShift, options: {} },
+    {
+      label: "left shift with bounds checks",
+      source: leftShift,
+      options: { boundsCheck: true },
+    },
+    { label: "right shift", source: rightShift, options: {} },
+    { label: "unbounded shift", source: unboundedShift, options: {} },
+    { label: "shift under a handler", source: installedHandler, options: {} },
+    { label: "called shift", source: calledFunction, options: { routine: "apply" } },
+  ])(
+    "should retain direct $label staging in balanced mode when optimization trades resources",
+    async ({ source, options }) => {
+      const body = await build(source, profile, "balanced", options);
+      const reference = await build(source, profile, "none", options);
+      const delivered = delivery(body);
+      expect(delivered).toMatch(/^sta \$[0-9a-f]+$/u);
+      expect(stagedPairs(body)).toEqual([delivered.slice(4)]);
+      expect(body).toEqual(reference);
+    },
+    120_000,
+  );
+
+  it("should store a right-shifted result straight into its destination in size mode", async () => {
+    const body = await build(rightShift, profile, "size");
     expect(delivery(body)).toBe("sta b65_Game_answer_");
     expect(stagedPairs(body)).toEqual([]);
   }, 120_000);
 
-  it("should deliver the same way at every optimized goal", async () => {
+  it("should deliver the same way at the speed and size goals", async () => {
     const [speed, size] = await Promise.all([
       build(leftShift, profile, "speed"),
       build(leftShift, profile, "size"),
@@ -164,14 +188,14 @@ describe.each(sourceLibraryProfiles)("runtime-count shift result delivery on %s"
     expect(delivery(size)).toBe("sta b65_Game_answer_");
   }, 120_000);
 
-  it("should deliver the same way with bounds checks enabled", async () => {
-    const body = await build(leftShift, profile, "balanced", { boundsCheck: true });
+  it("should deliver the same way with bounds checks enabled in size mode", async () => {
+    const body = await build(leftShift, profile, "size", { boundsCheck: true });
     expect(delivery(body)).toBe("sta b65_Game_answer_");
     expect(stagedPairs(body)).toEqual([]);
   }, 120_000);
 
-  it("should deliver an unproved count's result directly as well", async () => {
-    const body = await build(unboundedShift, profile, "balanced");
+  it("should deliver an unproved count's result directly as well in size mode", async () => {
+    const body = await build(unboundedShift, profile, "size");
     expect(delivery(body)).toBe("sta b65_Game_answer_");
     expect(stagedPairs(body)).toEqual([]);
   }, 120_000);
@@ -183,20 +207,20 @@ describe.each(sourceLibraryProfiles)("runtime-count shift result delivery on %s"
     expect(stagedPairs(body)).toEqual([delivered.slice(4)]);
   }, 120_000);
 
-  it("should keep the staging home a second reader needs", async () => {
-    const body = await build(twoReaders, profile, "balanced");
+  it("should keep the staging home a second reader needs in size mode", async () => {
+    const body = await build(twoReaders, profile, "size");
     expect(delivery(body)).toMatch(/^sta \$[0-9a-f]+$/u);
     expect(stagedPairs(body)).toHaveLength(1);
   }, 120_000);
 
-  it("should deliver directly under an installed handler", async () => {
-    const body = await build(installedHandler, profile, "balanced");
+  it("should deliver directly under an installed handler in size mode", async () => {
+    const body = await build(installedHandler, profile, "size");
     expect(delivery(body)).toBe("sta b65_Game_answer_");
     expect(stagedPairs(body)).toEqual([]);
   }, 120_000);
 
-  it("should deliver directly where the path ends at a return", async () => {
-    const body = await build(calledFunction, profile, "balanced", { routine: "apply" });
+  it("should deliver directly where the path ends at a return in size mode", async () => {
+    const body = await build(calledFunction, profile, "size", { routine: "apply" });
     expect(delivery(body)).toBe("sta b65_Game_answer_");
     expect(stagedPairs(body)).toEqual([]);
   }, 120_000);

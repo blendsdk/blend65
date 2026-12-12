@@ -1,7 +1,11 @@
 import { buildProject } from '@blend65/compiler';
 import { describe, expect, it } from 'vitest';
 import { readProfileArtifacts, withProfileProject } from '../rd05/profile-fixture.js';
-import { libraryEntry, withLibraryVice } from '../rd05/source-library-fixture.js';
+import {
+  libraryEntry,
+  libraryFunctionBytes,
+  withLibraryVice,
+} from '../rd05/source-library-fixture.js';
 
 const PROFILE = 'c64-pal-prg-kernal-6581';
 const MODES = ['size', 'balanced', 'speed'] as const;
@@ -75,6 +79,9 @@ async function checkDelivery(
     await withLibraryVice(built, artifacts, PROFILE, async (monitor, stopAt) => {
       const caller = await monitor.readCpuRegisters();
       await stopAt(libraryEntry(artifacts, 'src/game.blend::Game.main'));
+      if (last === 'status' && optimization === 'balanced') {
+        expect((await monitor.readCpuRegisters()).sp).toBe(0xf6);
+      }
       await monitor.writeMemory(0xc120, Uint8Array.of(0xaa, 0xbb, 0x55));
       for (const [address, value] of inputs) {
         await monitor.writeMemory(address, Uint8Array.of(value));
@@ -94,15 +101,54 @@ async function checkDelivery(
 
       const hits: number[] = [];
       let stack: { push: number; read: number } | undefined;
+      let literal: Uint8Array | undefined;
       if (last === 'status') {
-        await stopAt(libraryEntry(artifacts, 'src/game.blend::Game.deliver'));
+        const deliverName = 'src/game.blend::Game.deliver';
+        const deliver = libraryEntry(artifacts, deliverName);
+        await stopAt(deliver);
         hits.push(...monitor.takeCheckpointHits());
-        expect((await monitor.readCpuRegisters()).sp).toBe(0xf6);
-        // Start here so earlier calls using the same stack byte cannot stand in for PHP.
-        stack = {
-          push: await monitor.setAccessTracepoint(0x01f6, 'store'),
-          read: await monitor.setAccessTracepoint(0x01f6, 'load'),
-        };
+        const beforePhp = await monitor.readCpuRegisters();
+        if (optimization === 'balanced') {
+          expect(beforePhp.sp).toBe(0xf4);
+          expect(beforePhp.p & 0x82).toBe(0x80);
+          const represented = beforePhp.p & 0xcf;
+          const pushAddress = 0x0100 + beforePhp.sp;
+          const literalAddress = 0x01f6;
+          literal = await monitor.readMemory(literalAddress, literalAddress);
+          expect(await monitor.readMemory(deliver, deliver)).toEqual(Uint8Array.of(0x08));
+          // Start tracing after JSR, so only PHP can supply the expected stack write.
+          const push = await monitor.setAccessTracepoint(pushAddress, 'store');
+          await stopAt(deliver + 1);
+          const afterPhp = await monitor.readCpuRegisters();
+          expect(afterPhp.sp).toBe(beforePhp.sp - 1);
+          expect(afterPhp.p & 0xcf).toBe(represented);
+          expect(await monitor.readMemory(pushAddress, pushAddress)).toEqual(
+            Uint8Array.of(represented | 0x30),
+          );
+          expect(await monitor.readMemory(literalAddress, literalAddress)).toEqual(literal);
+
+          // Trace only after the monitor reads, and stop before RTS reads the return address.
+          const read = await monitor.setAccessTracepoint(literalAddress, 'load');
+          const receiver = libraryFunctionBytes(artifacts, deliverName);
+          expect(receiver.slice(-2)).toEqual([0x28, 0x60]);
+          await stopAt(deliver + receiver.length - 1);
+          const afterPlp = await monitor.readCpuRegisters();
+          expect(afterPlp.sp).toBe(beforePhp.sp);
+          expect(afterPlp.p & 0xcf).toBe(represented);
+          const receiverHits = monitor.takeCheckpointHits();
+          hits.push(...receiverHits);
+          const statusAccesses = [push, read, ...stores];
+          expect(receiverHits.filter(id => statusAccesses.includes(id))).toEqual(statusAccesses);
+          await monitor.deleteCheckpoint(push);
+          await monitor.deleteCheckpoint(read);
+        } else {
+          expect(beforePhp.sp).toBe(0xf6);
+          // Start here so earlier calls using the same stack byte cannot stand in for PHP.
+          stack = {
+            push: await monitor.setAccessTracepoint(0x01f6, 'store'),
+            read: await monitor.setAccessTracepoint(0x01f6, 'load'),
+          };
+        }
       }
       await stopAt(0xe147);
       const finalHits = monitor.takeCheckpointHits();
@@ -132,10 +178,14 @@ async function checkDelivery(
       const output = await monitor.readMemory(0xc120, 0xc122);
       if (last === 'status') {
         expect([...output.slice(0, 2)]).toEqual([0x36, 0x9a]);
-        // PHP at this receiver saves the second byte's N/Z at $01F6.
-        const status = output.at(2);
-        if (status === undefined) throw new Error('Missing saved status at $C122');
-        expect(status & 0x82).toBe(0x80);
+        if (optimization === 'balanced') {
+          expect(output.slice(2)).toEqual(literal);
+        } else {
+          // PHP at this receiver saves the second byte's N/Z at $01F6.
+          const status = output.at(2);
+          if (status === undefined) throw new Error('Missing saved status at $C122');
+          expect(status & 0x82).toBe(0x80);
+        }
       } else {
         expect([...output]).toEqual([0x35, 0x9a, 0x47]);
       }

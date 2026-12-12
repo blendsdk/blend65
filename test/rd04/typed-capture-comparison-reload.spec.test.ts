@@ -67,7 +67,7 @@ async function routine(directory: string, name: string): Promise<readonly string
 async function build(
   source: string,
   profile: string,
-  optimization: "none" | "balanced",
+  optimization: "none" | "balanced" | "size",
   boundsCheck?: boolean,
 ): Promise<readonly string[]> {
   return withProfileProject(source, profile, async (project) => {
@@ -113,24 +113,45 @@ describe("typed capture comparison reload", () => {
   // Storing to the home leaves the accumulator and every flag untouched, so the
   // comparison can use what the store already wrote. Two adjacent loads of the
   // same byte collapse to one.
-  forEachProfile("should not reload a byte the adjacent store just wrote", async (profile) => {
-    const optimized = await build(GUARDED_SHIFT, profile, "balanced");
+  forEachProfile(
+    "should not reload a byte the adjacent store just wrote in size mode",
+    async (profile) => {
+      const optimized = await build(GUARDED_SHIFT, profile, "size");
 
-    expect(beforeGuardComparison(optimized), optimized.join(" ")).toBe("sta");
-  });
+      expect(beforeGuardComparison(optimized), optimized.join(" ")).toBe("sta");
+    },
+  );
+
+  // Unknown timing or extra zero-page storage prevents an all-resource win.
+  for (const [name, source, boundsCheck] of [
+    ["guarded shift", GUARDED_SHIFT, undefined],
+    ["checked guarded shift", GUARDED_SHIFT, true],
+    ["handler-free control", guardWithHandler(false), undefined],
+  ] as const) {
+    forEachProfile(`should retain the direct ${name} reload in balanced mode`, async (profile) => {
+      const balanced = await build(source, profile, "balanced", boundsCheck);
+      const reference = await build(source, profile, "none", boundsCheck);
+
+      expect(beforeGuardComparison(balanced), balanced.join(" ")).toBe("lda");
+      expect(balanced).toEqual(reference);
+    });
+  }
 
   // Bounds checking inserts guard blocks around indexed accesses. The guard
   // window here contains none, so the decision must not depend on it.
-  forEachProfile("should omit the reload with bounds checking enabled", async (profile) => {
-    const checked = await build(GUARDED_SHIFT, profile, "balanced", true);
+  forEachProfile(
+    "should omit the reload with bounds checking enabled in size mode",
+    async (profile) => {
+      const checked = await build(GUARDED_SHIFT, profile, "size", true);
 
-    expect(beforeGuardComparison(checked), checked.join(" ")).toBe("sta");
-  });
+      expect(beforeGuardComparison(checked), checked.join(" ")).toBe("sta");
+    },
+  );
 
   // The home is still live: the shift after the branch reads it. Removing the
   // reload must not be mistaken for removing the variable.
-  forEachProfile("should keep the home the later shift reads", async (profile) => {
-    const optimized = await build(GUARDED_SHIFT, profile, "balanced");
+  forEachProfile("should keep the home the later shift reads in size mode", async (profile) => {
+    const optimized = await build(GUARDED_SHIFT, profile, "size");
 
     expect(occurrences(optimized, "lsr"), optimized.join(" ")).toBe(3);
     const afterBranch = optimized.slice(optimized.indexOf("bcs") + 1);
@@ -139,13 +160,16 @@ describe("typed capture comparison reload", () => {
 
   // The accumulator is not provably the byte once a branch has been taken, so a
   // cross-block read keeps its load. An overreaching omission would eat this one.
-  forEachProfile("should retain the reload that follows the branch", async (profile) => {
-    const optimized = await build(GUARDED_SHIFT, profile, "balanced");
-    const shiftAt = optimized.indexOf("lsr");
+  forEachProfile(
+    "should retain the reload that follows the branch in size mode",
+    async (profile) => {
+      const optimized = await build(GUARDED_SHIFT, profile, "size");
+      const shiftAt = optimized.indexOf("lsr");
 
-    expect(shiftAt, "expected the guarded shift").toBeGreaterThan(0);
-    expect(optimized[shiftAt - 1], optimized.join(" ")).toBe("lda");
-  });
+      expect(shiftAt, "expected the guarded shift").toBeGreaterThan(0);
+      expect(optimized[shiftAt - 1], optimized.join(" ")).toBe("lda");
+    },
+  );
 
   // Canonical direct lowering is the reference a build is measured against.
   // Leaving it alone is the point, not an oversight.
@@ -159,10 +183,10 @@ describe("typed capture comparison reload", () => {
   // could write the home. Without a proof that it cannot, the reload stays. The
   // control differs only by the handler, so the handler is what decides this.
   forEachProfile(
-    "should retain the reload only because author code runs asynchronously",
+    "should retain the reload only because author code runs asynchronously in size mode",
     async (profile) => {
-      const control = await build(guardWithHandler(false), profile, "balanced");
-      const live = await build(guardWithHandler(true), profile, "balanced");
+      const control = await build(guardWithHandler(false), profile, "size");
+      const live = await build(guardWithHandler(true), profile, "size");
 
       expect(beforeGuardComparison(control), control.join(" ")).toBe("sta");
       expect(beforeGuardComparison(live), live.join(" ")).toBe("lda");

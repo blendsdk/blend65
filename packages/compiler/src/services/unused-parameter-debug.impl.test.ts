@@ -155,6 +155,23 @@ describe("unused parameter entry locations", () => {
         );
         if (decoded.kind !== "complete") throw new Error("Expected valid debug evidence");
         const debug = decoded.value;
+        if (optimization === "balanced") {
+          const direct = await buildProject({ project, optimization: "none" });
+          if (direct.kind !== "success") throw new Error("Expected complete direct evidence");
+          const directDebug = validateDebugEvidence(
+            await readFile(join(direct.generation.directory, ".debug.json")),
+          );
+          if (directDebug.kind !== "complete") throw new Error("Expected valid direct evidence");
+          expect(debug).toMatchObject({
+            optimization: "balanced",
+            primaryArtifact: directDebug.value.primaryArtifact,
+            functions: directDebug.value.functions,
+            symbols: directDebug.value.symbols,
+            contexts: directDebug.value.contexts,
+            locations: directDebug.value.locations,
+            ranges: directDebug.value.ranges,
+          });
+        }
         const labels = await readFile(join(built.generation.directory, ".labels"), "utf8");
         const functionIndex = debug.functions.findIndex(
           ({ qualifiedName }) => qualifiedName === "src/game.blend::Game.first",
@@ -183,7 +200,10 @@ describe("unused parameter entry locations", () => {
           }
           const span = record(record(symbol.origin).span);
           // Only return shaping erases the declaration point and needs the entry fallback.
-          if (optimization !== "none" && span.startByte === SOURCE.indexOf("unused:byte")) {
+          if (
+            (optimization === "size" || optimization === "speed") &&
+            span.startByte === SOURCE.indexOf("unused:byte")
+          ) {
             expect(ranges).toHaveLength(1);
             const variants = debug.functions[functionIndex]!.entryVariants;
             if (!Array.isArray(variants)) throw new TypeError("Expected actual entry variants");
