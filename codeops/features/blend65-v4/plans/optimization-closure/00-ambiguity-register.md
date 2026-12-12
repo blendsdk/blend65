@@ -435,7 +435,11 @@ stacked `$FF4B` with IRQ enabled and `$09BB` in `main` when masked.
 Masked stock-entry Timer A and Timer B both interrupted `main` at
 `$09C6`. All four strict links and verified NMI latch, one ICR read,
 Boolean store, restored vector, BASIC return and caller I/D/SP
-controls passed. The protected test remains unchanged.
+controls passed. Independent platform review found no issues with
+this exact fixture change: a maskable IRQ already sampled at `SEI`
+may still run before installation and timer arming; the mainline
+mask and eventual caller status remain correct. The protected test
+remains unchanged.
 
 ## Coverage Map
 
