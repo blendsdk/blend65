@@ -4,6 +4,7 @@ import { directCallSites } from "../machine/call-site-facts.js";
 import { BYTE_WINDOW_CHANGED, machineSuccessors } from "../machine/lower-control.js";
 import type { MachineBlock, MachineFunction, MachineProgram } from "../machine/machine-types.js";
 import { emptyTransfer } from "../machine/private-floor-state.js";
+import { privateBooleanWritersClose } from "../machine/private-frame-win.js";
 import type { PrivateFrameWinProof } from "../machine/private-frame-win.js";
 import { reachablePredecessors } from "../machine/register-carries.js";
 import { branchTo } from "./size-observer-input-guards.js";
@@ -70,6 +71,118 @@ function copies(program: MachineProgram, proof: PrivateFrameWinProof, owner: str
   const blocks = (body: MachineFunction) =>
     new Map(body.blocks.map((block) => [block.label, block]));
   return { before: blocks(before), after: blocks(after), body: after };
+}
+
+/** Match both polarities of an exact short condition against its original endpoints. */
+function sameCondition(pair: NonNullable<ReturnType<typeof copies>>, label: string) {
+  const old = pair.before.get(label)?.terminator;
+  const block = pair.after.get(label);
+  if (
+    old?.kind !== "branch" ||
+    block?.terminator.kind !== "branch" ||
+    block.terminator.cost.bytes !== 2 ||
+    !adjacent(pair.after, block)
+  )
+    return false;
+  const yes = endpoint(pair.before, old.target);
+  const no = endpoint(pair.before, old.fallthrough);
+  if (yes === undefined || no === undefined || yes === no) return false;
+  if (old.opcode === "beq") return branchTo(pair.after, block, "bne", no, yes);
+  return (
+    (old.opcode === "bne" || old.opcode === "bcc") &&
+    branchTo(pair.after, block, old.opcode, yes, no)
+  );
+}
+
+/**
+ * Validate the physical guard chains. The one bound snapshot and the two
+ * bound stores in the frame prefix are checked by the frame delivery owner.
+ * The changed X on a miss must die before use, even on a winning exit.
+ */
+function placedTransitions(
+  view: MachineProgram,
+  proof: PrivateFrameWinProof,
+  frame: NonNullable<ReturnType<typeof copies>>,
+  enemy: NonNullable<ReturnType<typeof copies>>,
+) {
+  const sites = proof.transitions;
+  if (sites === undefined) return true;
+  const frameEntry = frame.body.blocks[0]!;
+  const enemyEntry = enemy.body.blocks[0]!;
+  const left = enemy.after.get(sites.left);
+  const turn = enemy.after.get(sites.turn);
+  const guard = frame.after.get(sites.guard);
+  const release = frame.after.get(sites.release);
+  const join = frame.after.get(sites.join);
+  // Binding changes the addressing mode of the previous-row load. Check
+  // its register here, before any consumer can rely on X still being zero.
+  const previous = frame.after.get(sites.previous)?.instructions[0];
+  if (
+    left === undefined ||
+    turn === undefined ||
+    guard === undefined ||
+    release === undefined ||
+    join === undefined ||
+    previous?.opcode !== "lda" ||
+    previous.mode !== "zero-page" ||
+    previous.operand?.kind !== "absolute" ||
+    previous.memory.length !== 0 ||
+    previous.observerOrigins !== undefined ||
+    !privateBooleanWritersClose(view, proof)
+  )
+    return false;
+  const enemyInputs = reachablePredecessors(enemy.body);
+  const frameInputs = reachablePredecessors(frame.body);
+  const chain = [sites.guard, ...sites.tests, sites.collect];
+  if (
+    !isDeepStrictEqual(enemyInputs.get(sites.left), [enemyEntry.label]) ||
+    !isDeepStrictEqual(enemyInputs.get(sites.turn), [sites.left]) ||
+    !isDeepStrictEqual(frameInputs.get(sites.release), [frameEntry.label]) ||
+    !chain
+      .slice(1)
+      .every((label, index) => isDeepStrictEqual(frameInputs.get(label), [chain[index]])) ||
+    ![enemyEntry.label, sites.left].every((label) => sameCondition(enemy, label)) ||
+    ![frameEntry.label, sites.guard, ...sites.tests].every((label) => sameCondition(frame, label))
+  )
+    return false;
+
+  for (const [pair, labels] of [
+    [enemy, [enemyEntry.label, sites.left, sites.turn]],
+    [frame, [frameEntry.label, sites.release, ...chain]],
+  ] as const) {
+    for (const label of labels) {
+      const old = pair.before.get(label);
+      const block = pair.after.get(label);
+      if (
+        old === undefined ||
+        block === undefined ||
+        old.instructions.length !== block.instructions.length
+      )
+        return false;
+      const start = label === frameEntry.label ? 4 : label === sites.previous ? 1 : 0;
+      if (!isDeepStrictEqual(old.instructions.slice(start), block.instructions.slice(start)))
+        return false;
+      if (old.terminator.kind === "jump") {
+        const edge = block.terminator;
+        if (
+          edge.kind !== "fallthrough" ||
+          !adjacent(pair.after, block) ||
+          endpoint(pair.after, edge.target) !== endpoint(pair.before, old.terminator.target)
+        )
+          return false;
+      }
+    }
+  }
+  const { a, x, n, c } = BYTE_WINDOW_CHANGED;
+  // CMP and EOR agree on equality, not A/N/C. INC and DEC give the same
+  // N/Z as loading one and zero. LDX preserves the guard's N/Z but not A.
+  return continuationsIgnoreState(view, [
+    { block: left, index: left.instructions.length, changed: a | n | c },
+    { block: turn, index: turn.instructions.length, changed: a },
+    { block: release, index: release.instructions.length, changed: a },
+    { block: guard, index: guard.instructions.length, changed: a },
+    { block: join, index: 0, changed: x },
+  ]);
 }
 
 /**
@@ -189,10 +302,15 @@ export function privateFrameContinuationProgram(
       program.functions.map((body) => (body === enemy.body ? proofEnemy : body)),
     ),
   });
-  return continuationsIgnoreState(
-    view,
-    successors.map((block) => ({ block: block!, index: 0, changed: a | n | z | c })),
-  )
+  return placedTransitions(view, proof, frame, enemy) &&
+    continuationsIgnoreState(
+      view,
+      successors.map((block) => ({
+        block: block!,
+        index: 0,
+        changed: a | n | z | c,
+      })),
+    )
     ? view
     : undefined;
 }

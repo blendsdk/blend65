@@ -180,6 +180,8 @@ export interface MachineSourceFacts {
   readonly privateFloorCarry?: SemanticFunction;
   /** One private frame predicate and its associated enemy reversal branch. */
   readonly privateFrameWinCarry?: SemanticFunction;
+  /** Use guarded in-place Boolean changes only after the literal frame proof closes. */
+  readonly privateBooleanTransitions?: true;
   /** Trial page-specific indexed stores for a proved screen and Color RAM clear. */
   readonly orderedScreenFills?: readonly OrderedScreenFill[];
   /** Use two closed zero-page streams for the exact full clear in the composed trial. */

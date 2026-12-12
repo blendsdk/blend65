@@ -1072,6 +1072,49 @@ matcher helpers and the mutable replacement map. No split or registry
 change in this isolated checkpoint. Neither the 316-line placed checker
 nor the 271-line adjacent test crosses its threshold (700 / 300).
 
+### AR-P26 — Shared Room checkpoint
+
+The shared `size` build on `cc5018a6` plus the approved Room changes
+reproduced the exact [compiler-selected image](#isolated-room-successor--actual-linked-result)
+with independent strict ACME: **1,184 PRG / 1,182 loaded / 1,259 resident B**,
+10 ZP / six generated stack / zero scratch B, SHA-256
+`e65b4f18487686c11693bc13b3524abde6428132dd8c84117e492da30dd4b25b`.
+All 55 rows are present. Independent assembly of both feasible entrants
+checks the 1,189 B predecessor and the selected 1,184 B successor. The
+six protected files match the [approved transformations](00-ambiguity-register.md#ar-p26-runtime--room-selected-recipe-and-predecessor-pins)
+of the baseline. Both new specifications match their frozen copies,
+including the host specification's original line wrapping.
+
+The five production files and adjacent test match the qualified trial
+apart from the JSDoc correction in `size-frame-delivery.ts` (final SHA-256
+`7bd8202395b6717a882c6a2e26cb3d2eda32d2780f9d27e74ea045bed97760bb`)
+and the additional carry-only mutation in `private-boolean-transitions.impl.test.ts`
+(`846ac67eb156d646626be082ea06836445470d68982d883f455e21c7635fab75`).
+That mutation passed separately. Removing only carry from the affected
+mask in isolation made the same assertion fail (`true` instead of `false`).
+The shared 716-line `private-frame-win.ts` assessment retains one matcher
+and its shared writer proof.
+
+`yarn build` and `yarn typecheck` passed. `yarn test:changed --dry-run`
+selected the complete gate. The approved direct slice used one worker,
+original deadlines and the following files (names omit `.test.ts`):
+
+| Runner | Paths | Passed |
+|---|---|---:|
+| `yarn workspace @blend65/compiler test` | `src/machine/{private-frame-win,private-boolean-transitions}.impl`, `src/services/size-observer-screen-fill.impl` | 48 |
+| `yarn vitest run --config vitest.integration.config.ts` | `test/rd05/{vic-sprite-cost-reversal.impl,vic-sprite-cost-selection.spec}`, `test/rd06/{private-boolean-cost.spec,frame-register-evidence.impl,frame-delivery-evidence.impl,held-drawing-tile-placement.impl,drawing-bias-fill-size.spec}` | 16 |
+| `yarn vitest run --config vitest.vice.config.ts` | `test/rd06/{private-boolean-vice.spec,ordered-screen-fill-vice.spec,guarded-room-support-vice.impl,actor-publication-vice.spec,actor-publication-wrap-vice.impl}`, `test/measurements/ledge-room-vice.spec` | 33 |
+
+The sprite-cost reversal ran in 87.676 s at its 120 s deadline. These
+checks cover actual selection, both earlier placement and new transition
+evidence, guarded support, actor publication and wrap, drawing and win.
+The [applied reviews](05-findings.md#phase-3--bounded-workload-reviews)
+bind the earlier startup, reversal and native cadence observations to
+the identical shared image. **VICE-verified / hardware-unverified.**
+The original byte gate remains 78 B short; 65 constructions exceed
+the original 37. The combined gate and final reconciliation are due
+on the final compiler.
+
 ## Same-compiler workload reconciliation
 
 The final source and oracle checkpoint is

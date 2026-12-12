@@ -219,6 +219,7 @@ export function tryFrameDeliveryCandidates(
   let columnUpdates: typeof guardedSupport;
   let carryProof: ReturnType<typeof selectPrivateFloorCarry>;
   let frameWinProof: ReturnType<typeof selectPrivateFrameWin>;
+  let transitionProof: ReturnType<typeof selectPrivateFrameWin>;
   const buildInput = (
     recipe: NonNullable<MachineSourceFacts["frameDelivery"]>,
     links: Links = {},
@@ -310,7 +311,8 @@ export function tryFrameDeliveryCandidates(
         : expectedForeground;
     const usesCarry = plan.sourceFacts.privateFloorCarry !== undefined;
     const usesFrameWin = plan.sourceFacts.privateFrameWinCarry !== undefined;
-    const frameWin = usesFrameWin ? frameWinProof : undefined;
+    const usesTransitions = plan.sourceFacts.privateBooleanTransitions === true;
+    const frameWin = usesTransitions ? transitionProof : usesFrameWin ? frameWinProof : undefined;
     const expectedFrame = usesFrameWin
       ? frameWin?.functions
       : usesCarry
@@ -446,6 +448,40 @@ export function tryFrameDeliveryCandidates(
     const blocks = new Map(
       final.functions.flatMap(({ blocks }) => blocks.map((block) => [block.label, block] as const)),
     );
+    /**
+     * Both RMW targets and the guarded X load must be distinct private RAM
+     * bytes in this placement. The original sprite observer excludes raw
+     * and typed overlap. Do not rely on the ordinary placement for the split.
+     */
+    const transitionsClose = () => {
+      if (!usesTransitions) return true;
+      const sites = frameWin?.transitions;
+      if (
+        sites === undefined ||
+        frameWin === undefined ||
+        !isDeepStrictEqual(pipeline.lowered.privateFrameWin?.transitions, sites) ||
+        sites.snapshot !== snapshotId ||
+        snapshot === undefined ||
+        !boundByte(blocks.get(sites.previous)?.instructions[0], "lda", snapshot.address)
+      )
+        return false;
+      for (const home of [sites.direction, sites.note, frameWin.tokenHome]) {
+        const [interval, other] = shared.layout.intervals.filter(({ id }) => id === home);
+        if (
+          other !== undefined ||
+          interval?.kind !== "bss" ||
+          interval.start !== interval.end ||
+          !Number.isSafeInteger(interval.start) ||
+          interval.start < 0x0801 ||
+          interval.end > checked.profile.packager.residentEnd ||
+          shared.layout.intervals.some(
+            ({ id, start, end }) => id !== home && start <= interval.start && end >= interval.end,
+          )
+        )
+          return false;
+      }
+      return true;
+    };
     // A flipped call-first comparison leaves A, N, Z, C and V different at
     // both of its successors.
     const successors = (moved?.sites ?? []).flatMap(({ successors }) => successors);
@@ -489,6 +525,7 @@ export function tryFrameDeliveryCandidates(
     if (
       observers.originalSpriteLayout &&
       expected !== undefined &&
+      transitionsClose() &&
       (!usesCarry ||
         (carryProof !== undefined &&
           isDeepStrictEqual(closedCarry?.location, carryProof.result.location) &&
@@ -805,9 +842,53 @@ export function tryFrameDeliveryCandidates(
       }),
     }),
   };
+  const drawings = closeHeldDrawingTileCandidates(
+    drawingTrial,
+    undefined,
+    frameWinner.value,
+    validate,
+  );
+  const priorFrames = [...allFloor, ...frameTrials, ...drawings];
+  const [winner] = drawings;
+  if (
+    winner?.kind !== "complete" ||
+    checked.profile.id !== "c64-pal-prg-kernal-6581" ||
+    checked.snapshot.manifest.optimization !== "size" ||
+    optimizationFacts.mode !== "size" ||
+    optimizationFacts.hasSourceStatusSave
+  )
+    return priorFrames;
+
+  // Rebuild from the pre-drawing graph, just as lowering does. The original
+  // drawing remains a separately closed entrant on every ordinary refusal.
+  transitionProof = selectPrivateFrameWin(
+    floorPipeline.program,
+    {
+      functions: carryProof.functions,
+      startup: floorPipeline.lowered.program.startup,
+    },
+    frameSource,
+    carryProof,
+    checked.profile.cpu,
+    true,
+  );
+  if (transitionProof?.transitions === undefined) return priorFrames;
+  const successor: SizeCandidateInput = {
+    ...drawingTrial,
+    plan: Object.freeze({
+      ...drawingTrial.plan,
+      id: drawingTrial.plan.id.replace(
+        ":drawing-bias-fill:",
+        ":drawing-bias-fill:private-boolean-transitions:",
+      ),
+      sourceFacts: Object.freeze({
+        ...drawingTrial.plan.sourceFacts,
+        privateBooleanTransitions: true as const,
+      }),
+    }),
+  };
   return [
-    ...allFloor,
-    ...frameTrials,
-    ...closeHeldDrawingTileCandidates(drawingTrial, undefined, frameWinner.value, validate),
+    ...priorFrames,
+    ...closeHeldDrawingTileCandidates(successor, undefined, winner.value, validate),
   ];
 }

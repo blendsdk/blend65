@@ -247,7 +247,7 @@ entry contracts distinct. The exact producer and write set require
 separate scope approval. Any general conditional cost correction
 is also separate from AR-P10.
 
-**Proposed scope, awaiting decision:** in `packages/compiler/src/services/`,
+**Approved by the user on 2026-12-12:** in `packages/compiler/src/services/`,
 use `services.ts:1222–1277` to compare each `speed` challenger with the
 actual validated size-quality incumbent before selection, and expose
 the existing `size-selection.ts:1478–1579` comparison internally for
@@ -577,7 +577,7 @@ their shared placement problem is now blocked under AR-P24.
 
 ### AR-P24 (runtime) — T-135 retained stages can overwrite raw inputs
 
-**Reopened; both isolated corrections held.** AR-P22's demand proof
+**Reopened; both isolated corrections held for the approved placement fix.** AR-P22's demand proof
 establishes a region, not a particular address. Retaining a stage can
 introduce an earlier store to a later argument's input. The [linked
 and serial counterexamples](09-proof-unit-evidence.md#interim-read--retained-stage-counterexamples)
@@ -603,9 +603,9 @@ that a later load overwrites the flags.
 | Smallest solution that still works | Constrain just the actual surviving writers, including saved call results, for fully proved groups. A machine-only veto and a provisional address check each fail. The smaller safe action today is to keep both experiments isolated; it does not repair the shared defect. |
 | Extra cost | Seven production files below, adjacent tests and five unchanged frozen cases. Additional per-writer facts, validation and exclusion checks in each placement round. More exclusions can increase exhaustive search or reduce capacity. No new pass, dependency, trial, retry or runtime checks. |
 | Independent verdict | **Justified.** The same binder reaches provisional and trailing-RAM allocation. One shared test of a forbidden byte can govern both greedy and exact choices. A region guarantee alone does not exclude the sampled byte. |
-| Direct user decision | **Pending.** Approve the bounded optimized-mode extension, revise it or defer it. Separate authority is required for `none`; neither decision changes the interrupt contract. |
+| Direct user decision | **Approved by the user on 2026-12-12** for `size`, `balanced` and `speed`. Only the seven existing owners below and bounded fixed-address groups. The separate `none` decision follows. Neither decision changes the interrupt contract. |
 
-**Proposed production owners** under `packages/compiler/src/`:
+**Approved production owners** under `packages/compiler/src/`:
 
 - `machine/optimization-argument-delivery.ts` authenticates the actual
   arguments, stores, fixed reads and their order. `machine/optimization-cleanup.ts`
@@ -648,12 +648,12 @@ protected input frontier, strict links, frozen RED → GREEN and independent
 source-level reviews. A new search, wider writer set, changed incumbent
 outside the repaired cases or need for another owner reopens the decision.
 
-**Separate `none` decision:** preserving the existing contract keeps
-both 681-byte triples byte-identical and leaves their pre-existing wrong
-second sample open. If separately authorized, constrain only proved
-fixed-address staged collisions on this path and verify with independent
-`none` cases before implementation. The two measured 681-byte prices
-change the saved address without increasing the reported resources.
+**Separate `none` decision approved by the user on 2026-12-12.** Constrain
+only proved fixed-address staged collisions on this path. Require
+independently authored `test/rd08/early-argument-none-vice.spec.test.ts`
+and meaningful RED before implementation. The two measured 681-byte
+prices change the saved address without increasing the reported
+resources. Preserve unrelated `none` outputs and unresolved addresses.
 
 ### AR-P25 (runtime) — Room private Boolean transitions
 
@@ -694,7 +694,7 @@ nor any selector edit is approved here.
 
 ### AR-P26 (runtime) — Room selected recipe and predecessor pins
 
-**Pending exact authority.** The [isolated AR-P25 result](10-workload-candidate-evidence.md#isolated-room-successor--actual-linked-result)
+**Approved by the user on 2026-12-12.** The [isolated AR-P25 result](10-workload-candidate-evidence.md#isolated-room-successor--actual-linked-result)
 on `78874d17` saves 5 B on PAL/6581 `size`. The complete PRG changes
 from `596269879d3dd106bdcbc491af7b4112e9aa986412877f98d46cdedc3464d477`
 to `e65b4f18487686c11693bc13b3524abde6428132dd8c84117e492da30dd4b25b`.
@@ -703,7 +703,7 @@ published decision. It requires two extra constructions (63 → 65 including ref
 Neither 65 versus 37 attempts nor 1,184 versus 1,106 PRG bytes passes
 its original limit. The bounded checkpoint keeps both owners open.
 
-**Proposed authority:** promote only the five AR-P25 production files,
+**Approved authority:** promote only the five AR-P25 production files,
 one adjacent implementation test and two frozen specifications after
 the applied-diff review and affected checkpoint. Permit exactly these
 six fixture/selector changes. No change to a previous entrant,

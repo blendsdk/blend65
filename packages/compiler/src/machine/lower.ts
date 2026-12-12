@@ -890,6 +890,7 @@ function lowerMachineProgramBody(input: MachineLoweringInput): MachineLoweringRe
             frameSource,
             floorCarry,
             input.profile.cpu,
+            input.sourceFacts.privateBooleanTransitions === true,
           );
     if (frameWin !== undefined) optimizedFunctions = frameWin.functions;
     if (input.sourceFacts?.drawingBiasFill === true)

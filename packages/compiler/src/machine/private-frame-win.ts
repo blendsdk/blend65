@@ -14,7 +14,7 @@ import type {
   MachineTerminator,
 } from "./machine-types.js";
 import type { selectPrivateFloorCarry } from "./private-floor-carry.js";
-import { residentOperation } from "./private-floor-state.js";
+import { emptyTransfer, residentOperation } from "./private-floor-state.js";
 import { reachablePredecessors } from "./register-carries.js";
 
 type Bodies = Pick<MachineProgram, "functions" | "startup">;
@@ -196,6 +196,238 @@ function privateBody(machine: Bodies, source: SemanticFunction) {
     return body;
 }
 
+/** A branch arm must have no other way to enter with a different value. */
+function exclusiveArm(body: MachineFunction) {
+  const parents = reachablePredecessors(body);
+  const blocks = new Map(body.blocks.map((block) => [block.label, block]));
+  return (from: MachineBlock | undefined, opcode: string, taken = true) => {
+    const edge = from?.terminator;
+    if (from === undefined || edge?.kind !== "branch" || edge.opcode !== opcode) return;
+    const label = taken ? edge.target : edge.fallthrough;
+    const inputs = parents.get(label);
+    if (label !== body.blocks[0]?.label && inputs?.length === 1 && inputs[0] === from.label)
+      return blocks.get(label);
+  };
+}
+
+/** Match only private absolute RAM operations with no independent observable effect. */
+function privateAccess(op: MachineInstruction | undefined, opcode: string) {
+  if (op?.mode === "absolute" && op.memory.length === 0) return directByte(op, opcode);
+}
+
+/** A constant raw store neither reads nor overwrites the X value carried across it. */
+function constantWrite(block: MachineBlock, index: number) {
+  const load = block.instructions[index];
+  const store = block.instructions[index + 1];
+  const effect = store?.memory[0];
+  return (
+    load?.opcode === "lda" &&
+    load.mode === "immediate" &&
+    load.operand?.kind === "immediate" &&
+    load.memory.length === 0 &&
+    store?.opcode === "sta" &&
+    store.mode === "absolute" &&
+    store.operand?.kind === "absolute" &&
+    store.memory.length === 1 &&
+    effect?.kind === "write" &&
+    effect.address.kind === "absolute" &&
+    effect.address.value === store.operand.value &&
+    effect.width === 1 &&
+    effect.volatile
+  );
+}
+
+/** Check all direct writers, including startup. Raw and typed overlap closes at final layout. */
+function initializedWriters(
+  machine: Bodies,
+  home: string,
+  seed: number,
+  ...stores: (MachineInstruction | undefined)[]
+): boolean {
+  const writes = writesTo(machine, home);
+  const initial = writes.find(({ body }) => body === machine.startup);
+  return (
+    writes.length === stores.length + 1 &&
+    initial !== undefined &&
+    initial.block === machine.startup.blocks[0] &&
+    initial.operation.mode === "absolute" &&
+    storedLiteral(initial, "sta") === seed &&
+    stores.every((op) => writes.some(({ operation }) => operation === op))
+  );
+}
+
+/**
+ * Keep the original frame proof independent: it still sees the literal one.
+ * The replacement instead derives that byte from the zero arm of a load.
+ * Only the three intervening, X-independent comparisons may reach collection.
+ */
+function booleanTransitions(
+  program: WholeProgram,
+  machine: Bodies,
+  enemy: MachineFunction,
+  frame: MachineFunction,
+  token: string,
+  cpu: CpuFacts,
+  changed: Map<MachineBlock, MachineBlock>,
+) {
+  const arm = exclusiveArm(enemy);
+  const dispatch = enemy.blocks[0];
+  const direction = privateAccess(dispatch?.instructions[0], "lda");
+  const left = arm(dispatch, "bne", false);
+  const turn = arm(left, "beq");
+  const right = arm(dispatch, "bne");
+  const clear = arm(right, "beq");
+  const [step, read, compare] = left?.instructions ?? [];
+  const limit = immediate(compare, "eor");
+  const column = directByte(step, "dec");
+  const turnStore = turn?.instructions[1];
+  if (
+    direction === undefined ||
+    left?.instructions.length !== 3 ||
+    limit === undefined ||
+    column === undefined ||
+    column === direction ||
+    directByte(read, "lda") !== column ||
+    step?.memory.length !== 0 ||
+    read?.memory.length !== 0 ||
+    turn?.instructions.length !== 2 ||
+    turn.terminator.kind !== "jump" ||
+    immediate(turn.instructions[0], "lda") !== 1 ||
+    privateAccess(turnStore, "sta") !== direction ||
+    turnStore === undefined ||
+    privateAccess(clear?.instructions[0], "sta") !== direction ||
+    !initializedWriters(machine, direction, 1, turnStore, clear?.instructions[0])
+  )
+    return;
+
+  const select = exclusiveArm(frame);
+  const entry = frame.blocks[0];
+  const note = privateAccess(entry?.instructions.at(-1), "lda");
+  const release = select(entry, "bne");
+  const off = release?.instructions[3];
+  if (
+    note === undefined ||
+    release?.instructions.length !== 4 ||
+    !constantWrite(release, 0) ||
+    immediate(release.instructions[2], "lda") !== 0 ||
+    privateAccess(off, "sta") !== note ||
+    off === undefined ||
+    release.terminator.kind !== "jump"
+  )
+    return;
+
+  const guardLabel = release.terminator.target;
+  const guard = frame.blocks.find(({ label }) => label === guardLabel);
+  if (guard?.terminator.kind !== "branch") return;
+  const skip = guard.terminator.fallthrough;
+  const load = guard.instructions[0];
+  const atColumn = select(guard, "beq");
+  const previous = select(atColumn, "beq");
+  const atRow = select(previous, "bcc");
+  const collect = select(atRow, "beq");
+  const tests = [atColumn, previous, atRow];
+  if (
+    guard.instructions.length !== 1 ||
+    privateAccess(load, "lda") !== token ||
+    load === undefined ||
+    atColumn === undefined ||
+    atRow === undefined ||
+    tests.some(
+      (test, i) =>
+        test?.instructions.length !== 2 ||
+        test.instructions[0]?.opcode !== "lda" ||
+        test.instructions[0].mode !== (i === 1 ? "storage" : "zero-page") ||
+        test.instructions[0].memory.length !== 0 ||
+        test.instructions[0].observerOrigins !== undefined ||
+        immediate(test.instructions[1], i === 1 ? "cmp" : "eor") === undefined ||
+        test.terminator.kind !== "branch" ||
+        test.terminator.fallthrough !== skip,
+    ) ||
+    previous?.instructions[0]?.operand?.kind !== "storage" ||
+    previous.instructions[0].operand.offset !== 0 ||
+    collect?.instructions.length !== 7 ||
+    immediate(collect.instructions[0], "ldx") !== 1 ||
+    privateAccess(collect.instructions[1], "stx") !== token ||
+    !constantWrite(collect, 2) ||
+    !constantWrite(collect, 4) ||
+    privateAccess(collect.instructions[6], "stx") !== note ||
+    !initializedWriters(machine, note, 0, off, collect.instructions[6]) ||
+    collect.terminator.kind !== "jump"
+  )
+    return;
+  const missed = frame.blocks.find(({ label }) => label === skip);
+  if (emptyTransfer(missed) !== collect.terminator.target) return;
+  const homes = new Set([direction, note, token]);
+  if (
+    homes.size !== 3 ||
+    program.semantic.globals.filter(
+      (g) =>
+        homes.has(bindingLabel("global", g.id)) &&
+        g.storage === "module" &&
+        g.exported === false &&
+        g.placement == null &&
+        g.zeropage !== true &&
+        g.vicFetch == null &&
+        g.type.kind === "scalar" &&
+        g.type.name === "boolean",
+    ).length !== homes.size ||
+    [...program.semantic.functions, ...program.semantic.globals].some(({ blocks }) =>
+      blocks.some(({ operations }) =>
+        operations.some(
+          (op) => op.kind === "place-address" && homes.has(bindingLabel("global", op.place.root)),
+        ),
+      ),
+    )
+  )
+    return;
+  const replace = (block: MachineBlock, ...instructions: MachineInstruction[]) => {
+    changed.set(block, Object.freeze({ ...block, instructions: Object.freeze(instructions) }));
+  };
+  // INC reads a proven zero; DEC reads a proven one. The NMOS old-value
+  // write is private. Leave each observable write exactly where it was.
+  replace(
+    left,
+    step,
+    read,
+    machineInstruction(
+      cpu,
+      "cmp",
+      "immediate",
+      { kind: "immediate", value: limit },
+      [],
+      compare?.source,
+    ),
+  );
+  replace(
+    turn,
+    machineInstruction(cpu, "inc", "absolute", turnStore.operand, [], turnStore.source),
+  );
+  replace(
+    release,
+    ...release.instructions.slice(0, 2),
+    machineInstruction(cpu, "dec", "absolute", off.operand, [], off.source),
+  );
+  replace(guard, machineInstruction(cpu, "ldx", "absolute", load.operand, [], load.source));
+  replace(
+    collect,
+    machineInstruction(cpu, "inx", "implied", null, [], collect.instructions[0]?.source),
+    ...collect.instructions.slice(1),
+  );
+  return Object.freeze({
+    direction,
+    note,
+    left: left.label,
+    turn: turn.label,
+    release: release.label,
+    guard: guard.label,
+    tests: Object.freeze([atColumn.label, previous.label, atRow.label]),
+    previous: previous.label,
+    snapshot: previous.instructions[0].operand.requestId,
+    collect: collect.label,
+    join: collect.terminator.target,
+  });
+}
+
 /** Make the two conditions used in this single composite recipe. */
 function branch(cpu: CpuFacts, opcode: "beq" | "bcc" | "bcs", target: string, fallthrough: string) {
   return Object.freeze({
@@ -219,6 +451,7 @@ export function selectPrivateFrameWin(
   source: SemanticFunction,
   floor: NonNullable<ReturnType<typeof selectPrivateFloorCarry>>,
   cpu: CpuFacts,
+  useTransitions = false,
 ) {
   if (
     machine.functions !== floor.functions ||
@@ -365,6 +598,10 @@ export function selectPrivateFrameWin(
   if (!winStateCloses(machine, player, enemy, frame, token, floor, gate)) return;
 
   const changed = new Map<MachineBlock, MachineBlock>();
+  const transitions = useTransitions
+    ? booleanTransitions(program, machine, enemy, frame, token, cpu, changed)
+    : undefined;
+  if (useTransitions && transitions === undefined) return;
   const replace = (
     block: MachineBlock,
     instructions: readonly MachineInstruction[],
@@ -442,8 +679,38 @@ export function selectPrivateFrameWin(
     feetHome: floor.bounds.feet,
     columnHome: floor.bounds.column,
     tokenHome: token,
+    ...(transitions === undefined ? {} : { transitions }),
   });
 }
 
 /** Exact machine proof retained until both the private result and the placed branch close. */
 export type PrivateFrameWinProof = NonNullable<ReturnType<typeof selectPrivateFrameWin>>;
+
+/** Recheck the complete writer inventory after placement, including the actual startup literals. */
+export function privateBooleanWritersClose(machine: Bodies, proof: PrivateFrameWinProof): boolean {
+  const sites = proof.transitions;
+  if (sites === undefined) return false;
+  const enemy = machine.functions.find(({ id }) => id === proof.enemy);
+  const frame = machine.functions.find(({ id }) => id === proof.frame);
+  const turn = enemy?.blocks.find(({ label }) => label === sites.turn);
+  const clear = enemy?.blocks.find(({ label }) => label === proof.reversalStore);
+  const release = frame?.blocks.find(({ label }) => label === sites.release);
+  const collect = frame?.blocks.find(({ label }) => label === sites.collect);
+  return (
+    initializedWriters(
+      machine,
+      sites.direction,
+      1,
+      turn?.instructions[0],
+      clear?.instructions[0],
+    ) &&
+    initializedWriters(
+      machine,
+      sites.note,
+      0,
+      release?.instructions[2],
+      collect?.instructions[6],
+    ) &&
+    initializedWriters(machine, proof.tokenHome, 0, collect?.instructions[1])
+  );
+}

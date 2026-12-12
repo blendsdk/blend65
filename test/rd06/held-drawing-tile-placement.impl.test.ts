@@ -66,7 +66,7 @@ it("refuses the first split for branch timing and admits exactly one later split
   const evidence = await placementEvidence();
   expect(evidence).toMatchObject({
     selectedCandidateId: expect.stringMatching(
-      /:private-floor-carry:frame-win-carry:enemy-reversal-branch:drawing-bias-fill:private-byte-arguments:guarded-support:sprite-between-bodies$/u,
+      /:private-floor-carry:frame-win-carry:enemy-reversal-branch:drawing-bias-fill:private-boolean-transitions:private-byte-arguments:guarded-support:sprite-between-bodies$/u,
     ),
     candidates: expect.arrayContaining([
       feasible(incumbent, 1209),
