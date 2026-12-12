@@ -559,3 +559,11 @@ Both `:closed:original:full:dead-restore` selections match the previously
 approved host predicate. The proposed AR-P18 VICE exception applies
 that same anchored suffix allowance and leaves every runtime assertion
 unchanged.
+
+The user approved AR-P18 and the correctness reviewer independently
+cleared the applied predicate. The changed file SHA-256 is
+`6b7aec51fcabf1ef8cef72b0874a493a004a09185756dad488061086e6eb388f`.
+`vitest.vice.config.ts` ran the complete fixed-address read file: all
+four cases passed with all sixteen loop laps under their original
+runtime checks. The production compiler remains byte-identical to
+`ba7e823d`.

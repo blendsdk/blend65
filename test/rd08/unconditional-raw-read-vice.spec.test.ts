@@ -117,7 +117,8 @@ describe.sequential("unconditional fixed-address word reads", () => {
         const candidate = selection.selectedCandidateId;
         expect
           .soft(
-            typeof candidate === "string" && candidate.endsWith(":closed:original:full"),
+            typeof candidate === "string" &&
+              /:closed:original:full(?::dead-restore)?$/u.test(candidate),
             `selected whole-program candidate: ${String(candidate)}`,
           )
           .toBe(true);

@@ -1,10 +1,11 @@
 # DEF-16 — original whole-input guards
 
 > **Baseline**: `ef0266958142992afd2bf7e3e06a8037d4503f6d` compiler tree.
-> **Final mutation barrier**: `ba7e823d`, including the approved AR-P16 Room
-> assertion and the AR-P17 nested-argument correctness fix and frozen test.
+> **Final mutation barrier**: compiler at `ba7e823d`, with its AR-P16 and
+> AR-P17 evidence and the approved AR-P18 fixed-address read VICE predicate.
 > The four public witnesses were replayed with the exact AR-P17 compiler
-> files. Complete verification on the revised candidate remains pending.
+> files. AR-P18 changes only a separate test's recipe assertion; the
+> compiler, witness inputs and construction counts are unchanged.
 
 The [original ST-1–ST-30](../whole-input-cost-closure/07-testing-strategy.md)
 and [finite-search contract](../whole-input-cost-closure/03-03-closure-and-modes.md#finite-alternatives-and-termination)

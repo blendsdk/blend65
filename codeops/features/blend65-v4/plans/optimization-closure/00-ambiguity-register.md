@@ -388,7 +388,8 @@ controls, and a refreshed combined gate on the resulting candidate.
 
 ### AR-P18 (runtime) — Protected fixed-address read VICE selector
 
-**Pending exact user approval.** The full `ba7e823d` host tier passed.
+**Exact exception approved by the user on 2026-12-12.** The full
+`ba7e823d` host tier passed.
 Serial VICE reported four soft assertion failures at
 `test/rd08/unconditional-raw-read-vice.spec.test.ts:123`: `balanced`
 and `size`, each with declared and undeclared input. All four selected
@@ -400,7 +401,7 @@ a fresh build of the execution baseline `e0e179a0`. Strict ACME matched
 all four current public outputs; each is a 399-byte PRG and retains
 the 681-loaded-byte full predecessor as feasible.
 
-**Proposed exact exception:** in that one predicate, keep
+**Approved exact exception:** in that one predicate, keep
 `typeof candidate === "string"` and replace
 `candidate.endsWith(":closed:original:full")` with
 `/:closed:original:full(?::dead-restore)?$/u.test(candidate)`.

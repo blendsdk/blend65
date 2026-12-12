@@ -76,10 +76,11 @@ records the approved one-assertion update for the already-qualified
 initializer narrowing. The retry cleared that assertion but stopped on
 four host timeouts before VICE. All 17 tests in the five-file one-worker
 replay passed under the existing deadlines. The full one-worker host
-tier passed after T-135. The serial VICE tier passed 2,637 tests, including
-the new T-135 regression, and is blocked on four soft selected-recipe
-assertions in one fixed-address read test
-([AR-P18](plans/optimization-closure/00-ambiguity-register.md#ar-p18-runtime--protected-fixed-address-read-vice-selector)).
+tier passed after T-135. Serial VICE passed 2,637 tests and found four
+stale selected-recipe assertions in one fixed-address read test.
+The approved [AR-P18](plans/optimization-closure/00-ambiguity-register.md#ar-p18-runtime--protected-fixed-address-read-vice-selector)
+predicate passed all four cases. The complete gate is being rerun with
+that test-only correction.
 [Workload evidence](plans/optimization-closure/10-workload-candidate-evidence.md)
 records Boing Ball's promoted 974-byte executable, down from 992, with
 unchanged startup and PRG length. Acquisition's 883-byte first slice is
