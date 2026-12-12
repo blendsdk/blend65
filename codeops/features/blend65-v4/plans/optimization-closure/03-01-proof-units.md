@@ -54,6 +54,39 @@ interrupt refusals as separate controls.
 Do not silently expand the generic positional equivalence checks
 (AR-04/12; ST-03).
 
+The [reversed-argument case](00-ambiguity-register.md#ar-p20-runtime--t-135-preserve-observable-final-argument-status)
+also reaches shared cleanup on the optimized canonical path. Guard the
+last surviving flag producer there before qualifying the independent
+Closed/Original nested-result change. Keep the two frozen status tests
+separate from the six-byte cost target.
+
+For [late nested delivery](00-ambiguity-register.md#ar-p21-runtime--t-135-late-delivery-of-a-nested-byte-result),
+require the canonical result demand in the selected original inventory
+and its absence from projected requests and homes. Bind each first stage
+independently. The physical receiver must overwrite A/N/Z before use
+on both sides. Check the [interim raw read](00-ambiguity-register.md#ar-p22-runtime--t-135-later-raw-read-of-an-early-formal)
+separately, including canonical fallback. An input read that samples an
+early store violates the source contract even when the read count and
+order remain correct.
+
+For shared cleanup, prove the complete intervening byte footprint
+before moving a formal store, including the actual reserved ranges,
+all initial and late demands and any other surviving argument deliveries.
+For an unresolved effective address or observer, retain the incumbent
+instructions and relevant physical placements. Restoring a symbolic
+marshal alone can change a later input. The proposed fixed-address
+placement extension is subject to the separate AR-P24 decision.
+The [retained-status veto](00-ambiguity-register.md#ar-p23-runtime--t-135-retained-interrupted-status)
+separately excludes the optional 130-byte replacement under the current
+contract.
+
+The [retained-stage counterexample](00-ambiguity-register.md#ar-p24-runtime--t-135-retained-stages-can-overwrite-raw-inputs)
+requires the same physical check for a surviving stage. Check its
+actual shared placement after relocation, even if the only intended
+change was to preserve flags. Distinguish a known literal collision
+from an address chosen at run time. Keep a proved-disjoint incumbent
+when a new stage would expose changed state to a retained handler.
+
 ## T-152 — Cross-join NMI
 
 Use the existing retention, stack and entry owners to prove that each

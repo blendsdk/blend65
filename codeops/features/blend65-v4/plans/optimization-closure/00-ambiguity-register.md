@@ -247,6 +247,23 @@ entry contracts distinct. The exact producer and write set require
 separate scope approval. Any general conditional cost correction
 is also separate from AR-P10.
 
+**Proposed scope, awaiting decision:** in `packages/compiler/src/services/`,
+use `services.ts:1222–1277` to compare each `speed` challenger with the
+actual validated size-quality incumbent before selection, and expose
+the existing `size-selection.ts:1478–1579` comparison internally for
+its supported domain only. Require a returning cooperative incumbent
+with real compact capture and restoration loops and no initializers.
+Do not infer a loop from the requested policy alone. Record each
+unproved replacement once as a semantics refusal under its original
+ID, without a vector or tie participation. Preserve invariant failures,
+cycle-first comparison, both protected pins and unrelated selections.
+Verify both real callers, empty and gapped borrowing, ordinary and
+displaced single trips, counted controls, reverse order, and separate
+retained-owner and stock-prior interrupt witnesses. The
+[priced comparison](09-proof-unit-evidence.md#ar-p11--startup-admission-price)
+restores both pins but excludes every competing feasible image on
+these inputs. Independently proved replacements must still compete.
+
 ### AR-P12 (runtime) — T-152 protected balanced pins
 
 **Approved by the user on 2026-12-11.** In
@@ -441,6 +458,239 @@ this exact fixture change: a maskable IRQ already sampled at `SEI`
 may still run before installation and timer arming; the mainline
 mask and eventual caller status remain correct. This qualifies the
 mainline timer witness only; it does not test IRQ/NMI coexistence.
+
+### AR-P20 (runtime) — T-135 preserve observable final argument status
+
+**Bounded technical correction under auto-design.** The
+[reversed call](09-proof-unit-evidence.md#reversed-call--observed-status-is-a-separate-obligation)
+passes the intervening-call check but loses the final load that supplies
+N/Z to `PHP`. The canonical optimized reference takes this path too.
+Following the independent challenge, decide the pairs in execution
+order. Only remove the last reload if the surviving caller leaves A/N/Z
+identical or the exact receiver overwrites them before use. A removable
+parameter copy cannot prove this. Retain the stage on uncertainty.
+This preserves a specific observable machine effect, not a calling
+convention. As with C and Rust, argument passing itself gives no general
+status promise; Blend65's specified left-to-right evaluation and explicit
+status operations govern this case.
+
+The only production edit is in `packages/compiler/src/machine/optimization-argument-delivery.ts`,
+before recording successful retargets. Add adjacent `optimization-argument-delivery.impl.test.ts`
+and activate the two frozen `test/rd08/early-argument-status{,-vice}.spec.test.ts`
+files together only on GREEN. Exercise canonical and ordinary recipes
+in `size`, `balanced` and `speed`, with `none`, straight raw calls,
+the intervening-call veto and saved/acquisition outputs as controls.
+Require exact independent links, actual stack and effect observations
+on the PAL/6581 fixture, and correctness, semantics, machine and ABI
+reviews. No existing oracle edit, new storage, ABI, pass or selection
+change. The separate nested-result proof remains required for ST-03.
+
+### AR-P21 (runtime) — T-135 late delivery of a nested byte result
+
+**Authority:** AI — delegated by `--auto-design`, policy 1, resumed
+`optimization-closure` run on `20f52c67`. This is the ordinary
+register-delivery alternative in ST-03 and the original #135 closeout.
+It uses the existing Closed/Original trials and final byte-window owner.
+It requires no new attempt, storage policy, public contract or exception.
+
+**Decision:** qualify the result of a direct byte call in A at an
+immediately following two-byte-argument call from the ordinary entry
+block. Retain the first caller stage across the inner call. Use only
+the selected PAL/6581, bounds-off `size`, `balanced` and `speed` recipes.
+Keep canonical and Direct staged, `none` exact and AR-P17 in force.
+The [strict contrast and fallback](09-proof-unit-evidence.md#nested-result--placed-guard-contrast)
+and both pre-cleanup traces establish the actual seam. The marked
+attempt must consume the exact private result once. Missing or
+contradictory lowering evidence and malformed startup data are terminal.
+Unproved final separation or observable changed state refuses the trial.
+
+**Write set** under `packages/compiler/src/`: `services/size-selection.ts`
+owns selection and faults, `machine/machine-types.ts` the internal
+association, `machine/lower-function.ts` the adjacent composition, and
+`services/size-observer-byte-windows.ts` the two placed proofs.
+Add `services/size-observer-nested-delivery.impl.test.ts` for mutations.
+Only activate the unchanged `test/rd08/early-raw-argument-delivery.spec.test.ts`
+on GREEN. Use its already active `-vice` counterpart, input frontier,
+strict links, protected modes, reached refusals and publication faults.
+Require machine, SFA/ABI, semantics and correctness reviews.
+
+**Hardening:** independent challenge agreed. A general cleanup exception
+for `JSR` would lose the staged reference. A late binary edit would
+skip storage projection. The strongest objection is that cleanup may
+subsequently change the proof window. Recheck the surviving instructions
+and actual continuation in both placements, including a leading `PHP`.
+Confidence high on this bounded mechanism. Reopen for missing provenance,
+a changed control, new support machinery or failure of exact fallback.
+Qualify separately from AR-P20 and the interim-read defect below.
+
+### AR-P22 (runtime) — T-135 later raw read of an early formal
+
+**Superseded in part by AR-P24.** A constant read of `$0002`
+can observe the first argument's premature store on the optimized
+canonical route. The [linked counterexample](09-proof-unit-evidence.md#interim-read--physical-overlap)
+also survives AR-P20. The independent challenge confirms a value error,
+not a source restriction or grounds for a new diagnostic. Rust's ordered
+argument evaluation is comparable; C's unspecified argument order does
+not override Specification 4.0 FN-10. Do not rely on a provisional
+allocation, the spelling of a request, or a zero-page preference. A
+candidate-only guard cannot fix the canonical case.
+
+**Decision:** AI under `--auto-design`, policy 1, same `optimization-closure`
+run. Use the existing shared delivery rule before storage projection.
+Pass the actual initial inventory through `machine/lower.ts`,
+`machine/optimization-rules.ts` and `machine/optimization-cleanup.ts`.
+`machine/optimization-argument-delivery.ts` checks that inventory plus
+the draft's late demands and reserved windows. Do not treat either a
+provisional address or `certifiedStorage` as the answer. Bind the caller,
+sample, private byte, call, receiving parameter and offsets. Account for
+all surviving accesses and retargets. Prove symbolic interference and
+reject unknown effects, indirect accesses and unproved asynchronous
+observers. Use the [all-demand bound](09-proof-unit-evidence.md#interim-read--pre-projection-placement-bounds)
+only for an unconstrained one-byte preferred parameter. Uncertainty
+keeps the existing stage. No extra construction or allocation retry.
+
+**Verification:** retain AR-P20's status mutations, add adjacent
+implementation cases for provenance, simultaneous stores, pressure,
+addressing and interrupt refusals. Activate only the unchanged frozen
+`test/rd08/early-argument-alias{,-vice}.spec.test.ts` pair on GREEN.
+Require strict links, serial VICE, protected controls, canonical and
+selected replay and independent correctness, ABI, platform, semantics
+and machine reviews. The independent challenge rejected the earlier-only
+demand count and a blanket veto; the latter also loses two protected
+winners. Confidence high in the capacity bound, conditional on complete
+demand. Reopen for changed reservations, omitted late requests, a
+protected output change or a surviving observer. A new retry mechanism
+and its construction charges require a separate decision.
+
+### AR-P23 (runtime) — T-135 retained interrupted status
+
+**Optional AR-P21 promotion blocked.** Independent machine and platform
+reviews identified a returning retained NMI observer. The [paired
+replay](09-proof-unit-evidence.md#late-nested-result--retained-status-veto)
+confirms a different persisted P without comparing numeric PCs. The
+stock predecessor requirement does not apply to a program without a
+generated hook. The earlier Boing Ball decisions do not transfer. Keep
+the correct 136-byte marshal and the 130-byte test outside discovery.
+Changing which observations count is reserved to the user. AR-P20 and
+AR-P22 address incorrect source results independently of this veto, but
+their shared placement problem is now blocked under AR-P24.
+
+### AR-P24 (runtime) — T-135 retained stages can overwrite raw inputs
+
+**Reopened; both isolated corrections held.** AR-P22's demand proof
+establishes a region, not a particular address. Retaining a stage can
+introduce an earlier store to a later argument's input. The [linked
+and serial counterexamples](09-proof-unit-evidence.md#interim-read--retained-stage-counterexamples)
+also affect the independent status correction through relocation. The
+unmodified `none` route already fails both three-argument inputs. Changing
+`none`, SFA placement policy, or the observation boundary needs a
+separate decision. Do not equate keeping a symbolic stage with preserving
+the old machine program. Do not reject an ordinary runtime address.
+
+The existing disjoint `$008F` input also distinguishes staging from
+direct delivery under a returning retained NMI. Preserve proved
+disjoint deliveries. A changed observer cannot be waived on the grounds
+that a later load overwrites the flags.
+
+#### Technical (complexity escalation) — fixed argument reads
+
+| Decision field | AR-P24 proposal |
+|---|---|
+| Original goal | Deliver each byte in source order without a redundant copy or a changed observable result. Preserve the intervening-call veto, disjoint deliveries and original acceptance limits. |
+| Extra system or support code | Carry immutable, per-request forbidden bytes in the existing static frame allocation (SFA) binder for complete straight-line fixed-address argument groups. Enforce them in the existing placement predicate. |
+| Why it may be needed | The shared canonical route can publish a wrong result before any distinct-candidate observer runs. A veto can move a save into the next input. The first allocation cannot decide the final address after code and data placement. |
+| Evidence | [Ordered reads and prices](09-proof-unit-evidence.md#interim-read--retained-stage-counterexamples): `$02` is overwritten by early delivery, `$0ADC` by staging, and `$0ADB` by the separate status fix. Nine frozen cases reproduce the conflict. |
+| Smallest solution that still works | Constrain just the actual surviving writers, including saved call results, for fully proved groups. A machine-only veto and a provisional address check each fail. The smaller safe action today is to keep both experiments isolated; it does not repair the shared defect. |
+| Extra cost | Seven production files below, adjacent tests and five unchanged frozen cases. Additional per-writer facts, validation and exclusion checks in each placement round. More exclusions can increase exhaustive search or reduce capacity. No new pass, dependency, trial, retry or runtime checks. |
+| Independent verdict | **Justified.** The same binder reaches provisional and trailing-RAM allocation. One shared test of a forbidden byte can govern both greedy and exact choices. A region guarantee alone does not exclude the sampled byte. |
+| Direct user decision | **Pending.** Approve the bounded optimized-mode extension, revise it or defer it. Separate authority is required for `none`; neither decision changes the interrupt contract. |
+
+**Proposed production owners** under `packages/compiler/src/`:
+
+- `machine/optimization-argument-delivery.ts` authenticates the actual
+  arguments, stores, fixed reads and their order. `machine/optimization-cleanup.ts`
+  and `machine/optimization-rules.ts` carry the obligations with the
+  surviving instructions. `machine/lower.ts:672–700,918–966` supplies
+  the initial inventory and late requests, projects storage and seals
+  the binder. Include the retained result at `machine/lower-call.ts:390–404`
+  even when no delivery pair can move.
+- `storage/storage-types.ts:254–272` owns the internal binder field.
+  `storage/closure.ts:408–479` validates identities against projected
+  and finite late demands and supplies the same exclusions every round.
+  `storage/allocate.ts:132–212,243–273` applies them at `placementBlocked`
+  in first-fit and exact search. `services/shared-storage.ts:601–627`
+  already uses this binder again against actual trailing RAM.
+
+Collect the obligations independently of rewrite success. Union them
+across repeated reads, calls sharing a formal, simultaneous deliveries
+and nested writes. Prove that other relocated writers cannot collide.
+Do not treat writing back the same byte as automatically safe. Preserve
+the old instructions **and relevant placements** for unresolved accesses;
+exclude mixed programs when collateral movement cannot be ruled out.
+Neither C nor Rust promises a particular compiler temporary address;
+Blend65 still requires the specified ordered volatile reads. Never
+diagnose a possible runtime collision as a proved one.
+
+For an otherwise unconstrained, alignment-one preferred byte, let `Z`
+be the distinct available zero-page bytes after reservations, `D` the
+total unprojected required and preferred demand including late discoveries,
+and `E` the excluded-byte union within `Z`. `D + |E| ≤ |Z|` suffices:
+other requests occupy at most `D − 1` bytes. A prefix count does not
+cover exact fallback. This conservative bound proves neither RAM
+capacity nor equivalence under a changed asynchronous observation.
+
+**Confidence:** high in the demonstrated collisions and need for a
+final placement constraint; general applicability is unproved.
+**Hardening:** independent challenge narrowed the design to fixed groups.
+Require greedy and forced exact placement, pressure, repeated samples,
+shared formals, unresolved-address and retained-interrupt controls,
+protected input frontier, strict links, frozen RED → GREEN and independent
+source-level reviews. A new search, wider writer set, changed incumbent
+outside the repaired cases or need for another owner reopens the decision.
+
+**Separate `none` decision:** preserving the existing contract keeps
+both 681-byte triples byte-identical and leaves their pre-existing wrong
+second sample open. If separately authorized, constrain only proved
+fixed-address staged collisions on this path and verify with independent
+`none` cases before implementation. The two measured 681-byte prices
+change the saved address without increasing the reported resources.
+
+### AR-P25 (runtime) — Room private Boolean transitions
+
+**Delegated engineering under `--auto-design`, isolated trial only.**
+The [strict 1,184 B contrast](10-workload-candidate-evidence.md#private-boolean-transitions--frozen-checks-and-comparison-price)
+and the [four-image control](10-workload-candidate-evidence.md#natural-reversal--retained-interrupt-controls)
+justify one PAL/6581 `size` successor to the feasible 1,189 B drawing
+winner. The existing matcher serves two qualified predecessors. Replacing
+it in place would lose their exact fallbacks. As in C and Rust, a private
+Boolean can be updated in place only when the old value is proved and
+intermediate memory operations cannot be observed. Parent AR-P1 and AR-13
+settle the Room-specific interrupted-register and ordinary-RAM boundaries.
+
+Under `packages/compiler/src/`, use `machine/machine-types.ts` for an
+optional marker, `machine/lower.ts` for replay before projection and
+`machine/private-frame-win.ts` for symbolic proof after the literal
+token proof. `services/size-frame-delivery.ts` retains the startup
+anchor, selects the distinct entrant, rechecks actual homes and mirrors
+lowering. `services/size-private-frame-win.ts` checks placed instructions,
+incoming edges and surviving state through all continuations. Reuse
+ordinary placement and the earliest strictly better split. Count both
+constructions against the unchanged DEF-16 ceiling. No new search.
+
+Require zero on the left arm, canonical one on release, guarded X zero
+until `INX`, both consuming stores and unchanged device effects. Prove
+exclusive private homes before NMOS read/old-value-write/new-value-write.
+Include the comparison's carry, uncollected paths, winning exit and any
+changed A/X/N/Z. Refuse an ordinary mismatch without dropping any prior
+entrant; propagate compiler faults. Use adjacent
+`machine/private-boolean-transitions.impl.test.ts` for mutations and the
+unchanged frozen `test/rd06/private-boolean-{cost,vice}.spec.test.ts` for
+linked resource and behavior checks. Verify excluded modes, strict ACME,
+hash-specific runtime and cadence, then obtain independent correctness,
+semantics, ABI, platform and machine reviews and exact pin authority.
+Another production owner, new support machinery or a change to the
+terminal edge requires separate consideration. Neither parent parity
+nor any selector edit is approved here.
 
 ## Coverage Map
 

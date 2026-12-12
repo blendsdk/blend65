@@ -60,8 +60,9 @@ when both axes apply. Its performance and output qualification is evidence
 for that current implementation. No decision replacing the original DEF-16
 37-attempt ceiling was identified in the plan's admission authority.
 
-The discriminating source uses PAL/6581 `size` with `let cells: byte[8] = [;0]`
-and `for (let i: word = 0; i < 8; i += 1) { cells[i] = byte(i); }`
+The discriminating source uses PAL/6581 `size` with module-level
+`let cells: byte[8] = [;0]` and
+`for (let i: word = 0; i < 8; i += 1) { cells[i] = byte(i); }`
 in `main`. The same source with `place(at: $C100)` disables both compact
 startup alternatives and is a narrower control. The ordinary no-loop
 inventory cannot distinguish 36 from 42.
@@ -141,9 +142,9 @@ still exceeded, and this result does not close the final mutation barrier.
 
 The Boing Ball palette isolate still reaches 42 base constructors, 43
 reference/candidate closures and 43 internal shared-layout calls on a
-loop-bearing PAL/6581 `size` control. This control uses the eight-byte
-word-indexed loop above with a separate `bounded` manifest and no bounds or
-division checks. A precise-coverage count enclosed one public build. Its
+loop-bearing PAL/6581 `size` control. The 157-byte witness is reproduced
+with the eight-byte array **local to `main`**, a `bounded` manifest and
+no bounds or division checks. A precise-coverage count enclosed one public build. Its
 42 reported candidates selected `closed:original:compact-looped`; strict ACME
 matched the published 157-byte PRG
 (`4f7a4027c1fb9d272bde6fd1e705b524b57afd53e0d69bc26bfaa1c35f06204c`).
@@ -182,7 +183,7 @@ below counts feasible entries in forward order, not all visited recipes.
 
 | Bounds-off PAL/6581 `size` witness | Constructors + reference | Winning feasible entry | SHA-256 |
 |---|---:|---:|---|
-| Ordinary loop | 42 + 1 | 6 | `4f7a4027c1fb9d272bde6fd1e705b524b57afd53e0d69bc26bfaa1c35f06204c` |
+| Ordinary loop, local array | 42 + 1 | 6 | `4f7a4027c1fb9d272bde6fd1e705b524b57afd53e0d69bc26bfaa1c35f06204c` |
 | Saved caller | 42 + 1 | 9 | `0dcf3b28e8c7733734358c463ac9cffa7583a0c3164ad023da53dfc19deca8ec` |
 | Acquisition caller | 43 + 1 | 7 | `af529aaad73af3aecb0a5314571ecef340d0e5b6fa8301ca95c7a512ad2fb3fb` |
 | No loop / Full only | 2 + 1 | 2 | `d561aad8b88e6f6392b389536af73b29845424ad49599d7beb42aa6feb2ff30b` |
@@ -195,6 +196,34 @@ the four pairs above. Both traversal orders again agreed on complete
 decisions and cost totals, with the same four winner IDs, all listed
 ordinals and attempt counts, and all eight strict ACME links matching
 their public artifacts. AR-P17 did not change the measured DEF-16 result.
+
+### Loop identity reconciliation
+
+On `aebedd8e` the following two one-line `src/game.blend` inputs
+reproduce the two historical hashes. All three inputs below are UTF-8
+without a trailing newline. The manifest is common; request `size` in
+`buildProject`. The original scratch inputs are unavailable, so these
+are current reproducible witnesses, not recovered historical source files.
+
+```text
+module Game; let cells: byte[8] = [;0]; function main(): void { for (let i: word = 0; i < 8; i += 1) { cells[i] = byte(i); } }
+module Game; function main(): void { let cells: byte[8] = [;0]; for (let i: word = 0; i < 8; i += 1) { cells[i] = byte(i); } }
+{"schemaVersion":1,"name":"bounded","sourceRoot":"src","entry":"Game","target":"c64-pal-prg-kernal-6581","assetPaths":[],"outDir":"out","optimization":"none","boundsCheck":false,"divisionZeroCheck":false}
+```
+
+| Declaration | Source SHA-256 | PRG / loaded / resident B | Generated stack B | Reported clocks |
+|---|---|---:|---:|---:|
+| Module | `cce75ea49d728267962219490c7dc24d4df8ecb3a1b61bb105de328603f8af85` | 173 / 171 / 186 | 3 | 100–673 |
+| Local | `9385a0b9d7b2a574fd7f967636f9cdf2c0837282bcf6b78a8aa5322539ea05b8` | 157 / 155 / 170 | 2 | 66–731 |
+
+Manifest SHA-256 `b00c003c0940afec53be5cd2579246b6ae4461e6f8b8633deaa41ce1bb260699`.
+Both inputs use zero ZP and scratch. In four `node --no-opt` runs
+the public outputs matched strict ACME. Reversing all 42 visits
+left each input's complete decisions, totals and PRG unchanged.
+`closed:original:compact-looped` was feasible entry 6 forward and 1
+in reverse. Each build reached 42 `closeSizeCandidate` and
+`finishSizeCandidate` calls, 43 `closeCanonicalReference` calls
+and 43 shared layouts. Both exceed the 37-attempt ceiling.
 
 ### Room lower bound under the existing placement rules
 

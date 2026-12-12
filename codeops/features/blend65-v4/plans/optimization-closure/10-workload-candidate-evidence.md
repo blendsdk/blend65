@@ -561,6 +561,104 @@ introduced. External service time and stack, load duration and same-hash
 cadence remain unknown. The independent [parent byte gate](#workloads-after-the-nested-call-repair)
 still fails against **1,106 B** on the 1,189-byte public image.
 
+#### Serial frame checks on incumbent and comparison price
+
+The unchanged frozen runtime test above passed on the 1,189-byte
+incumbent with `vitest run --root "$proof" --dir "$proof/test/rd06"
+--no-cache --maxWorkers=1 --minWorkers=1 private-boolean-vice.spec.test.ts`.
+The basename matters when discovery starts inside `rd06`. A separate
+scratch replay loaded the strict 1,184-byte `CMP` contrast with its own
+ACME symbols and compared the whole loaded image to the PRG at `$080D`
+before running the same frame assertions. It passed on PAL/6581 too.
+
+The nine updates include both enemy turns, approach and missed landings,
+collection, one release, the next quiet update and an already-collected
+landing. The uninterrupted four-update sequence recorded no store,
+`$068D` then `$D404`, `$D404` alone, then neither. The hand contrast is
+evidence for the price only. The compiler's corresponding private-state
+proof, publication, interrupt boundaries, full win journey and same-wait
+cadence remain unqualified. VICE-verified / hardware-unverified.
+
+#### Natural reversal — retained interrupt controls
+
+**Verified partial.** Four freshly reassembled strict PRGs matched
+their loaded RAM at `$080D`. In addition to the three hashes above, a
+turn-only `INC` with the original `EOR` links at 1,187 PRG B, SHA-256
+`90e7c018fd80e35b70b3a8d4e31e51c57278785d01e62d9b7986c1a498199cd8`.
+The comparison uses VICE 3.10, PAL/6569, 6581, both CIA models 0,
+NMOS 6510, KERNAL 901227-03 and mapping `$06`. No generated hook.
+
+At BASIC `$E136`, before program entry, install a returning external
+owner at `$C800` through `$0318/$0319`. Leave joystick 2 neutral. Do
+not seed game state. At `moveEnemy` (`$0BC0`) observe the natural
+columns 18, 19, 20, 21, 22, 23, 22, 21, 20 and then 19 moving left.
+Arm CIA2 Timer A one-shot at this last entry with A/Y/P/S =
+`$13/$00/$A0/$F2`. All eight runs read `$1B/$FC` at `$D011/$D012`.
+This matches the raster line, not necessarily its phase.
+
+| Strict PRG | X at arm | Latch 10: stacked PC / A / P | Latch 13: stacked PC / A / P |
+|---|---|---|---|
+| 1,189 incumbent | `$2D` | `$0BCB / $00 / $22` | `$0BCF / $01 / $20` |
+| 1,187 turn only | `$2D` | `$0BCB / $00 / $22` | `$0BD0 / $00 / $20` |
+| 1,184 composite `EOR` | `$00` | `$0BCB / $00 / $22` | `$0BD0 / $00 / $20` |
+| 1,184 composite `CMP` | `$00` | `$0BCB / $12 / $23` | `$0BD0 / $12 / $21` |
+
+At latch 10 all four interrupts precede the direction store. The two
+composites differ at one opcode, so the changed A and C come from
+`CMP`, not relocation. At latch 13 the incumbent stops between `LDA #1`
+and `STA $0CA4`; the alternatives have finished `INC $0CA4`. The
+turn-only control reproduces the A difference with identical incoming
+registers. Both turn sequences take six nominal clocks, 24 from entry
+through the update. The separate incumbent/`CMP` latch-13 pair gave the
+same results. This probe does not isolate a release or collection event.
+
+The external owner at `$C800` was:
+
+```text
+8D 82 C8 48 8A 48 BA BD 03 01 8D 80 C8 AD 0D DD 8D 81 C8 68 AA 68 40
+```
+
+It saves interrupted A to `$C882`, persists stacked P from `$01F0` to
+`$C880`, reads `$DD0D` once and stores `$81` at `$C881`. It never reads
+direction RAM. Every run reached `$FE43` and `$C800`, restored X/A,
+left Y intact, and resumed at its own PC with S and represented status
+including D/I restored by `RTI`. At publication (`$0BF2` or `$0BF0`),
+the vector still named `$C800`, enemy column/direction were 18/1 and
+player column/feet were 4/20. No IRQ entry at `$FF48` or nesting was
+seen during the measured interval.
+
+Hardware entry takes 7 clocks, three stack bytes. The four existing ROM
+bytes (`SEI; JMP ($0318)`) take 7 clocks. The 13-instruction external
+owner takes 23 bytes and 46 clocks: 22 through status capture, 4 for
+acknowledgement, 4 to store it, 10 to restore X/A and 6 for `RTI`.
+Total **60 nominal clocks**, S `$F2 → $EF → $ED → $F2`, five additional
+live stack bytes, three external result bytes, zero added PRG bytes.
+No generated callback, variant, chain, saved link, helper, SFA or ZP
+allocation. The externally installed vector owns this single event;
+no stock-predecessor premise is imposed on the no-hook application.
+Other source combinations, total external stack, service completion,
+loader time, VIC-II stalls and whole-game cadence are unproved.
+
+The [Room-specific observation decision](../ledge-room-expert-parity/17-byte-step-measurement.md#successor-ambiguity-register)
+does not guarantee identical incidental interrupted A/X/P/PC to an
+arbitrary resident handler. [Parent AR-13](../ledge-room-expert-parity/00-ambiguity-register.md)
+allows private RAM updates only after proving the exclusions there.
+Independent semantics and platform reviews agree: this external log
+alone does not veto Room. It cannot excuse a change to an actual source
+read, startup capture, shared byte, device effect, required retained
+service, or joystick cadence. Neither ruling changes another workload's
+contract. The price remains 78 B over the parent gate.
+
+VICE-verified / hardware-unverified. Expert 2.0.4,
+`0e2a6280ddf77e42252b7a50b85cf9ea3d732b15`,
+`sfa-and-abi.md#interrupt-route-completion-gate`,
+`c64-memory-and-runtime.md#revision-pinned-nmi-contracts-and-costs`,
+`c64-hardware.md#interrupt-control`,
+`c64-game-engineering.md#machine-bound-workload-completion-gate`,
+`6502-lowering-casebook.md#equality-and-unsigned-comparison`;
+`BLEND65-SPEC-4-038b70e9`, `MOS-PGM-1976`, `CBM-C64-KERNAL-03`,
+`MOS-6526-1981`, `ACME-097-R266`, `VICE-310-MANUAL`.
+
 ## Same-compiler workload reconciliation
 
 The final source and oracle checkpoint is
@@ -735,3 +833,12 @@ Frozen install, build, typecheck and workspace tests passed (4,932
 compiler tests with two skips, 70 CLI, 21 language server and 18 VS Code).
 The root host tier was interrupted before completion. The full serial
 VICE tier did not start. Task 4.1.4 still requires a complete run.
+
+The resumed `20f52c67` one-worker run passed install, build, typecheck
+and the same workspace totals. Root host passed 6,869 of 6,870 across
+382 files in 5,335.96 s. Only `test/rd05/vic-sprite-cost-reversal.impl.test.ts`
+failed, timing out at the 120 s limit (147.853 s elapsed). The same
+file passed in 74.030 s using `BLEND65_TEST_WORKERS=1` and
+`vitest run --config vitest.host.config.ts` without a deadline override.
+The executable inputs still matched `20f52c67`. The serial tier did
+not start; the directed pass cannot close the combined gate.

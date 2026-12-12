@@ -70,8 +70,8 @@ retains the original late marshal across a call and introduces no stack
 save or storage request. It also identified a separate proof gap in the
 remaining no-call rewrite: a different logical request can bind to the
 same byte in the moved store's window, and the removed last `LDA` can
-change A/N/Z. Public reachability of either no-call case is still
-unproved. The bounded nested-call repair does not close that proof.
+change A/N/Z. The later reversed call below reaches the flag hazard;
+the bounded nested-call repair does not close the general alias proof.
 
 A separate PAL/6581 `size` probe tried two consecutive raw reads, two
 source forms for a later raw read through `$C200 + index`, and a later
@@ -147,6 +147,570 @@ the corresponding incumbent exactly: 136 B for the nested case, and
 138 B, SHA-256 `d218c64dd509ae1104663be1b2faeeca02dba08158e9b70d432e9faf95905084`,
 for the callee beginning with `PHP`. This proves availability of those
 fallback bytes, not a reached rejection by a new delivery guard.
+
+### Nested result — placed guard contrast
+
+On `20f52c67`, the independent design challenge identified the existing
+Closed/Original construction as a way to price this change without losing
+the staged Direct or canonical forms. In a disposable process, after the
+inner `JSR` only, replacing the private result save and late reload with
+`STA second; LDA firstStage; STA first` gave the following strict links.
+The source is the [frozen host fixture](early-raw-argument-delivery.spec.test.ts.txt),
+PAL/6581, bounds off. These are measurements of a proposed instruction
+window, not an admitted compiler change.
+
+| Construction | PRG / loaded / resident B | ZP / generated stack / scratch B | Reported entry clocks |
+|---|---:|---:|---:|
+| Correct staged incumbent | 136 / 134 / 142 | 2 / 3 / 0 | 73–195 |
+| Direct result, `closed:original:compact-unrolled` | 130 / 128 / 135 | 2 / 3 / 0 | 73–187 |
+| Leading `PHP` refused, `direct:original:compact-unrolled` | 138 / 136 / 144 | 2 / 4 / 0 | 73–202 |
+
+The general observers alone also accepted the unsafe 132-byte `PHP`
+contrast `a490c77c7126479d81b69078ecad0f025d6233eab5496d6db1bae035bb044d01`.
+The composed low-byte path has no nested loop to inspect here. A second
+probe used `side` and `body` for each placed construction at
+`validateByteWindowObservers`. Both raw loads belong to the independently
+discharged effects set. `continuationCall` matched the source's final
+call to the actual fallthrough on each side. Starting `continuationsIgnoreState`
+at the receiving entry with A/N/Z changed succeeds at its `LDA` and
+refuses at its `PHP`. All three Closed startup variants reached this refusal
+in **each** optimized mode. In `size`, `speed` and `balanced` the positive
+strict links all yielded
+`7c79d6772ed7b367d0fbeb87eb18fd256e6492e0a908d7333424826a912e0244`;
+the three negatives retained the exact `d218c64d…` incumbent above.
+
+In the shorter link the inner and first formal still overlay `$02`,
+the second formal is `$03` and the live first sample stays at `$0885`.
+The inner result location is `a`. Existing projection drops the last
+stage, whose `v4` identity survives in the original inventory. The first
+stage's `v1` has different request classes on the two sides. Match its
+source occurrence and owner independently, not request-string equality.
+The measured change is six loaded bytes, one additional resident byte
+released and eight nominal clocks per final marshal. The entry estimates
+have the separate accounting limits below.
+
+The probe used a known fixture. Production still needs source-derived
+eligibility, exact inner result and outer formal bindings, sole-use and
+private-stage proof, actual disjoint byte windows and complete effect
+order. It must keep the intervening-call veto and exclude malformed
+trials from lowering and startup-data fallback. This probe cannot establish
+those conditions, a genuine production refusal or runtime equivalence.
+
+The pre-cleanup trace of the `compact-unrolled` Closed trial confirms
+the same seam in the positive and the leading-`PHP` control. There are
+six operations in the main block: constant/read twice, then the nested
+and outer calls. Immediately before appending the outer call, the
+emitted prefix ends in `STA innerFormal; JSR inner; STA v4`. The outer
+marshaller supplies `LDA v1; STA formal1; LDA v4; STA formal2; JSR outer`.
+Both input values are one-byte storage values. Before the new trial,
+the final canonical body has the first and result stages at `$0AD3`
+and `$0AD4`; the selected body has them at `$088C` and `$088B`. Both
+use `a` for the sole ordinary inner result and both final outer calls
+are fallthroughs. This confirms the producer placement proposed by
+the independent challenge without assuming a surviving outer `JSR`.
+
+### Reversed call — observed status is a separate obligation
+
+Swapping the adjusted argument to the first position leaves the second
+raw producer **after** the only nested `JSR`. A leading `PHP` now has
+different live inputs even on the pre-existing no-intervening-call route.
+With no stack read the strict `size` links are 132 B
+(`4b8aa572a3247724695f055ebbe81c02035223b071714dfd3792ddb8549c82ad`)
+versus 138 B with only the final retarget inhibited
+(`b74cc6117f252ab3d6e95fb2c671f48f9eee427e719ca4a043358aec2404e012`).
+
+Add `poke($C122, peek($01F6));` immediately after `asm_php();` and
+balance it with `asm_plp();` after the two argument writes. The raw stack
+read selects the optimized canonical fallback with full startup: the
+entry `PHP; PLA` balances before `main`, and `deliver` is a fallthrough.
+The discriminating slot is **conditional on actual S at `PHP`**. The
+earlier `$01F5` contrast assumes a different entry S; it is not evidence
+of a source observation at S=`$F6`.
+
+| PAL/6581, bounds off, `size` / `balanced` / `speed` | PRG / loaded / resident B | SHA-256 |
+|---|---:|---|
+| Public canonical, last load is first stage | 676 / 674 / 728 | `44fc79e0dc85290c8162f4243b618042209efdc821dba27259c2d85153ee99fa` |
+| Process-only late marshal, last load is second stage | 682 / 680 / 734 | `cebbb2b18b8f06ea1a9fece261ca66ff21712f1db2853371b15f1fda32934933` |
+
+All six strict links matched, with 2 ZP / 3 generated stack / 0 scratch B.
+`$FF + 1` wraps to zero. For inputs `$FF/$80` the last `LDA` therefore
+leaves N/Z bits `$02` instead of `$80`; `$7F/$00` reverses those bits.
+Neither `STA` nor the fallthrough changes them. The independent semantic
+review requires preserving this particular observed status under R8.27
+and Specification 4.0 §12.2.2. FN-10 does not promise that arbitrary
+callers pass the last argument's N/Z. Check the actual S, pushed byte,
+raw effects and restored status before claiming runtime evidence. A
+candidate-only guard cannot fix this canonical route.
+
+The independent author supplied two additional off-discovery cases
+without reading compiler sources, assembly or the other tests:
+
+| Case under `test/rd08/` in the isolated tree | Frozen SHA-256 |
+|---|---|
+| [Linked status fallback](early-argument-status.spec.test.ts.txt) | `1a2d0c4ad73a1df17d09bad419bf41815d9712c03677dad97442ba3e689a1ce0` |
+| [Saved byte and effect order](early-argument-status-vice.spec.test.ts.txt) | `e6cbde8bf62a2e6368cd7710019af476db49890a7613d6eed48b9f3e3f400345` |
+
+Both use the exact `$01F6` source above. On `20f52c67`,
+`vitest run --root "$proof" --no-cache --testTimeout 120000 --reporter verbose test/rd08/early-argument-status.spec.test.ts`
+failed all three linked cases. Reading the required 16-byte suffix
+before `deliver` finds the `$C102` operand in a supposed private slot:
+the actual suffix is **six bytes shorter**, not a real allocation of
+the raw address as storage. The separate serial source collected three
+mode cases. It checks the actual slot, both input polarities, full
+represented status, raw access order and caller return.
+
+### Shared status guard — isolated qualification
+
+The isolated cleanup source has SHA-256
+`7d72ad1a8ab67ce5f2a941b06fa47dec52436b73be125ed79eca6b43eb455b7d`;
+the adjacent implementation test has
+`911e5d30410b762d985432d3f45c4f90484dcec4a1620c395db606547c98601d`.
+The guard decides pairs in execution order, ignoring only removals
+already committed. The last reload survives unless A/N/Z already agree
+or the receiving entry overwrites all three before use. The proof looks
+past a removable parameter copy and independent Y initialization. A
+storage load at the caller's entry or a receiver entry load can disappear
+when an internal edge forwards a previous load. The caller mutation
+reproduced three instructions instead of five before the correction.
+All twelve directed mutations passed after both predecessor checks.
+
+All **24** strict links matched the preceding isolated images on the
+final source revision. The table gives PRG bytes; the final column counts
+the exact `size` decision rows. Decisions and totals also compared equal.
+
+| Input | `size` | `speed` | `balanced` | `none` | Rows |
+|---|---:|---:|---:|---:|---:|
+| Reversed, stack-visible status | 682 | 682 | 682 | 685 | 3 |
+| Reversed, ordinary receiver | 130 | 130 | 130 | 677 | 6 |
+| Two disjoint plain samples | 113 | 113 | 113 | 664 | 6 |
+| Nested second argument, before AR-P21 | 136 | 136 | 136 | 677 | 6 |
+| Saved query | 703 | 703 | 703 | 2,161 | 42 |
+| Acquisition | 883 | 937 | 937 | 2,388 | 43 |
+
+The status marshal uses `$0ADB/$0ADC` for the two private bytes and
+`$02/$03` for the formals. Independent machine review confirmed **16 B /
+22 nominal clocks** versus 10 B / 14 for the incorrect sequence. The
+correct ordinary reverse call keeps the short sequence. The full status
+image matches the staged contrast above, including the 446–919 reported
+clock range. No external timing bound follows.
+
+The three frozen linked status cases, optimizer exact-output pins and
+acquisition construction passed. The same one-worker Vitest invocation
+reported two worker `onTaskUpdate` timeouts during saved-query testing;
+its standalone replay at the same deadline passed all four profiles.
+The isolated build and strict test typecheck passed. These host results
+do not establish the actual stack position.
+
+The mixed-copy contrast with a copied parameter before `PHP` still has
+an independent hazard. The eight-trip, one-trip, call-loop and stack-read
+inputs refused upstream at `Selected loops need synchronous scalar source
+and both actual layouts`. The 301-trip variant offered no mixed recipe.
+None proves a reached final mixed-copy refusal.
+
+### Late nested result — first isolated construction
+
+On the isolated status correction, the unchanged nested oracle failed
+three times at 136 versus 130 PRG bytes and passed four controls. After
+the selected composition, both frozen host files passed **10/10**.
+Independent strict ACME matched all eight published images. For each of
+`size`, `balanced` and `speed`, all six recipes were reported. The
+positive selected `closed:original:compact-unrolled` at 130 B, digest
+`7c79d6772ed7b367d0fbeb87eb18fd256e6492e0a908d7333424826a912e0244`.
+All three Closed startup variants per mode reached the incoming A/N/Z
+refusal on the leading `PHP` control. Direct/Original compact-unrolled
+retained the exact 138-byte incumbent. `none` remained 677 and 679 B.
+
+### Late nested result — hardened selection and fallback
+
+The stale-intent mutation initially returned `complete` instead of
+`failure`: selecting again silently replaced the stale stage. The
+closure now refuses an incoming marked plan as an invariant error.
+Source, offset, class, symbolic reference, caller and receipt checks
+also bind the actual trial. Fault injection at lowering, receipt
+consumption and invalid startup data kept the last-good publication.
+
+In the isolated ESM tree the compiler build and strict NodeNext test
+typecheck passed, including exact optional properties and unused checks.
+Vitest with `--no-cache --maxWorkers=1 --minWorkers=1 --testTimeout 120000`
+passed **67/67** across `services/{size-observer-nested-delivery,size-observer-byte-windows,size-observer-boolean-joins,canonical-fallback}.impl.test.ts`
+and the frozen nested host file. This includes all 24 delivery cases.
+
+| Isolated file under `packages/compiler/src/` | SHA-256 |
+|---|---|
+| `machine/lower-function.ts` | `9285cdbf410244b422b6f9bf47f3b610fbd7e1d5e5ae6fc2be297960c9858f4b` |
+| `machine/machine-types.ts` | `6c52c6e4b4e2d3f61a5653f7c6935512cd0044190c7dacefdf966749e1e99ac0` |
+| `services/size-selection.ts` | `7653cf7db0246444bdafe814e707931efd68146c014c14bdf60aef8872f21616` |
+| `services/size-observer-byte-windows.ts` | `2271466c0451dd1a92ebd7ae2f2094cd7db24647eb8e79663dc1ebd5e03b6d94` |
+| `services/size-observer-nested-delivery.impl.test.ts` | `6dac64a240decde6aad1d159521aae0f4b7a3e96147dd298f087b5c03f1795f4` |
+
+All **17** fresh `acme --strict-segments -f cbm` links matched. The
+eight positive and status images repeated the exact earlier digests.
+The winning positive remains 128 loaded / 135 resident B, 2 ZP / 3
+generated stack / 0 scratch B and 73–187 reported clocks. Six
+process-only Closed refusals restored the exact 136/138 B Direct images.
+Independently fixing `deliver` at `$1800` kept the outer `JSR`. Each
+optimized mode reported six entrants and selected Direct compact-looped,
+4,108 B including placement fill, SHA-256
+`7970511f023ec6ecf94cc10e8cdd3e1597be3b7cae27f697d6aee7929f9e3119`.
+Each Closed trial refused normally at the returning-call/continuation
+check. This addresses the independent semantics review's fixed-placement
+question. Runtime remains a separate gate.
+
+The final isolated recheck added two indexed-stage mutations and the
+unused sprite-helper regression. An indexed load on either side first
+escaped the check; both must now be direct and free of attached effects
+or origins. An uncalled `offscreen(x: byte)` using `setSpritePosition`
+also triggered an inherited full-plan intent. The corrected applicability
+test requires three declared as well as three reachable routines.
+The helper control again matches the 136 B incumbent. Compiler build,
+strict NodeNext test typecheck, **27 mutations, seven linked cases and
+four serial cases** passed. The ordinary serial controls do not exercise
+the retained observer below. Updated isolated SHA-256 values:
+
+| File in `services/` | SHA-256 after hardening |
+|---|---|
+| `size-selection.ts` | `be13b74c49aa9c1dd3ee25bb51f4d572d59ad4644f5085cb84bf4e7fce45ba00` |
+| `size-observer-byte-windows.ts` | `71d7bdc3d32c592abe547676d74dcf3f1aa0781342b74b333e26368b48393014` |
+| `size-observer-nested-delivery.impl.test.ts` | `69d1ab29e48f1db2422c47cc9b22fa6f9a60cdd06953a1eb27dbe8f452af18ee` |
+
+### Late nested result — retained status veto
+
+On the exact strict 136/130 B PRGs above, VICE 3.10, PAL/6581, VIC-II,
+SID and both CIA model resources 0, stock 901227-03 ROM and `$06`
+mapping, install an external `$C800` owner at BASIC `$E136`, before
+program entry. No generated hook, saved link, helper, chain, compiler
+callback or new SFA home. Both PRGs matched RAM at `main`. With inputs
+`$A7/$FF`, arm CIA2 Timer A one-shot at `$084B` just after `adjust`
+returns: A/X/Y = `$00/$F6/$00`, S = `$F5`, same represented P. The
+retained owner saves A/X, leaves Y untouched, uses `TSX; LDA $0103,X`
+to persist the hardware P at `$C880`, acknowledges `$DD0D` once and
+stores `$81` at `$C881`, restores X/A and executes `RTI`.
+
+| Timer latch | 136 B stacked PC / P | 130 B stacked PC / P |
+|---|---|---|
+| 10 | `$0858 / $23` | `$0857 / $A1` |
+| 8 | `$0856 / $23` | `$0857 / $A1` |
+
+Both entries reached `$FE43` at S=`$F2`, then `$C800`. Each resumed
+at its own PC with A/X/Y, represented P including D/I, and S restored.
+The ordered input reads and output stores, `$C120/$C121 = $A7/$00`,
+unchanged retained vector, BASIC `$E147`, S and caller D/I passed.
+The handler persisted P before either output on the incumbent, between
+outputs on the alternative. No CIA1 IRQ entered the measured interval.
+The first scratch recorder stopped before VICE flushed the final store;
+the completed runs drain after the verified initial restore `SEI`.
+These are paired timer settings at the same reached instruction, not a
+claim of identical VIC phase or a universal timing bound.
+
+Hardware entry costs 7 clocks and three stack bytes, the 4 existing
+ROM bytes cost 7 clocks, and the 20 external bytes cost 42 clocks
+including acknowledgement and `RTI`, two further live stack bytes.
+That is 56 nominal clocks, five live stack bytes and two external
+result bytes. Independent platform review confirmed this accounting.
+No extra PRG charge. The **13 B / 18 → 7 B / 10** marshal changes a
+persistent observation. External aggregate stack and completion remain
+unproved. VICE-verified / hardware-unverified. Expert 2.0.4 at
+`0e2a6280ddf77e42252b7a50b85cf9ea3d732b15`, `sfa-and-abi#interrupt-route-completion-gate`,
+`c64-memory-and-runtime#interrupt-entry-and-exit-contracts`,
+`CBM-C64-KERNAL-03`, `MOS-PGM-1976`, `VICE-310-MANUAL`.
+
+### Interim read — physical overlap
+
+Replace only the second sample of the two-raw control with `peek($0002)`.
+The [independent serial specification](early-argument-alias-vice.spec.test.ts.txt)
+has SHA-256 `ad0cfa57463fffc5aca1b97dc9ce45c25b78839ab803e7ef4700700ba37cd333`.
+Its source matches the probed input byte-for-byte. Isolated Vitest
+collection finds eight cases, two sample pairs per mode. It is absent
+from shared discovery. The [host specification](early-argument-alias.spec.test.ts.txt)
+was independently authored from the same source; SHA-256
+`2be0c010df30fbe78de4fb31b328cb63e72428d421224c4f91de5e0f8444bb29`.
+All three optimized host cases reached the intended `STA $02` failure
+at the instruction boundary immediately after `LDA $C100`. The following
+isolated replay reproduced `[133, 2]` at line 41 in all three modes.
+`$proof` contains the unchanged frozen copy and resolves the shared compiler.
+
+```shell
+TMPDIR="$proof/cache" node_modules/.bin/vitest run --root "$proof" \
+  --dir "$proof/test/rd08" --no-cache --maxWorkers=1 --minWorkers=1 \
+  --testTimeout 120000 --reporter verbose early-argument-alias.spec.test.ts
+```
+
+The clean serial baseline used `vitest run --root "$proof" --dir
+"$proof/test/rd08" --no-cache --maxWorkers=1 --minWorkers=1
+--no-file-parallelism --testTimeout 180000` with the two frozen
+`early-argument-{status,alias}-vice.spec.test.ts` basenames. Only these
+two files ran: **nine intended failures and two passing `none` controls**.
+In every optimized mode the reversed call exposed N/Z `$02` instead of
+`$80`. For the two alias inputs, `$35/$9A` became `$35/$35` and
+`$C6/$27` became `$C6/$C6`. The broader scratch-root invocation had
+also found nested proof trees; its aggregate is not used.
+
+The isolated status-only correction passed **3/3** serial cases, two
+input pairs in each mode. `PHP` at the receiver changed S from `$F6`
+to `$F5`, writing the actual saved P at `$01F6`. The `$FF/$80` and
+`$7F/$00` inputs produced N/Z `$80` and `$02` respectively. The ordered
+two reads and three writes, restored P/S and BASIC `$E147` at S=`$F8`
+passed. The first combined status and alias correction passed **17/17**
+in this same isolated directory arrangement: six linked assertions and
+eleven serial cases. Both optimized corrections selected the canonical
+fallback. VICE-verified / hardware-unverified.
+
+| PAL/6581 bounds off, strict ACME | PRG B | SHA-256 |
+|---|---:|---|
+| Current and isolated AR-P20, all optimized modes | 650 | `c33a5b9c935312713352908dc2c64ea8b6cffab50d3799af443d58d9268ebe05` |
+| Process-only interim veto, all optimized modes | 656 | `4ce4462f3ba46b1437db413f5c5a2da1e964e068195e7238ad445beb36de392d` |
+| All three `none` controls | 663 | `1568e21ecf30b56de40bad420c458d49087084cdf6e2ddb0555e6aa98e9a550a` |
+
+`LDA $C100; STA $02; LDA $02; STA $03` makes both arguments equal:
+the store changes the second sample. The reached diagnostic veto keeps
+`STA $0AC1` at the first save, followed by `LDA $02; STA $03; LDA $0AC1;
+STA $02`. The entry `LDA` in the receiver overwrites A/N/Z. This
+contrast costs 15 B / 21 nominal clocks versus the incorrect 9 B / 13.
+It proves neither that the stage is always disjoint nor that zero page
+is the only place a formal can live. A separate `none` build reads both
+arguments before either formal write.
+
+Turning off delivery on the whole optimized canonical route retained
+the two-raw disjoint `size` image at 113 B, but lost the mixed saved
+and acquisition winners: **2,128 and 2,347 PRG B**, respectively. Both
+reached `Composed main remaining code disagrees`. The optimized reference
+is a public fallback as well as comparison evidence. Match actual home
+lifetimes and intervening reads and writes, not just volatile read order.
+
+### Interim read — pre-projection placement bounds
+
+The paired demand and instruction probes used the isolated status
+correction. Each cell below gives **total requests / ZP-eligible bytes**
+before private-home removal. Every measured profile offered the inclusive
+`$02–$8F` window (142 distinct bytes).
+
+| Input | Canonical | Direct original | Direct mixed | Closed original | Closed mixed |
+|---|---:|---:|---:|---:|---:|
+| Two disjoint samples | 4 / 2 | 4 / 2 | — | 4 / 2 | — |
+| Saved | 70 / 40 | 69 / 38 | 67 / 45 | 61 / 28 | 55 / 31 |
+| Acquisition | 76 / 47 | 76 / 47 | 76 / 55 | 69 / 39 | 63 / 42 |
+
+Both query callers cross the `$C102` absolute sample and a RAM stage.
+Canonical also crosses low/high immediate global addresses and their
+stores to a separate two-byte parameter. In both query bodies the
+internal arguments cross a local read, `AND #31` and a temporary store.
+The local crosses the same source call in both the original and narrowed
+lifetimes. The ordinary reversed call crosses a caller temporary read
+and another formal store. The acquisition route alone also has an NMI
+handler. Thus a prohibition on all intervening memory or all programs
+with a handler would discard measured disjoint cases.
+
+The independent challenge confirmed the bound for a one-byte,
+alignment-one preferred formal. If all ZP demands fit without overlap,
+other requests combined leave at least one usable byte. Greedy placement
+cannot spill that formal. Even on exact fallback, a completed solution
+putting it in RAM could move it alone into a free ZP byte with no earlier
+choice changed. The ZP-first search would have found that solution first.
+Count all demands, not just earlier requests. The draft already includes
+every late request that the finite binder can discover. Projection can
+remove requests, and shared layout changes trailing RAM rather than ZP.
+This proves a region bound, not disjointness between requests in it.
+
+### Interim read — retained stage counterexamples
+
+**Incorrect — both isolated corrections are held.** On `aebedd8e`,
+the shared compiler still has the `ba7e823d` machine code. A veto on
+the early store changes where the caller saves the value. A later source
+read can then see that save instead. This occurs even with a guard that
+only protects flags. [AR-P24](00-ambiguity-register.md#ar-p24-runtime--t-135-retained-stages-can-overwrite-raw-inputs)
+owns the placement decision.
+
+#### Scope of the earlier passes
+
+The third isolated revision (Guard3) passed 22 machine cases. After
+restoring the missing, unchanged `input-caller.blend` and
+`input-saved-caller.blend` fixtures in the isolate, the one-worker
+replay passed **23/23 in six files** (556.61 s). It covered all four
+saved-query profiles, acquisition construction, the three exact-output
+checks and the serial status, alias and nested-call files (3 + 8 + 4).
+All 28 four-mode PRGs agreed with the respective staged or disjoint
+controls. The seven `size` and seven retained `balanced` decision lists
+and totals agree. The previous generations retained `balanced`, not
+`speed`, even where both modes emitted identical bytes.
+
+On Guard3, strict PAL/6581 `size` links in both visit orders gave:
+
+| Input | PRG B | Winner ordinal forward / reverse | Attempts including reference |
+|---|---:|---:|---:|
+| Module-level loop | 173 | 6 / 1 | 43 |
+| Full only | 630 | 2 / 1 | 3 |
+| Saved | 703 | 9 / 1 | 43 |
+| Acquisition | 883 | 7 / 2 | 44 |
+
+The visit lists reversed exactly. The winning digests, decisions, totals
+and call counts agreed, as in the [frontier map](08-def-16-guard-map.md).
+The other two strict links retained the 7,169 B Boing Ball and 1,189 B
+Room digests. None of these probes crosses the offending RAM save.
+
+Guard4 requires the constant raw origin's `addressInput` to agree with
+the actual operand. A contradictory origin first escaped the guard.
+The isolated compiler build and **23/23** adjacent cases then passed,
+including wrong source identity, shifted byte, overlapping storage
+windows, origin position/length and effect address/kind/order/width.
+The four earlier frozen sources matched their original hashes.
+
+| Isolated Guard4 file under `packages/compiler/src/machine/` | SHA-256 |
+|---|---|
+| `lower.ts` | `6912dc742f5b6b1c288301195c208b48a64e8c143c24a596899101a6e8362185` |
+| `optimization-rules.ts` | `bdce8e5923662b8aa5d33e906cb45174c20efbccce2f9b71ac0d4f915419497f` |
+| `optimization-cleanup.ts` | `3b53598f39e56113aba8639aecefa68a3f672b7e997255118cbd7a52bfeec6ca` |
+| `optimization-argument-delivery.ts` | `54e2eb02dd4edb85154094fc0ab51d3dfd04a698e39908eb782547ef4beebc4a` |
+| `optimization-argument-delivery.impl.test.ts` | `7e52d477536cedfa1fd6257c28fe8633d82833c5405ed3b1cc133b8f026cef13` |
+
+The seven missing historical `speed` reports were checked by rebuilding
+the same input texts on Guard4 and independently linking each PRG. For
+each input, the bytes, complete decision list and totals equal the
+corresponding status-only or targeted-veto control. The retained `size`,
+`balanced` and `none` records also match their own modes, including
+empty decision lists. No `balanced` report stands in for `speed`.
+
+| PAL/6581 case | `size` / `speed` / `balanced` / `none` PRG B |
+|---|---|
+| `$0002` pair, staged control | 656 / 656 / 656 / 663 |
+| Reversed, observable status | 682 / 682 / 682 / 685 |
+| Ordinary reversed | 130 / 130 / 130 / 677 |
+| Two disjoint raw reads | 113 / 113 / 113 / 664 |
+| Nested | 136 / 136 / 136 / 677 |
+| Saved | 703 / 703 / 703 / 2,161 |
+| Acquisition | 883 / 937 / 937 / 2,388 |
+
+#### Physical stores and actual samples
+
+The three-argument call reads `$C100`, `$0ADC`, then `$008F` or `$0002`,
+seeded at the real `main` entry with `$35/$9A/$47`. All data below
+are hexadecimal. Ten serial PAL/6581 VICE runs yielded six wrong results.
+The two `none` failures predate both candidate changes. The indirect
+case uses `peek(peekw($C102))` for the second input.
+
+| Input | Shared `size` | Guard4 `size` | Shared `none` |
+|---|---|---|---|
+| Triple ending `$008F` | `35 9A 47` | **`35 35 47`** | **`35 35 47`** |
+| Triple ending `$0002` | **`35 9A 35`** | **`35 35 47`** | **`35 35 47`** |
+| Two inputs, `$0003` and leading `PHP` | `35 9A B0` | `35 9A B0` | Not run |
+| Indirect `$0AF7` | `35 9A` | **`35 35`** | Not run |
+
+At `$095D` both guarded triples start `LDA $C100; STA $0ADC; LDA $0ADC`.
+The shared `$0002` case instead overwrites its third input via `STA $02`.
+The `$0003` control grows 658 → 670 B despite correct values. A separate
+status-only contrast with `adjust(peek($C100))` first changes the saved
+result's address to `$0ADB`, exactly the second input. The output changes
+from `36 9A 30` (already wrong N/Z) to `36 36 30`. The required output
+is `36 9A` and N/Z `$80`.
+
+| Strict `size` image | Shared PRG B / SHA-256 | Guard4 or status-only PRG B / SHA-256 |
+|---|---|---|
+| Triple `$008F` | 670 / `595794667fb2131053768297b27d662aa4d75b0e376a9c28b91e43f2e38da7c3` | 682 / `ac9ce6742d07a6bfa8b7f69bfafb998f90d69a13bcf154b9c963c37d2b54dc31` |
+| Triple `$0002` | 670 / `78e5647822367fc94ff41c849a2265033196a7a3e295ea000ff2b91cfcb9490a` | 682 / `ca2eff0a8bc6e8981c49ecd84f4d1c52161d4c63645c04a42d5dbe3123dd98cb` |
+| Indirect | 694 / `edbc9f12db92b7c5f4b98afca9f461b2c7544f820f54f3909f04deb9a5727da6` | 706 / `28f9cbd88dc4c7713d5ce81e65224bf631d6affc96440c3633b908bedad7e8cc` |
+| Adjusted `$0ADB` | 676 / `c9f26b6c64499021d15cb9f90cf92553a74ba56ed7088342c64d96dacd99a1b4` | 682 / `59f348027f370a84919242aa2854d86ded669095c7bbfd1e58dbd5ce5e4373b7` |
+
+Six further executions changed only the runtime pointer. At `$0004`
+the shared build returned `35 35` and Guard4 `35 9A`. At `$0AF7` those
+outcomes reversed. At `$C111` both returned `35 9A`. Both images start
+at `$0962`; the first value goes to `$04` or `$0AF7`, respectively.
+Moving the store trades one collision for another. A literal exclusion
+cannot protect an unknown address. Specification 4.0
+[Chapter 12](../../../../../spec/12-intrinsics.md) keeps the expression
+legal; W10213 concerns proved **writes**, not a waiver for reads.
+
+#### Independent interim specification
+
+The [frozen VICE case](early-argument-interim-vice.spec.test.ts.txt),
+SHA-256 `208dbaf4647f28189a5d2afcb8396c47dbbfd17a2dc236270b48fb9d87399807`,
+typechecked with strict NodeNext and `noUncheckedIndexedAccess`. Both
+isolated copies matched. It checks each first load before any store to
+that address, permits reuse after the sample, and checks outputs, actual
+status save, I/D and stack through BASIC return.
+
+```shell
+vitest run --root "$proof" --dir "$proof/test/rd08" --no-cache \
+  --maxWorkers=1 --minWorkers=1 --no-file-parallelism --testTimeout 180000 \
+  --reporter verbose early-argument-interim-vice.spec.test.ts
+```
+
+In each of `size`, `balanced` and `speed`, the baseline passed the
+`$008F` case, failed on a store before the `$0002` load, and observed
+N/Z 0 instead of `$80` (**6 RED / 3 pass**). Guard4 failed **9/9**,
+twice per mode at the premature `$0ADC` store and once per mode at
+`$0ADB`. These failures precede the output comparisons. The values above
+come from the separate probes. No failing source entered shared discovery.
+
+#### Disjoint two-byte delivery and the retained observer
+
+For `$C100/$008F`, the 650 B public image
+`2ce0ca1f37200a59645f3bae3dd515ea03e1f2e2469d76d7cd9c1be9ced481d5`
+and 656 B Guard4 image
+`417e6751309e6292e39ed93d1b2ee1d6037b71839a929ae7399bd5c949d3b144`
+both deliver `$A7/$00`. Use the same [external returning
+owner](#late-nested-result--retained-status-veto) and machine setup,
+armed at `$095B` with A/X/Y=`$A7/$2F/$37`, S=`$F6`. Latches 5, 7, 9 and
+10 agreed on N/Z. At latch 12, repeated in a dedicated pair, the hardware
+stack at `$FE43` (S=`$F3`) held `$0968/$22` versus `$0969/$A0` (PC/P).
+The owner persisted P between outputs versus before both. Latches 14
+and 16 reached restoration and failed the probe's before-restore check.
+Raster phases were not matched. Each latch-12 run acknowledged `$81`
+once, restored its interrupted CPU state, kept the vector, and returned
+to `$E147` with correct I/D and stack. This is a persistent difference
+on a previously correct, disjoint input.
+
+#### Price of keeping the direct stores
+
+A process-only hook supplied the argument index, formal or stage, and
+literal forbidden byte to the existing `placementBlocked` predicate on
+the isolated status build. It **did not derive** these facts. All 19
+`size` listings (seven prices and twelve controls) and four `none`
+listings independently reassembled with `acme --strict-segments -f cbm`.
+
+| Priced `size` case | PRG / loaded / resident B | ZP / generated stack / scratch B | Reported clocks | PRG SHA-256 |
+|---|---|---|---|---|
+| Pair `$0002` | 650 / 648 / 702 | 2 / 2 / 0 | 446–865 | `5edaa86cc20bf0cde99ce10928d5d02a1fc144f68ef955d31a2bb2e39fe49f92` |
+| Triple `$0002` | 670 / 668 / 725 | 3 / 2 / 0 | 453–893 | `6baa9449bed68bf2b601626ad1fd27830476063f3206c849e0707cccf31e21d3` |
+| Adjusted `$0ADB` | 682 / 680 / 734 | 2 / 3 / 0 | 446–919 | `6677fd39a10935f771bf3e5acdd71be947aa02ee5ceb246e7c3667d875d56fdf` |
+
+The pair now uses `STA $03; LDA $02; STA $02`; the triple writes
+`$03/$04/$02`. The earlier adjusted result moves to `$0ADC` and the
+later sample can reuse `$0ADB` after its load. Both `$008F` controls
+and the `$0003` leading-`PHP` case keep the shared hashes. The ordinary
+`$C102` status case keeps the corrected status hash. Nine more strict
+links using the exact three frozen program texts in all optimized modes
+reproduced the corresponding priced `size` images.
+
+All nine prices passed the serial value probes: seven `size` and the
+two experimental `none` triples. The same run observed the shared
+`$30` status and deliberately failed on the status-only `36 36` control.
+Only the priced status cases explicitly asserted N/Z. Both experimental
+`none` images cost 681 PRG / 679 loaded / 734 resident B, 0 ZP / 2 stack /
+0 scratch, 439–907 reported clocks, as before. Their hashes are
+`75758c60e1ac03b93153e47aebf92b5609bcf4def5858d444fa8ac7d9056c01c`
+and `40c58c3f11139e6f60fe1d063d762082b1beed9c1aa0b8bd12d79b59b23f4681`
+for `$0002` and `$008F`. Neither is an approved `none` change.
+
+These are prices, not a compiler pass or general alias proof. Entry
+ranges are reported estimates, not measured deadlines. VICE-verified /
+hardware-unverified. Expert 2.0.4 at
+`0e2a6280ddf77e42252b7a50b85cf9ea3d732b15`,
+`il-and-optimization.md#memory-effects-and-volatility`,
+`sfa-and-abi.md#interrupt-route-completion-gate`,
+`c64-memory-and-runtime.md#interrupt-entry-and-exit-contracts`;
+`BLEND65-SPEC-4-038b70e9`, `MOS-PGM-1976`, `CBM-C64-KERNAL-03`,
+`MOS-6526-1981`, `ACME-097-R266`, `VICE-310-MANUAL`.
+
+#### Size assessment of the isolated change
+
+The project has a 500-line class rule; these are function modules.
+The source/test assessment signals are 700/300 lines. `lower.ts`
+(1,037) has a current keep-whole decision for its lowering transaction.
+The other two isolated source modules are below the signal.
+
+| Module | Evidence | Disposition |
+|---|---|---|
+| `optimization-cleanup.ts` | 1,166 shared lines, 1,169 in Guard4. Storage facts (19–175), forwarding (177–711), dead work (713–960), label cleanup (962–1029), scheduling and obligations (1031–1166). `copyForward` spans 316–511; deepest block nesting six at 547–550. 25 commits in 90 days and total, including independent return-flag, reload and dead-store fixes. Four machine and four service modules already import distinct parts. | **Split** at the independent empty-block rule if separately scoped. `empty-block.ts` would keep `referencedLabels` private and export `emptyBlock` to the scheduler, importing only machine, semantic and rule types. No shared mutable state or public import changes. Guard4 only passes inventory through the scheduler. No refactor or registry change in this trial. |
+| `optimization-argument-delivery.impl.test.ts` | 516 isolated lines. One local machine fixture `deliver` (80–206) supplies both entry-state (208–316) and storage (318–516) mutations of the same call. Longest callback 318–516, deepest nesting three at 393–395, 485–487 and 494–496. No external consumers or shared history. | **Keep whole** for this isolated characterization: a split would export the private caller/receiver, inventory and raw-origin builders solely to couple the same positive control to two files. No shared file exists for the registry helper. Reassess the actual candidate at promotion. |
 
 ## Specification freeze
 
@@ -425,6 +989,38 @@ operations and final proof share one per-function state. The test
 mutations share the same private source-to-placement helpers and
 exercise one observer contract. This change introduces no independent
 owner to justify splitting either file.
+
+#### AR-P11 — startup admission price
+
+The independent challenge identified the final **size-quality winner**
+in the `speed` build as the comparison anchor. It can differ from both
+the canonical reference and a separate `size` build. On `20f52c67` a
+process-only contrast loaded the isolated AR-P10 cycle walker, then
+compared the final placed challengers against that build's `baselineEntry`
+before ranking. It exercised the existing `sameWrappingClearStartup`
+comparison on returning compact-looped entries with an actual capture
+loop and no initializers. Refusals retained their IDs with a semantics
+reason and no cost vector.
+
+| PAL/6581 `speed` | Unguarded loaded B / reported clocks | Guarded loaded B / reported clocks | Newly refused / all records |
+|---|---|---|---:|
+| Saved | 809 / 497–6,835 | 701 / 657–7,073 | 8 / 42 |
+| Acquisition | 1,060 / 511–7,254 | 935 / 671–7,492 | 5 / 42 |
+
+All four PRGs matched strict ACME and the [earlier paired hashes](#input-ranking-after-ar-p10).
+Each guarded build kept only `closed:mixed:compact-looped` feasible.
+That is a real cost of conservative admission: even other looped choices
+failed this comparison. The shorter images recover 108 and 125 resident
+bytes respectively, with no change to ZP, generated stack or scratch.
+The reported ranges still have the conditional-transfer defect above.
+These probes neither qualify the remaining relocations nor establish
+that every rejected image is observably different.
+
+The saved refusal has a reached counterexample. Acquisition's required
+stock predecessor still permits RESTORE; the masked timing run does not
+prove that route. Require separate proof before admitting the changed
+startup. The proposed two-owner scope is recorded under
+[AR-P11](00-ambiguity-register.md#ar-p11-runtime--protected-input-speed-selections).
 
 ## T-133 — Public predicate-proved return
 
