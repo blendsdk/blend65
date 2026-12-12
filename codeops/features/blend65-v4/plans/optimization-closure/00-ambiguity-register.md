@@ -843,6 +843,25 @@ the disjoint call. Keep ordinary delivery there and independently check
 the actual surviving writes. Require real lowering mutations and repeat
 the rejected or changed controls. Confidence high in both reached causes.
 
+### AR-P29 (runtime) — T-155 disposition before final qualification
+
+**Open, user-owned plan scope.** The independent challenge upheld AR-P5.
+The [new paired observation](09-proof-unit-evidence.md#same-timer-separate-stack-and-output-observations)
+also distinguishes the two images at the same timer setting without
+inspecting the stack. The resident handler records `$DB` or `$09` from
+the program's `$C000` output. The original host test still has exactly
+two intended failures. No approved change to evidence ownership would
+make the five-byte inline sequence physically present or safe.
+
+**Recommendation:** retain the cooperative call. Change the deliverable
+of 2.2.5 to a verified refusal of this inline candidate with truthful
+call ownership, and 2.3.5 to independent review of the fallback, reached
+observer contrasts, effect order, omitted bytes and publication controls.
+Keep T-155/#155 open for the original 4 B / 12-clock win and both frozen
+tests isolated. This would change the two checklist deliverables, not
+the owner's acceptance criteria. Until approved both tasks stay blocked.
+Reserve the complete run for the final candidate after this disposition.
+
 ## Coverage Map
 
 > **Coverage**: 4/4 clusters · 12/12 categories examined · 11 merged material candidates · 3 evidence limits · Effort: high/xhigh → effective provider effort unverified · Independence: separate read-only sessions; uniform model routing

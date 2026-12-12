@@ -41,7 +41,7 @@ remains historical.
 | ST-24 — terminal invariant/fault and last-good retention | `packages/compiler/src/services/input-size-frontier.spec.test.ts`: cancellation, source failure, prior bytes; `src/artifacts/acme.spec.test.ts` and `src/publication/publication*.test.ts` in compiler workspace: assembler and publication boundaries. | The trial-only malformed-prefix, final-observer and startup-layout faults preserve the last-good publication on the compiler diff promoted as `bcca37d0`. The broader assembler and publication controls stay in the combined gate. |
 | ST-25 — full acquisition limits and old accounting | `test/rd05/input-acquisition-output.spec.test.ts`; `optimizer-acquisition-output.spec.test.ts`; `optimizer-exact-output.impl.test.ts`. | The affected accounting tests pass across four profiles at `bcca37d0`; the selected PAL/6581 image is 881 loaded / 929 resident B with generated stack 6. The original size limits pass; T-145 expert parity remains open. |
 | ST-26 — saved input limits, data and old accounting | `test/rd05/input-saved-query-output.spec.test.ts`; `optimizer-saved-output.spec.test.ts`; `optimizer-exact-output.impl.test.ts`. | Four-profile size/resource limits and the PAL native saved endpoint pass at `bcca37d0`, with the exact saved and excluded-mode pins unchanged. |
-| ST-27 — original `none` behavior plus independent `size` and cycle bound | Original `test/rd05/` keyboard/joystick acquisition journeys; `input-size-runtime.spec.test.ts`: released/key/ghost/grounded/invalid/joystick/coexistence/return. | The original 76 cases and the separate `size` matrix belong to the combined gate. Its saved-simple fixture requests `none`; verify `size` separately under the [same launch limit](#saved-simple-cycle-control). |
+| ST-27 — original `none` behavior plus independent `size` and cycle bound | Original `test/rd05/` keyboard/joystick acquisition journeys; `input-size-runtime.spec.test.ts`: released/key/ghost/grounded/invalid/joystick/coexistence/return. | The original 76 cases and the separate `size` matrix belong to the combined gate. Its saved-simple fixture requests `none`; the [separate `size` run](#saved-simple-cycle-control) passed on all four profiles under the original limit. |
 | ST-28 — truthful fixed-object/loop debug locations and availability | `input-loop-storage.spec.test.ts`: public location/access ranges; `test/rd09/debug-evidence.spec.test.ts`: version-1 reader guards. | Mapped. |
 | ST-29 — legal 72-function rejected reference and feasible selected fit | `packages/compiler/src/services/input-size-frontier.spec.test.ts`: active 72-function, mandatory source failure and rejected-reference controls; `input-object-facts.spec.test.ts`: retained-home observations. | Mapped; no rescue of an unrelated source failure or use of missing intervals as empty. |
 | ST-30 — v1 evidence round-trip, invalid alternatives rejected | `packages/compiler/src/services/input-size-frontier.spec.test.ts`: exact version-1 invalid cases, selected/reference vectors and no fabricated attempt field. | Mapped; ST-12 rechecked terminal publication independently. |
@@ -362,3 +362,24 @@ Change only the scratch helper's `cachedBuildProject` option from `none`
 to `size` (helper SHA-256 `740ba3076fe67a318bbbb0b535c761fbda4f2de7d1692b8072452534e01f7ed1`).
 Keep the original VICE driver, per-profile limit, 74 answers and 11
 preserved snapshot bytes for each of 1,089 observations per profile.
+
+On `e8d07722`, `vitest run test/st27-size/input-saved-simple.spec.test.ts
+--maxWorkers=1 --minWorkers=1 --no-file-parallelism --reporter=verbose`
+in the proof tree passed **4/4** in 371.82 s. Each VICE session reached
+all 1,089 observations within the original launch limit. These are
+4,356 checked observations, not an exact clock measurement. All four
+strict ACME links matched the independently published PRGs, SHA-256
+`eb63bc0170ca04bc7c66696af8da8cd8523f6b6020c632bbd85411ce0ea3306d`.
+Each bounds-off `size` build selected `<prefix>:<profile>:canonical`.
+
+| Profile | Input prefix |
+|---|---|
+| `c64-pal-prg-kernal-6581` | `d27ce705b094d73810679813e5ef9eb6637a3a0a176bd097b7b9b1332e00d61f` |
+| `c64-pal-prg-kernal-8580` | `617016bd48bab3f232a8ec4c7d131ce014f942fbaeeac3c140be2aec919a0816` |
+| `c64-ntsc-prg-kernal-6581` | `ac080e25c95eb8940db30682ce33b6de3a9a317e92b0242d4ae360d8c338afa4` |
+| `c64-ntsc-prg-kernal-8580` | `0738c78bf4f410eb46226941c1d3ff779f1e96b46433869ab95a1ae9da9ad563` |
+
+This two-module repeat-query program costs 1,686 PRG / 1,684 loaded /
+1,879 resident B, 31 ZP / seven generated stack / zero scratch B.
+Entry-to-return time is unknown. This is a separate workload from
+the 703 B saved caller. VICE-verified / hardware-unverified.

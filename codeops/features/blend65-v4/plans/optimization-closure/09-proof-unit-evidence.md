@@ -985,6 +985,105 @@ Matching final CPU state and initializer data do not recover that effect.
 The cooperative entry offers no proof that an installed predecessor cannot
 observe the dropped frame. Keep the public call under this contract.
 
+### Current initializer evidence and publication controls
+
+On `e8d07722` the [original manifest](#original-test-manifest) selects
+`closed:original:compact-looped` for this PAL/6581 `size` input. The
+published source range for `[9]` (bytes 35–38, end exclusive) covers
+`$0844–$0849` in two adjacent segments belonging to the actual initializer.
+All three bytes of `values` are available at `$0864–$0867`. The startup
+entry occupies `$080D–$083B`; the call at `$0830` is inside that interval,
+the store is not. The ordinary build succeeds with truthful attribution.
+
+The isolated host test again failed only at `:145:25` and `:87:59`
+with all six retained-call controls passing. Reassembled all seven
+listings with strict ACME. `size` on all four cooperative profiles and
+PAL/6581 `balanced` and `speed` produce the same 101 B image above.
+PAL/6581 `none` produces 639 B, SHA-256
+`9ff3100ed523f45a8bce4113df8ede5536ad4e752b6f07de443e91787a62ca67`,
+calling `$095F` and storing to `$0A7E`. Each entry calls its initializer
+once and the linked sequence still costs 9 B / 18 clocks including return.
+
+Two disposable Node loader faults exercised the existing evidence writer
+after a successful 101 B publication. In `services/evidence-records.ts`,
+make only the lookup for `init.src/game.blend:13:39` at line 308 return
+`undefined`, or separately override only the `startup.entry` range end
+at line 299 with `$080C`. Each injection fired once. The first reached
+`Reachable function has no final machine function`; the second reached
+`.debug.json: debug evidence is malformed`. Both returned
+`ARTIFACT_EVIDENCE`, preserving the previous `current.json`, directory
+entries and every published file digest. These are corruption controls
+on the incumbent, not a public inline build.
+
+The independent design challenge found no frame to reuse: startup falls
+through to `main` (`layout/startup.ts:704–706`). The held status byte
+and transient `PHA`/`PLP` at `layout/startup-status.ts:186–198` do not
+reproduce the two return-address bytes while the initializer runs.
+Recreating the frame adds work beyond `LDA #9; STA abs`. `SEI` already
+executes and does not mask NMI. By [the cooperative entry rule](../../../../../spec/15-platform-profile.md),
+lines 284–289, a program without generated NMINV installation cannot
+assume a stock predecessor. A constant literal and no source callback
+therefore do not prove that removing this call is unobservable.
+
+### Same timer, separate stack and output observations
+
+On `e8d07722` the [frozen startup test](partial-initializer-evidence-vice.spec.test.ts.txt)
+passed both cases in isolation. The literal image matched the 101 B
+incumbent. The effectful initializer read `$C002` once before its store
+through a reached call. Its 108 B PRG, SHA-256
+`d10108c74ae2c397b6e459642ba7fb9342c6d9b922990cb33913cd29b159eeab`,
+selected `ec8448a8d072c92a1c52e1179289867fe24963ca071d417f74f788331fae4328:c64-pal-prg-kernal-6581:closed:original:compact-looped`.
+Both strict links matched. The unchanged `test/rd04/partial-array-construction.spec.test.ts`
+passed all 16 serial `none` cases across four profiles.
+
+The two additional paired probes used the [same two strict images](#partial-initializer-frame-contrast).
+To reproduce the contrast, substitute the two store-sequence instructions
+for `JSR $0844`, remove the entire six-byte initializer function and move
+`main` to `$083D`, restoration to `$0846`, `values` to `$0860` and startup
+state to `$0863`. Reassemble all references. This is a hand-priced
+97 B contrast, not a selectable compiler recipe. Loaded / resident B
+are 99 / 105 versus 95 / 101, including six uninitialized resident bytes
+in each. The generated stack peaks are three versus two bytes, with no
+ZP or scratch. The local saving would be four bytes and 12 nominal clocks.
+
+In VICE 3.10, PAL/6581, use a fresh process for each image and latch.
+At `$E136` replace the stock predecessor at `$0318` with `$C800`;
+at `$080D` turn off display and sprites, seed `values` with
+`$35,$BB,$CC` and `$C000` with `$DB`. At `$0830` both runs start with
+A/X/Y/SP/P = `$3C/$2F/$00/$F5/$04`, port mapping 6 and VIC-II, SID,
+CIA1 and CIA2 model resources all zero. Clear the CIA2 masks, stop both
+timers, drain ICR, set Timer A to the indicated decimal latch, enable
+its mask and write `$19` to `$DD0E`. This matches the arming boundary
+and delay, not necessarily the instruction at interrupt acceptance.
+
+| Latch | Retained handler sample stored at `$C880` | Call: resume PC / sample | Inline: resume PC / sample |
+|---:|---|---|---|
+| 3 | Hardware-entry SP after compensating for two handler saves | `$0849` / `$F0` | `$0837` / `$F2` |
+| 30 | Ordinary `LDA $C000`, with no frame inspection | `$083E` / `$DB` | `$0847` / `$09` |
+
+At latch 3 the stacked status was `$24` versus `$A4`, unlike the
+earlier after-store pair. At latch 30 hardware-entry SP was `$F2`
+in both runs. The handler read the
+application output **before** its store on the call image and **after**
+it on the inline image. This is a timing distinction for this schedule,
+not a universal cycle-order requirement. Ignoring private frame contents
+alone does not make these two observations agree. Both images still
+finished with output 9, the two omitted bytes intact and no tail stores.
+
+The handler prefixes were `PHA; TXA; PHA; TSX; INX; INX; TXA` and
+`PHA; LDA $C000`. Both then ran `STA $C880; LDA $DD0D; STA $C881`,
+restored X if saved, restored A and executed `RTI`. Each one-shot
+returned `$81` on the single ICR read. The entry and resume checks
+covered A/X/Y, represented P including D/I, SP and stacked PC. Each
+returned to SYS with the retained vector intact. No generated handler,
+chain, helper or shared function home participates. The external
+handlers cost 20 B / 44 clocks and 15 B / 29 clocks respectively.
+Hardware entry adds three stack bytes and seven clocks; the `$FE43`
+stub adds four existing ROM bytes and seven clocks. The two routes
+therefore cost 58 and 43 nominal clocks including `RTI`. These tests add
+no PRG bytes and establish no external stack or completion bound.
+VICE-verified / hardware-unverified.
+
 ## Single-trip trial
 
 The `mixed` candidate retains the counted X-first and Y-first constructions.
