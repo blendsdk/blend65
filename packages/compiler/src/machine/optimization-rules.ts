@@ -4,7 +4,7 @@ import type { SourceSpan } from "../project/types.js";
 import type { ExecutionDomain } from "../semantic/interrupt-domains.js";
 import type { FixedLoopFacts } from "../semantic/fixed-loop-facts.js";
 import type { SemanticFunction } from "../semantic/operations.js";
-import type { StorageRange } from "../storage/storage-types.js";
+import type { StorageInventory, StorageRange } from "../storage/storage-types.js";
 import type { MachineProgram } from "./machine-types.js";
 import type { OptimizationFacts } from "./optimization-facts.js";
 import { applyFoundationCleanup, cleanupObligations } from "./optimization-cleanup.js";
@@ -56,6 +56,8 @@ export type RulePipelineResult =
       readonly kind: "complete";
       readonly producer: "lowering";
       readonly program: MachineProgram;
+      /** Delivery relied on the unplaced startup footprint, even if it kept every stage. */
+      readonly reliedOnSeparation?: true;
       readonly applied: readonly AppliedRule[];
       readonly obligations: readonly RuleObligation[];
     }
@@ -104,13 +106,25 @@ function factSourceKeys(program: OptimizationFacts["program"]): ReadonlySet<stri
   ]);
 }
 
-/** Execute the explicit foundation rules; Phase 1 intentionally has no matching rule. */
+/**
+ * Apply the foundation rules before projecting unused private homes.
+ * @param facts Source and target facts for the current lowering.
+ * @param program Symbolic functions and machine-discovered requests.
+ * @param initial Original declarations, when available for proving early stores.
+ * @returns Changed functions and evidence, or an inconsistent input failure.
+ */
 export function applyOptimizationRules(
   facts: OptimizationFacts,
   program: MachineProgram,
+  initial?: StorageInventory,
 ): RulePipelineResult {
   const sealed = program.storageSelection?.sourceFacts;
-  if (sealed !== undefined && sealed.program !== facts.program)
+  if (
+    (sealed !== undefined && sealed.program !== facts.program) ||
+    // Global reservation replaces the program wrapper, not the source functions.
+    (initial !== undefined &&
+      initial.program.semantic.functions !== facts.program.semantic.functions)
+  )
     return Object.freeze({
       kind: "failure",
       reason: "Optimization facts belong to a different checked source",
@@ -135,19 +149,15 @@ export function applyOptimizationRules(
       reason: "Optimization facts belong to a different target profile",
       source: null,
     });
-  const cleanup = applyFoundationCleanup(facts, program);
-  if (cleanup.applied.length === 0)
-    return Object.freeze({
-      kind: "complete",
-      producer: "lowering",
-      program,
-      applied: Object.freeze([]),
-      obligations: Object.freeze([]),
-    });
+  const cleanup = applyFoundationCleanup(facts, program, initial);
   return Object.freeze({
     kind: "complete",
     producer: "lowering",
-    program: Object.freeze({ ...program, functions: cleanup.functions }),
+    program:
+      cleanup.applied.length === 0
+        ? program
+        : Object.freeze({ ...program, functions: cleanup.functions }),
+    ...(cleanup.reliedOnSeparation ? { reliedOnSeparation: true as const } : {}),
     applied: cleanup.applied,
     obligations: cleanupObligations(cleanup.applied),
   });

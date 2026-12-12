@@ -81,6 +81,7 @@ import type {
   ZeroPageResident,
 } from "./machine-types.js";
 import { applyOptimizationRules, validateRuleObligations } from "./optimization-rules.js";
+import { pendingArgumentReads } from "./optimization-argument-delivery.js";
 import {
   loweringFailure,
   isLoweringFailure,
@@ -672,6 +673,7 @@ function lowerMachineProgramBody(input: MachineLoweringInput): MachineLoweringRe
     // Optimized candidates run the explicit rule list after function selection and
     // before storage projection. Direct none lowering passes no facts and stays inert.
     let optimizedFunctions: readonly MachineFunction[] = [...startupFunctions, ...startupEntries];
+    let reliedOnSeparation = false;
     if (input.optimizationFacts !== undefined) {
       const draft: MachineProgram = Object.freeze({
         ...(input.sourceFacts === undefined
@@ -692,11 +694,12 @@ function lowerMachineProgramBody(input: MachineLoweringInput): MachineLoweringRe
         storageProfileId: input.profile.id,
         storageProfile: input.profile.storage,
       });
-      const rules = applyOptimizationRules(input.optimizationFacts, draft);
+      const rules = applyOptimizationRules(input.optimizationFacts, draft, initialInventory);
       if (rules.kind === "failure") throw loweringFailure(rules.reason, rules.source);
       const validation = validateRuleObligations(rules);
       if (validation.kind === "error") throw loweringFailure(validation.reason, validation.source);
       optimizedFunctions = [...rules.program.functions, ...startupEntries];
+      reliedOnSeparation = rules.reliedOnSeparation === true;
     }
     // A byte `home = home << 1` becomes one memory read-modify-write in every
     // size layout, so the canonical reference and the candidate stay identical.
@@ -957,7 +960,18 @@ function lowerMachineProgramBody(input: MachineLoweringInput): MachineLoweringRe
       }
     }
     const helperCalls = [...helperCallsById.values()];
+    const pendingReads = pendingArgumentReads(
+      storage.inventory,
+      optimizedFunctions,
+      input.profile.storage,
+      input.observerEvidence === true,
+      startup.startup,
+      reliedOnSeparation,
+    );
+    // A contradictory proof must reach mandatory closure. A recipe can
+    // decline ordinary lowering errors and publish another candidate.
     const binder = Object.freeze({
+      ...(pendingReads === undefined ? {} : { pendingReads }),
       startupStack: startup.stackDemand,
       candidateRequestIds: Object.freeze(requests.map(({ id }) => id)),
       helperCalls: Object.freeze(helperCalls),

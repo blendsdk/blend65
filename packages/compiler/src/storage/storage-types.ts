@@ -253,6 +253,19 @@ export interface NmiEntryStackPeak {
 
 /** Finite machine-binding seam used when closure may discover new storage. */
 export interface StorageBinder {
+  /**
+   * Fixed bytes still to be sampled when each private request is written.
+   * Omit for an unconstrained program. A null proof contradicts the selected
+   * instructions and must prevent certification, even for an optional recipe.
+   */
+  readonly pendingReads?:
+    | readonly {
+        /** Surviving argument stage or incoming parameter. */
+        readonly requestId: string;
+        /** Distinct bus addresses in ascending order, sealed before placement. */
+        readonly addresses: readonly number[];
+      }[]
+    | null;
   /** Actual constructor facts; absent legacy binders retain profile-only startup accounting. */
   readonly startupStack?: StartupStackDemand;
   /** Complete finite set of request identities which binding may introduce. */

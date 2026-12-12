@@ -712,6 +712,219 @@ The other two isolated source modules are below the signal.
 | `optimization-cleanup.ts` | 1,166 shared lines, 1,169 in Guard4. Storage facts (19–175), forwarding (177–711), dead work (713–960), label cleanup (962–1029), scheduling and obligations (1031–1166). `copyForward` spans 316–511; deepest block nesting six at 547–550. 25 commits in 90 days and total, including independent return-flag, reload and dead-store fixes. Four machine and four service modules already import distinct parts. | **Split** at the independent empty-block rule if separately scoped. `empty-block.ts` would keep `referencedLabels` private and export `emptyBlock` to the scheduler, importing only machine, semantic and rule types. No shared mutable state or public import changes. Guard4 only passes inventory through the scheduler. No refactor or registry change in this trial. |
 | `optimization-argument-delivery.impl.test.ts` | 516 isolated lines. One local machine fixture `deliver` (80–206) supplies both entry-state (208–316) and storage (318–516) mutations of the same call. Longest callback 318–516, deepest nesting three at 393–395, 485–487 and 494–496. No external consumers or shared history. | **Keep whole** for this isolated characterization: a split would export the private caller/receiver, inventory and raw-origin builders solely to couple the same positive control to two files. No shared file exists for the registry helper. Reassess the actual candidate at promotion. |
 
+### AR-P24 — Applied fixed argument protection
+
+**Verified partial — fact.** The seven authorized compiler owners, two
+adjacent implementation tests and six additive specifications were compared
+against `fa1b699ca8ec14459e67bd7478bc596c249b8224`. The binary Git diff
+in path order (including new files) is 117,812 bytes, SHA-256
+`782b060dff4d7fe49d206a1a17e341b133812ddc6fb474ea8a466edce7e3c35c`.
+The original T-135 composed-call saving remains open. The isolated
+`early-raw-argument-delivery.spec.test.ts` still has exactly three
+**136 > 130** failures at line 129 and four passing controls on these
+bytes. The retained-status veto in AR-P23 still applies.
+
+The six files below, relative to `test/rd08/`, compare byte-for-byte
+with their independently frozen `.txt` counterparts here. The first
+five RED records are above. For the [separate unoptimized case](early-argument-none-vice.spec.test.ts.txt),
+the independent author required source order, no write before each first
+load, exactly three ordered outputs `$35/$9A/$47`, BASIC return at
+`$E147`, restored I/D and stack, and a 681-byte ceiling. Before the
+`none` correction both cases failed at line 80: a store to `$0ADC`
+preceded its first load (`[1, 4]` included 4). The same failure repeated
+on the pre-placement compiler with the single-trip changes. The isolated
+command was the [interim run](#independent-interim-specification) with
+`early-argument-none-vice.spec.test.ts` as the sole filter.
+
+| Specification | SHA-256 |
+|---|---|
+| `early-argument-alias.spec.test.ts` | `2be0c010df30fbe78de4fb31b328cb63e72428d421224c4f91de5e0f8444bb29` |
+| `early-argument-alias-vice.spec.test.ts` | `ad0cfa57463fffc5aca1b97dc9ce45c25b78839ab803e7ef4700700ba37cd333` |
+| `early-argument-status.spec.test.ts` | `1a2d0c4ad73a1df17d09bad419bf41815d9712c03677dad97442ba3e689a1ce0` |
+| `early-argument-status-vice.spec.test.ts` | `e6cbde8bf62a2e6368cd7710019af476db49890a7613d6eed48b9f3e3f400345` |
+| `early-argument-interim-vice.spec.test.ts` | `208dbaf4647f28189a5d2afcb8396c47dbbfd17a2dc236270b48fb9d87399807` |
+| `early-argument-none-vice.spec.test.ts` | `df87ab9d33ff3d7ebfb8557711fbdf2cbd04a1ad65459a77e6f70a83ea588ff9` |
+
+#### Reached checks and placement
+
+On the cooperative PAL/6581 PRG, the machine pass checks the actual
+producer, stage, formal, lifetimes and surviving A/N/Z in marshal order.
+The [capacity bound](00-ambiguity-register.md#ar-p24-runtime--t-135-retained-stages-can-overwrite-raw-inputs)
+counts original and late demands. After cleanup and storage projection,
+walk the surviving `main` backwards. Each writer must avoid the union
+of all still-pending literal reads across **every** use of that home.
+The immutable list reaches first-fit, exact backtracking and repeated
+closure after the RAM base moves. It neither reserves a byte permanently
+nor assumes that changing a symbolic store necessarily fixes its address.
+
+| Public source or injection | Reached result |
+|---|---|
+| Pair with second read `$02` | Canonical, Direct and Closed all retarget both pairs. The first formal excludes `$02`. The linked stores use `$03` and then `$02`. |
+| Triple with `$0ADC` then `$02` | The initial tight startup test declines the fixed rewrite. Ordinary retargeting survives. All three final binders independently exclude `$02/$0ADC` for the first formal and `$02` for the second. `none` protects the two corresponding RAM stages. |
+| `deliver(adjust(peek($C100)), peek(...))` with leading `PHP` | All three paths reach the status refusal, on both `$C102` and `$0ADB`. On the latter, save the first result to `$0ADC`, then sample `$0ADB`. Both late load/store pairs survive; the last load supplies N/Z. The `$01F6` observation depends on S at `PHP`. |
+| Nested second argument | Each route refuses the first move at the intervening `LDA $C102`, before the nested `JSR`. `closed:original:compact-unrolled`, 136 B, `516b77c6b2161b0f4893c0bb2914862627cd3f238ee4113037ef0776417adb1b`. |
+| `peek(peekw($C102))` | Ordinary delivery and placement in every route. Strict 694 B image `edbc9f12db92b7c5f4b98afca9f461b2c7544f820f54f3909f04deb9a5727da6`. VICE gives incumbent `[53,53]` at runtime `$0004` and `[53,154]` at `$0AF7`. No general disjointness claim. |
+| Damaged sample identity, twice on canonical and once each on Direct, Closed and `none` | All five builds return `COMPILER_INCOMPLETE` at static storage closure. Each preserves the last-good pointer, generation directory set and PRG bytes. An earlier Closed-only trial incorrectly published Direct. The explicit `null` proof now rejects even with exhausted RAM, before discovery. `undefined` means no obligation. |
+
+The 50 strict links for 13 programs matched the isolated placement
+results. The second `none` triple (`$008F`) reproduces
+`40c58c3f11139e6f60fe1d063d762082b1beed9c1aa0b8bd12d79b59b23f4681`.
+Seven separate serial placement probes covered both indirect addresses,
+repeated samples, a shared formal, a nested writer, the `$0003` status
+control and `$0ADB` seeded at `$080D` and checked again at `main`.
+The adjusted cases returned `[54,154,176]`. In the eighth probe the
+disjoint `$008F` pair retained
+`2ce0ca1f37200a59645f3bae3dd515ea03e1f2e2469d76d7cd9c1be9ced481d5`.
+At CIA2 latch 12 both executions reached `$0968`, acknowledged `$81`
+once, persisted P `$22` and resumed with S `$F6`. Guard4 alone had
+persisted `$A0`. This is a matched interruption, not all-arrival proof.
+
+#### Collateral writes and unsupported calls
+
+[AR-P27](00-ambiguity-register.md#ar-p27-runtime--t-135-collateral-writes-in-fixed-callees)
+limits changed delivery to small, unplaced, single-block byte callers
+and direct leaves with separated fixed outputs. An output can clobber
+the relocated **last** formal even when that formal precedes no sample.
+Five receiver mutations first failed with nine instructions instead of
+the ordinary seven. The hardened compiler reproduces the incumbent in
+all four modes on both low writes, both shifted RAM cases and startup
+inputs `$0AD6/$0AD9`. The separate `$0AD5` collision changes only two
+optimized save/reload operands to `$0AD6`; `none` stays identical.
+
+| Seed or effect | Provisional output | Hardened serial output, matching incumbent |
+|---|---|---|
+| Receiver writes 10 over first formal | `[10]` | `[53]` |
+| Receiver writes 10 over second formal | `[53,10]` | `[53,53]` |
+| Nested write to `$0AEE` (`size`) or `$0AF0` (`none`) | `[10,71,154]` | `[53,71,53]` in both |
+| Seed `$0AD9=$9A`, `$07FF=$47` at `$080D` | `[54,71]` | `[54,154]` |
+
+Before trusting a near input, count the unbound entry and restoration,
+the 49-byte save area, bound instruction widths, eleven bytes per
+borrowed BASIC byte and only proved terminal fallthroughs. Repeat with
+the surviving code. In `none`, the triple's first free byte is `$0AD9`;
+one extra `PHP` changes admission to ordinary refusal, or contradiction
+if the rewrite already relied on separation. With the optimized status
+correction, startup state occupies `$0AA9–$0ADA` inclusive. A test
+which seeded only at `main` would miss the `$0AD9` damage.
+
+In the 10 receiver × 7 argument matrix, an early build rejected ten
+legitimate sibling-result programs. The real lowering test failed
+because a `return-stage` can be reused for a saved call result. Check
+the producing call, result, span and crossing lifetime; a changed result
+identity still fails. An empty receiver also failed its ordinary-delivery
+control; it now keeps the incumbent instructions with independent
+placement checks. The empty `$02` collision costs 657 B, changing just
+two `$02` operands to `$03` rather than growing to 663 B.
+
+All 70 corrected pairs built. `none` was identical throughout; `size`
+changed 20 collision cases and four further status cases. Six status
+corrections (including two collisions) grew by 6 B. All ten sibling
+shapes matched in all four modes. Ten additional leaf bodies matched
+in `size` and `none`. Of 14 repeated-call pairs, five optimized images
+changed: two by 10 B for avoiding a later `$02` sample, two by 22 B for
+that and two retained status reloads, one by 12 B for the reloads alone.
+All 14 `none` images matched. The comparison compiler predates placement
+and includes the single-trip changes; its `lower.ts` lacks only the later
+Room transition argument relative to the parent for these callers.
+
+#### Linked accounting
+
+For these public builds, strict ACME matched the complete PRG. The first
+three use `canonical` in `size` and have the same PRG in `balanced` and
+`speed`. The sibling uses `closed:original:compact-unrolled`. Count the
+two-byte load address only in the file, the 12-byte BASIC stub once in
+loaded bytes and the CPU intervals only once in resident RAM. Zero
+padding, assets, separate helper code and scratch in all five images.
+The linked RAM charges include any retained, unused private homes.
+
+| Input | PRG / loaded / resident B | Entry + main + receiver + restore + leaf B, after stub | Startup state / RAM homes / ZP / generated stack B | Nominal clocks in same order | PRG SHA-256 |
+|---|---|---|---|---|---|
+| Pair | 650 / 648 / 702 | 331 + 9 + 10 + 286 + 0 | 50 / 2 / 2 / 2 | 446 + 13 + 14 + 392 = 865 | `5edaa86cc20bf0cde99ce10928d5d02a1fc144f68ef955d31a2bb2e39fe49f92` |
+| Triple | 670 / 668 / 725 | 336 + 14 + 15 + 291 + 0 | 51 / 3 / 3 / 2 | 453 + 20 + 21 + 399 = 893 | `6baa9449bed68bf2b601626ad1fd27830476063f3206c849e0707cccf31e21d3` |
+| Adjusted | 682 / 680 / 734 | 331 + 27 + 18 + 286 + 6 | 50 / 2 / 2 / 3 | 446 + 39 + 29 + 392 + 13 = 919 | `6677fd39a10935f771bf3e5acdd71be947aa02ee5ceb246e7c3667d875d56fdf` |
+| Triple `none` | 681 / 679 / 734 | 326 + 41 + 19 + 281 + 0 | 49 / 6 / 0 / 2 | 439 + 56 + 30 + 385 = 910 | `75758c60e1ac03b93153e47aebf92b5609bcf4def5858d444fa8ac7d9056c01c` |
+| Siblings | 141 / 139 / 147 | 48 + 32 + 10 + 31 + 6 | 4 / 2 / 2 / 3 | 73 + 48 + 14 + 54 + 2 × 13 = 215 | `9ed3e4e45dcbd2f52be92c30236506e04fcfac7bc1b792c02297f5321b398701` |
+
+An independent decode from `$080D` followed actual calls, jumps and
+returns through the final `RTS`, covering every instruction byte after
+the stub. There were 225, 233, 239, 234 and 65 executed instructions.
+The sibling's indexed loads use `$0100,X` without crossing a page;
+the compiler reports 215–217. The nominal prices exclude VIC stalls
+and interrupts. The following SHA-256s bind each complete `.asm`,
+`.labels`, `.memory.json` and `.costs.json` concatenation, in that order:
+
+```text
+9bf5d6c03233742b59e3f0dc136a4ecdd0ba6ecfd26e778b0bdadd60f74cbb7d  pair
+61e3a041662be4e05dc8940962d04613c042a0430bf5ef9c7c537c650d74af1b  triple
+c80e6ff81b5f0dca8a1ff78347f9ecee272a82cfb8b7279f9d4196e52f32ebac  adjusted
+ef1e2bc48e5e9dfe0a28e1d424177fa74a50842152e2112bda72c6fedae1b03c  triple-none
+b96a7eca84ac4b8e92d2f6f34ae5c94353c24af0cea6cc4972c021ce69d02b55  siblings
+```
+
+#### Applied verification
+
+The selector dry run widened to `test:full`. The [validated direct
+slice](07-testing-strategy.md#test-slices-and-commands) used the following
+root commands after formatting. `yarn build` passed 4/4 and
+`yarn typecheck` passed 7/7. Standalone strict NodeNext TypeScript
+also passed for the new implementation test and six public files.
+Targeted Prettier passed on the nine compiler paths and four formatted
+specifications. The interim and status VICE tests retain their original
+formatting and exact frozen bytes.
+
+```shell
+yarn workspace @blend65/compiler test src/storage/ src/machine/optimization- \
+  src/machine/call-register-retention src/machine/private-byte-arguments \
+  src/services/input-size-frontier.spec.test.ts \
+  src/services/size-observer-register-retention.impl.test.ts \
+  --maxWorkers=1 --minWorkers=1 --reporter=dot
+
+BLEND65_TEST_WORKERS=1 yarn vitest run --config vitest.integration.config.ts \
+  test/rd08/early-argument-{alias,status}.spec.test.ts \
+  test/rd08/optimizer-exact-output.impl.test.ts \
+  test/rd08/optimizer-acquisition-output.spec.test.ts \
+  test/rd05/input-{acquisition-construction,saved-query-output}.spec.test.ts \
+  --reporter=verbose
+
+BLEND65_TEST_WORKERS=1 yarn vitest run --config vitest.vice.config.ts \
+  test/rd08/early-argument-{alias,interim,none,status}-vice.spec.test.ts \
+  test/rd08/early-raw-argument-delivery-vice.spec.test.ts \
+  test/rd08/{optimizer-saved-output,input-acquisition-nmi}.spec.test.ts \
+  --reporter=verbose
+```
+
+| Check | Actual result |
+|---|---|
+| Compiler | 288/288, 23 files, 212.45 s. Includes 32 delivery, 34 closure and 27 input frontier tests. |
+| Integration | 26/26, six files, 454.38 s. The two additive host files ran three modes each. |
+| Serial VICE | 47/47, seven files, 434.73 s. Respectively 8, 9, 2, 3, 4, 17 and 4 cases, no skips. |
+| Additional serial collateral replay | `PROOF_VERSION=hardened29` with isolated `collateral.probe.test.ts`, one worker, no file parallelism, 5/5 in 8.17 s. |
+| Frontier | Saved 703 B and acquisition 883 B matched independent strict ACME in both traversal orders. Decisions, costs and hashes agreed. Winning feasible ordinals 9/1 and 7/2 respectively; actual attempts 43 and 44 including reference. |
+
+The [applied reviews](05-findings.md#phase-2--bounded-proof-reviews)
+cover the bounded correction. VICE-verified / hardware-unverified.
+Expert 2.0.4 at `0e2a6280ddf77e42252b7a50b85cf9ea3d732b15`,
+`6502-lowering-casebook.md#loads-stores-and-moves`,
+`il-and-optimization.md#memory-effects-and-volatility`,
+`sfa-and-abi.md#interrupt-route-completion-gate`,
+`c64-memory-and-runtime.md#interrupt-entry-and-exit-contracts`;
+`BLEND65-SPEC-4-038b70e9`, `MOS-PGM-1976`, `CBM-C64-KERNAL-03`,
+`MOS-6526-1981`, `ACME-097-R266`, `VICE-310-MANUAL`.
+
+#### Applied size assessment
+
+These are function modules. Commit counts cover both 90 days and all
+history before this checkpoint. The two retention decisions are in the
+registry. The split previews require separate scope beyond AR-P24.
+
+| File | Evidence and verdict |
+|---|---|
+| `optimization-argument-delivery.ts` | 1,041 / 700 lines, 5 commits. Entry/domain and extent 37–282, demands and identities 291–409, projected writer scan 425–546, local proofs and producer 552–708. Longest `argumentDelivery` 724–1032, depth six at 849–867 and 933–940. **Split preview:** separate fixed-caller and startup admission with the projected scan into `fixed-argument-reads.ts`; expose admission and shared operand checks to delivery and the scan to `lower.ts`. No independent mutable state. The original delivery had only the cleanup consumer; lowering now needs placement even in `none`. |
+| `optimization-argument-delivery.impl.test.ts` | 706 / 300 lines, new. Shared `deliver` 83–234, state tests 236–357, `lowerCaller` 360–370, longest group 372–706, depth three. **Keep whole:** the same private caller, effects, and lifetime fixtures bind both positive and negative mutations. |
+| `optimization-cleanup.ts` | 1,172 / 700 lines, 25 commits, eight importers. Longest `copyForward` 319–514, depth six at 550–553. **Split preview:** the independent label rule at 966–1032 retains the earlier `empty-block.ts` boundary. The scheduler now passes the original inventory and returns the separation dependency. |
+| `lower.ts` | 1,052 / 700 lines, 66 commits. Longest transaction 128–1025, depth eleven at 810–831. **Keep whole:** startup, late requests, selection, projection and final binder depend on the same local transaction. Recent Room changes also span that state. |
+| `closure.impl.test.ts` | 752 / 300 lines, 9 commits. Fixtures 14–119, new pending reads 121–198, graph helpers 201–251, longest group 252–752, depth four at 141–143. **Split preview:** isolate weighted graph/clique checks and their enumeration oracle from late demands, stack routing and placement. Share only the small private inventory builders via a test fixture. No production consumers. |
+
 ## Specification freeze
 
 The independent authors used the public source, platform behavior, cost
@@ -1061,6 +1274,10 @@ addition changes the lower endpoint, not the missing 23 clocks:
 its branch. Counted handling and general conditional costs are outside
 AR-P10. Retain the finding, not the range as a valid bound. The input
 ranges are also reports, not deadlines.
+
+The separate cycle-exact VICE 3.10 replay on `b999e231` traced `$080D`
+at 2,970,597, `RTS` at 2,970,837 and `$E147` at 2,970,843. All eight
+branch deltas match the independent decode: **246 clocks** total.
 
 **Competition and faults.** Forward and reverse enumeration give
 identical decisions, totals and PRGs for both input callers. Of 42

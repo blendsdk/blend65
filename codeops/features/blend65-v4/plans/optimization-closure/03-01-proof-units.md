@@ -74,8 +74,11 @@ before moving a formal store, including the actual reserved ranges,
 all initial and late demands and any other surviving argument deliveries.
 For an unresolved effective address or observer, retain the incumbent
 instructions and relevant physical placements. Restoring a symbolic
-marshal alone can change a later input. The proposed fixed-address
-placement extension is subject to the separate AR-P24 decision.
+marshal alone can change a later input. The approved [fixed-address
+placement extension](09-proof-unit-evidence.md#ar-p24--applied-fixed-argument-protection)
+also requires separated outputs and startup captures. A contradictory
+projected proof is terminal; an unsupported source shape keeps ordinary
+delivery (AR-P24/27/28).
 The [retained-status veto](00-ambiguity-register.md#ar-p23-runtime--t-135-retained-interrupted-status)
 separately excludes the optional 130-byte replacement under the current
 contract.

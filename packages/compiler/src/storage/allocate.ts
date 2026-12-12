@@ -9,6 +9,9 @@ import type {
   StorageRequest,
 } from "./storage-types.js";
 
+/** A placement may not overwrite a fixed input that the source has yet to read. */
+type PendingReads = ReadonlyMap<string, ReadonlySet<number>>;
+
 /** Compare stable identities without locale-dependent collation. */
 function compareText(left: string, right: string): number {
   return Buffer.compare(Buffer.from(left), Buffer.from(right));
@@ -135,6 +138,7 @@ function findAddress(
   ranges: readonly StorageRange[],
   homes: readonly StorageHome[],
   edges: ReadonlySet<string>,
+  pendingReads: PendingReads | undefined,
 ): number | null {
   for (const range of ranges) {
     let address = alignAddress(range.start, request.alignment);
@@ -145,7 +149,7 @@ function findAddress(
         address = alignAddress(address + 1, request.alignment);
         continue;
       }
-      const blocked = placementBlocked(request, address, region, homes, edges);
+      const blocked = placementBlocked(request, address, region, homes, edges, pendingReads);
       if (!blocked) return address;
       address = alignAddress(address + 1, request.alignment);
     }
@@ -153,14 +157,20 @@ function findAddress(
   return null;
 }
 
-/** Check whether an address overlaps an already placed interfering request. */
+/** Check future input reads as well as already placed interfering requests. */
 function placementBlocked(
   request: StorageRequest,
   address: number,
   region: StorageHome["region"],
   homes: readonly StorageHome[],
   edges: ReadonlySet<string>,
+  pendingReads: PendingReads | undefined,
 ): boolean {
+  const excluded = pendingReads?.get(request.id);
+  if (excluded) {
+    for (let offset = 0; offset < request.bytes; offset++)
+      if (excluded.has(address + offset)) return true;
+  }
   return homes.some(
     (home) =>
       home.region === region &&
@@ -179,6 +189,7 @@ function placeExactly(
   requests: readonly StorageRequest[],
   profile: StorageProfile,
   edges: ReadonlySet<string>,
+  pendingReads: PendingReads | undefined,
   index = 0,
   homes: readonly StorageHome[] = [],
 ): readonly StorageHome[] | null {
@@ -193,7 +204,7 @@ function placeExactly(
         if (
           !visited.has(key) &&
           validCallableAddress(request, address) &&
-          !placementBlocked(request, address, candidate.name, homes, edges)
+          !placementBlocked(request, address, candidate.name, homes, edges, pendingReads)
         ) {
           visited.add(key);
           const home = Object.freeze({
@@ -202,7 +213,10 @@ function placeExactly(
             bytes: request.bytes,
             region: candidate.name,
           });
-          const complete = placeExactly(requests, profile, edges, index + 1, [...homes, home]);
+          const complete = placeExactly(requests, profile, edges, pendingReads, index + 1, [
+            ...homes,
+            home,
+          ]);
           if (complete !== null) return complete;
         }
         address = alignAddress(address + 1, request.alignment);
@@ -217,11 +231,17 @@ function placeExactly(
  *
  * Resource failure returns no partial placement. Zero-page pairs are bounded by the selected
  * zero-page windows, so a two-byte request can use `$fe-$ff` but can never wrap through `$00`.
+ * @param inventory All demands in this round of storage closure.
+ * @param interference Requests that cannot share physical bytes.
+ * @param profile Available storage windows for the selected machine.
+ * @param pendingReads Fixed source bytes each writer must leave intact until sampled.
+ * @returns A complete placement or the failing resource constraint.
  */
 export function allocateStorage(
   inventory: StorageInventory,
   interference: readonly InterferenceEdge[],
   profile: StorageProfile,
+  pendingReads?: PendingReads,
 ): StorageAllocationResult {
   const homes: StorageHome[] = [];
   const edges = interferenceKeys(interference);
@@ -243,7 +263,14 @@ export function allocateStorage(
   for (const request of requests) {
     let selected: StorageHome | null = null;
     for (const candidate of candidateRegions(request, profile)) {
-      const address = findAddress(request, candidate.name, candidate.ranges, homes, edges);
+      const address = findAddress(
+        request,
+        candidate.name,
+        candidate.ranges,
+        homes,
+        edges,
+        pendingReads,
+      );
       if (address === null) continue;
       selected = Object.freeze({
         requestId: request.id,
@@ -266,7 +293,7 @@ export function allocateStorage(
     if (requiredZeroPageExceedsCapacity(requests, profile, edges)) {
       return Object.freeze({ kind: "error", reason: "resource", requestId: firstFailure });
     }
-    const exact = placeExactly(requests, profile, edges);
+    const exact = placeExactly(requests, profile, edges, pendingReads);
     if (exact === null) {
       return Object.freeze({ kind: "error", reason: "resource", requestId: firstFailure });
     }

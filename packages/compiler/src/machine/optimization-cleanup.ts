@@ -1,6 +1,7 @@
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import type { SourceSpan } from "../project/types.js";
 import type { SemanticFunction } from "../semantic/operations.js";
+import type { StorageInventory } from "../storage/storage-types.js";
 import { callRegisterRetention } from "./call-register-retention.js";
 import { calleeRewritesFlags, directCallSites } from "./call-site-facts.js";
 import { machineInstruction } from "./lower-control.js";
@@ -115,6 +116,8 @@ interface StorageAccess {
 export interface FoundationCleanup {
   readonly functions: readonly MachineFunction[];
   readonly applied: readonly AppliedRule[];
+  /** A fixed argument relies on the final startup image ending before its read. */
+  readonly reliedOnSeparation?: true;
 }
 
 /** Return the one direct home addressed by an instruction, rejecting any volatile effect. */
@@ -1034,11 +1037,13 @@ function emptyBlock(
  * canonical form, and no rule changes storage demand, ABI or interrupt structure.
  * @param facts Immutable facts derived from the same checked source.
  * @param program Draft machine program before storage projection.
+ * @param initial Original declarations, separate from late machine requests.
  * @returns Transformed functions and one applied-rule record per changed identity.
  */
 export function applyFoundationCleanup(
   facts: OptimizationFacts,
   program: MachineProgram,
+  initial?: StorageInventory,
 ): FoundationCleanup {
   const semanticByKey = new Map(
     [...facts.functions.keys()].map(
@@ -1056,7 +1061,7 @@ export function applyFoundationCleanup(
       mainline(fn),
   );
   const reloads = foldRegisterReloads(program, facts.profile.cpu, eligible, semanticFor);
-  const delivery = argumentDelivery(reloads.functions, semanticFor);
+  const delivery = argumentDelivery(reloads.functions, semanticFor, program, initial);
   const copies = copyParameterLocals(
     delivery.functions,
     semanticFor,
@@ -1108,6 +1113,7 @@ export function applyFoundationCleanup(
   const selected = new Map(retained.functions.map((fn) => [fn.id, fn] as const));
   return Object.freeze({
     functions: Object.freeze(program.functions.map((fn) => selected.get(fn.id) ?? fn)),
+    ...(delivery.reliedOnSeparation ? { reliedOnSeparation: true as const } : {}),
     applied: mergeAppliedRules([
       ...reloads.applied,
       ...delivery.applied,

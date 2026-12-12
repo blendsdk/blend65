@@ -118,6 +118,85 @@ function profile(capacity = 16): StorageProfile {
   });
 }
 
+describe("pending input bytes during storage closure", () => {
+  const main = fn(binding(409));
+  const start = 0x4000;
+  const first = {
+    ...request(main.id, "first"),
+    storageClass: "temporary" as const,
+  };
+  const last = { ...first, id: "last", lifetime: lifetime(main.id, "last") };
+  const space = { ...profile(), ram: [{ start, end: start + 1 }] };
+  const source = inventory([main], [first]);
+  const binder = { ...startupBinder(0, 0), candidateRequestIds: [last.id] };
+
+  it("reports a contradictory input proof before capacity or discovery can hide it", () => {
+    for (const ram of [space.ram, []]) {
+      const result = closeStorage(
+        source,
+        { ...space, ram },
+        {
+          ...binder,
+          pendingReads: null,
+          discover: () => {
+            throw new Error("Cannot discover homes without the input proof");
+          },
+        },
+      );
+      expect(result).toEqual({ kind: "error", reason: "nonconvergent" });
+    }
+  });
+
+  it("backtracks across an earlier home after discovering a constrained stage", () => {
+    const addresses = [start + 1];
+    const seen: number[][] = [];
+    const closed = closeStorage(source, space, {
+      ...binder,
+      pendingReads: [{ requestId: last.id, addresses }],
+      discover: (placement) => {
+        seen.push(placement.homes.map(({ address }) => address));
+        // Discovery cannot change which input the later stage must protect.
+        addresses[0] = start;
+        return [last];
+      },
+    });
+    expect(closed.kind).toBe("complete");
+    expect(seen).toEqual([[start], [start + 1, start]]);
+  });
+
+  it("applies the same exclusion when trailing RAM moves onto the sampled byte", () => {
+    const fixed = {
+      ...startupBinder(0, 0),
+      pendingReads: [{ requestId: first.id, addresses: [start + 1] }],
+    };
+    const provisional = closeStorage(source, space, fixed);
+    if (provisional.kind !== "complete") throw new Error("Missing provisional home");
+    expect(provisional.certificate.homes[0]?.address).toBe(start);
+    const shifted = { ...space, ram: [{ start: start + 1, end: start + 2 }] };
+    const final = closeStorage(provisional.inventory, shifted, fixed);
+    if (final.kind !== "complete") throw new Error("Missing final home");
+    expect(final.certificate.homes[0]?.address).toBe(start + 2);
+    expect(
+      closeStorage(source, { ...space, ram: [{ start: start + 1, end: start + 1 }] }, fixed),
+    ).toEqual({ kind: "error", reason: "resource", requestId: first.id });
+  });
+
+  it("never certifies a stale, missing, duplicate or invalid exclusion", () => {
+    const valid = { requestId: first.id, addresses: [start] };
+    for (const pendingReads of [
+      [valid, valid],
+      [{ ...valid, requestId: "unknown" }],
+      [{ ...valid, requestId: last.id }],
+      ...[[], [-1], [1.5], [65536], [2, 2], [3, 2]].map((addresses) => [{ ...valid, addresses }]),
+    ]) {
+      expect(closeStorage(source, space, { ...binder, pendingReads })).toEqual({
+        kind: "error",
+        reason: "nonconvergent",
+      });
+    }
+  });
+});
+
 /** Construct only the supplied graph through real closure's selected helper conflicts. */
 function weightedGraphClosure(
   weights: readonly number[],

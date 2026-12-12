@@ -412,9 +412,31 @@ export function closeStorage(
 ): StorageClosureResult {
   let requests = [...initial.requests].sort((left, right) => compareText(left.id, right.id));
   const binder = binderFacts(discover);
-  if (!validBinder(binder, initial))
+  if (binder.pendingReads === null || !validBinder(binder, initial))
     return Object.freeze({ kind: "error", reason: "nonconvergent" });
   const candidateIds = new Set(binder.candidateRequestIds);
+  // Snapshot before discovery: a late request can move an earlier home.
+  // Reuse the same constraints through every provisional and final round.
+  const pendingReads = new Map<string, ReadonlySet<number>>();
+  if (binder.pendingReads !== undefined) {
+    const known = new Set(initial.requests.map(({ id }) => id));
+    for (const { requestId, addresses } of binder.pendingReads) {
+      if (
+        (!known.has(requestId) && !candidateIds.has(requestId)) ||
+        pendingReads.has(requestId) ||
+        addresses.length === 0 ||
+        addresses.some(
+          (address, i) =>
+            !Number.isInteger(address) ||
+            address < 0 ||
+            address > 0xffff ||
+            (i > 0 && address <= addresses[i - 1]!),
+        )
+      )
+        return Object.freeze({ kind: "error", reason: "nonconvergent" });
+      pendingReads.set(requestId, new Set(addresses));
+    }
+  }
   const helperCalls = Object.freeze(
     [...binder.helperCalls].sort((left, right) => compareText(left.id, right.id)),
   );
@@ -441,7 +463,12 @@ export function closeStorage(
           )
         : undefined;
     const interference = buildInterference(inventory, helperCalls, selectedPeak?.irqOverlap);
-    const allocation = allocateStorage(inventory, interference, profile);
+    const allocation = allocateStorage(
+      inventory,
+      interference,
+      profile,
+      pendingReads.size ? pendingReads : undefined,
+    );
     if (allocation.kind === "error") {
       return Object.freeze({
         kind: "error",
@@ -478,7 +505,10 @@ export function closeStorage(
       continue;
     }
 
-    if (!helpersReferenceInventory(inventory, helperCalls)) {
+    if (
+      [...pendingReads.keys()].some((id) => !existing.has(id)) ||
+      !helpersReferenceInventory(inventory, helperCalls)
+    ) {
       return Object.freeze({ kind: "error", reason: "nonconvergent" });
     }
     const stackPeak = hardwareStackPeak(

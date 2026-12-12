@@ -761,6 +761,88 @@ against its original file, run the protected tests with unchanged
 deadlines and bind shared copies to the qualified source hashes. A
 further change reopens this packet and the combined gate.
 
+### AR-P27 (runtime) — T-135 collateral writes in fixed callees
+
+**Bounded technical containment, promotion subject to verification.** AR-P24's provisional implementation protects
+the next raw input but a callee can write a newly selected home. In
+`deliver(peek($C100), peek($02))`, writing 10 to `$03` before using
+`first` changes its value after `$02 → $03` relocation. The same issue
+occurs in trailing RAM: `adjust` writes `$0AEE` over the first stage
+moved off `$0AED`; in `none`, a write to `$0AF0` hits the stage moved
+off `$0AEF`. These are linked instruction witnesses. A final warning
+does not preserve the delivered value. Require independent challenge,
+proof of separation or exact incumbent fallback, both allocation
+regions and all four modes. The seven owners and writer set from
+AR-P24 are the limit of current authority.
+
+The first five paired VICE probes also expose a separate startup
+boundary. With the reversed status call reading `$0AD9`, the six-byte
+increase moves the startup save of `$07FF` onto that input. Seeding
+`$0AD9=$9A` and `$07FF=$47` at `$080D` gives second output `$9A` before
+and `$47` after. The frozen observations seeded at `main` cannot detect
+that change. Do not waive this result.
+
+**Decision — delegated under `--auto-design`, policy 1, same run.**
+Preserve the observation from `$080D`. Admit only small, unplaced,
+straight-line cooperative byte programs with direct leaves, no unrelated
+roots, data, assets or helpers and fixed outputs above the complete
+packed extent. A bound on the number of scalar operations, arguments,
+private bytes and possible excluded slots separates high outputs even
+from the final formal. Account for startup state, restoration and BASIC
+borrowing. For an input near the image, require a tighter bound using
+the actual symbolic instructions, including any retained stages. Keep
+ordinary delivery when the rewrite cannot establish that bound. Apply
+placement constraints independently only where the surviving group is
+proved separated. Preserve the entire incumbent for mixed outputs and
+unproved startup separation. Keep unresolved addresses legal.
+
+**Hardening:** the independent challenger withdrew output exclusions
+on pending writers alone: the final formal can also move. Disallowing
+every output in the provisional RAM window loses ordinary `$C120`
+outputs. The conservative bound can decline safe calls; that is preferable
+to changing the meaning of `peek` or borrowing platform layout authority.
+As with C and Rust, temporary addresses are not promised; the value
+published by an ordered read is observable. Confidence high in the
+containment principle. Check boundary addresses, repeated calls, shifted
+RAM, both allocation paths and all modes. Reopen for any new writer,
+retry, owner, changed disjoint image or unsupported fallthrough credit.
+
+### AR-P28 (runtime) — T-135 inconsistent projected reads
+
+**Bounded technical correction under `--auto-design`, policy 1.** Corrupting the identity of a raw sample
+only in Closed makes `pendingArgumentReads` return `null`. The
+provisional lowering failure is terminal for canonical lowering, but
+`services/size-selection.ts:1051–1069` treats it as an ordinary
+refusal for each Closed recipe. Direct then publishes the same 136 B
+image under a new generation. This violates M3 even though the PRG
+hash agrees. Require an actual terminal failure on each construction
+route with the last-good generation intact.
+
+**Decision:** retain the explicit `null` proof in the internal binder.
+Mandatory closure rejects it as `nonconvergent` before discovery or
+allocation, just like inconsistent binder identities. `undefined` still
+means no obligation. The canonical and selected consumers already make
+that failure terminal (`size-selection.ts:523–531,1086–1102`). The
+independent challenge confirmed this path. Its drawback is the generic
+`COMPILER_INCOMPLETE` storage diagnostic for an internal contradiction.
+It preserves the public error class and avoids changing general lowering
+or inventing a bad request. Confidence high. Require separate canonical,
+Direct, Closed and `none` fault injections; reopen if a valid unsupported
+program can enter the contradiction path or publish a new generation.
+
+**Reopened and narrowed under the same delegation.** In 10/70 source
+variations `deliver(adj(peek(...)), adj(peek(...)))` reached the terminal
+path. `machine/lower-call.ts:390–404` emits the same saved result in both
+cases, but `machine/lower-state.ts:745–778` can use its already planned
+`return-stage` instead of `temporary`. Authenticate that same `STA` by
+the producing call, result, span and planned lifetime. No new writer or
+allocation action. A one-change scratch replay restored the exact 141 B
+image. Keep a damaged identity terminal. A separate empty receiver has
+no status-consuming body to prove and unnecessarily gains six bytes on
+the disjoint call. Keep ordinary delivery there and independently check
+the actual surviving writes. Require real lowering mutations and repeat
+the rejected or changed controls. Confidence high in both reached causes.
+
 ## Coverage Map
 
 > **Coverage**: 4/4 clusters · 12/12 categories examined · 11 merged material candidates · 3 evidence limits · Effort: high/xhigh → effective provider effort unverified · Independence: separate read-only sessions; uniform model routing
