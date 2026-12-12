@@ -1,8 +1,8 @@
 # Execution plan: optimization closure
 
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-12 10:41
-> **Progress**: 22/33 tasks (67%)
+> **Last Updated**: 2026-12-12 11:26
+> **Progress**: 23/33 tasks (70%)
 > **Status**: Executing — compiler proof units and independent workload pricing
 > **CodeOps Artifact Schema**: 1
 
@@ -67,7 +67,7 @@ additive tests that may outlive blocked units in phases 2–4.
 
 - [!] 2.2.1 Implement T-119's #209 candidate through the existing selected counter producer and final observer (ST-01). 🚫 (Blocked: AR-P10 single-trip evidence passes, but the new saved speed startup restores a different CIA2 DDRA after retained NMI; candidate refused under AR-P11.; 2026-12-11 13:18)
 - [x] 2.2.2 Implement T-133's actual emitted-bridge substitution in the existing placed layout path; verify byte and branch gates (ST-02). ✅ (completed: 2026-12-11 13:47; Exact public PAL/6581 size bridge replaces three bytes, retains 237 B and saves 11 nominal clocks per hit. Host GREEN and excluded modes unchanged.)
-- [!] 2.2.3 Implement the T-135 delivery shape selected in Phase 1 and its live-state proof across the final bound call; verify the selected path and reached guard (ST-03). 🚫 (Blocked: AR-P17 scoped correctness fix independently cleared and passes 4 serial mode cases plus 7 existing controls. The original delivery cost and placed alias/flag proof remain open.; 2026-12-12 00:04)
+- [~] 2.2.3 Implement the T-135 delivery shape selected in Phase 1 and its live-state proof across the final bound call; verify the selected path and reached guard (ST-03). ⏳ (implemented: 2026-12-12 11:11; AR-P17 verified. Reversed status now fails all three linked modes. Shared guard and nested delivery under isolated qualification; combined baseline remains separate.)
 - [x] 2.2.4 Implement T-152's per-edge consume, A merge and wrapper reanalysis within the existing stack/entry owners; verify both arms and exact oracle authority before promotion (ST-04, AR-11). ✅ (completed: 2026-12-11 14:34; Public guarded candidate and both approved balanced pins verified: 27 B, peak 5, 43/41 generated clocks on four cooperative profiles, none byte-identical.)
 - [!] 2.2.5 Implement T-155's truthful initializer evidence and frame/interrupt observation proof before enabling inline selection; reproduce public GREEN without dead emitted bytes or fabricated debug ownership (ST-05). 🚫 (Blocked: AR-P5: reached cooperative retained NMI persists the dropped initializer frame; keep the public call.; 2026-12-11 12:26)
 
@@ -87,7 +87,7 @@ additive tests that may outlive blocked units in phases 2–4.
 
 - [x] 3.1.1 Price acquisition alternatives, including the PHP/status veto. Freeze any additive ST-07 cases and demonstrate baseline RED for the cost claim before proposing exact compiler edits. ✅ (completed: 2026-12-11 12:39; Strict acquisition contrasts expose the carry veto; 863 B scratch passes six native outcomes, including both RESTORE boundaries. Frozen two budget RED and two controls, resident estimate awaits certificate.)
 - [x] 3.1.2 Separately price Boing Ball application and startup alternatives. Require a capture-boundary proof for any startup change and replay the two retained-NMI veto cases. Freeze additive ST-08 cases and demonstrate the intended RED. Identify applicable protected pins without editing them. ✅ (completed: 2026-12-11 12:39; Strict 974 executable B / 7169 PRG contrast passes held-startup 100-checkpoint replay; two intended shape/cost RED frozen. Both current startup capture vetoes retain 371 B.)
-- [!] 3.1.3 Price Room control first, then remaining comparable reductions needed by the residual. Freeze additive public/runtime tests, show the frozen Room byte gate separately from cadence, and record intended incremental RED and complete linked placement. Keep the terminal experiment proof-only pending the exact parent decision and separate from T-133. 🚫 (Blocked: Terminal proof-only contrast lacks qualified entry and interrupt proof; independent player carry rewrite saves no complete PRG byte, so no honest incremental RED is frozen.; 2026-12-11 12:40)
+- [x] 3.1.3 Price Room control first, then remaining comparable reductions needed by the residual. Freeze additive public/runtime tests, show the frozen Room byte gate separately from cadence, and record intended incremental RED and complete linked placement. Keep the terminal experiment proof-only pending the exact parent decision and separate from T-133. ✅ (completed: 2026-12-12 11:26; Frozen independent cost and serial sources. Five intended incremental RED assertions on 1189 B. Strict 1184 B CMP price and carry paths reviewed; parent 1106 B gate remains RED. No terminal, runtime or cadence approval.)
 
 ### Session 3.2 — Construct independently testable public candidates
 

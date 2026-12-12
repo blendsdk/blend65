@@ -195,3 +195,39 @@ the four pairs above. Both traversal orders again agreed on complete
 decisions and cost totals, with the same four winner IDs, all listed
 ordinals and attempt counts, and all eight strict ACME links matching
 their public artifacts. AR-P17 did not change the measured DEF-16 result.
+
+### Room lower bound under the existing placement rules
+
+Independent challenge found a second obstruction to the 37-attempt
+ceiling. A fresh public PAL/6581 `size` build on `20f52c67` matched
+strict ACME at 1,189 PRG B,
+`596269879d3dd106bdcbc491af7b4112e9aa986412877f98d46cdedc3464d477`.
+Each of the 24 `entrant` predicates in
+`test/rd05/vic-sprite-cost-reversal.impl.test.ts:212–236` matched exactly
+one distinct feasible ID among the 54 records. The 13 body-split parents
+are distinct from all 24 IDs; nine of those parents appear in the report.
+
+| Required work with current constructors | Minimum attempts |
+|---|---:|
+| Protected feasible entrants | 24 |
+| Separate ordinary parents supplying the body reservations | 13 |
+| Earlier held-tile split reaching the taken-branch page refusal | 1 |
+| Canonical reference | 1 |
+| **Lower bound** | **39** |
+
+`services/size-frame-delivery.ts:545–578` and
+`services/size-held-drawing-tile.ts:79–123` first close ordinary
+placements. `services/shared-storage.ts:415–456` requires strictly
+reduced fill. The earlier held-tile split must actually reach the
+layout refusal in `test/rd06/held-drawing-tile-placement.impl.test.ts:49–78`;
+the fresh decision reports that precise reason. The bound is deliberately
+weaker than the earlier full census of 63. It applies to this machinery,
+not every possible construction algorithm.
+
+Sharing flat and counted recipes when expansion is impossible could
+reduce loop-bearing work, but cannot resolve this Room bound. A source
+proof would still have to preserve all IDs, refusal order, costs, debug
+and proof identities, terminal errors and reverse traversal. A loop with
+an eight-trip expandable body alongside an independent four-trip counter
+can distinguish register choices. No existing guard authorizes deleting
+a policy, skipping a required placement or raising the ceiling.

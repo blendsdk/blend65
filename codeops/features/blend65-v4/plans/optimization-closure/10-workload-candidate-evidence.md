@@ -454,6 +454,113 @@ clocks and saves one local code byte. The complete file still links at
 qualified complete-PRG win. Scratch SHA-256:
 `246302981da42b7ebee9e27837c7ddbbed42719d4730a2e73cabd9de97176c4a`.
 
+### Private Boolean transitions — incremental prices
+
+On `20f52c67`, the unchanged PAL/6581 `size` listing reassembled
+byte-for-byte with `acme --strict-segments -f cbm`. Each hand edit
+was independently assembled after recomputing the earliest minimum-fill
+body subset and sprite pointer base. Checked the load header, exact
+12-byte BASIC stub and 406-byte startup, all 256 art bytes, total body
+length and all 34 relative branches against the PRG. Counts below
+include the two-byte load address. Each has zero fill. No new call,
+scratch or interrupt route is proposed. All prices keep the incumbent
+BSS addresses, so they cannot certify a resident saving.
+
+| Strict link | PRG / loaded / code B | Sheet | Taken branch page crossings | Nominal clocks vs incumbent |
+|---|---:|---|---|---|
+| Public incumbent | 1,189 / 1,187 / 919 | `$0AC0` | 0 | Baseline |
+| Register-only turn, release and collection | 1,186 / 1,184 / 916 | `$0A80` | 3 (`$09ED`, `$0A14`, `$0A19`) | +1 per crossed taken edge |
+| `INC` direction, `DEC` release | 1,185 / 1,183 / 915 | `$0AC0` | 0 | Equal |
+| Also keep token in X through the checks | 1,184 / 1,182 / 914 | `$0AC0` | 0 | Equal |
+| Instead increment both bytes at collection | 1,183 / 1,181 / 913 | `$0AC0` | 0 | +2 after collection |
+| Keep token in Y and landing row in X; `TXA` for SID | 1,183 / 1,181 / 913 | `$0AC0` | 0 | Equal; needs two live registers and carry proof |
+| Also double the previous row for the erase tile | 1,182 / 1,180 / 912 | `$0AC0` | 0 | Equal; needs a cross-call transition proof |
+| `INC` both, double the previous row and `STX` to SID | 1,180 / 1,178 / 910 | `$0AC0` | 0 | SID gate 2 clocks earlier, publication equal |
+
+The independent machine challenge selected the **1,184 B** scope for
+the incremental test (`83e3bb6cfd8e2f35ab428da61a3db990ee42932a87d8fb5d54cc2e456ece2f4c`).
+The left-turn edge proves direction zero; the following collision load
+overwrites A/N/Z. On release the true byte must be exactly one.
+`INC` and `DEC` each cost 3 B / 6 clocks absolute instead of the
+5 B / 6 clocks of `LDA #imm; STA abs`. Both include an old-value
+write. Parent AR-13 requires private ordinary RAM, canonical values,
+no raw alias, interrupt sharing, extra entry or intervening writer.
+`LDX token; BNE` makes X zero on fallthrough. The intervening column
+and feet comparisons preserve it. `INX` costs 1 B / 2 clocks instead
+of `LDX #1` at 2 B / 2 clocks. The collection arm still uses the two
+original `STX` stores, separated by the erase and SID gate. Failed
+guards reach the animation load; `publishActors` and the returning
+main loop do not read X. A future proof must follow all continuations,
+including the winning path. These are control-flow premises from this
+listing, not authority to replace literal matching in other programs.
+
+The smaller challenge actually linked at 1,180 B
+(`6fc2cdd6eb6a51ae4acce76c59d6ac8e498140e60564316eb72993530f6251c8`).
+It relies on `previousFeet < 17 && feet == 17` implying previous row
+16 across **both** calls, reuses the landing comparison for SID, and
+changes its write offset. The 1,182 B timing-neutral contrast
+(`a8a3ac5b72ea27eda91e84d41d394beaba24fa4cad1709d52d3b5cc9224357fd`)
+still needs that implication. Neither follows from the approved Boolean
+proof. The three-crossing register contrast has hash
+`029f4ccff9b6ef1d6372b8a6dd7b9f544d5d7295d24e8f3fc607bfbdedd68001`.
+Fixed placement removes those crossings but differs from the selected
+placement rule.
+
+All variants retain the stock cooperative IRQ/RESTORE contract. Actual
+interrupt timing, public reclosure, storage and stack certification,
+runtime behavior and cadence remain open. The incremental target still
+exceeds parent ST-10 by **78 B**; it does not authorize terminal work.
+
+### Private Boolean transitions — frozen checks and comparison price
+
+Two independent authors received only the source and fixture contracts.
+The exact off-discovery files were copied into `test/rd06/` under the
+isolated root, both with unchanged SHA-256:
+
+| Case | Frozen SHA-256 |
+|---|---|
+| [Linked price and resource limits](private-boolean-cost.spec.test.ts.txt) | `f06ccf9a0f53faa89ff5eee73c3bff87669ffd36104c778e30835b03ab6ff35e` |
+| [Frame behavior and ordered effects](private-boolean-vice.spec.test.ts.txt) | `157f6d99eea1c2ddbcc1e471a9a422b670d80229349236671fde8c65a50f7188` |
+
+`vitest run --root "$proof" --no-cache --testTimeout 120000 --reporter verbose test/rd06/private-boolean-cost.spec.test.ts`
+reached the **five intended failures** on the unmodified `20f52c67`
+compiler: 1,189 > 1,184 PRG bytes, the left-edge reversal, `DEC` on
+release, the X register guard and `INX` collection. Both specifications
+typechecked with strict NodeNext under ESM. The serial case collected
+once; collection is not execution. Neither source is in shared discovery.
+The host file has a formatting-only difference from Prettier; its frozen
+bytes take precedence. The serial test observes store order and state.
+The linked test separately checks values at the write-only SID control.
+
+The original 1,184-byte price uses `EOR #18`. The frozen left-edge
+expectation requires a comparison. A second strict ACME link changed
+exactly the opcode at `$0BC9` from `$49` to `$C9` (`CMP #18`), SHA-256
+`cafa848c7b7d7000d20e106d4a34c0aad8900720d67a9d73908e589ab7225f3c`.
+The 12-byte BASIC stub, 406-byte startup, 256-byte sprite sheet at
+`$0AC0`, zero fill and all 34 relative displacements stayed identical.
+The only changed opcode is two bytes / two clocks in either form.
+
+| Hand-linked boundary | Linked observation |
+|---|---|
+| `$0BC0` `moveEnemy` | `$0BC9` `C9 12 D0 03 EE A4 0C` skips or performs the left turn. The two forms take the same edge for all 256 column bytes and either incoming C. `$0BD0` reloads feet, overwriting A/N/Z. |
+| `$0C3B` `playFrame` | `JSR moveEnemy` at `$0C47` returns to the note test. `$0C4F` writes `$10` to `$D404`, then decrements `$0CA7`. `$0C57` loads X from `$0CA6`; the taken guard reaches `$0C7F`. |
+| `$0C6E` collection | `INX; STX $0CA6`, erase `$068D` with 32, gate `$D404` with `$11`, then `STX $0CA7`. No added device access. |
+| `$0BF0` `publishActors` | The new compare changes C. After the left edge, the collision and release paths do not consume it. The `CMP #17` at `$0C64` replaces it on the row check; paths skipping that check reach `ASL` at `$0BF2` before a carry use. |
+| `$0C9B` `finishRoom` | The original terminal `JSR` stays in place. The main-loop `BCC` still consumes the result following publication. |
+
+These are linked prices, **not** a public compiler or runtime pass.
+The comparison requires proof of carry death through the actual return
+and continuation as well as the private-RAM and register proofs above.
+Independent machine review confirmed the bounded accounting and linked
+shapes. It identified a separate timing boundary: an IRQ can interrupt
+the original pair after its immediate load, but cannot split a single
+six-clock read-modify-write instruction at that point.
+Nominal instruction timing does not cover VIC-II stalls or stock
+interrupt service. No custom IRQ, NMI, loader or extra stack demand was
+introduced. External service time and stack, load duration and same-hash
+cadence remain unknown. The independent [parent byte gate](#workloads-after-the-nested-call-repair)
+still fails against **1,106 B** on the 1,189-byte public image.
+
 ## Same-compiler workload reconciliation
 
 The final source and oracle checkpoint is
