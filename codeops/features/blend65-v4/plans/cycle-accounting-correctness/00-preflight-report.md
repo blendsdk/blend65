@@ -3,11 +3,37 @@
 > **Status**: ✅ PREFLIGHT PASSED — all 10 findings resolved
 > **Iteration**: 2 · 2026-12-12 · strict scope · 0 new, 0 carried forward
 > **Target**: The complete [single-file mini-plan](99-execution-plan.md) in `codeops/features/blend65-v4/plans/cycle-accounting-correctness/`.
-> **Passed plan blob**: `d7c9b753176ed7ab345b3eab06c6858c99edddb2` · SHA-256 `c0c7bc333d640e0307e2eba65b181d09fbd0f98957a257485f8d4a5b1953347d`
+> **Passed plan blob after scoped recheck**: `0c7c6126712e6fb89c0472db4a394ca6ec2c22be` · SHA-256 `7c7ef0b334852f9040294d7e89ce1396276b1d64a0a0a0b293d05a5db1b78a93`
+> **Iteration 2 plan blob**: `d7c9b753176ed7ab345b3eab06c6858c99edddb2` · SHA-256 `c0c7bc333d640e0307e2eba65b181d09fbd0f98957a257485f8d4a5b1953347d`
 > **Previous iteration**: Blocked on 6 major findings, with 4 minor findings open. Plan at `b62aecc84e2e90ea87a4547ce19995e57238ab44`, blob `9d988c70627e834cc405890b2114ad2f00e4b6ae`; report `f439d3b5`.
 > **Compiler source tree**: `b077bc2dfccf758462144da3a13e2e17fba38f9a`
 > **Independence**: Five independent read-only auditors and a separate design challenge in iteration 1. The five auditors rechecked their clusters in iteration 2. Uniform-effort fallback for reporting: provider/model and effort separation unverified.
 > **⚠️ SAME-SESSION REVIEW**: The lead also created this plan. A new session can provide further independence.
+
+## Targeted checkpoint amendment — 2026-12-12
+
+The user requested targeted verification to avoid a routine full run.
+Only T-326.6 and [verification](99-execution-plan.md#verification)
+changed. The production boundary, C1–C6, selection replay and T-326.1–5
+are byte-identical to iteration 2. The [baseline gate](../optimization-closure/05-findings.md#final-combined-gate)
+passed before this amendment.
+
+On `cda369d4`, `yarn test:changed --base HEAD --dry-run` with an explicit
+`--include` for each existing file selected the build, 15 integration
+files and six serial VICE files. All current root tests containing
+`.pathCycles` or `program.entry-to-return` are in that set. This checks
+discovery only. The production diff and new specs do not exist yet.
+At execution, verify the actual selection against the pre-execution commit,
+including compiler services, both new root files and additional impacted
+cases. Check the machine comparator separately. Scope depends on the
+effect on candidate decisions and outputs; the selector alone cannot
+prove that scope. A required full run needs a separate go-ahead.
+
+Independent preflight and correctness reviewers cleared the amendment
+at lines 234–305 with no findings. The recheck covered test selection,
+sequencing, impact limits and the original evidence requirements,
+including PF-002/006/007/008/010. All 41 plan links resolve. No compiler
+or oracle changes; execution remains 0/6.
 
 ## Iteration 2 — verification of corrections
 

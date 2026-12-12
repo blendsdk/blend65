@@ -231,15 +231,15 @@ corresponding predecessor. Preserve unknown timing on unbounded paths.
 - [ ] T-326.3 Correct counted paths, guard proofs, split continuations and traversal limits. Run the complete C2 loop contrast, C3/C4 and all frozen cases to GREEN. Recheck the class size and add focused proof mutations in `entry-path-cycles.impl.test.ts` beside the owner, including invalid placement, overwritten flags, stale loop facts, overflow and both loop budget cases.
 - [ ] T-326.4 Perform the [selection replay](#selection-replay), including early and late decisions, challenger pricing, the isolated three-way reversal and the separate C3 clock trace. Reconcile C5/C6 and the [protected saved and acquisition controls](../optimization-closure/00-ambiguity-register.md#ar-p11-runtime--protected-input-speed-selections) in both traversal orders. Keep refused startups out of ranking and ties. Verify each changed winner's exact linked bytes, resources, behavior, interrupt obligations and timing before accepting it.
 - [ ] T-326.5 Run affected checks and obtain independent correctness, machine-code, target-platform and host-performance reviews. Add semantics and SFA/ABI review for affected calls, lifetimes, effects or interrupt observations. Resolve major findings and recheck affected proofs before freezing the candidate.
-- [ ] T-326.6 Run one final full gate on the settled candidate. Record the compiler tree, oracle hashes, linked images, timing traces, executed counts, skips and remaining limits. Update both roadmaps and use the git-commit skill for the green local checkpoint.
+- [ ] T-326.6 Verify the settled candidate with the targeted gate below. Record the impact assessment, exact commands, compiler tree, oracle hashes, linked images, timing traces, executed counts, skips and remaining limits. Update both roadmaps at their integration points and use the git-commit skill for the green local checkpoint.
 
 ## Verification
 
-**Verify**: During development run only the affected cases. Use
+**Task verify**: During development run only the affected cases. Use
 `yarn workspace @blend65/compiler test src/services/entry-path-cycles.spec.test.ts src/machine/optimization-cost.spec.test.ts`
 and include the adjacent implementation file once added. Build before
-public tests. Use `yarn test:changed --dry-run` then `yarn test:changed`
-with one `--include` per new root file and affected control below.
+public tests. Reserve the combined selection below for the settled
+candidate. Reuse passing checks from T-326.5 for identical inputs.
 Confirm actual discovery, nonzero execution and no skipped witnesses.
 
 | Tier | Existing controls under `test/rd08/` |
@@ -265,10 +265,39 @@ Report `VICE-verified / hardware-unverified`.
 Preserve original deadlines, observers and assertion custody. Keep any
 blocked RED or unpromoted candidate isolated from shared discovery.
 
-**Verify (gate)**: After focused checks and `yarn prettier --check <touched files>`,
-run `yarn install --frozen-lockfile`, `yarn build`, `yarn typecheck`, then
-`BLEND65_TEST_WORKERS=1 yarn test:full` once. The preceding plan's gate
-qualifies its own candidate only.
+**Verify (gate) — targeted local checkpoint.** Record `BASE` as the commit
+immediately before T-326 execution, including it in every selector invocation
+so earlier task commits count. The [preceding full gate](../optimization-closure/05-findings.md#final-combined-gate)
+qualifies the baseline only. Use the [repository impact rules](../../../../../AGENTS.md#test-execution-policy-mandatory):
+
+1. Confirm the only production change is the walker. Trace changed costs
+   through early admission, ranking, late comparisons and publication.
+   Record which consumers and modes are affected and why the selected
+   checks cover them. One changed file or unchanged winner IDs alone do
+   not bound impact. Require C1–C6, both traversal orders, independent
+   challenger prices, strict links, the C3 trace and T-326.5 reviews.
+   Add affected builds and serial runtime cases for every changed image.
+2. Run `yarn install --frozen-lockfile`, `yarn typecheck` and targeted
+   Prettier. Preview `yarn test:changed --base "$BASE" --dry-run` with
+   one `--include` per root file: both new root specifications, all 13
+   existing controls above (including the Boing Ball control), any extra
+   affected witnesses and these integration checks under `test/`:
+   `m1/pipeline.spec.test.ts`, `rd05/profile-pipeline.spec.test.ts`,
+   `rd05/handler-irq-output.spec.test.ts`, `rd05/input-library-output.spec.test.ts`,
+   `rd05/vic-sprite-candidate-closure.spec.test.ts`, `rd05/vic-sprite-cost-selection.spec.test.ts`,
+   `rd06/qp15.spec.test.ts` and `rd08/optimizer-selection.spec.test.ts`.
+3. Check that the preview selects `build`, compiler `src/services/`
+   including both new compiler files, integration and serial VICE.
+   Run that selection without `--dry-run` once. Run the separate
+   `yarn workspace @blend65/compiler test src/machine/optimization-cost.spec.test.ts`
+   if not already verified on this candidate. Require actual passes for
+   all named witnesses. Rerun invalidated checks after fixes.
+4. Stop before launching a full run if the selector widens to `test:full`,
+   a required check is missing, or impact remains unclear. Correct a
+   selection error and preview again. For major or unbounded changes
+   or release qualification, leave the gate pending and report why
+   `yarn test:full` is required. Do not start it automatically or claim
+   a targeted pass as full qualification.
 
 **Checklist tooling:** the progress helper counted six pending tasks but
 exited 1 on the [known single-file plan limitation](../current-tree-release-readiness/99-execution-plan.md#verification-and-cleanup).
