@@ -66,7 +66,7 @@ function fixedCaller(program: WholeProgram, profile: StorageProfile | undefined)
     main.blocks[0]!.terminator.kind !== "return" ||
     semantic.globals.length !== 0 ||
     semantic.assets.length !== 0 ||
-    semantic.loadUnits.length !== 0
+    semantic.loadUnits?.length !== 0
   )
     return;
   const operations = main.blocks[0]!.operations;
