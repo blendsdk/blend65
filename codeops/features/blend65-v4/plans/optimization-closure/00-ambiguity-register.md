@@ -414,6 +414,29 @@ did not authorize modifying the VICE file. Independent correctness
 review cleared the one-predicate proposal and found no other needed
 exception.
 
+### AR-P19 (runtime) — Isolate the protected Timer NMI fixture from IRQ
+
+**Pending exact user approval.** On `ce370da9`, all host tests and both
+AR-P18/T-135 VICE files passed. The sole full-gate failure was the Timer A
+case at `test/rd08/nmi-residual-boolean-masks-vice.spec.test.ts:260`: its
+stacked PC was `$F6BC` in KERNAL ROM instead of within `main`. The same
+unchanged VICE file passed both cases on immediate replay. The Timer B
+case previously exhibited the same race ([#213](https://github.com/blendsdk/blend65/issues/213)).
+
+**Proposed exact exception:** insert only `    asm_sei();` as the first
+statement of `main` in that test's shared `program()` source template,
+immediately before `setNMIExclusive(&handler)`. Leave both timers,
+their generated NMI route, all stack/program-counter/effect/return
+assertions and all deadlines unchanged. This masks unrelated CIA1
+IRQs in the fixture; the source-programmed CIA2 NMI still occurs.
+
+An independent scratch probe invoked an overlapping CIA1 IRQ and got
+stacked `$FF4B` with IRQ enabled and `$09BB` in `main` when masked.
+Masked stock-entry Timer A and Timer B both interrupted `main` at
+`$09C6`. All four strict links and verified NMI latch, one ICR read,
+Boolean store, restored vector, BASIC return and caller I/D/SP
+controls passed. The protected test remains unchanged.
+
 ## Coverage Map
 
 > **Coverage**: 4/4 clusters · 12/12 categories examined · 11 merged material candidates · 3 evidence limits · Effort: high/xhigh → effective provider effort unverified · Independence: separate read-only sessions; uniform model routing

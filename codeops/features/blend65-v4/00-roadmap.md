@@ -79,8 +79,10 @@ replay passed under the existing deadlines. The full one-worker host
 tier passed after T-135. Serial VICE passed 2,637 tests and found four
 stale selected-recipe assertions in one fixed-address read test.
 The approved [AR-P18](plans/optimization-closure/00-ambiguity-register.md#ar-p18-runtime--protected-fixed-address-read-vice-selector)
-predicate passed all four cases. The complete gate is being rerun with
-that test-only correction.
+predicate passed all four cases in the complete rerun. That run passed
+6,870 host and 2,640 VICE tests. A single known Timer NMI fixture race
+still blocks the combined gate; the exact proposed isolation is
+[AR-P19](plans/optimization-closure/00-ambiguity-register.md#ar-p19-runtime--isolate-the-protected-timer-nmi-fixture-from-irq).
 [Workload evidence](plans/optimization-closure/10-workload-candidate-evidence.md)
 records Boing Ball's promoted 974-byte executable, down from 992, with
 unchanged startup and PRG length. Acquisition's 883-byte first slice is

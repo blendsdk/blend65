@@ -567,3 +567,30 @@ cleared the applied predicate. The changed file SHA-256 is
 four cases passed with all sixteen loop laps under their original
 runtime checks. The production compiler remains byte-identical to
 `ba7e823d`.
+
+### Complete-run Timer A NMI fixture race
+
+On `ce370da9`, install, build, typecheck and workspace tests passed
+(compiler **4,932**, language server **21**, CLI **70**, and VS Code
+**18** tests). Host passed **6,870 tests / 382 files**. Serial VICE
+passed **2,640**, skipped **4**, and failed **1**. Both the AR-P18 and
+T-135 files passed all four cases.
+
+The only failure was the existing Timer A inverse mask-two fixture.
+The stacked return PC `$F6BC` was outside the expected
+`$0956–$09C8` `main` interval (end exclusive). Both Timer A and Timer B
+passed on an immediate run of the unchanged file. The Timer A PRG in
+that run was
+`651277d99abd9a0a2f03c39132a64ade18f22537d6c7f45734bb4b2ed63cdc35`.
+The complete run did not reach the later artifact logging in the failed
+case. The earlier Timer B manifestation is tracked by [#213](https://github.com/blendsdk/blend65/issues/213).
+
+A disposable probe programmed CIA1 Timer A to preempt `main` before
+the CIA2 Timer A shot. VICE stacked `$FF4B` in the KERNAL IRQ entry;
+with `SEI` in `main`, the same forced-overlap probe stacked `$09BB`
+in `main`. The ordinary masked Timer A/B probes both stacked `$09C6`.
+All four PRGs matched strict ACME, with the expected CIA2 source bit,
+one ICR read followed by one Boolean store, restored stock NMI vector,
+return to `$E147`, and restored caller I/D and stack. This bounded
+probe is VICE-verified / hardware-unverified. It supports the fixture
+correction in AR-P19, not a general coexistence or timing guarantee.
