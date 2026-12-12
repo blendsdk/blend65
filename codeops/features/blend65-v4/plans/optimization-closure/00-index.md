@@ -1,7 +1,7 @@
 # Blend65 v4 optimization closure
 
 > **Feature**: Blend65 v4 generated-code optimization
-> **Status**: Executing — compiler proof units and independent workload pricing
+> **Status**: Done — 33/33 tasks; three original objectives verified, seven remain open
 > **Created**: 2026-12-11 10:24
 > **Implements**: blend65-v4/T-119, blend65-v4/T-133, blend65-v4/T-135, blend65-v4/T-145, blend65-v4/T-152, blend65-v4/T-155, blend65-v4/T-168, blend65-v4/T-304
 > **Deferral owners**: DEF-16 and DEF-21 (mapped in the requirements; the progress parser recognizes `T-*` but not `DEF-*`)
@@ -56,6 +56,7 @@ placement search, inliner, evidence schema, runtime or test harness.
 | [Preflight report](00-preflight-report.md) | Findings, corrections, independent rescan and the audited revision |
 | [Phase 1 evidence](08-phase-1-evidence.md) | Pinned public baselines, original guard map and proof-unit admission inputs |
 | [Execution review](05-findings.md) | Independent execution findings and dispositions |
+| [Final reconciliation](05-findings.md#final-owner-reconciliation) | Combined gate, original acceptance decisions and remaining work |
 | [Proof-unit evidence](09-proof-unit-evidence.md) | Frozen specification and verification receipts |
 | [Workload candidate evidence](10-workload-candidate-evidence.md) | Strict linked contrasts and separate behavior gates |
 

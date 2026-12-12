@@ -383,3 +383,19 @@ This two-module repeat-query program costs 1,686 PRG / 1,684 loaded /
 1,879 resident B, 31 ZP / seven generated stack / zero scratch B.
 Entry-to-return time is unknown. This is a separate workload from
 the 703 B saved caller. VICE-verified / hardware-unverified.
+
+## Final gate coverage
+
+The [final run](05-findings.md#final-combined-gate) at `e8d07722` passed
+all 15 individually named suites in the ST-1–30 map, both publication
+suites and `terminal-failure.spec.test.ts`. This includes the 27 frontier
+cases and the separate mode, runtime and startup controls. All twelve
+original ST-27 files matched the manifest above and passed 76 cases.
+The explicit four-profile `size` replay above remains the independent
+cycle-limit check.
+
+ST-23 remains open: the [two traversal orders](#combined-compiler-replay)
+agree for these witnesses, but the measured construction counts exceed
+37. Suite success covers the mapped cases only. It cannot prove universal
+ordering, certify the disputed cycle ranges or discharge other unproved
+recipe interactions. Keep the historical plan stopped at 29/40.

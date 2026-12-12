@@ -119,3 +119,71 @@ require a distinct reached failure before another RED is admissible.
 | Interrupted `e8d07722` gate | Stopped at the user's request during serial VICE (SIGTERM, exit 143). The workspaces passed: compiler 5,004 with two skips, CLI 70, language server 21 and VS Code 18. The seven `lowering.spec.test.ts` cases passed. Root host passed 6,883/6,883 in 387 files (3,398.79 s), including the seven active frozen integration files. Only 27 serial files had reported success when stopped. This is not a combined pass. Use focused checks until the initializer decision and remaining implementation work are settled. |
 | Initializer fallback and saved-input review | Independent correctness review found no issues in the scoped records, frozen assertions, launch limit or publication boundaries. The execution owner supplied strict links, hashes, injected failures and VICE observations. The two inline assertions still fail in isolation. The user approved [AR-P29](00-ambiguity-register.md#ar-p29-runtime--t-155-disposition-before-final-qualification) for the refusal and its verification. The original #155 target stays open. |
 | Initializer platform review | No surviving findings on the supplied paired observations, NMI route or nominal costs. The reviewer distinguished matching timer settings from matching interruption points and excluded historical routing summaries. This supports retaining this call only. No independent emulator run or hardware qualification was claimed. |
+
+## Final combined gate
+
+**Verified complete — configured Linux gate, 2026-12-12.** Started at
+`faa138007e6a7a89a107fc6fee1991258d605f2f` after AR-P29. Compiler and test
+inputs matched [e8d07722](10-workload-candidate-evidence.md#reopened-barrier--reduced-lowering-input)
+before and after the run. The intervening T-326 planning commits changed
+documentation only. The compiler source tree was
+`b077bc2dfccf758462144da3a13e2e17fba38f9a`. The binary diff from
+`17570472` over `packages test spec` had SHA-256
+`557ef03ad83b79e2e5271b6ef32dca13649202e907c099da0120ef8ff5f4d88d`.
+
+`yarn install --frozen-lockfile`, `yarn build` (4/4), `yarn typecheck`
+(7/7) and targeted Prettier passed. `BLEND65_TEST_WORKERS=1 yarn test:full`
+exited 0 in 8,707.3 s. Full log SHA-256:
+`c1358fb6a4d4ecbaf1cdbc80cd2428271f6cd8deae36b9ed355751dfcbb5796f`.
+
+| Tier | Passed | Skipped | Evidence |
+|---|---:|---:|---|
+| Workspaces | 5,113 | 2 | Compiler 5,004, CLI 70, language server 21, VS Code 18. Two Windows-only `vice-profiles.impl.test.ts` cases. |
+| Root host | 6,883 | 0 | All 387 files, 2,298.49 s. |
+| Serial VICE | 2,669 | 4 | 189 files passed, 6,406.78 s. `d64-vice.spec.test.ts` requires `RD07_VICE=1`; no D64 runtime credit here. |
+| Total | 14,665 | 6 | Zero failures. Both skip conditions predate this plan. |
+
+All 24 active [named anchors](07-testing-strategy.md#test-slices-and-commands)
+and all 15 activated frozen files (seven host, eight VICE) passed without
+skips. These sets overlap. Each activated file matched its frozen bytes.
+The early raw argument cost, acquisition resident parity and both partial
+initializer files remain isolated. The separate parent Room byte test also
+remains isolated. Their results below do not count as shared passes.
+
+## Final owner reconciliation
+
+**Verified partial — original objectives.** Three of the ten
+[original owners](01-requirements.md#closure-map) met their acceptance
+criteria. The [combined replay](09-proof-unit-evidence.md#combined-proof-unit-replay),
+[original manifests](09-proof-unit-evidence.md#original-test-manifest) and
+[corrected checkpoint](10-workload-candidate-evidence.md#reopened-barrier--reduced-lowering-input)
+bind the selected IDs, profiles, safety options and linked hashes. Runtime
+claims are VICE-verified / hardware-unverified. These are local dispositions.
+
+| Owner | Verdict | Decisive evidence and remaining obligation |
+|---|---|---|
+| T-119 | Verified complete | [#209](09-proof-unit-evidence.md#ar-p11--applied-startup-admission): 114/88 B ordinary/displaced PRGs, direct 5 B stores, 153/119 nominal clocks. Gap B fill and fences pass. General discharge #210 and descending counters #212 remain independent. |
+| T-133 | Verified complete | [Placed return](09-proof-unit-evidence.md#t-133--public-predicate-proved-return): PAL/6581 `size` replaces the three-byte jump at `$08CF`, 19 → 8 nominal clocks on that edge. Both PRGs are 237 B. Alternate paths and free fallthrough survive. This is a local saving, not a whole-program timing guarantee. |
+| T-152 | Verified complete | [Cross-join](09-proof-unit-evidence.md#t-152--public-optimized-join): both genuine CIA2 arms on four profiles, one ICR read and ordered outputs. Optimized handler 36 → 27 B, bounded entry peak 6 → 5 B, generated clocks 61/53 → 43/41. No external stack or real-time bound. |
+| T-135 | Verified partial | [Fixed-group protection](09-proof-unit-evidence.md#ar-p24--applied-fixed-argument-protection) and intervening-call correctness passed. [AR-P23](00-ambiguity-register.md#ar-p23-runtime--t-135-retained-interrupted-status) retains 136 B: the 130 B image changes interrupted status. Three isolated cost failures remain. A safe composed-call saving is still due. |
+| T-155 | Verified partial | [AR-P29](00-ambiguity-register.md#ar-p29-runtime--t-155-disposition-before-final-qualification) verifies refusal only. The 97 B image changes sampled output `$DB` → `$09` at the same timer setting. Keep the 101 B call. Two isolated host failures remain; #155 still needs safe inlining, truthful attribution and 4 B / 12 clocks saved. |
+| T-145 | Verified partial | [Acquisition](10-workload-candidate-evidence.md#ar-p14--separately-ranked-public-first-slice): 883 B PRG, 881 loaded / 929 resident / six generated stack B. Still 4 / 17 / 1 B over expert respectively. The 916 B predecessor remains feasible. |
+| T-168 | Verified partial | [Boing Ball](10-workload-candidate-evidence.md#boing-ball--shared-palette-writes): 992 → 974 executable B, including 371 startup B; 7,169 B PRG. Capture differences veto the startup change. Still 532 executable B above the 442 B twin. |
+| DEF-16 | Verified partial | [Final guard map](08-def-16-guard-map.md#final-gate-coverage): existing size limits pass. Against 37 allowed attempts, loop, both growth controls and saved take 43 each, acquisition 44 and Room 65. Retain the stopped 29/40 history. |
+| DEF-21 | Verified partial | [Shared Room image](10-workload-candidate-evidence.md#ar-p26--shared-room-checkpoint): `e65b4f18` is 1,184 B after saving 5 B. Parent ST-10 still fails by 78 B against 1,106 B. |
+| T-304 | Verified partial | The intermediate image passed three paired cadence comparisons against its predecessor. A qualifying final hash still needs the byte gate, all four 7.3.1 reviews and separate 7.3.3 cadence. Changing `main → finishRoom` requires separate approval. |
+
+The eight-trip control's 246 clocks exceed the published maximum of 225.
+[T-326](../cycle-accounting-correctness/99-execution-plan.md) owns conditional
+and counted costs, including ranking and publication checks. Reopen affected
+receipts if selection, proof inputs or images change. The earlier mixed-copy
+`PHP` observation (SF-003) remains outside fixed-group protection. T-31
+retains its broader worklist. No unsupported combination, qualification
+deferral or external issue is closed by the test count.
+
+**Closeout review.** Independent correctness review cleared the ten
+dispositions, skip boundaries and oracle custody. Machine review confirmed
+the costs and raised one minor correction (MC-001): the six cadence traces
+are [three pairs](10-workload-candidate-evidence.md#uninterrupted-cadence-and-startup-on-the-compiler-image)
+at stock, 444 and 454. Corrected above and in the roadmap. Both reviews
+assessed the recorded evidence; the execution owner ran the gate.
