@@ -1,14 +1,43 @@
 # Preflight report: T-326 — Cycle accounting for branches and counted loops
 
-> **Status**: ❌ PREFLIGHT BLOCKED — 6 major findings unresolved; 4 minor findings open
-> **Iteration**: 1 · 2026-12-12 · strict scope
-> **Target**: The complete [single-file mini-plan](99-execution-plan.md) in `codeops/features/blend65-v4/plans/cycle-accounting-correctness/` at `b62aecc84e2e90ea87a4547ce19995e57238ab44`.
-> **Plan blob**: `9d988c70627e834cc405890b2114ad2f00e4b6ae` · SHA-256 `1f50fa8d7a51b4ad9b51b50e9c9ef959c7e25cc0ffc5cce22c7bc84cb7d3db33`
+> **Status**: ✅ PREFLIGHT PASSED — all 10 findings resolved
+> **Iteration**: 2 · 2026-12-12 · strict scope · 0 new, 0 carried forward
+> **Target**: The complete [single-file mini-plan](99-execution-plan.md) in `codeops/features/blend65-v4/plans/cycle-accounting-correctness/`.
+> **Passed plan blob**: `d7c9b753176ed7ab345b3eab06c6858c99edddb2` · SHA-256 `c0c7bc333d640e0307e2eba65b181d09fbd0f98957a257485f8d4a5b1953347d`
+> **Previous iteration**: Blocked on 6 major findings, with 4 minor findings open. Plan at `b62aecc84e2e90ea87a4547ce19995e57238ab44`, blob `9d988c70627e834cc405890b2114ad2f00e4b6ae`; report `f439d3b5`.
 > **Compiler source tree**: `b077bc2dfccf758462144da3a13e2e17fba38f9a`
-> **Independence**: Five fresh read-only cluster reviews and a separate design challenge. Uniform-effort fallback for reporting: provider/model and effort separation unverified.
+> **Independence**: Five independent read-only auditors and a separate design challenge in iteration 1. The five auditors rechecked their clusters in iteration 2. Uniform-effort fallback for reporting: provider/model and effort separation unverified.
 > **⚠️ SAME-SESSION REVIEW**: The lead also created this plan. A new session can provide further independence.
 
-## Codebase context
+## Iteration 2 — verification of corrections
+
+The user authorized all ten plan corrections and the rescan. All five
+clusters rechecked the original findings, their direct consequences and
+all 13 dimensions, including the ten alignment checks. No unresolved
+finding, waiver or scope expansion remains. This pass covers the plan.
+Execution is **0/6**, after optimization closure 4.1.4–4.1.5.
+
+| Resolved | Revised plan lines | Verified requirement |
+|---|---|---|
+| PF-001 | 81–90, 191–202 | Production fallback and R8.7 assessment use distinct baselines. |
+| PF-002 | 157–162, 229–232, 258–263 | Blind assertions, internal replay and the separate monitor trace have explicit owners. |
+| PF-003 | 58–62, 123–127 | Entered shift bounds depend on guards and value width, including 15 word iterations. |
+| PF-004 | 164–171 | Capture return-trial decisions and downstream use; check cycles when earlier components tie. |
+| PF-005 | 70–79, 132–135, 231 | The shared limits cover loops; depth and work have distinct exhaustion controls. |
+| PF-006 | 173–189 | Price decisive competitors by ID before disposal and detect an inflated losing cost. |
+| PF-007 | 110–118, 230–231 | Reversed successor costs distinguish lost correlation outside and inside a loop. |
+| PF-008 | 108 | Successful optimized fixtures require one decision and a feasible selection; `none` requires zero. |
+| PF-009 | 63–69, 128–130 | Bound physical continuations and reject a hidden unbounded wait. |
+| PF-010 | 149–153 | The unproved direct control may report `unknown`; its work still needs verification. |
+
+Verified all 39 plan links, six ordered pending tasks and the tiers of
+13 existing root tests. Independent enumeration at `$1000`, `$10FD`
+and `$10FE` confirms the reversed C2 arms yield 11, 11–12 and 11,
+and their loop segments yield 8, 8–9 and 8 respectively. Compiler and
+test inputs match the first scan. Implementation and runtime evidence
+remain execution obligations.
+
+## Iteration 1 — codebase context
 
 Context only: the v4 roadmap, [RD-08](../../requirements/RD-08-optimization-and-expert-output.md#L85),
 [AR-P10/11](../optimization-closure/00-ambiguity-register.md#L242),
@@ -56,9 +85,9 @@ once per process; replays need current builds and fresh processes.
   receipts, not a fresh emulator run. Synthetic graphs exercise the walker
   directly; they establish neither public misselection nor hardware timing.
 
-## Summary by dimension
+## Iteration 1 — summary by dimension
 
-Each root cause is counted once. References to the plan use the audited line numbers.
+Each root cause is counted once. The findings below use the original plan's line numbers.
 
 | # | Dimension | Count | Highest | Result |
 |---|---|---:|---|---|
@@ -85,8 +114,8 @@ lens covers decision identity, version-1 publication and cache identity.
 | Severity | Count | Disposition |
 |---|---:|---|
 | 🔴 Critical | 0 | — |
-| 🟠 Major | 6 | Corrections selected; application and verification pending |
-| 🟡 Minor | 4 | Corrections selected; application and verification pending |
+| 🟠 Major | 6 | All resolved in iteration 2 |
+| 🟡 Minor | 4 | All resolved in iteration 2 |
 | 🔵 Observation | 0 | — |
 
 ## Major findings
@@ -282,6 +311,6 @@ records its own evidence, remedy, counterargument and reopen condition.
   PF-004 is minor after checking strict byte admission and the packing guard.
   The remaining minor decisions were checked against existing APIs, retained
   outputs and the smallest scope that can distinguish a faulty result.
-- **Status:** PF-001–010 are open. Apply only on instruction, then recheck
-  the changes and all 13 dimensions against the new plan identity. No
-  deferred repository finding or roadmap advancement in this iteration.
+- **Status:** PF-001–010 resolved and independently rechecked in iteration 2.
+  No deferred repository finding. Recheck the affected sections if the
+  passed plan identity changes before execution.
