@@ -1,0 +1,148 @@
+import { createHash } from "node:crypto";
+import { describe, expect, it } from "vitest";
+import { buildProfileSource, profileRecord, profileRecords } from "../rd05/profile-fixture.js";
+import {
+  expectLibraryAccounting,
+  libraryBytes,
+  libraryEntry,
+} from "../rd05/source-library-fixture.js";
+
+const TARGET = "c64-pal-prg-kernal-6581";
+const MODES = ["size", "speed", "balanced"] as const;
+
+const SOURCE = `
+module Game;
+
+function deliver(first: byte, second: byte): void {
+  poke($C120, first);
+  poke($C121, second);
+}
+
+function adjust(value: byte): byte {
+  return value + 1;
+}
+
+function main(): void {
+  deliver(byte(peek($C100)), adjust(byte(peek($C102))));
+}
+`;
+
+const FLAGS_SOURCE = SOURCE.replace(
+  "  poke($C120, first);",
+  "  asm_php();\n  poke($C120, first);",
+).replace("  poke($C121, second);", "  poke($C121, second);\n  asm_plp();");
+
+type Artifacts = Awaited<ReturnType<typeof buildProfileSource>>;
+
+/** Require each resource charge to exist exactly once before checking its ceiling. */
+function expectResourceBudget(artifacts: Artifacts): void {
+  const totals = profileRecord(artifacts.costs.totals);
+  const resources = profileRecords(totals.resources);
+
+  for (const [id, ceiling] of [
+    ["zeroPage", 2],
+    ["residentRam", 142],
+    ["hardwareStack", 3],
+    ["scratch", 0],
+  ] as const) {
+    const charges = resources.filter((resource) => resource.id === id);
+    expect(charges, id).toHaveLength(1);
+    const value = charges[0]?.value;
+    expect(value, id).toBeTypeOf("number");
+    expect(value, id).toBeGreaterThanOrEqual(0);
+    expect(value, id).toBeLessThanOrEqual(ceiling);
+  }
+}
+
+/**
+ * Derive physical homes from the linked instructions rather than assuming
+ * allocator addresses. The first argument must remain outside the shared
+ * zero-page home until the nested call has consumed its own argument.
+ */
+function expectDirectDelivery(artifacts: Artifacts): void {
+  const main = libraryEntry(artifacts, "src/game.blend::Game.main");
+  const adjust = libraryEntry(artifacts, "src/game.blend::Game.adjust");
+  const deliver = libraryEntry(artifacts, "src/game.blend::Game.deliver");
+
+  const beforeCall = libraryBytes(artifacts, main, 14);
+  const afterCall = libraryBytes(artifacts, main + 14, 7);
+  const stageLow = beforeCall[4];
+  const stageHigh = beforeCall[5];
+  const first = afterCall[6];
+  const second = afterCall[1];
+
+  if (
+    stageLow === undefined ||
+    stageHigh === undefined ||
+    first === undefined ||
+    second === undefined
+  ) {
+    throw new Error("Incomplete argument delivery sequence");
+  }
+
+  expect(stageHigh).toBeGreaterThan(0);
+  expect(first).not.toBe(second);
+
+  // Evaluate the volatile reads once each, in source order. The nested
+  // callee receives its input in the eventual first argument's home.
+  const saveFirst = [0xad, 0x00, 0xc1, 0x8d, stageLow, stageHigh];
+  const passValue = [0xad, 0x02, 0xc1, 0x85, first];
+  const callAdjust = [0x20, adjust & 0xff, adjust >>> 8];
+  expect(beforeCall).toEqual([...saveFirst, ...passValue, ...callAdjust]);
+
+  // LDA leaves carry unchanged, so CLC may precede or follow the load.
+  // Both sequences read the shared formal and return the increment in A.
+  expect([
+    [0xa5, first, 0x18, 0x69, 0x01, 0x60],
+    [0x18, 0xa5, first, 0x69, 0x01, 0x60],
+  ]).toContainEqual(libraryBytes(artifacts, adjust, 6));
+
+  // STA zp, LDA absolute, STA zp consume seven bytes and ten nominal
+  // cycles. Save the returned accumulator directly before reloading the
+  // first argument, with no second stage or jump into the receiving routine.
+  expect(afterCall).toEqual([0x85, second, 0xad, stageLow, stageHigh, 0x85, first]);
+  expect(deliver).toBe(main + 14 + 7);
+
+  // Check both complete output pairs without constraining how the void
+  // routine exits. It may fall through into startup restoration.
+  const writeFirst = [0xa5, first, 0x8d, 0x20, 0xc1];
+  const writeSecond = [0xa5, second, 0x8d, 0x21, 0xc1];
+  expect(libraryBytes(artifacts, deliver, 10)).toEqual([...writeFirst, ...writeSecond]);
+}
+
+describe("nested byte argument delivery on PAL with a 6581", () => {
+  it("preserves the unoptimized program byte for byte", async () => {
+    const artifacts = await buildProfileSource(SOURCE, TARGET, "none");
+
+    expectLibraryAccounting(artifacts);
+    expect(artifacts.prg).toHaveLength(677);
+    expect(createHash("sha256").update(artifacts.prg).digest("hex")).toBe(
+      "da240ec0be3da78c4f4e15934d0c5439dffdfc202571f3be9b18ee219b80baf5",
+    );
+  });
+
+  it.each(MODES)("delivers the nested result directly in %s mode", async (mode) => {
+    const artifacts = await buildProfileSource(SOURCE, TARGET, mode);
+
+    expectLibraryAccounting(artifacts);
+    // The complete file budget includes the two-byte PRG load address.
+    expect(artifacts.prg.length).toBeLessThanOrEqual(130);
+    expectResourceBudget(artifacts);
+    expectDirectDelivery(artifacts);
+  });
+
+  it.each(MODES)("keeps conservative delivery when PHP reads flags in %s mode", async (mode) => {
+    const artifacts = await buildProfileSource(FLAGS_SOURCE, TARGET, mode);
+
+    expectLibraryAccounting(artifacts);
+
+    // PHP captures the incoming status before either output is written.
+    // Reordering argument delivery must not change those observable flags.
+    const deliver = libraryEntry(artifacts, "src/game.blend::Game.deliver");
+    expect(libraryBytes(artifacts, deliver, 1)).toEqual([0x08]);
+    expect(artifacts.prg).toHaveLength(138);
+    expect(createHash("sha256").update(artifacts.prg).digest("hex")).toBe(
+      "d218c64dd509ae1104663be1b2faeeca02dba08158e9b70d432e9faf95905084",
+    );
+  });
+});

@@ -121,6 +121,33 @@ and **132 B** (SHA-256
 against the correct 136-byte compiler image. These prices do not
 establish a public candidate, resource certificate or VICE replay.
 
+### Nested result — cost RED and fallback
+
+The independent author used Specification 4.0 FN-10, the two byte reads
+and outputs, the NMOS cost target, the qualified control hashes and
+public fixture signatures. The [frozen host source](early-raw-argument-delivery.spec.test.ts.txt)
+has SHA-256 `0778c4af6712d15b17bb24a85095d2fd47ccaba5a46401d1490dbafc41f6be72`.
+On `20f52c67`, a byte-identical isolated copy at the planned path ran with
+`vitest run --root "$proof" --no-cache --testTimeout 120000 --reporter verbose test/rd08/early-raw-argument-delivery.spec.test.ts`
+using the ordinary public fixtures. The three PAL/6581 bounds-off
+`size`, `speed` and `balanced` failures were **136 > 130 PRG bytes**,
+each after byte accounting. `none` and the three flag-reading controls
+passed. Shared tier enumeration found only the existing serial behavior
+test. The test deliberately checks both output pairs without demanding
+an `RTS` from a void function that continues into startup restoration.
+
+In the six ordinary recipes, the selected `closed:original:compact-unrolled`
+body keeps the nested result in the private `v4` request after `JSR`.
+The reference and selected body both load it again after copying the
+first stage. At the final placed call the outer formals are `$02/$03`
+and the first stage is `$088C`. A process-only refusal of all three
+Closed recipes selected `direct:original:compact-unrolled` in each
+optimized mode on both sources. All six strict ACME links retained
+the corresponding incumbent exactly: 136 B for the nested case, and
+138 B, SHA-256 `d218c64dd509ae1104663be1b2faeeca02dba08158e9b70d432e9faf95905084`,
+for the callee beginning with `PHP`. This proves availability of those
+fallback bytes, not a reached rejection by a new delivery guard.
+
 ## Specification freeze
 
 The independent authors used the public source, platform behavior, cost
