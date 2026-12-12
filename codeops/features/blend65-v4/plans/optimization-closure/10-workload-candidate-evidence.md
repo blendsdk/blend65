@@ -594,3 +594,37 @@ one ICR read followed by one Boolean store, restored stock NMI vector,
 return to `$E147`, and restored caller I/D and stack. This bounded
 probe is VICE-verified / hardware-unverified. It supports the fixture
 correction in AR-P19, not a general coexistence or timing guarantee.
+
+### AR-P19 — Mainline timer replay
+
+The user approved one `asm_sei();` before `setNMIExclusive(&handler)`
+in `test/rd08/nmi-residual-boolean-masks-vice.spec.test.ts`. An exact
+byte comparison against `9b87fd71` verified that single insertion:
+SHA-256 `e5a3809f13986c67bb674be8851a94038fda04fa6784fb1d702ff66204c08178`
+became `c7972c2e2fc842b4de8f5e1b0561663bcc7a8190805cd2e6388226cef785fd60`.
+Independent review cleared the applied exception. The fixture defers
+maskable IRQ service before arming CIA2. It adds one byte and two
+nominal clocks to `main`, with no new stack or device access.
+
+`BLEND65_TEST_WORKERS=1 yarn vitest run --config vitest.vice.config.ts test/rd08/nmi-residual-boolean-masks-vice.spec.test.ts --reporter=verbose`
+passed both [ST-R5 cases](../rd-08-nmi-residual-boolean-masks/07-testing-strategy.md#st-r5--sequential-vice-behavior)
+on `c64-pal-prg-kernal-6581`, `none`. The VICE executable and three ROM
+digests matched the [runtime pins](../../../../../test/m1/vice-runtime.ts).
+Both public images matched the independently linked masked probes above.
+
+| CIA2 one-shot | Published PRG SHA-256 |
+|---|---|
+| Timer B, `!= 0` | `9223d147bdbae8f728e2e1283468ec6cce9c62a6e945351787d04be7c4642a8a` |
+| Timer A, `== 0` | `941a322fc6b8b4a8dfec1a2eaf90cdb5e03eb0866057bfd17348a5cfb38ac2cc` |
+
+Each NMI entered `$0A47` with a stacked PC in `[$0956, $09C9)`.
+The source-specific latch check, one consuming `$DD0D` read, one
+`$C000` store of 1, register and stack checks, mainline observation at
+`$099C`, stock vector, idle timers, ports and caller I/D/SP all passed
+through BASIC return at `$E147`. This is VICE-verified / hardware-unverified.
+
+The user stopped the one-worker combined run for a backup checkpoint.
+Frozen install, build, typecheck and workspace tests passed (4,932
+compiler tests with two skips, 70 CLI, 21 language server and 18 VS Code).
+The root host tier was interrupted before completion. The full serial
+VICE tier did not start. Task 4.1.4 still requires a complete run.

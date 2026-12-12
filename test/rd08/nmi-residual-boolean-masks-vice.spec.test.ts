@@ -52,6 +52,7 @@ interrupt function handler(): void {
 ${handlerBody}
 }
 function main(): void {
+    asm_sei();
     setNMIExclusive(&handler);
     disableInterruptSources(sourceAll);
     readAndClearPendingSources();

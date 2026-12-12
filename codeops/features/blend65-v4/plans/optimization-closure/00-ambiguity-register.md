@@ -416,14 +416,15 @@ exception.
 
 ### AR-P19 (runtime) — Isolate the protected Timer NMI fixture from IRQ
 
-**Pending exact user approval.** On `ce370da9`, all host tests and both
-AR-P18/T-135 VICE files passed. The sole full-gate failure was the Timer A
+**Exact exception approved by the user on 2026-12-12.** On `ce370da9`,
+all host tests and both AR-P18/T-135 VICE files passed. The sole
+full-gate failure was the Timer A
 case at `test/rd08/nmi-residual-boolean-masks-vice.spec.test.ts:260`: its
 stacked PC was `$F6BC` in KERNAL ROM instead of within `main`. The same
 unchanged VICE file passed both cases on immediate replay. The Timer B
-case previously exhibited the same race ([#213](https://github.com/blendsdk/blend65/issues/213)).
+case previously stacked a ROM address too ([#213](https://github.com/blendsdk/blend65/issues/213)).
 
-**Proposed exact exception:** insert only `    asm_sei();` as the first
+**Approved exact exception:** insert only `    asm_sei();` as the first
 statement of `main` in that test's shared `program()` source template,
 immediately before `setNMIExclusive(&handler)`. Leave both timers,
 their generated NMI route, all stack/program-counter/effect/return
@@ -438,8 +439,8 @@ Boolean store, restored vector, BASIC return and caller I/D/SP
 controls passed. Independent platform review found no issues with
 this exact fixture change: a maskable IRQ already sampled at `SEI`
 may still run before installation and timer arming; the mainline
-mask and eventual caller status remain correct. The protected test
-remains unchanged.
+mask and eventual caller status remain correct. This qualifies the
+mainline timer witness only; it does not test IRQ/NMI coexistence.
 
 ## Coverage Map
 
