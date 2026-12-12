@@ -386,6 +386,33 @@ The eventual checkpoint needs the linked witness and serial replay,
 full resource accounting, affected saved/acquisition and no-call
 controls, and a refreshed combined gate on the resulting candidate.
 
+### AR-P18 (runtime) — Protected fixed-address read VICE selector
+
+**Pending exact user approval.** The full `ba7e823d` host tier passed.
+Serial VICE reported four soft assertion failures at
+`test/rd08/unconditional-raw-read-vice.spec.test.ts:123`: `balanced`
+and `size`, each with declared and undeclared input. All four selected
+`:closed:original:full:dead-restore`; the predicate accepts only the
+bare `:closed:original:full` suffix. The soft assertion leaves the
+following runtime checks active, and they reported no failure.
+The byte-identical test reproduced all four selector-only failures on
+a fresh build of the execution baseline `e0e179a0`. Strict ACME matched
+all four current public outputs; each is a 399-byte PRG and retains
+the 681-loaded-byte full predecessor as feasible.
+
+**Proposed exact exception:** in that one predicate, keep
+`typeof candidate === "string"` and replace
+`candidate.endsWith(":closed:original:full")` with
+`/:closed:original:full(?::dead-restore)?$/u.test(candidate)`.
+Retain the four cases, `.soft`, linked caller and call-frame checks,
+volatile read and result-write trace checks, all input values and
+all runtime assertions. This is the same narrow suffix allowance
+previously approved for the **host** assertion under
+[Room AR-15](../ledge-room-expert-parity/00-ambiguity-register.md), which
+did not authorize modifying the VICE file. Independent correctness
+review cleared the one-predicate proposal and found no other needed
+exception.
+
 ## Coverage Map
 
 > **Coverage**: 4/4 clusters · 12/12 categories examined · 11 merged material candidates · 3 evidence limits · Effort: high/xhigh → effective provider effort unverified · Independence: separate read-only sessions; uniform model routing

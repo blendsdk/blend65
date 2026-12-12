@@ -532,3 +532,30 @@ still uses **974 executable B**. The unchanged frozen Room parity test
 was rerun outside normal discovery and again reached the length
 comparison, **1,189 B versus 1,106 B**. No acceptance target or
 cadence claim changed.
+
+### Complete-run fixed-read VICE failure
+
+The one-worker `ba7e823d` full run passed the workspace and host tiers.
+Serial VICE passed **2,637 tests**, skipped **4**, and reported **4**
+failures in `test/rd08/unconditional-raw-read-vice.spec.test.ts`.
+The new nested-call regression passed all four modes. The fixed-read
+failures were only the soft selected-candidate assertion; all sixteen
+loop runs retained the independent value, call-frame, stack and
+ordered access checks.
+
+The unchanged VICE test (SHA-256
+`cea297dbb35bdffd8f30fbbc5c611f7416a72dfd99f869375769df5d966e7a5a`)
+reproduced the same four selector-only failures against a fresh
+`e0e179a0` compiler. Independent strict ACME matched both optimized
+modes for both current input variants. Every selected PRG is 399 B
+and every full predecessor remains feasible at 681 loaded B.
+
+| Input declaration | Selected PRG SHA-256 (`balanced` and `size`) |
+|---|---|
+| Undeclared | `1fe244c6b40c8e95f07a5763a9cbb7e14a55ccfdd0f2beb535f49e9b5f40cfa9` |
+| Declared | `7b2fad17ccd25f6f4bde1e2a683d3ccb54a4398b95809fe4d65fbb2f360f3695` |
+
+Both `:closed:original:full:dead-restore` selections match the previously
+approved host predicate. The proposed AR-P18 VICE exception applies
+that same anchored suffix allowance and leaves every runtime assertion
+unchanged.
