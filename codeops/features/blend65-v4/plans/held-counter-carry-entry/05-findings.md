@@ -78,3 +78,9 @@ Authority: frozen Specification 4.0; expert `2.0.4`,
 `mos-6502-family.md#status-flags-as-dataflow` (`MOS-PGM-1976`),
 `c64-memory-and-runtime.md#interrupt-entry-and-exit-contracts`
 (`CBM-C64-KERNAL-03`), `ACME-097-R266`, `VICE-310-SOURCE`.
+
+## Issue closes
+
+| Issue | PR | Commits | Branch | State |
+| --- | --- | --- | --- | --- |
+| gh:253 | — | 712b304e4da189b9b5729bc5a227828a585f3783 | feature/ledge-room-compiler-gaps | awaiting merge |
