@@ -105,6 +105,8 @@ export interface ClosedObjectFacts {
   readonly program: WholeProgram;
   /** Parameter binding keys with one proved whole-object origin. */
   readonly parameters: ReadonlyMap<string, ClosedParameterObject>;
+  /** All possible whole-object origins for a closed borrow, even if its callers disagree. */
+  readonly parameterOrigins: ReadonlyMap<string, readonly ClosedObjectOrigin[]>;
   /** Function binding keys with one possible caller-owned result destination. */
   readonly results: ReadonlyMap<string, ClosedResultObject>;
   /** Reachable direct calls in stable source/body order. */
@@ -571,16 +573,25 @@ export function deriveClosedObjectFacts(
     return key === undefined ? undefined : origins.get(key);
   }
   const parameters = new Map<string, ClosedParameterObject>();
+  const parameterOrigins = new Map<string, readonly ClosedObjectOrigin[]>();
   const results = new Map<string, ClosedResultObject>();
   for (const fn of functions) {
     const key = bindingIdentityKey(fn.id);
     const sites = Object.freeze(byCallee.get(key) ?? []);
     if (sites.length === 0 || excluded.has(key) || fn.entryKind === "interrupt") continue;
     for (const parameter of fn.parameters) {
-      const origin = uniqueOrigin(parameterStates.get(bindingIdentityKey(parameter.id)));
+      const parameterKey = bindingIdentityKey(parameter.id);
+      const state = parameterStates.get(parameterKey);
+      if (state !== undefined && !state.unknown && state.roots.size > 0) {
+        parameterOrigins.set(
+          parameterKey,
+          Object.freeze([...state.roots].map((root) => origins.get(root)!)),
+        );
+      }
+      const origin = uniqueOrigin(state);
       if (origin !== undefined)
         parameters.set(
-          bindingIdentityKey(parameter.id),
+          parameterKey,
           Object.freeze({
             function: fn,
             parameter: parameter.id,
@@ -596,6 +607,7 @@ export function deriveClosedObjectFacts(
   return Object.freeze({
     program,
     parameters,
+    parameterOrigins,
     results,
     calls: Object.freeze(calls),
     rangeObservers: Object.freeze([...(valueBounds?.observerLoops ?? [])]),

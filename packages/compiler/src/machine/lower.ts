@@ -29,6 +29,7 @@ import type {
 import { helperLiveRequestQuery } from "../storage/interference.js";
 import { storageInventoryHash } from "../storage/closure.js";
 import { foldShiftHome } from "./optimization-shift-home.js";
+import { selectBorrowedFillFunctions } from "./borrowed-fill-loop.js";
 import { actorEnemyCapture, actorPublicationShape } from "./actor-publication-shape.js";
 import { lowerActorPublication, publishWithDirectReads } from "./lower-actor-publication.js";
 import {
@@ -904,6 +905,16 @@ function lowerMachineProgramBody(input: MachineLoweringInput): MachineLoweringRe
           input.sourceFacts.orderedScreenFills ?? [],
           input.profile.cpu,
         ) ?? optimizedFunctions;
+
+    if (input.borrowedFill !== undefined)
+      optimizedFunctions = selectBorrowedFillFunctions(
+        input.program,
+        optimizedFunctions,
+        startup.startup,
+        [...initialInventory.requests, ...requests],
+        input.profile.cpu,
+        input.borrowedFill,
+      );
 
     const uniqueRequests = new Map<string, StorageRequest>();
     for (const request of requests) {

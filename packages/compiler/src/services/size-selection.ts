@@ -6,6 +6,7 @@ import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import { C64_STARTUP_STATE_ID, type C64StartupPolicy } from "../layout/startup.js";
 import { deriveC64ActiveScreen } from "../machine/active-screen.js";
 import { bindMachineProgram } from "../machine/bind.js";
+import type { BorrowedFillOrder } from "../machine/borrowed-fill-loop.js";
 import { deriveByteComplementFacts } from "../machine/byte-value-availability.js";
 import {
   matchesWrappingResultClearPrefix,
@@ -359,6 +360,7 @@ function completedPipeline(
  * @param optimizationFacts Optional rules shared by the optimized reference and its candidates.
  * @param startupPolicy Explicit existing constructor for a resource-driven retry.
  * @param metadataOnly Collect authentic observer metadata without changing operation selection.
+ * @param borrowedFill Select the alternate direct fill, subject to later physical observer proof.
  * @returns Bound direct machine operations, a resource rejection, or a terminal failure.
  */
 export function closeCanonicalStorage(
@@ -366,6 +368,7 @@ export function closeCanonicalStorage(
   optimizationFacts?: OptimizationFacts,
   startupPolicy?: C64StartupPolicy,
   metadataOnly = false,
+  borrowedFill?: BorrowedFillOrder,
 ): CanonicalStorageOutcome {
   const { program, profile, resourceSpans, snapshot } = input;
   const zeroPageOverflow = sourceZeroPageOverflow(program, profile, resourceSpans);
@@ -402,6 +405,7 @@ export function closeCanonicalStorage(
   const activeScreen = deriveC64ActiveScreen(reserved.program);
   const lower = (facts: OptimizationFacts | undefined) =>
     lowerMachineProgram({
+      ...(borrowedFill === undefined ? {} : { borrowedFill }),
       ...(startupPolicy === undefined ? {} : { startupPolicy }),
       ...(snapshot.manifest.optimization !== "none" || metadataOnly
         ? { observerEvidence: true }
@@ -458,7 +462,13 @@ export function closeCanonicalStorage(
     // stored-status constructor. Re-lower the whole tuple, including initializers,
     // rather than removing that byte from an otherwise unchanged certificate.
     // The retry keeps every closure, visibility and resource category exact.
-    const stored = closeCanonicalStorage(input, optimizationFacts, "compact-stored", metadataOnly);
+    const stored = closeCanonicalStorage(
+      input,
+      optimizationFacts,
+      "compact-stored",
+      metadataOnly,
+      borrowedFill,
+    );
     if (stored.kind === "failure") return stored;
     if (
       (stored.kind === "complete" &&

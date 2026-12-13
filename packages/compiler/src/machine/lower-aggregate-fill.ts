@@ -1,4 +1,6 @@
+import type { SourceSpan } from "../project/types.js";
 import type { SemanticOperation } from "../semantic/operations.js";
+import type { CpuFacts } from "../target/nmos6510.js";
 import { aggregateDestination, restoreAggregateDestinationPage } from "./lower-aggregate.js";
 import { machineCost, machineInstruction, machineState } from "./lower-control.js";
 import type { MachineBlock, MachineInstruction } from "./machine-types.js";
@@ -8,6 +10,54 @@ import {
   typeBytes,
   type FunctionLoweringState,
 } from "./lower-state.js";
+
+/**
+ * Emit one ascending indirect chunk. The caller supplies A and the initial Y.
+ * A wrap chunk ends at Y=0; a counted chunk ends at its exclusive byte count.
+ */
+export function ascendingIndirectFillBlock(
+  cpu: CpuFacts,
+  label: string,
+  next: string,
+  pointer: string,
+  count: number,
+  source: SourceSpan,
+): MachineBlock {
+  const instructions = [
+    machineInstruction(
+      cpu,
+      "sta",
+      "indirect-indexed-y",
+      Object.freeze({ kind: "indirect-y", requestId: pointer, offset: 0 }),
+      [],
+      source,
+    ),
+    machineInstruction(cpu, "iny", "implied", null, [], source),
+  ];
+  if (count < 256)
+    instructions.push(
+      machineInstruction(
+        cpu,
+        "cpy",
+        "immediate",
+        Object.freeze({ kind: "immediate", value: count }),
+        [],
+        source,
+      ),
+    );
+  return Object.freeze({
+    label,
+    instructions: Object.freeze(instructions),
+    terminator: Object.freeze({
+      kind: "branch",
+      opcode: "bne",
+      target: label,
+      fallthrough: next,
+      uses: machineState([], ["z"]),
+      cost: machineCost(cpu, "bne", "relative"),
+    }),
+  });
+}
 
 /**
  * Recognize a byte fill, including explicit prefix elements proved equal to its constant fill.
@@ -111,28 +161,7 @@ export function lowerAggregateByteFillLoop(
       }),
     );
     blocks.push(
-      Object.freeze({
-        label: byteLabel,
-        instructions: Object.freeze([
-          machineInstruction(
-            cpu,
-            "sta",
-            "indirect-indexed-y",
-            Object.freeze({ kind: "indirect-y", requestId: result.requestId, offset: 0 }),
-            [],
-            operation.span,
-          ),
-          machineInstruction(cpu, "iny", "implied", null, [], operation.span),
-        ]),
-        terminator: Object.freeze({
-          kind: "branch" as const,
-          opcode: "bne",
-          target: byteLabel,
-          fallthrough: nextPage,
-          uses: machineState([], ["z"]),
-          cost: machineCost(cpu, "bne", "relative"),
-        }),
-      }),
+      ascendingIndirectFillBlock(cpu, byteLabel, nextPage, result.requestId, 256, operation.span),
     );
     const partialLabel = `${entryLabel}.fill.${ordinal}.partial`;
     blocks.push(
@@ -190,36 +219,14 @@ export function lowerAggregateByteFillLoop(
       }),
     );
     blocks.push(
-      Object.freeze({
-        label: partialBody,
-        instructions: Object.freeze([
-          machineInstruction(
-            cpu,
-            "sta",
-            "indirect-indexed-y",
-            Object.freeze({ kind: "indirect-y", requestId: result.requestId, offset: 0 }),
-            [],
-            operation.span,
-          ),
-          machineInstruction(cpu, "iny", "implied", null, [], operation.span),
-          machineInstruction(
-            cpu,
-            "cpy",
-            "immediate",
-            Object.freeze({ kind: "immediate", value: partialBytes }),
-            [],
-            operation.span,
-          ),
-        ]),
-        terminator: Object.freeze({
-          kind: "branch" as const,
-          opcode: "bne",
-          target: partialBody,
-          fallthrough: complete,
-          uses: machineState([], ["z"]),
-          cost: machineCost(cpu, "bne", "relative"),
-        }),
-      }),
+      ascendingIndirectFillBlock(
+        cpu,
+        partialBody,
+        complete,
+        result.requestId,
+        partialBytes,
+        operation.span,
+      ),
     );
     return Object.freeze({
       blocks: Object.freeze(blocks),

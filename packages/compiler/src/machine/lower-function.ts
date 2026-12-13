@@ -1408,6 +1408,7 @@ export function lowerFunction(
         : {}),
       ...(input.sourceFacts?.nonLoopBundle === undefined &&
       input.sourceFacts?.loopPolicy === undefined &&
+      input.borrowedFill === undefined &&
       !input.observerEvidence
         ? {}
         : { executionContext: Object.freeze({ ...interruptDepth }) }),

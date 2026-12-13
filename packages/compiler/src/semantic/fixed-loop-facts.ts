@@ -306,6 +306,8 @@ function loopCandidates(
   fn: SemanticFunction,
   globals: ReadonlySet<string>,
   unchangedRawLoops: boolean,
+  maximum: number,
+  borrowedFill: boolean,
 ): readonly LoopCandidate[] {
   const reached = reachableBlocks(fn.entry, fn.blocks);
   const blocks = new Map(reached.map((block) => [block.id, block]));
@@ -331,11 +333,11 @@ function loopCandidates(
     )
       continue;
     const counterLoad = wordLoad(definitions.get(comparison.left));
-    const maximum = unchangedRawLoops ? 0xffff : FIXED_LOOP_MAX_BOUND;
     const limit = boundedLiteral(literal(comparison.right), maximum);
     if (counterLoad === undefined || limit === undefined) continue;
     const bound = comparison.operator === "<=" ? limit + 1 : limit;
     if (bound > maximum) continue;
+    if (borrowedFill && (bound < 256 || bound % 256 === 0)) continue;
     const counter = counterLoad.place.root;
     const key = bindingIdentityKey(counter);
     if (
@@ -361,6 +363,7 @@ function loopCandidates(
     const update = updates[0]!;
     const preheader = incoming.find((block) => block !== update.block)!;
     if (preheader.terminator.kind !== "jump" || preheader.terminator.target !== header.id) continue;
+    if (borrowedFill && preheader.id !== fn.entry) continue;
     const initialization = preheader.operations
       .filter(
         (operation): operation is StoreOperation =>
@@ -528,14 +531,15 @@ function counterBounds(
  * @param nesting Optional paired checked-source context; missing depth is unknown, never guessed.
  * @param unchangedRawLoops Observe a straight-line word loop with byte stores without
  * granting a lowering recipe. The final observer must still check both materialized loops,
- * every device access and alias freedom before using these bounds.
+ * every device access and alias freedom before using these bounds. The borrowed-fill query
+ * uses the ordinary structural checks with the full word range instead of the small-loop limit.
  * @returns Source-associated canonical loops; unsupported shapes keep ordinary lowering.
  * @throws {Error} If supplied nesting belongs to another source program or function.
  */
 export function deriveFixedLoopFacts(
   program: WholeProgram,
   nesting?: SourceLoopNesting,
-  unchangedRawLoops = false,
+  unchangedRawLoops: boolean | "borrowed-fill" = false,
 ): readonly FixedLoopFacts[] {
   if (
     nesting !== undefined &&
@@ -555,8 +559,27 @@ export function deriveFixedLoopFacts(
   const globals = new Set(program.semantic.globals.map((global) => bindingIdentityKey(global.id)));
   const reached = new Set(program.reachableFunctions.map(bindingIdentityKey));
   const candidates = program.semantic.functions
-    .filter((fn) => reached.has(bindingIdentityKey(fn.id)))
-    .flatMap((fn) => loopCandidates(fn, globals, unchangedRawLoops));
+    .filter(
+      (fn) =>
+        reached.has(bindingIdentityKey(fn.id)) &&
+        (unchangedRawLoops !== "borrowed-fill" ||
+          fn.parameters.some(
+            ({ type }) =>
+              type.kind === "array" &&
+              type.length >= 256 &&
+              type.element.kind === "scalar" &&
+              type.element.name === "byte",
+          )),
+    )
+    .flatMap((fn) =>
+      loopCandidates(
+        fn,
+        globals,
+        unchangedRawLoops === true,
+        unchangedRawLoops === false ? FIXED_LOOP_MAX_BOUND : 0xffff,
+        unchangedRawLoops === "borrowed-fill",
+      ),
+    );
   const facts = new Map<LoopCandidate, FixedLoopFacts>();
   let changed = true;
   while (changed) {

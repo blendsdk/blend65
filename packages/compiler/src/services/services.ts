@@ -30,6 +30,7 @@ import { selectTargetProfile } from "../target/profile.js";
 import { runAcme } from "../tools/acme.js";
 import { discoverAcme } from "../tools/discovery.js";
 import { artifactEvidenceDiagnostic } from "./artifact-evidence-diagnostic.js";
+import { tryBorrowedFill } from "./borrowed-fill-selection.js";
 import { prepareEvidence, sizeCostVector } from "./evidence.js";
 import {
   provedRawWrites,
@@ -620,13 +621,18 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
   if (source.kind === "failure") return source;
   const { snapshot, profile } = source.value;
   const mode = snapshot.manifest.optimization;
-  const direct =
+  let direct =
     mode === "none" || mode === "balanced"
       ? closeDirectBuild(source.value, options.signal)
       : undefined;
   if (direct?.kind === "failure") return direct;
   if (mode === "none" && direct?.kind === "resource-rejected")
     return { kind: "failure", failure: direct.failure };
+  if (mode === "none" && direct?.kind === "feasible") {
+    const selected = tryBorrowedFill(direct);
+    if (selected.kind === "failure") return selected;
+    direct = selected;
+  }
   // The cleaned reference proves changes in optimized constructions. It does
   // not decide which complete representation is the balanced fallback.
   const optimizationFacts =

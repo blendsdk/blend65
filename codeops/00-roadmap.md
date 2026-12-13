@@ -20,6 +20,7 @@
 | Feature | Roadmap | Stage Summary | Progress | Status | Last Updated |
 |---------|---------|---------------|----------|--------|--------------|
 | blend65-expert-skillset | [→](features/blend65-expert-skillset/00-roadmap.md) | Original expert baseline complete; active authority is the single qualified release record, not this historical summary. Workflow migration does not change or requalify it. | 1/1 RD; 7/7 phases | ✅ | 2026-10-15 |
+| ↳ blend65-v4 / T-332 | [→](features/blend65-v4/plans/borrowed-fill-loop/99-execution-plan.md) | The 300-byte borrowed fill drops from 57 code bytes / 17,440 cycles to 30 / 3,419. 3,440 affected tests pass, including 11 serial VICE tests. Slither output is byte-identical; linked placement costs remain tracked in T-334. | 3/3 tasks | ✅ | 2026-12-13 |
 | ↳ blend65-v4 / T-329 | [→](features/blend65-v4/plans/unreachable-continuations/99-execution-plan.md) | The unchanged Slither control builds; VICE confirms the loop and the live-exit control. 720 affected tests passed. | 3/3 tasks | ✅ | 2026-12-13 |
 | ↳ blend65-v4 / T-328 | [→](features/blend65-v4/plans/balanced-fallback/99-execution-plan.md) | Direct balanced baseline and resource fallback verified with T-327 in the combined full gate. | 4/4 tasks | ✅ | 2026-12-13 |
 | ↳ blend65-v4 / T-327 | [→](features/blend65-v4/plans/crossing-cycle-selection/99-execution-plan.md) | Order-independent selection and 191-byte size output verified. Combined full gate: 14,992 passed, six skipped. | 3/3 tasks | ✅ | 2026-12-13 |

@@ -1,4 +1,5 @@
 import type { ProjectDiagnostic, SourceSpan } from "../project/types.js";
+import type { BorrowedFillOrder } from "./borrowed-fill-loop.js";
 import type { MachineProgramDefect } from "./machine-defect.js";
 import type { VicFieldTransform } from "./vic-fields.js";
 import type { VicFetchDemand } from "../target/vic-fetch.js";
@@ -854,6 +855,8 @@ export interface MachineProgram {
 
 /** Inputs required by direct machine lowering. */
 export interface MachineLoweringInput {
+  /** Offer the direct fill form; publication still requires its original and selected layouts. */
+  readonly borrowedFill?: BorrowedFillOrder;
   /** Retain internal source/access evidence for size reference/candidate closure; none omits it. */
   readonly observerEvidence?: boolean;
   /** Collect authentic observer metadata without enabling folding, removal or stronger bounds. */
