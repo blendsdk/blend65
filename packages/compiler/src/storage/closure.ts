@@ -135,10 +135,19 @@ function maximumConcurrentBytes(
     adjacent.get(edge.right)!.add(edge.left);
   }
   const weights = new Map(requests.map(({ id, bytes }) => [id, bytes] as const));
-  const ordered = requests.map(({ id }) => id).sort(compareText);
-  // In a complete graph every group is a singleton, so grouping cannot tighten
-  // the additive bound. Keep the original search without that extra work.
-  const completeGraph = ordered.every((id) => adjacent.get(id)!.size === ordered.length - 1);
+  const ordered: string[] = [];
+  let unavoidableBytes = 0;
+  for (const { id, bytes } of requests) {
+    // A request adjacent to every other request can extend any clique in this
+    // region. Its weight is nonnegative, so omitting it cannot improve the peak.
+    if (adjacent.get(id)!.size === requests.length - 1) {
+      unavoidableBytes += bytes;
+    } else {
+      ordered.push(id);
+    }
+  }
+  if (ordered.length === 0) return unavoidableBytes;
+  ordered.sort(compareText);
 
   /**
    * Bound a clique by grouping vertices that cannot coexist in that clique.
@@ -164,7 +173,7 @@ function maximumConcurrentBytes(
   let best = 0;
   const search = (candidates: readonly string[], weight: number): void => {
     best = Math.max(best, weight);
-    if (!completeGraph && weight + independentGroupBound(candidates) <= best) return;
+    if (weight + independentGroupBound(candidates) <= best) return;
     // The sibling bound remains additive. A group's maximum cannot be reduced
     // by subtracting a removed vertex: another member may still carry its weight.
     let remaining = candidates.reduce((sum, id) => sum + (weights.get(id) ?? 0), 0);
@@ -179,7 +188,7 @@ function maximumConcurrentBytes(
     }
   };
   search(ordered, 0);
-  return best;
+  return unavoidableBytes + best;
 }
 
 /** Compute maximum simultaneous request bytes in each selected address region. */
