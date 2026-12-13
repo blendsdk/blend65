@@ -367,5 +367,9 @@ bytes and 3 hardware-stack bytes. At `S=$F4`, `PHP` saves the incoming
 flags to `$01F4`. The source reads the distinct return-link byte at `$01F6`
 and publishes it at `$C122`. The optimized 682-byte PRG is unchanged.
 
-The user-authorized single full gate is reserved for the combined T-328 and
-T-327 candidate. This is the scoped local checkpoint for T-328.
+This is the scoped local checkpoint for T-328. The user-authorized combined
+full gate ran on the T-327 candidate and stopped on its
+[size-selection regression](../crossing-cycle-selection/99-execution-plan.md#full-gate-failure-real-duplicate-startup-recipes-def-26)
+before full VICE began. After DEF-26 was resolved, the approved
+[fresh combined gate](../crossing-cycle-selection/99-execution-plan.md#combined-verification)
+passed: 14,992 passed, six skipped and no failures.

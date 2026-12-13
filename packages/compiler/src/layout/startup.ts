@@ -103,11 +103,15 @@ export function createC64StartupStateData(
 }
 
 /**
- * Preserve only actually borrowed addresses. $02 is free; the remaining admitted
+ * Identify the BASIC bytes that require capture and restoration. $02 is free; the remaining admitted
  * BASIC window contains vectors, persistent data, executable CHRGET and temporaries.
  * Without a complete BASIC liveness proof, temporary-looking bytes are not assumed dead.
+ * @param input Startup configuration with the homes and declared data bound by layout.
+ * @returns Sorted, distinct addresses in the borrowed BASIC window.
  */
-function borrowedBasicBytes(input: Pick<C64StartupInput, "borrowedZeroPage">): readonly number[] {
+export function borrowedBasicBytes(
+  input: Pick<C64StartupInput, "borrowedZeroPage">,
+): readonly number[] {
   return [...new Set(input.borrowedZeroPage)]
     .filter((address) => address >= 3 && address <= 0x8f)
     .sort((left, right) => left - right);

@@ -6,6 +6,7 @@
 | Path | Verdict | Reason | Lines | Date |
 |------|---------|--------|-------|------|
 | packages/compiler/src/layout/c64-layout.ts | keep-whole | Placement and small final layout alternates share a validated immutable interval map; existing placement and object helpers already own the independently reusable parts. | 1149 | 2026-12-11 |
+| packages/compiler/src/layout/startup.ts | keep-whole | Startup binding, state bytes and emitted save/restore share the same private policy and instruction builders. Reuse the borrow query directly so ranking and emission see the same addresses. | 942 | 2026-12-13 |
 | packages/compiler/src/machine/block-layout.ts | keep-whole | The local bridge rewrite and branch repair share private byte sizing and placed-edge ownership; no other caller needs those internals or a separate layout owner. | 705 | 2026-12-11 |
 | packages/compiler/src/machine/call-first-comparisons.impl.test.ts | keep-whole | One concern: the call-first rewrite and its effect proof. Every case, including the register-position block, runs through the shared 170-line fixture; a split would only export it. | 358 | 2026-12-09 |
 | packages/compiler/src/machine/fixed-loop-selection.ts | keep-whole | Preparation and control lowering share the same per-function runtime as finalization; splitting completed trips would expose its private block substitutions and proof state. | 976 | 2026-12-12 |

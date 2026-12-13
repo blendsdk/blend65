@@ -321,38 +321,37 @@ export function selectOptimizationCandidate(
   baseline: OptimizationCandidate,
   candidates: readonly OptimizationCandidate[],
 ): OptimizationSelection {
-  if (mode === "balanced") return selectBalanced([baseline, ...candidates]);
-  let best = baseline;
-  let tied: OptimizationCandidate[] = [baseline];
-  const incomparable: string[] = [];
-  for (const candidate of candidates) {
-    const compared = compareOptimizationCosts(mode, best.cost, candidate.cost);
-    if (compared.kind === "incomparable") {
-      incomparable.push(...compared.components);
-      continue;
+  const all = [baseline, ...candidates];
+  if (mode === "balanced") return selectBalanced(all);
+  const proved = all.map(() => true);
+  const conflicts = new Set<string>();
+  // An incumbent scan can discard the first range that exposes a conflict
+  // with the eventual winner. Each entry must prove itself against every peer.
+  for (const [index, left] of all.entries()) {
+    for (let other = 0; other < index; other++) {
+      const right = all[other]!;
+      const comparison = compareOptimizationCosts(mode, left.cost, right.cost);
+      if (comparison.kind === "equal") continue;
+      if (comparison.kind !== "less") proved[index] = false;
+      if (comparison.kind !== "greater") proved[other] = false;
+      if (comparison.kind === "incomparable") {
+        for (const component of comparison.components) conflicts.add(component);
+        // The ranked cycle vectors can put different path names in the same
+        // position. Report the affected names from both sides of that comparison.
+        const opposite = compareOptimizationCosts(mode, right.cost, left.cost);
+        if (opposite.kind === "incomparable")
+          for (const component of opposite.components) conflicts.add(component);
+      }
     }
-    if (compared.kind === "less") continue;
-    if (compared.kind === "greater") {
-      best = candidate;
-      tied = [candidate];
-      continue;
-    }
-    tied.push(candidate);
   }
-  if (incomparable.length > 0 && best === baseline)
-    return { kind: "none", incomparableComponents: [...new Set(incomparable)].sort() };
-  const exactTied = [
-    best,
-    ...tied.filter(
-      (candidate) =>
-        candidate !== best &&
-        compareOptimizationCosts(mode, best.cost, candidate.cost).kind === "equal",
-    ),
-  ];
-  const sortedIds = [...new Set(exactTied.map(({ id }) => id))].sort();
+  const sortedIds = [
+    ...new Set(all.filter((_, index) => proved[index]).map(({ id }) => id)),
+  ].sort();
+  const first = sortedIds[0];
+  if (first === undefined) return { kind: "none", incomparableComponents: [...conflicts].sort() };
   return {
     kind: "selected",
-    candidateId: sortedIds[0]!,
+    candidateId: first,
     tieBreak: sortedIds.length > 1 ? "stableId" : "none",
     incomparableComponents: [],
   };

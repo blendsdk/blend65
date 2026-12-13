@@ -49,6 +49,7 @@ import { tryRetainedAddressFallback } from "./size-fallback-address.js";
 import { tryActorPublicationCandidates } from "./size-actor-publication.js";
 import { tryByteUnitUpdateCandidates } from "./size-byte-unit-updates.js";
 import { tryFrameDeliveryCandidates } from "./size-frame-delivery.js";
+import { collapseInactiveStartups } from "./size-startup-alias.js";
 import type {
   SizeCostSourceSite,
   SizeCostVector,
@@ -648,7 +649,7 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
         readonly shared: ClosedSizeCandidate["shared"];
         readonly diagnostics: readonly ProjectDiagnostic[];
         readonly cost: SizeCostVector;
-        readonly plan?: SizeCandidateInput["plan"];
+        readonly candidate?: ClosedSizeCandidate;
       }
     >();
     if (reference.kind !== "feasible") evidenceCandidates.push(referenceRejection(reference));
@@ -738,7 +739,7 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
           shared: candidate.value.shared,
           diagnostics: candidate.value.pipeline.diagnostics,
           cost: candidate.value.cost,
-          plan,
+          candidate: candidate.value,
         });
         if (
           plan.nonLoopBundle === "closed" &&
@@ -1026,7 +1027,7 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
       return Buffer.compare(Buffer.from(leftId), Buffer.from(rightId));
     })[0]![0];
     const incumbent = feasible.get(sizeWinnerId)!;
-    const returnBase = directOnly ? undefined : (incumbent.plan ?? fullFallback);
+    const returnBase = directOnly ? undefined : (incumbent.candidate?.plan ?? fullFallback);
     if (
       comparisonTailReturns.length > 0 &&
       returnBase?.loopPolicy === "original" &&
@@ -1098,7 +1099,7 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
       const rowIncumbent = feasible.get(sizeWinnerId)!;
       let heldRowWinner: ClosedSizeCandidate | undefined;
       let savedGuardWinner: ClosedSizeCandidate | undefined;
-      const plan = rowIncumbent.plan;
+      const plan = rowIncumbent.candidate?.plan;
       const fills = plan?.sourceFacts.orderedScreenFills ?? [];
       const rows = heldRawRows(
         rowLoops.filter((row) => fills.some(({ loop }) => loop.function === row.function)),
@@ -1293,7 +1294,7 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
     const selectionBaselineId = directEntry
       ? directId
       : mode === "size"
-        ? baselineId
+        ? collapseInactiveStartups(feasible, evidenceCandidates, baselineId)
         : sizeWinnerId;
     const baselineEntry = feasible.get(selectionBaselineId)!;
     // A faster startup can sample a different byte across a returning NMI.
