@@ -1,6 +1,10 @@
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
-import { borrowedFillLoops, tailFirstPays } from "../machine/borrowed-fill-loop.js";
-import type { BorrowedFillOrder } from "../machine/borrowed-fill-loop.js";
+import {
+  borrowedFillLoops,
+  placedBorrowedFillCycles,
+  startsBorrowedFillWithTail,
+} from "../machine/borrowed-fill-loop.js";
+import type { BorrowedFillLoop, BorrowedFillOrder } from "../machine/borrowed-fill-loop.js";
 import { asynchronousWritersPossible } from "../machine/fixed-loop-selection.js";
 import { bindingLabel } from "../machine/lower-control.js";
 import { deriveClosedObjectFacts } from "../semantic/closed-object-facts.js";
@@ -13,6 +17,18 @@ import type { CanonicalReferenceOutcome } from "./size-selection.js";
 
 type FeasibleReference = Extract<CanonicalReferenceOutcome, { readonly kind: "feasible" }>;
 type FillOutcome = Extract<CanonicalReferenceOutcome, { readonly kind: "feasible" | "failure" }>;
+
+/** A safe alternative with one measured fill region per source loop, in the same order. */
+interface PricedFill {
+  /** Distinguish an admissible trial from a terminal invariant failure. */
+  readonly kind: "priced";
+  /** Complete pipeline and physical layout to publish if selected. */
+  readonly build: FeasibleReference;
+  /** Full load extent, including any holes or padding. */
+  readonly loadedBytes: number;
+  /** Nominal clocks from each fill's entry to its original continuation. */
+  readonly cycles: readonly number[];
+}
 
 /** Unbanked program RAM on a stock C64, excluding the firmware and default screen ranges. */
 function ordinaryProgramRam({ start, end }: StorageRange): boolean {
@@ -32,16 +48,88 @@ function safePhysicalView(
     if (object === undefined || object.end !== object.start + length - 1) return false;
     // STA (zp),Y reads first with the old high byte. The adjusted pointer
     // can move that incidental read a page earlier, without moving any store.
-    const pointer =
-      order === "tail-first" && tailFirstPays(length)
-        ? object.start + (length & 0xff) - 256
-        : object.start;
+    const pointer = startsBorrowedFillWithTail(length, order)
+      ? object.start + (length & 0xff) - 256
+      : object.start;
     if (!ordinaryProgramRam({ start: Math.floor(pointer / 256) * 256, end: object.end }))
       return false;
   }
   return raw.every((range) =>
     intervals.every((interval) => range.end < interval.start || range.start > interval.end),
   );
+}
+
+/** Compare proved regions by source identity, without assuming how often each is called. */
+function chooseFill(
+  page: PricedFill,
+  tail: PricedFill,
+  previouslyTailFirst: boolean,
+): FeasibleReference {
+  const tailSlower = tail.cycles.some((cycles, index) => cycles > page.cycles[index]!);
+  const pageSlower = page.cycles.some((cycles, index) => cycles > tail.cycles[index]!);
+  if (tailSlower !== pageSlower) return tailSlower ? page.build : tail.build;
+  if (!tailSlower && tail.loadedBytes !== page.loadedBytes)
+    return tail.loadedBytes < page.loadedBytes ? tail.build : page.build;
+  return previouslyTailFirst ? tail.build : page.build;
+}
+
+/**
+ * Close and price one complete ordering. The original size limit applies to
+ * the loaded image, not just the changed routines. Use each final placement
+ * both for the safety proof and for timing its own machine instructions.
+ */
+function tryFillOrder(
+  reference: FeasibleReference,
+  fills: readonly BorrowedFillLoop[],
+  loans: ReadonlyMap<string, number>,
+  raw: readonly StorageRange[],
+  order: BorrowedFillOrder,
+): PricedFill | Extract<FillOutcome, { readonly kind: "failure" }> | undefined {
+  const { checked } = reference;
+  const storage = closeCanonicalStorage(
+    checked.checkedSource,
+    undefined,
+    checked.requestedStartupPolicy,
+    false,
+    order,
+  );
+  if (storage.kind === "failure") return storage;
+  if (storage.kind !== "complete") return;
+  const candidate = closeCanonicalReference(storage.value, true);
+  if (candidate.kind === "failure") return candidate;
+  if (candidate.kind !== "feasible") return;
+  const oldRange = reference.shared.layout.loadRange;
+  const newRange = candidate.shared.layout.loadRange;
+  const loadedBytes = newRange.end - newRange.start + 1;
+  if (
+    loadedBytes >= oldRange.end - oldRange.start + 1 ||
+    !validSharedStorageProvenance(
+      candidate.checked.lowered.program,
+      candidate.checked.lowered.binder,
+      candidate.shared,
+      checked.profile,
+    ) ||
+    startupVisibilityFailure(candidate.shared, checked.profile) !== null ||
+    !safePhysicalView(candidate.shared, loans, raw, order)
+  )
+    return;
+
+  const bodies = new Map(
+    candidate.shared.layout.program.functions.flatMap((body) =>
+      body.sourceFunction === undefined
+        ? []
+        : [[bindingIdentityKey(body.sourceFunction), body] as const],
+    ),
+  );
+  const cycles: number[] = [];
+  for (const fill of fills) {
+    const body = bodies.get(bindingIdentityKey(fill.loop.function.id));
+    if (body === undefined) return;
+    const cost = placedBorrowedFillCycles(body, fill, order);
+    if (cost === undefined) return;
+    cycles.push(cost);
+  }
+  return { kind: "priced", build: candidate, loadedBytes, cycles };
 }
 
 /**
@@ -131,35 +219,23 @@ export function tryBorrowedFill(reference: FeasibleReference): FillOutcome {
     }
   }
   if (!safePhysicalView(reference.shared, loans, raw, "page-first")) return reference;
-  const order =
-    [...loans.values()].some(tailFirstPays) &&
-    safePhysicalView(reference.shared, loans, raw, "tail-first")
-      ? "tail-first"
-      : "page-first";
-
-  const storage = closeCanonicalStorage(
-    checked.checkedSource,
-    undefined,
-    checked.requestedStartupPolicy,
-    false,
-    order,
+  const lengths = [...loans.values()];
+  const previouslyTailFirst = lengths.some((length) =>
+    startsBorrowedFillWithTail(length, "tail-first"),
   );
-  if (storage.kind === "failure") return storage;
-  if (storage.kind !== "complete") return reference;
-  const candidate = closeCanonicalReference(storage.value, true);
-  if (candidate.kind === "failure") return candidate;
-  if (candidate.kind !== "feasible") return reference;
-  const oldRange = reference.shared.layout.loadRange;
-  const newRange = candidate.shared.layout.loadRange;
-  return newRange.end - newRange.start < oldRange.end - oldRange.start &&
-    validSharedStorageProvenance(
-      candidate.checked.lowered.program,
-      candidate.checked.lowered.binder,
-      candidate.shared,
-      profile,
-    ) &&
-    startupVisibilityFailure(candidate.shared, profile) === null &&
-    safePhysicalView(candidate.shared, loans, raw, order)
-    ? candidate
-    : reference;
+  // Keep the previous mix of long and short tails when it already had a
+  // tail-first form. Otherwise placement can justify one short-tail trial.
+  const tailOrder = previouslyTailFirst ? "tail-first" : "tail-first-any";
+  const page = tryFillOrder(reference, fills, loans, raw, "page-first");
+  if (page?.kind === "failure") return page;
+  if (
+    !lengths.some((length) => startsBorrowedFillWithTail(length, tailOrder)) ||
+    !safePhysicalView(reference.shared, loans, raw, tailOrder)
+  )
+    return page?.build ?? reference;
+
+  const tail = tryFillOrder(reference, fills, loans, raw, tailOrder);
+  if (tail?.kind === "failure") return tail;
+  if (tail === undefined) return page?.build ?? reference;
+  return page === undefined ? tail.build : chooseFill(page, tail, previouslyTailFirst);
 }

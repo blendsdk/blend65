@@ -31,16 +31,125 @@ export interface BorrowedFillLoop {
   readonly value: number;
 }
 
-/** A partial run first can use Y wrap instead of comparing Y on every tail byte. */
-export type BorrowedFillOrder = "page-first" | "tail-first";
+/** A partial run first can wrap Y; the alternative trial may also try short tails. */
+export type BorrowedFillOrder = "page-first" | "tail-first" | "tail-first-any";
 
 /**
- * The adjusted pointer costs extra setup. Ten tail bytes repay it; two full
- * pages are needed to share an existing page counter, with room for one more run.
+ * The ordinary tail-first policy starts at ten bytes, where the setup pays
+ * on a same-page path. The short-tail trial relies on actual placement instead.
+ * Both need the existing page counter and room in it for one extra run.
  */
-export function tailFirstPays(length: number): boolean {
+export function startsBorrowedFillWithTail(length: number, order: BorrowedFillOrder): boolean {
   const pages = length >>> 8;
-  return pages >= 2 && pages < 255 && (length & 0xff) >= 10;
+  const minimumTail = order === "tail-first-any" ? 1 : 10;
+  return order !== "page-first" && pages >= 2 && pages < 255 && (length & 0xff) >= minimumTail;
+}
+
+/** Share loop labels and exact run counts between the producer and final pricing. */
+function fillSchedule(fill: BorrowedFillLoop, order: BorrowedFillOrder) {
+  const { loop } = fill;
+  const tailFirst = startsBorrowedFillWithTail(loop.bound, order);
+  return {
+    tailFirst,
+    tail: loop.bound & 0xff,
+    wrapRuns: (loop.bound >>> 8) + Number(tailFirst),
+    setup: loop.preheader.id,
+    page: `${loop.body.id}.fill.page`,
+    advance: `${loop.update.id}.fill.advance`,
+    partial: `${loop.body.id}.fill.tail`,
+    done: `${loop.header.id}.fill.done`,
+    exit: loop.exit.id,
+  };
+}
+
+/**
+ * Charge one placed block and its known edge counts. These blocks only use
+ * fixed-time instructions and short backward branches; anything else has no
+ * price for this fill recipe.
+ */
+function placedFillBlockCycles(
+  blocks: ReadonlyMap<string, MachineBlock>,
+  label: string,
+  next: string,
+  visits: number,
+  repeat?: { readonly label: string; readonly taken: number },
+): number | undefined {
+  const block = blocks.get(label);
+  const destination = blocks.get(next)?.origin;
+  if (block?.origin === undefined || destination === undefined) return;
+  let pc = block.origin;
+  let cycles = 0;
+  for (const { cost } of block.instructions) {
+    if (cost.minCycles !== cost.maxCycles) return;
+    pc += cost.bytes;
+    cycles += cost.minCycles;
+  }
+  const transfer = block.terminator;
+  if (repeat === undefined)
+    return transfer.kind === "fallthrough" && transfer.target === next && pc === destination
+      ? cycles * visits
+      : undefined;
+  if (transfer.kind !== "branch" || transfer.opcode !== "bne") return;
+  const after = pc + transfer.cost.bytes;
+  const target = blocks.get(repeat.label)?.origin;
+  if (
+    transfer.target !== repeat.label ||
+    transfer.fallthrough !== next ||
+    after !== destination ||
+    target === undefined ||
+    target - after < -128 ||
+    target - after > 127
+  )
+    return;
+  // Only a taken branch pays the page penalty, measured from after its operand.
+  const takenExtra = after >>> 8 === target >>> 8 ? 1 : 2;
+  return (cycles + transfer.cost.minCycles) * visits + takenExtra * repeat.taken;
+}
+
+/**
+ * Price the generated region from function entry to the original continuation,
+ * using this exact laid-out body. A lowering that kept the original loop, or a
+ * layout that changed a counted edge, cannot compete as this fill form.
+ */
+export function placedBorrowedFillCycles(
+  body: MachineFunction,
+  fill: BorrowedFillLoop,
+  order: BorrowedFillOrder,
+): number | undefined {
+  const { tailFirst, tail, wrapRuns, setup, page, advance, partial, done, exit } = fillSchedule(
+    fill,
+    order,
+  );
+  if (body.origin === undefined || body.blocks[0]?.label !== setup) return;
+  if (body.blocks[0].origin !== body.origin) return;
+  const blocks = new Map(body.blocks.map((block) => [block.label, block]));
+  const wrapStores = tailFirst ? fill.loop.bound : fill.loop.bound - tail;
+  const parts = [
+    placedFillBlockCycles(blocks, setup, page, 1),
+    placedFillBlockCycles(blocks, page, advance, wrapStores, {
+      label: page,
+      taken: wrapStores - wrapRuns,
+    }),
+    placedFillBlockCycles(
+      blocks,
+      advance,
+      tailFirst ? done : partial,
+      wrapRuns,
+      wrapRuns > 1 ? { label: page, taken: wrapRuns - 1 } : undefined,
+    ),
+    placedFillBlockCycles(blocks, done, exit, 1),
+  ];
+  if (!tailFirst) {
+    parts.push(
+      placedFillBlockCycles(blocks, partial, done, tail, { label: partial, taken: tail - 1 }),
+    );
+  }
+  let cycles = 0;
+  for (const part of parts) {
+    if (part === undefined) return;
+    cycles += part;
+  }
+  return cycles;
 }
 
 /**
@@ -260,21 +369,14 @@ function lowerBorrowedFill(
   )
     return;
 
-  const { preheader, bound, exit } = fill.loop;
+  const { tailFirst, tail, wrapRuns, setup, page, advance, partial, done, exit } = fillSchedule(
+    fill,
+    order,
+  );
   const setupSource = fill.loop.initialization.span;
   const storeSource = fill.store.span;
   const advanceSource = fill.loop.updateStore.span;
   const exitSource = fill.loop.comparison.span;
-  const fullPages = bound >>> 8;
-  const tail = bound & 0xff;
-  const tailFirst = order === "tail-first" && tailFirstPays(bound);
-  const wrapRuns = fullPages + (tailFirst ? 1 : 0);
-  // Store PCs belong to the original indexed store, so debugger liveness can
-  // still describe the borrowed parameter there.
-  const page = `${fill.loop.body.id}.fill.page`;
-  const advance = `${fill.loop.update.id}.fill.advance`;
-  const partial = `${fill.loop.body.id}.fill.tail`;
-  const done = `${fill.loop.header.id}.fill.done`;
   const immediate = (opcode: "lda" | "ldy" | "adc", value: number, source: SourceSpan) =>
     machineInstruction(
       cpu,
@@ -331,7 +433,8 @@ function lowerBorrowedFill(
     advanceSource,
   );
   const blocks = [
-    fallthrough(preheader.id, initial, page),
+    fallthrough(setup, initial, page),
+    // The original store span keeps the borrowed parameter live in the debugger.
     ascendingIndirectFillBlock(cpu, page, advance, pointer, 256, storeSource),
   ];
   if (wrapRuns === 1) blocks.push(fallthrough(advance, [increment], partial));
@@ -365,9 +468,9 @@ function lowerBorrowedFill(
     restore.push(implied("tay", exitSource));
   }
   restore.push(implied("clv", exitSource));
-  blocks.push(fallthrough(done, restore, exit.id));
+  blocks.push(fallthrough(done, restore, exit));
   const remaining = fn.blocks.filter((block) => !removed.has(block));
-  const stop = `${preheader.id}.bounds.stop`;
+  const stop = `${setup}.bounds.stop`;
   // A safety block's own back edge cannot make it reachable after its last
   // checked access goes away. Keep it when another access still targets it.
   const needsStop = remaining.some(
