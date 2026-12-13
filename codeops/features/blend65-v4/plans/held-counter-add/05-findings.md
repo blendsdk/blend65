@@ -82,3 +82,9 @@ Authority: expert `2.0.4`, `0e2a6280ddf77e42252b7a50b85cf9ea3d732b15`;
 frozen Specification 4.0; `mos-6502-family.md#status-flags-as-dataflow` and
 `sfa-and-abi.md#final-storage-closure`; `MOS-PGM-1976`, `ACME-097-R266`,
 `VICE-310-SOURCE`.
+
+## Issue closes
+
+| Issue | PR | Commits | Branch | State |
+| --- | --- | --- | --- | --- |
+| gh:116 | — | e7edfdd634ba91932bc466357c0e2bc89388ef9a | feature/ledge-room-compiler-gaps | awaiting merge |
