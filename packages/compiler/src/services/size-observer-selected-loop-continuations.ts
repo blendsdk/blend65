@@ -312,6 +312,8 @@ function callers(
  * loop. The accumulator is then live from that load through every trip, so the
  * mask narrows at the test and the body, where it is live by construction.
  * @param completedSingleTrip Whether the selected side omits the final false test.
+ * @param carryOnEntry Whether the exact addition proof independently establishes
+ * C=0 at the selected body on both first entry and the taken repeat edge.
  * @returns True when nothing outside the loop observes the difference.
  * @example continuations(input, before, after, "x", true, true);
  */
@@ -323,6 +325,7 @@ export function continuations(
   indexed = false,
   hoisted = false,
   completedSingleTrip = false,
+  carryOnEntry = false,
 ): boolean {
   const state = indexed ? UPDATE_STATE & ~STATE.v : UPDATE_STATE;
   const exitFlags = completedSingleTrip ? STATE.n | STATE.z | STATE.c : 0;
@@ -353,9 +356,10 @@ export function continuations(
     // it scans and a load defines A. The exit keeps its own obligation, which can
     // fail and does the work there.
     const carried = hoisted && current === after ? state & ~STATE.a : state;
+    const bodyState = carryOnEntry && current === after ? carried & ~STATE.c : carried;
     if (
       (hoisted && current === after && !query(current.blocks[0]!.label, 1, state)) ||
-      !query(current.blocks[2]!.label, 0, representation === "low-byte" ? TEST_STATE : carried) ||
+      !query(current.blocks[2]!.label, 0, representation === "low-byte" ? TEST_STATE : bodyState) ||
       !query(current.blocks[4]!.label, 0, TEST_STATE | exitFlags) ||
       !query(
         current.blocks[1]!.label,

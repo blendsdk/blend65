@@ -20,10 +20,8 @@ import type { FinalObserverInput } from "./size-observers.js";
 /**
  * Complete register controls do not invent a memory home for the semantic word counter.
  *
- * @param hoisted The one invariant load this side carries ahead of the loop, or
- * null when the body still loads its byte on every trip. It is matched by
- * identity rather than by shape, so the caller remains the only authority on
- * which load may stand there.
+ * @param hoisted The optional instruction moved ahead of the loop. It is
+ * matched by identity here; the body proof authenticates its effect.
  */
 function controls(
   proof: FixedCounterProof,
@@ -65,9 +63,9 @@ function controls(
  *
  * Only the position is decided here. Whether the instruction standing there is
  * the body's own invariant load is the caller's question, because only the
- * caller knows which byte the body was storing.
+ * caller knows which state the body must receive.
  */
-function hoistedLoad(current: Side): MachineInstruction | null {
+function hoistedInstruction(current: Side): MachineInstruction | null {
   const items = current.symbols[0]!.instructions;
   return items.length === 2 ? (items[1] ?? null) : null;
 }
@@ -202,16 +200,19 @@ export function registerCounterAdd(
   proof: FixedCounterProof,
   before: Side,
   after: Side,
-): { readonly referenceResult: string | null } | null {
+): { readonly referenceResult: string | null; readonly carryOnEntry: boolean } | null {
   const { loop, representation: register } = proof;
   const [load, read, cast, add, store] = loop.body.operations;
+  const entryClear = hoistedInstruction(after);
+  const carryOnEntry = entryClear !== null;
   if (
     (register !== "x" && register !== "y") ||
     proof.indexUses?.length !== 0 ||
     proof.completedSingleTrip === true ||
     before.counter !== proof.originalRequestId ||
     after.counter !== null ||
-    !controls(proof, after) ||
+    !controls(proof, after, entryClear) ||
+    (carryOnEntry && loop.tripDomain.minimum < 2) ||
     loop.body.operations.length !== 5 ||
     load?.kind !== "load" ||
     load.place.path.length !== 0 ||
@@ -243,11 +244,14 @@ export function registerCounterAdd(
   const original = before.symbols[2]!.instructions;
   const selected = after.symbols[2]!.instructions;
   const [left, clear, counter, saved] = original;
-  const [transfer, nextClear, peer, nextSaved] = selected;
+  const [transfer, second, third, fourth] = selected;
+  const nextClear = entryClear ?? second;
+  const peer = carryOnEntry ? second : third;
+  const nextSaved = carryOnEntry ? third : fourth;
   if (
     original.length !== 4 ||
-    selected.length !== 4 ||
-    [...original, ...selected].some(
+    selected.length !== (carryOnEntry ? 3 : 4) ||
+    [...original, ...selected, ...(entryClear === null ? [] : [entryClear])].some(
       (item) => item.memory.length !== 0 || (item.observerOrigins?.length ?? 0) !== 0,
     ) ||
     left?.opcode !== "lda" ||
@@ -298,7 +302,7 @@ export function registerCounterAdd(
   const value = `retained-value:${add.result}`;
   const id = `machine:${bindingIdentityKey(loop.function.id)}:${value}`;
   const request = before.requests.get(id);
-  if (request === undefined) return { referenceResult: null };
+  if (request === undefined) return { referenceResult: null, carryOnEntry };
   return request.owner === loop.function.id &&
     request.binding === null &&
     request.storageClass === "temporary" &&
@@ -308,7 +312,7 @@ export function registerCounterAdd(
     request.value === value &&
     request.source === add.span &&
     !before.references.has(id)
-    ? { referenceResult: id }
+    ? { referenceResult: id, carryOnEntry }
     : null;
 }
 
@@ -459,7 +463,7 @@ export function registerCounterIndex(
   // last instruction before the loop is entered, because that is the only
   // position that runs once and still reaches every trip.
   const storeAlone = after.symbols[2]!.instructions.length === 1;
-  const hoisted = storeAlone ? hoistedLoad(after) : null;
+  const hoisted = storeAlone ? hoistedInstruction(after) : null;
   const singleTrip = proof.completedSingleTrip === true;
   if (
     (singleTrip && (source.maximum !== 0 || source.mode !== "immediate")) ||

@@ -23,6 +23,7 @@ import {
   operandForValue,
   byteContinuationQuery,
   BYTE_WINDOW_CHANGED,
+  machineSuccessors,
 } from "./lower-control.js";
 import {
   foldFixedLoopOrdinal,
@@ -667,8 +668,94 @@ function completeSingleTrip(
   return { loop, replacements };
 }
 
+/**
+ * Move the byte addition's carry clear after the first counter initialization.
+ * The only other entrance is a taken BCC, and TXA/TYA preserves its clear
+ * carry until ADC consumes it. Run after all symbolic edge rewrites so a
+ * bottom test that branches on Z cannot be mistaken for a carry proof.
+ */
+function clearHeldCounterCarryOnce(
+  blocks: readonly MachineBlock[],
+  runtime: FixedLoopRuntime,
+): readonly MachineBlock[] {
+  const [counter] = runtime.counters.values();
+  const [entry] = blocks;
+  if (
+    runtime.interruptObservers ||
+    runtime.counters.size !== 1 ||
+    blocks.length !== 5 ||
+    counter === undefined ||
+    counter.register === null ||
+    entry === undefined
+  )
+    return blocks;
+  const { loop, register } = counter;
+  if (
+    loop.tripDomain.minimum < 2 ||
+    entry.label !== loop.preheader.id ||
+    entry.terminator.kind !== "jump" ||
+    entry.terminator.target !== loop.body.id ||
+    entry.instructions.length !== 1 ||
+    entry.instructions[0]?.opcode !== `ld${register}` ||
+    entry.instructions[0].operand?.kind !== "immediate" ||
+    entry.instructions[0].operand.value !== 0
+  )
+    return blocks;
+  const body = blocks.find(({ label }) => label === loop.body.id);
+  const header = blocks.find(({ label }) => label === loop.header.id);
+  const [transfer, clear, add] = body?.instructions ?? [];
+  const [compare] = header?.instructions ?? [];
+  const sourceAdd = loop.body.operations[3];
+  if (
+    body === undefined ||
+    loop.body.operations.length !== 5 ||
+    sourceAdd?.kind !== "binary" ||
+    sourceAdd.operator !== "+" ||
+    sourceAdd.type.kind !== "scalar" ||
+    sourceAdd.type.name !== "byte" ||
+    transfer?.opcode !== (register === "x" ? "txa" : "tya") ||
+    transfer.mode !== "implied" ||
+    transfer.operand !== null ||
+    clear?.opcode !== "clc" ||
+    clear.mode !== "implied" ||
+    clear.operand !== null ||
+    add?.opcode !== "adc" ||
+    add.operand?.kind !== "label" ||
+    add.source !== sourceAdd.span ||
+    clear.source !== sourceAdd.span ||
+    transfer.source !== sourceAdd.span ||
+    header?.instructions.length !== 1 ||
+    compare?.opcode !== `cp${register}` ||
+    compare.operand?.kind !== "immediate" ||
+    compare.operand.value !== loop.bound ||
+    header.terminator.kind !== "branch" ||
+    header.terminator.opcode !== "bcc" ||
+    header.terminator.target !== body.label ||
+    header.terminator.fallthrough !== loop.exit.id ||
+    blocks.some(
+      (block) =>
+        block !== header && block !== entry && machineSuccessors(block).includes(body.label),
+    )
+  )
+    return blocks;
+  return blocks.map((block) =>
+    block === entry
+      ? Object.freeze({ ...entry, instructions: Object.freeze([...entry.instructions, clear]) })
+      : block === body
+        ? Object.freeze({
+            ...body,
+            instructions: Object.freeze([transfer, ...body.instructions.slice(2)]),
+          })
+        : block,
+  );
+}
+
 /** Attach conditional loop records without discharging old-home, read or asynchronous A/P obligations. */
-export function finishFixedLoops(fn: MachineFunction, runtime: FixedLoopRuntime): MachineFunction {
+export function finishFixedLoops(
+  fn: MachineFunction,
+  runtime: FixedLoopRuntime,
+  profile: MachineLoweringInput["profile"],
+): MachineFunction {
   if (runtime.observerEvidence) {
     /**
      * Scheduling may copy a source block while redirecting or expanding a loop.
@@ -960,16 +1047,19 @@ export function finishFixedLoops(fn: MachineFunction, runtime: FixedLoopRuntime)
             });
     blocks.splice(at, 5, preheader, body, update, tested, exit);
   }
+  const redirected = blocks.map((block) => {
+    const target = entries.get(block.label);
+    return target === undefined || block.terminator.kind !== "jump"
+      ? block
+      : Object.freeze({ ...block, terminator: Object.freeze({ ...block.terminator, target }) });
+  });
+  const result =
+    profile.machine.ownership === "cooperative" && profile.packager.id === "cbm-prg"
+      ? clearHeldCounterCarryOnce(redirected, runtime)
+      : redirected;
   return Object.freeze({
     ...selected,
-    blocks: Object.freeze(
-      blocks.map((block) => {
-        const target = entries.get(block.label);
-        return target === undefined || block.terminator.kind !== "jump"
-          ? block
-          : Object.freeze({ ...block, terminator: Object.freeze({ ...block.terminator, target }) });
-      }),
-    ),
+    blocks: Object.freeze(result),
     ...(proofs.length ? { fixedLoopProofs: Object.freeze(proofs) } : {}),
     ...(counters.length ? { fixedCounterProofs: Object.freeze(counters) } : {}),
   });

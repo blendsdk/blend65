@@ -504,6 +504,9 @@ export function validateSelectedLoops(input: FinalObserverInput): SelectedLoopVa
     if (
       (snapshot === null && index === null && addition === null) ||
       (memory && !bodyPair(before, after)) ||
+      (addition?.carryOnEntry === true &&
+        (input.checked.profile.machine.ownership !== "cooperative" ||
+          input.checked.profile.packager.id !== "cbm-prg")) ||
       !demands(before, after, proof.loop, scratch, snapshot, index?.pointer ?? null, addition)
     )
       return reject("Selected loop body, storage or lifetime correspondence is unresolved");
@@ -521,6 +524,7 @@ export function validateSelectedLoops(input: FinalObserverInput): SelectedLoopVa
         index !== null,
         index?.hoisted === true,
         proof.completedSingleTrip === true,
+        addition?.carryOnEntry === true,
       )
     )
       return reject("Selected loop state, caller or startup continuation is unresolved");

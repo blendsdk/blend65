@@ -3,6 +3,7 @@ import { effectFixture } from "../../test-support/size-observer-effects-fixture.
 import { analyzeProject } from "../frontend/service.js";
 import { deriveOptimizationFacts } from "../machine/optimization-facts.js";
 import { collectSourceLoopNesting } from "../semantic/fixed-loop-facts.js";
+import type { MachineBlock, MachineFunction } from "../machine/machine-types.js";
 import {
   closeCanonicalReference,
   closeCanonicalStorage,
@@ -19,8 +20,8 @@ function work(): void {
 function main(): void { work(); }`;
 
 /** Rebuild the optimized observer reference and close one actual register recipe without ranking. */
-function closeAddition(policy: "x-first" | "y-first", boundsCheck: boolean) {
-  const { checked: fixture } = effectFixture(SOURCE, "size", boundsCheck);
+function closeAddition(policy: "x-first" | "y-first", boundsCheck: boolean, source = SOURCE) {
+  const { checked: fixture } = effectFixture(source, "size", boundsCheck);
   const analyzed = analyzeProject(fixture.snapshot);
   if (analyzed.kind !== "complete") throw new Error("Missing checked source");
   const checked = {
@@ -71,14 +72,105 @@ describe.each(["x-first", "y-first"] as const)("snapshot-free %s", (policy) => {
       work?.blocks.flatMap(({ instructions }) => instructions.map(({ opcode }) => opcode)),
     ).toEqual([
       `ld${register}`,
-      register === "x" ? "txa" : "tya",
       "clc",
+      register === "x" ? "txa" : "tya",
       "adc",
       "sta",
       `in${register}`,
       `cp${register}`,
     ]);
     expect(candidate.shared.certificate.certificate.staticBytes).toEqual({ ram: 0, zeroPage: 0 });
+  });
+});
+
+it("keeps the existing body clear when a single trip has no repeat to save", () => {
+  const { candidate } = closeAddition("x-first", true, SOURCE.replace("i < 4", "i < 1"));
+  const work = candidate.shared.layout.program.functions.find(
+    (fn) => fn.fixedCounterProofs?.length === 1,
+  );
+  expect(work?.blocks[0]?.instructions.map(({ opcode }) => opcode)).toEqual(["ldx"]);
+  expect(
+    work?.blocks
+      .find(({ instructions }) => instructions[0]?.opcode === "txa")
+      ?.instructions.map(({ opcode }) => opcode),
+  ).toEqual(["txa", "clc", "adc", "sta"]);
+});
+
+/** Damage one placed edge or first-entry instruction after the genuine candidate is closed. */
+function changeCarryIngress(
+  input: ReturnType<typeof closeAddition>,
+  role: "preheader" | "header" | "update",
+  change: (block: MachineBlock) => MachineBlock,
+) {
+  const { candidate } = input;
+  const program = candidate.shared.layout.program;
+  const functions = program.functions.map((fn): MachineFunction => {
+    const proof = fn.fixedCounterProofs?.[0];
+    if (proof === undefined) return fn;
+    const labels = new Map(fn.observerBlocks).get(proof.loop[role]);
+    return {
+      ...fn,
+      blocks: fn.blocks.map((block) => (block.label === labels?.[0] ? change(block) : block)),
+    };
+  });
+  return {
+    ...input,
+    candidate: {
+      ...candidate,
+      shared: {
+        ...candidate.shared,
+        layout: { ...candidate.shared.layout, program: { ...program, functions } },
+      },
+    },
+  };
+}
+
+it("rejects a placed first entry carrying set carry instead of CLC", () => {
+  const input = closeAddition("x-first", true);
+  const changed = changeCarryIngress(input, "preheader", (block) => ({
+    ...block,
+    instructions: [block.instructions[0]!, { ...block.instructions[1]!, opcode: "sec" }],
+  }));
+  expect(validateSelectedLoops(changed)).toMatchObject({
+    kind: "rejected",
+    reason: "Selected loop binding or actual physical interference is unresolved",
+  });
+});
+
+it("rejects a placed repeat that tests Z instead of clear carry", () => {
+  const input = closeAddition("y-first", false);
+  const changed = changeCarryIngress(input, "header", (block) => ({
+    ...block,
+    terminator:
+      block.terminator.kind === "branch"
+        ? { ...block.terminator, opcode: "bne", uses: { registers: [], flags: ["z"] } }
+        : block.terminator,
+  }));
+  expect(validateSelectedLoops(changed)).toMatchObject({
+    kind: "rejected",
+    reason: "Selected loop needs exactly five unshared actual source blocks",
+  });
+});
+
+it("rejects a placed extra entry from the update that bypasses the comparison", () => {
+  const input = closeAddition("x-first", false);
+  const changed = changeCarryIngress(input, "update", (block) => {
+    const owner = input.candidate.shared.layout.program.functions.find(
+      (fn) => fn.fixedCounterProofs?.length === 1,
+    )!;
+    const loop = owner.fixedCounterProofs![0]!.loop;
+    const [target] = new Map(owner.observerBlocks).get(loop.body)!;
+    return {
+      ...block,
+      terminator:
+        block.terminator.kind === "jump" || block.terminator.kind === "fallthrough"
+          ? { ...block.terminator, target: target! }
+          : block.terminator,
+    };
+  });
+  expect(validateSelectedLoops(changed)).toMatchObject({
+    kind: "rejected",
+    reason: "Selected loop needs exactly five unshared actual source blocks",
   });
 });
 

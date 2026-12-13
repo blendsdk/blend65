@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import { buildProfileSource, profileRecord, profileRecords } from "../rd05/profile-fixture.js";
-import { libraryFunctionBytes, libraryGlobalAddress } from "../rd05/source-library-fixture.js";
+import {
+  libraryBytes,
+  libraryEntry,
+  libraryFunctionBytes,
+  libraryGlobalAddress,
+} from "../rd05/source-library-fixture.js";
 
 const PROFILE = "c64-pal-prg-kernal-6581";
 const ANSWER = "let answer: byte = 0;";
@@ -60,7 +65,9 @@ describe("Byte addition from a register-held loop counter", () => {
   it("uses the selected counter directly and closes without a function frame", async () => {
     const artifacts = await buildProfileSource(SOURCE, PROFILE, "size");
     const answer = libraryGlobalAddress(artifacts, SOURCE, ANSWER, 1, "src/game.blend");
-    const code = instructions(libraryFunctionBytes(artifacts, "src/game.blend::Game.work"));
+    const work = "src/game.blend::Game.work";
+    const bytes = libraryFunctionBytes(artifacts, work);
+    const code = instructions(bytes);
     const stores = code.flatMap(([opcode], index) =>
       opcode !== undefined && REGISTER_STORES.has(opcode) ? [index] : [],
     );
@@ -71,10 +78,33 @@ describe("Byte addition from a register-held loop counter", () => {
     const legalAdc = [[0x6d, ...operand], ...(answer < 0x100 ? [[0x65, answer]] : [])];
     const legalSta = [[0x8d, ...operand], ...(answer < 0x100 ? [[0x85, answer]] : [])];
     for (const index of stores) {
-      expect([[0x8a], [0x98]], "transfer the held ordinal to A").toContainEqual(code[index - 3]);
-      expect(code[index - 2], "clear carry before adding").toEqual([0x18]);
+      const transfer = code[index - 2];
+      expect([[0x8a], [0x98]], "transfer the held ordinal to A").toContainEqual(transfer);
+      const usesX = transfer?.[0] === 0x8a;
+      expect(index - 4, "counter initialization starts at the assembled work entry").toBe(0);
+      expect(libraryBytes(artifacts, libraryEntry(artifacts, work), bytes.length)).toEqual(bytes);
+      expect(code[index - 4], "initialize the selected counter to zero").toEqual([
+        usesX ? 0xa2 : 0xa0,
+        0,
+      ]);
+      expect(code[index - 3], "clear carry before entering the loop").toEqual([0x18]);
       expect(legalAdc, "read answer with ADC").toContainEqual(code[index - 1]);
       expect(legalSta, "store the result directly in answer").toContainEqual(code[index]);
+      expect(code[index + 1], "increment the selected counter").toEqual([usesX ? 0xe8 : 0xc8]);
+      expect(code[index + 2], "compare the selected counter with four").toEqual([
+        usesX ? 0xe0 : 0xc0,
+        4,
+      ]);
+      const branch = code[index + 3];
+      expect(branch?.[0], "repeat while the selected counter is below four").toBe(0x90);
+      const displacement = branch![1]!;
+      const signedDisplacement = displacement < 0x80 ? displacement : displacement - 0x100;
+
+      // The branch measures from the byte after BCC, so include BCC in the distance to the transfer.
+      const loopBytes = code
+        .slice(index - 2, index + 4)
+        .reduce((length, instruction) => length + instruction.length, 0);
+      expect(signedDisplacement, "branch back to the transfer, bypassing CLC").toBe(-loopBytes);
     }
 
     expect(artifacts.memory).toMatchObject({ profileId: PROFILE, acmeReconciled: true });

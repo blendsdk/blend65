@@ -1437,5 +1437,6 @@ export function lowerFunction(
         : {}),
     }),
     fixedLoops,
+    input.profile,
   );
 }
