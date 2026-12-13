@@ -4,6 +4,7 @@ import {
   machineSuccessors,
   bindingLabel,
 } from "../machine/lower-control.js";
+import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import { semanticTypesEqual } from "../frontend/semantic-type-relations.js";
 import type { SemanticType } from "../frontend/semantic-types.js";
 import { siteKey } from "./size-observer-selected-loop-layout.js";
@@ -190,6 +191,125 @@ export function registerCounterSnapshot(
   )
     return null;
   return request.id;
+}
+
+/**
+ * Prove the snapshot-free transfer and addition against the real word-counter
+ * body. The caller still checks storage, placed operands, control and callers.
+ * The reference may retain one unused allocation for its already-forwarded sum.
+ */
+export function registerCounterAdd(
+  proof: FixedCounterProof,
+  before: Side,
+  after: Side,
+): { readonly referenceResult: string | null } | null {
+  const { loop, representation: register } = proof;
+  const [load, read, cast, add, store] = loop.body.operations;
+  if (
+    (register !== "x" && register !== "y") ||
+    proof.indexUses?.length !== 0 ||
+    proof.completedSingleTrip === true ||
+    before.counter !== proof.originalRequestId ||
+    after.counter !== null ||
+    !controls(proof, after) ||
+    loop.body.operations.length !== 5 ||
+    load?.kind !== "load" ||
+    load.place.path.length !== 0 ||
+    load.type.kind !== "scalar" ||
+    load.type.name !== "byte" ||
+    read?.kind !== "load" ||
+    read.result !== proof.reads[0]?.value ||
+    read.place.root !== loop.counter ||
+    cast?.kind !== "convert" ||
+    cast.conversion !== "truncate" ||
+    cast.operand !== read.result ||
+    cast.type.kind !== "scalar" ||
+    cast.type.name !== "byte" ||
+    add?.kind !== "binary" ||
+    add.operator !== "+" ||
+    add.left !== load.result ||
+    add.right !== cast.result ||
+    add.type.kind !== "scalar" ||
+    add.type.name !== "byte" ||
+    store?.kind !== "store" ||
+    store.value !== add.result ||
+    store.place.root !== load.place.root ||
+    store.place.path.length !== 0 ||
+    store.type.kind !== "scalar" ||
+    store.type.name !== "byte"
+  )
+    return null;
+
+  const original = before.symbols[2]!.instructions;
+  const selected = after.symbols[2]!.instructions;
+  const [left, clear, counter, saved] = original;
+  const [transfer, nextClear, peer, nextSaved] = selected;
+  if (
+    original.length !== 4 ||
+    selected.length !== 4 ||
+    [...original, ...selected].some(
+      (item) => item.memory.length !== 0 || (item.observerOrigins?.length ?? 0) !== 0,
+    ) ||
+    left?.opcode !== "lda" ||
+    left.operand?.kind !== "label" ||
+    left.operand.label !== bindingLabel("global", load.place.root) ||
+    (left.operand.offset ?? 0) !== 0 ||
+    left.operand.addressByte !== undefined ||
+    left.operand.transform !== undefined ||
+    left.operand.addressTransform !== undefined ||
+    (left.mode !== "absolute" && left.mode !== "zero-page") ||
+    left.source !== add.span ||
+    clear?.opcode !== "clc" ||
+    clear.mode !== "implied" ||
+    clear.operand !== null ||
+    clear.source !== add.span ||
+    counter?.opcode !== "adc" ||
+    counter.mode !== "storage" ||
+    counter.operand?.kind !== "storage" ||
+    counter.operand.requestId !== before.counter ||
+    (counter.operand.offset ?? 0) !== 0 ||
+    counter.operand.addressByte !== undefined ||
+    counter.source !== add.span ||
+    saved?.opcode !== "sta" ||
+    saved.mode !== left.mode ||
+    JSON.stringify(saved.operand) !== JSON.stringify(left.operand) ||
+    saved.source !== store.span ||
+    transfer?.opcode !== (register === "x" ? "txa" : "tya") ||
+    transfer.mode !== "implied" ||
+    transfer.operand !== null ||
+    transfer.source !== add.span ||
+    peer?.opcode !== "adc" ||
+    peer.mode !== left.mode ||
+    JSON.stringify(peer.operand) !== JSON.stringify(left.operand) ||
+    peer.source !== add.span ||
+    nextClear === undefined ||
+    nextSaved === undefined ||
+    nextClear.opcode !== clear.opcode ||
+    nextClear.mode !== clear.mode ||
+    nextClear.operand !== null ||
+    nextClear.source !== clear.source ||
+    nextSaved.opcode !== saved.opcode ||
+    nextSaved.mode !== saved.mode ||
+    JSON.stringify(nextSaved.operand) !== JSON.stringify(saved.operand) ||
+    nextSaved.source !== saved.source
+  )
+    return null;
+
+  const value = `retained-value:${add.result}`;
+  const id = `machine:${bindingIdentityKey(loop.function.id)}:${value}`;
+  const request = before.requests.get(id);
+  if (request === undefined) return { referenceResult: null };
+  return request.owner === loop.function.id &&
+    request.binding === null &&
+    request.storageClass === "temporary" &&
+    request.bytes === 1 &&
+    request.type?.kind === "scalar" &&
+    request.type.name === "byte" &&
+    request.value === value &&
+    request.source === add.span &&
+    !before.references.has(id)
+    ? { referenceResult: id }
+    : null;
 }
 
 /** Resolve the one typed store and close every source permission absent from scalar-only tuples. */

@@ -1,12 +1,14 @@
 import type { MemoryReadOperation, SemanticOperation } from "../semantic/operations.js";
 import type { MemoryWriteOperation } from "../semantic/operations.js";
+import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import {
+  bindingLabel,
   machineInstruction,
   modeForValue,
   operandForValue,
   type LoweredValue,
 } from "./lower-control.js";
-import type { MachineInstruction } from "./machine-types.js";
+import type { FixedCounterRuntime, MachineInstruction } from "./machine-types.js";
 import { absoluteEffect } from "./lower-memory.js";
 import { forwardedWordDestination } from "./word-assignment-forwarding.js";
 import {
@@ -24,6 +26,79 @@ function serveableOrdinalIndex(value: LoweredValue): boolean {
     index.kind === "storage" ||
     index.kind === "constant" ||
     (index.kind === "register" && (index.registers === "a" || index.registers === "x"))
+  );
+}
+
+/**
+ * Keep the low byte of a held word in X/Y for its sole, adjacent byte addition.
+ * The other input is a deferred read of the same named byte the sum writes.
+ * Neither the cast nor the turn's arithmetic inputs need an argument stage.
+ */
+export function canUseHeldCounterAdd(
+  read: Extract<SemanticOperation, { readonly kind: "load" }>,
+  counter: FixedCounterRuntime,
+  state: FunctionLoweringState,
+  index: number,
+): boolean {
+  const runtime = state.fixedLoops;
+  const { loop } = counter;
+  if (
+    state.input.optimizationFacts?.hasSourceStatusSave !== false ||
+    runtime === undefined ||
+    runtime.interruptObservers ||
+    runtime.current?.iteration !== null ||
+    runtime.current.source !== loop.body ||
+    loop.function.blocks.length !== 5 ||
+    loop.depth !== 0 ||
+    loop.initial.kind !== "constant" ||
+    loop.initial.value !== 0 ||
+    loop.bound < 1 ||
+    loop.bound > 8 ||
+    index !== 1 ||
+    loop.body.operations.length !== 5
+  )
+    return false;
+  const [load, ordinal, cast, add, store] = loop.body.operations;
+  if (
+    load?.kind !== "load" ||
+    load.place.path.length !== 0 ||
+    load.type.kind !== "scalar" ||
+    load.type.name !== "byte" ||
+    ordinal !== read ||
+    cast?.kind !== "convert" ||
+    cast.conversion !== "truncate" ||
+    cast.operand !== read.result ||
+    cast.type.kind !== "scalar" ||
+    cast.type.name !== "byte" ||
+    add?.kind !== "binary" ||
+    add.operator !== "+" ||
+    add.left !== load.result ||
+    add.right !== cast.result ||
+    add.type.kind !== "scalar" ||
+    add.type.name !== "byte" ||
+    store?.kind !== "store" ||
+    store.place.path.length !== 0 ||
+    store.place.root !== load.place.root ||
+    store.value !== add.result ||
+    store.type.kind !== "scalar" ||
+    store.type.name !== "byte"
+  )
+    return false;
+  const left = state.values.get(load.result);
+  if (
+    left?.kind !== "label" ||
+    left.label !== bindingLabel("global", load.place.root) ||
+    left.bytes !== 1 ||
+    (left.offset ?? 0) !== 0 ||
+    left.transform !== undefined ||
+    left.addressTransform !== undefined
+  )
+    return false;
+  const owner = bindingIdentityKey(state.owner);
+  return [load.result, read.result, cast.result, add.result].every(
+    (value) =>
+      runtime.consumers.get(value)?.length === 1 &&
+      !runtime.stageIds.has(`${owner}:argument-stage:${value}`),
   );
 }
 
@@ -56,7 +131,30 @@ export function lowerArithmetic(
     });
   }
   const instructions: MachineInstruction[] = [];
-  appendLoadA(instructions, left, 0, state, operation.span);
+  if (
+    !subtract &&
+    typeBytes(operation.type) === 1 &&
+    right.kind === "register" &&
+    (right.registers === "x" || right.registers === "y") &&
+    left.kind === "label" &&
+    state.input.optimizationFacts?.hasSourceStatusSave === false
+  ) {
+    // The held counter did not perform a source memory access. Transfer it
+    // here and let ADC make the one deferred read of the ordinary byte.
+    instructions.push(
+      machineInstruction(
+        state.input.profile.cpu,
+        right.registers === "x" ? "txa" : "tya",
+        "implied",
+        null,
+        [],
+        operation.span,
+      ),
+    );
+    right = left;
+  } else {
+    appendLoadA(instructions, left, 0, state, operation.span);
+  }
   instructions.push(
     machineInstruction(
       state.input.profile.cpu,

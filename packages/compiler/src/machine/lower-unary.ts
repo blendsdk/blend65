@@ -5,6 +5,7 @@ import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import type { StoragePlacement, StorageInventory } from "../storage/storage-types.js";
 import { declaredStorageIds } from "../storage/selection.js";
 import { canUseFixedCounterIndex } from "./lower-aggregate.js";
+import { canUseHeldCounterAdd } from "./lower-arithmetic.js";
 import type {
   ByteComplementFacts,
   ByteComplementRuntime,
@@ -254,11 +255,20 @@ export function lowerFixedCounterRead(
         )
           state.forwardedRegisterValues.add(target.value);
       }
-    } else if (!staged && counter.register === "x" && ordinalRawIndexUse(operation.result, state)) {
-      // The native absolute-X read consumes this exact ordinal from X; no
-      // snapshot or transfer is needed and the counter stays live.
+    } else if (
+      !staged &&
+      ((counter.register === "x" && ordinalRawIndexUse(operation.result, state)) ||
+        canUseHeldCounterAdd(operation, counter, state, index))
+    ) {
+      // The native index or immediate byte addition can consume the ordinal
+      // from its original register rather than allocating a snapshot.
       state.forwardedRegisterValues.add(operation.result);
-      low = Object.freeze({ kind: "register", registers: "x", bytes: 1, signed: false });
+      low = Object.freeze({
+        kind: "register",
+        registers: counter.register,
+        bytes: 1,
+        signed: false,
+      });
     } else if (!staged && immediateCounterUse(operation, state, index)) {
       state.forwardedRegisterValues.add(operation.result);
       let current = operation.result;

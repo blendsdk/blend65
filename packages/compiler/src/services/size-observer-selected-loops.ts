@@ -5,7 +5,11 @@ import { asynchronousWritersPossible } from "../machine/fixed-loop-selection.js"
 import { failure } from "./size-observer-raw-layout.js";
 import { view, side, physical, siteKey } from "./size-observer-selected-loop-layout.js";
 import { continuations } from "./size-observer-selected-loop-continuations.js";
-import { registerCounterSnapshot, registerCounterIndex } from "./size-observer-register-counter.js";
+import {
+  registerCounterAdd,
+  registerCounterSnapshot,
+  registerCounterIndex,
+} from "./size-observer-register-counter.js";
 import type { Side } from "./size-observer-selected-loop-layout.js";
 import type { FixedCounterProof, MachineInstruction } from "../machine/machine-types.js";
 import type { FixedLoopFacts } from "../semantic/fixed-loop-facts.js";
@@ -189,28 +193,35 @@ function demands(
   scratch: string,
   selectedRequest = after.counter,
   pointer: string | null = null,
+  addition: ReturnType<typeof registerCounterAdd> = null,
 ): boolean {
-  if (before.counter === null || (selectedRequest === null && pointer === null)) return false;
+  if (before.counter === null) return false;
   const a = [...before.requests.values()].filter(({ owner }) => owner === loop.function.id);
   const b = [...after.requests.values()].filter(({ owner }) => owner === loop.function.id);
   const source = before.requests.get(before.counter),
     selected = selectedRequest === null ? undefined : after.requests.get(selectedRequest);
-  if (
-    pointer === null
-      ? selected?.storageClass !== "temporary" ||
-        selected.bytes !== 1 ||
-        selected.binding !== null ||
-        selectedRequest === null ||
-        before.requests.has(selectedRequest) ||
-        !occupied(selected, loop)
-      : selectedRequest !== null ||
-        a.length !== 3 ||
-        b.length !== 0 ||
-        pointer === before.counter ||
-        pointer === scratch ||
-        after.requests.has(pointer)
-  )
+  if (addition !== null) {
+    // The complete scalar body and its register controls need no frame.
+    if (selectedRequest !== null || pointer !== null || b.length !== 0) return false;
+  } else if (pointer !== null) {
+    if (
+      selectedRequest !== null ||
+      a.length !== 3 ||
+      b.length !== 0 ||
+      pointer === before.counter ||
+      pointer === scratch ||
+      after.requests.has(pointer)
+    )
+      return false;
+  } else if (
+    selected?.storageClass !== "temporary" ||
+    selected.bytes !== 1 ||
+    selected.binding !== null ||
+    before.requests.has(selected.id) ||
+    !occupied(selected, loop)
+  ) {
     return false;
+  }
   if (
     source?.binding !== loop.counter ||
     source.storageClass !== "local" ||
@@ -223,7 +234,13 @@ function demands(
   if (
     a
       .filter(({ id }) => !after.requests.has(id))
-      .some(({ id }) => id !== before.counter && id !== scratch && id !== pointer) ||
+      .some(
+        ({ id }) =>
+          id !== before.counter &&
+          id !== scratch &&
+          id !== pointer &&
+          id !== addition?.referenceResult,
+      ) ||
     b.filter(({ id }) => !before.requests.has(id)).some(({ id }) => id !== selectedRequest)
   )
     return false;
@@ -478,12 +495,16 @@ export function validateSelectedLoops(input: FinalObserverInput): SelectedLoopVa
         : memory
           ? after.counter
           : registerCounterSnapshot(proof, before, after);
+    const addition =
+      index === null && snapshot === null && !memory
+        ? registerCounterAdd(proof, before, after)
+        : null;
     if (scratch === null || (memory && controls(after, proof.loop, true) === null))
       return reject("Selected loop control templates or complete scratch references disagree");
     if (
-      (snapshot === null && index === null) ||
+      (snapshot === null && index === null && addition === null) ||
       (memory && !bodyPair(before, after)) ||
-      !demands(before, after, proof.loop, scratch, snapshot, index?.pointer ?? null)
+      !demands(before, after, proof.loop, scratch, snapshot, index?.pointer ?? null, addition)
     )
       return reject("Selected loop body, storage or lifetime correspondence is unresolved");
     if (
