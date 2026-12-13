@@ -24,6 +24,7 @@ import { analyzeInterruptContexts } from "./interrupt-contexts.js";
 import type { InterruptContextAnalysis } from "./interrupt-contexts.js";
 import { checkInterruptOwnership, type InterruptOwnershipAnalysis } from "./interrupt-ownership.js";
 import { analyzeInterruptDomains, type FunctionDomains } from "./interrupt-domains.js";
+import { closeCallContinuations } from "./closed-call-continuations.js";
 import { retainObservableGlobals } from "./reachable-globals.js";
 import { proveReturnedLocalDestinations } from "./returned-local-destination.js";
 import type { ReturnedLocalDestination } from "./returned-local-destination.js";
@@ -98,8 +99,10 @@ export interface ValueLifetime {
 
 /** Complete closed target-neutral program admitted for storage planning. */
 export interface WholeProgram {
-  /** Semantic program with the same observable globals seen by all storage/layout consumers. */
+  /** Selected source blocks and observable globals shared by storage and emission. */
   readonly semantic: SemanticProgram;
+  /** Original source for conservative address and call-target proofs when blocks were removed. */
+  readonly semanticBeforeProjection?: SemanticProgram;
   /** Startup, ordered initializer, main, and independently callable roots. */
   readonly roots: readonly ProgramRoot[];
   /** Direct call graph for reachable functions. */
@@ -558,7 +561,8 @@ export function closeWholeProgram(
   if (recursion !== null) {
     return Object.freeze({ kind: "error", diagnostics: Object.freeze([recursion]) });
   }
-  const retainedSemantic = retainObservableGlobals(semantic, reachable, addressSpace);
+  const observableSemantic = retainObservableGlobals(semantic, reachable, addressSpace);
+  const retainedSemantic = closeCallContinuations(observableSemantic, reachable);
   const ownership =
     interrupts === undefined
       ? undefined
@@ -620,6 +624,7 @@ export function closeWholeProgram(
 
   const program: WholeProgram = Object.freeze({
     semantic: retainedSemantic,
+    ...(retainedSemantic === observableSemantic ? {} : { semanticBeforeProjection: semantic }),
     roots: Object.freeze(roots),
     callGraph,
     indirectTargets,
@@ -641,7 +646,7 @@ export function closeWholeProgram(
     reachableLoadUnits: Object.freeze(
       [
         ...new Set(
-          functions
+          retainedSemantic.functions
             .filter((fn) => reachable.has(bindingIdentityKey(fn.id)))
             .flatMap((fn) =>
               fn.blocks.flatMap((block) =>

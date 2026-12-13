@@ -276,9 +276,8 @@ export function interruptRawDependencies(
   }
   collectAddresses(retainedBlocks);
   const retained = new Set<string>();
-  const functions = new Map(
-    program.semantic.functions.map((body) => [bindingIdentityKey(body.id), body]),
-  );
+  const source = program.semanticBeforeProjection ?? program.semantic;
+  const functions = new Map(source.functions.map((body) => [bindingIdentityKey(body.id), body]));
   const dependencies = new Map(
     program.callGraph.map((node) => [bindingIdentityKey(node.function), node.callees]),
   );
@@ -338,6 +337,12 @@ export function interruptMaterializations(program: WholeProgram): InterruptMater
   const functions = new Map(
     program.semantic.functions.map((fn) => [bindingIdentityKey(fn.id), fn]),
   );
+  const addressOwners =
+    program.semanticBeforeProjection === undefined
+      ? functions
+      : new Map(
+          program.semanticBeforeProjection.functions.map((fn) => [bindingIdentityKey(fn.id), fn]),
+        );
   while (raw.size > 0) {
     contexts = walkInterruptExecutionContexts(
       program,
@@ -345,7 +350,9 @@ export function interruptMaterializations(program: WholeProgram): InterruptMater
         .filter((fn) => fn.entryKind === "interrupt" && raw.has(bindingIdentityKey(fn.id)))
         .map((fn) => fn.id),
     );
-    const blocks = [...contexts.keys()].flatMap((key) => functions.get(key)?.blocks ?? []);
+    // This scan keeps address dependencies even in disconnected source blocks.
+    // Execution contexts and the links below still use the selected bodies.
+    const blocks = [...contexts.keys()].flatMap((key) => addressOwners.get(key)?.blocks ?? []);
     const closed = interruptRawDependencies(program, blocks);
     if (closed.size === raw.size) break;
     raw = closed;

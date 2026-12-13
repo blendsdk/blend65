@@ -111,6 +111,68 @@ describe("call proof against chosen addresses", () => {
     });
   });
 
+  it("keeps the original call proof when a disconnected block supplied a candidate", () => {
+    const program = closed(`module Game;
+struct Slot {
+    runner: fn(fn(): void): void;
+    alternate: fn(): void;
+    pad: byte;
+}
+function a(): void {}
+function b(): void {}
+function apply(cb: fn(): void): void { cb(); }
+function omitted(): void {}
+let slot: Slot = {runner: &apply, alternate: &b, pad: 0};
+function main(): void {
+    poke(&slot.pad, 1);
+    while (true) {}
+    apply(&a);
+    omitted();
+}`);
+    expect(finalPlacementProof(program, ranges(program, 5), NO_SINKS)).toEqual({ kind: "valid" });
+  });
+
+  it.each(["", "omitted();"])(
+    "rejects a write over callable bytes when the loop suffix is %j",
+    (suffix) => {
+      const program = closed(`module Game;
+zeropage { pad: byte; cb: fn(): byte; }
+function target(): byte { return 1; }
+function omitted(): void {}
+function main(): void {
+    cb = &target;
+    pokew(&pad, 0);
+    poke($C100, cb());
+    while (true) {}
+    ${suffix}
+}`);
+      const globals = program.semantic.globals.map((global) => ({
+        ...global,
+        placement: {
+          at: global.name === "Game.pad" ? 0x20 : 0x21,
+          align: 1,
+          noCross: null,
+          region: null,
+        },
+      }));
+      const placed = new Map(
+        globals.map((global) => {
+          const start = global.placement.at;
+          const size = global.name === "Game.pad" ? 1 : 2;
+          return [bindingIdentityKey(global.id), { start, end: start + size }];
+        }),
+      );
+      const proof = finalPlacementProof(
+        { ...program, semantic: { ...program.semantic, globals } },
+        placed,
+        NO_SINKS,
+      );
+      expect(proof.kind).toBe("invalid");
+      if (proof.kind === "invalid")
+        expect(proof.diagnostics.map(({ code }) => code)).toEqual(["E10277"]);
+    },
+  );
+
   // Byte precision: the error depends on the exact covered bytes, not the object.
   it.each([
     ["the write covers both callable bytes", "pokew($1000, 0);", true],

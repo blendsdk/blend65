@@ -393,7 +393,21 @@ export function finalPlacementProof(
   // Chosen addresses can only change a proof through a raw write that reaches
   // them, so a program without one keeps the result the earlier closure proved.
   if (!bodies.some((body) => mayReachCallable(body, callable))) return { kind: "valid" };
-  const targets = resolveTargetSets(program.semantic, handlerSinkCapabilities, callable).indirect;
+  // Keep the conservative source facts from the first solve, including blocks
+  // we do not emit. Use the current global records so a raw write through an
+  // allocated object can still be checked against neighbouring callable bytes.
+  let proofSource = program.semantic;
+  if (program.semanticBeforeProjection !== undefined) {
+    const source = program.semanticBeforeProjection;
+    const placed = new Map(
+      program.semantic.globals.map((global) => [bindingIdentityKey(global.id), global]),
+    );
+    proofSource = {
+      ...source,
+      globals: source.globals.map((global) => placed.get(bindingIdentityKey(global.id)) ?? global),
+    };
+  }
+  const targets = resolveTargetSets(proofSource, handlerSinkCapabilities, callable).indirect;
   // The accepted path never needs these, so they are derived on the first failure.
   let writes: readonly CorruptingWrite[] | undefined;
   let storageDeclarations: ReadonlyMap<string, SourceSpan> | undefined;

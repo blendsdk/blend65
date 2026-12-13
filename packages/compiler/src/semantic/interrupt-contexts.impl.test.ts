@@ -4,6 +4,7 @@ import { analyzeProject } from "../frontend/service.js";
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import type { ProjectSnapshot } from "../project/types.js";
 import { selectTargetProfile } from "../target/profile.js";
+import { interruptMaterializations } from "./interrupt-context-facts.js";
 import { interruptExecutionContexts } from "./interrupt-contexts.js";
 import { buildSemanticProgram } from "./lower.js";
 import { closeWholeProgram } from "./whole-program.js";
@@ -105,5 +106,32 @@ function main(): void { setIRQ(&A); asm_cli(); asm_nop(); asm_sei(); restoreIRQ(
     expect(new Set(a.contexts.map(({ entrySlot }) => entrySlot)).size).toBe(2);
     expect(a.contexts.every(({ activationRoot }) => activationRoot === a.key)).toBe(true);
     expect(a.contexts.every(({ localIrqDepth }) => localIrqDepth === 0)).toBe(true);
+  });
+
+  it("keeps a raw address dependency after projecting the helper's executable blocks", () => {
+    const program = closeSource(`module Game;
+import { setNMI, restoreNMI, setIRQ, restoreIRQ } from c64.system;
+interrupt function B(): void {}
+interrupt function R(): void { poke($C012, 7); }
+function omitted(): void {}
+function helper(): void {
+    while (true) {}
+    pokew($C014, word(&R));
+    omitted();
+}
+interrupt function Q(): void { helper(); }
+function main(): void {
+    setNMI(&B); asm_php(); asm_sei(); asm_nop();
+    setIRQ(&Q); pokew($C010, word(&Q)); restoreIRQ(); asm_plp(); restoreNMI();
+}`);
+    const helper = program.semantic.functions.find(({ name }) => name === "Game.helper");
+    if (helper === undefined) throw new Error("Missing helper");
+    const raw = handlerContexts(program, "R");
+    const operations = helper.blocks.flatMap(({ operations }) => operations);
+    expect(operations.some(({ kind }) => kind === "call" || kind === "function-address")).toBe(
+      false,
+    );
+    expect(raw.contexts).toEqual([]);
+    expect(interruptMaterializations(program).raw.has(raw.key)).toBe(true);
   });
 });

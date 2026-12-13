@@ -20,6 +20,7 @@
 | Feature | Roadmap | Stage Summary | Progress | Status | Last Updated |
 |---------|---------|---------------|----------|--------|--------------|
 | blend65-expert-skillset | [→](features/blend65-expert-skillset/00-roadmap.md) | Original expert baseline complete; active authority is the single qualified release record, not this historical summary. Workflow migration does not change or requalify it. | 1/1 RD; 7/7 phases | ✅ | 2026-10-15 |
+| ↳ blend65-v4 / T-329 | [→](features/blend65-v4/plans/unreachable-continuations/99-execution-plan.md) | The unchanged Slither control builds; VICE confirms the loop and the live-exit control. 720 affected tests passed. | 3/3 tasks | ✅ | 2026-12-13 |
 | ↳ blend65-v4 / T-328 | [→](features/blend65-v4/plans/balanced-fallback/99-execution-plan.md) | Direct balanced baseline and resource fallback verified with T-327 in the combined full gate. | 4/4 tasks | ✅ | 2026-12-13 |
 | ↳ blend65-v4 / T-327 | [→](features/blend65-v4/plans/crossing-cycle-selection/99-execution-plan.md) | Order-independent selection and 191-byte size output verified. Combined full gate: 14,992 passed, six skipped. | 3/3 tasks | ✅ | 2026-12-13 |
 | ↳ blend65-v4 / T-326 | [→](features/blend65-v4/plans/cycle-accounting-correctness/99-execution-plan.md) | Branch and counted-loop costs corrected. [Targeted checkpoint](features/blend65-v4/plans/cycle-accounting-correctness/05-findings.md#results): 1,472 passed, two Windows skips. Selection policy follow-ups T-327 and T-328. | 6/6 tasks | ✅ | 2026-12-12 |
