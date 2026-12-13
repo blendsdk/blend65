@@ -337,7 +337,24 @@ export function lowerAggregateAddress(
     if (cache !== null) state.aggregateAddressCache = cache;
     return Object.freeze({ instructions: Object.freeze(instructions), pointer, displacement });
   }
-  if (parameterRoot) {
+  // The usual path writes the base into the effective pointer before reading
+  // the retained word index. Storage closure keeps that pointer separate
+  // from both live inputs, so this access can add them directly into it.
+  const directWordIndex =
+    parameterRoot &&
+    !returnedRoot &&
+    place.rootType?.kind === "array" &&
+    retainedId === null &&
+    accessBytes === 1 &&
+    plan.staticOffset === 0 &&
+    term?.stride === 1 &&
+    term.extent > 0x100 &&
+    ordinal?.kind === "storage" &&
+    ordinal.bytes === 2 &&
+    ordinal.signed !== true
+      ? ordinal
+      : null;
+  if (parameterRoot && directWordIndex === null) {
     if (addressStaticOffset === 0) {
       instructions.push(
         loadA(root, 0, state, source),
@@ -387,7 +404,7 @@ export function lowerAggregateAddress(
         storeA(pointer, 1, state, source),
       );
     }
-  } else {
+  } else if (!parameterRoot) {
     for (const addressByte of ["low", "high"] as const) {
       const operand =
         root.kind === "storage"
@@ -414,11 +431,15 @@ export function lowerAggregateAddress(
   }
 
   for (const term of plan.indices) {
-    const scaled = lowerAggregateIndex(term, state, source);
+    const scaled =
+      directWordIndex === null
+        ? lowerAggregateIndex(term, state, source)
+        : { instructions: [], value: directWordIndex };
+    const base = directWordIndex === null ? pointer : root;
     const byteOffset = scaled.value.kind !== "condition" && scaled.value.bytes === 1;
     instructions.push(...scaled.instructions);
     instructions.push(
-      loadA(pointer, 0, state, source),
+      loadA(base, 0, state, source),
       machineInstruction(state.input.profile.cpu, "clc", "implied", null, [], source),
       machineInstruction(
         state.input.profile.cpu,
@@ -429,7 +450,7 @@ export function lowerAggregateAddress(
         source,
       ),
       storeA(pointer, 0, state, source),
-      loadA(pointer, 1, state, source),
+      loadA(base, 1, state, source),
       machineInstruction(
         state.input.profile.cpu,
         "adc",
