@@ -301,7 +301,7 @@ would judge it:
 
 ### 🔴 PRIME DIRECTIVE — workflow, audience & decisions (NON-NEGOTIABLE)
 
-These four hold with the same force as the parity directive above and **override any default
+These five hold with the same force as the parity directive above and **override any default
 behaviour or CodeOps guardrail** that would otherwise gate them:
 
 1. **Commit without asking; never push.** Whenever a commit is warranted, make it — assume it
@@ -331,6 +331,10 @@ behaviour or CodeOps guardrail** that would otherwise gate them:
    genuinely user-owned fork (scope, product intent, an irreversible or outward-facing action) is
    still surfaced — as one tagged recommendation with at most the minimal real alternative —
    because choosing it silently would be deciding on the user's behalf.
+5. **Speak to the user in simple language.** Start with what happened and why it matters. Use
+   familiar words and short sentences in updates, questions, feedback, and explanations. Define
+   technical terms when they are needed, and use a small example when it makes the idea clearer.
+   Keep exact numbers, names, and error messages where they help the user check the result.
 
 ### Automatic model and reasoning-effort routing
 
