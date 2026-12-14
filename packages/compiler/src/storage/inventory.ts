@@ -244,17 +244,25 @@ function appendCallStaging(
   }
 }
 
-/** Add one finite low-byte home for each volatile word read. */
+/**
+ * Add one finite low-byte home for each volatile word read through a runtime pointer.
+ * A literal address, or the address of a module or local object, or one of its
+ * fields or constant-index elements, is fixed at link time: both bytes are read
+ * with direct loads and no low-byte home is needed. A borrowed parameter holds a
+ * runtime base address and keeps the home. If lowering cannot use the direct
+ * form, it requests its own temporary for the read.
+ */
 function appendWordReadLowBytes(
   owner: BindingId,
   body: Pick<SemanticFunction, "entry" | "blocks">,
   lifetimes: readonly ValueLifetime[],
   requests: StorageRequest[],
   region: StorageRequest["region"],
+  parameters: ReadonlySet<string>,
   domain?: ExecutionDomain,
   activationRoot?: string,
 ): void {
-  const fixedAddresses = new Set(
+  const literals = new Set(
     body.blocks.flatMap((block) =>
       block.operations.flatMap((operation) =>
         operation.kind === "constant" && typeof operation.value === "bigint"
@@ -263,6 +271,18 @@ function appendWordReadLowBytes(
       ),
     ),
   );
+  const fixedAddresses = new Set([
+    ...literals,
+    ...body.blocks.flatMap((block) =>
+      block.operations.flatMap((operation) =>
+        operation.kind === "place-address" &&
+        !parameters.has(bindingIdentityKey(operation.place.root)) &&
+        operation.place.path.every((step) => step.kind === "field" || literals.has(step.value))
+          ? [operation.result]
+          : [],
+      ),
+    ),
+  ]);
   for (const block of body.blocks) {
     for (const operation of block.operations) {
       if (operation.kind !== "memory-read" || operation.width !== 2) continue;
@@ -577,6 +597,7 @@ export function inventoryStorage(
           lifetimes,
           requests,
           ordinaryRegion,
+          new Set(fn.parameters.map(({ id }) => bindingIdentityKey(id))),
           domain,
           activationRoot,
         );
@@ -608,6 +629,7 @@ export function inventoryStorage(
       lifetimes,
       requests,
       ordinaryRegion,
+      new Set<string>(),
       "main",
     );
   }

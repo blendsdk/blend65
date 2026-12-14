@@ -76,10 +76,10 @@ struct Box { prefix: byte; cb: fn(): byte; }
 let box: Box;
 function chosen(): byte { return 37; }
 function main(): void { box.cb = &chosen; poke(&box.prefix, 0); poke($C000, box.cb()); }`,
-    prgBytes: 753,
-    programBytes: 751,
-    codeBytes: 739,
-    zeroPage: 6,
+    prgBytes: 696,
+    programBytes: 694,
+    codeBytes: 682,
+    zeroPage: 2,
     scratch: 0,
   },
   {
@@ -104,10 +104,10 @@ let right: Box;
 function chosen(): byte { return 37; }
 function inspect(p: Box): void { poke($C000, p.cb()); }
 function main(): void { left.cb = &chosen; right.cb = &chosen; inspect(left); inspect(right); pokew(&left.cb, 0); poke($C000, right.cb()); }`,
-    prgBytes: 861,
-    programBytes: 859,
-    codeBytes: 847,
-    zeroPage: 8,
+    prgBytes: 804,
+    programBytes: 802,
+    codeBytes: 790,
+    zeroPage: 4,
     scratch: 0,
   },
   {

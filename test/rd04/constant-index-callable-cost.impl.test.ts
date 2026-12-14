@@ -59,7 +59,7 @@ function main(): void {
         codeBytes: code,
         zeroPage: resource("zeroPage"),
         scratch: resource("scratch"),
-      }).toEqual({ prgBytes: 778, programBytes: 776, codeBytes: 764, zeroPage: 6, scratch: 0 });
+      }).toEqual({ prgBytes: 721, programBytes: 719, codeBytes: 707, zeroPage: 2, scratch: 0 });
     });
   }, 120_000);
 });

@@ -133,7 +133,8 @@ export function selectRegisterForwarding(
   /** Word decimal results constructed directly in their final fixed-address destination. */
   readonly directBcdWrites: ReadonlyMap<string, MemoryWriteOperation>;
   /** Static place addresses consumed directly by one raw read or write. */
-  readonly staticRawAddresses: ReadonlySet<string>;
+  /** Fixed-address place results and the byte width of their sole raw consumer. */
+  readonly staticRawAddresses: ReadonlyMap<string, 1 | 2>;
   /** Ordinary loads whose byte is already in A from an adjacent raw read of the same home. */
   readonly forwardedPlaceLoads: ReadonlyMap<string, string>;
   /**
@@ -333,7 +334,7 @@ export function selectRegisterForwarding(
   const ordinalRawReads = new Map<string, { readonly base: number; readonly index: string }>();
   const ordinalRawWrites = new Map<string, { readonly base: number; readonly index: string }>();
   const directBcdWrites = new Map<string, MemoryWriteOperation>();
-  const staticRawAddresses = new Set<string>();
+  const staticRawAddresses = new Map<string, 1 | 2>();
   const forwardedPlaceLoads = new Map<string, string>();
   const forwardedStoreLoads = new Map<string, string>();
   const forwardedAggregateLoads = new Map<string, string>();
@@ -345,22 +346,33 @@ export function selectRegisterForwarding(
   for (const block of blocks) {
     for (let index = 0; index < block.operations.length; index += 1) {
       const producer = block.operations[index]!;
+      // A whole object, or one of its fields or constant-index elements, has an
+      // address fixed at link time when the root itself does. Lowering still
+      // checks the root kind and the packed offset before using that address.
       if (
         producer.kind === "place-address" &&
-        producer.place.path.length === 0 &&
+        producer.place.path.every(
+          (step) =>
+            step.kind === "field" || (step.kind === "index" && constantValue(step.value) !== null),
+        ) &&
         producer.place.rootType !== undefined &&
-        singleUseValues.has(producer.result) &&
-        block.operations.some(
-          (operation, candidateIndex) =>
-            candidateIndex > index &&
-            (operation.kind === "memory-read" || operation.kind === "memory-write") &&
-            operation.address === producer.result,
-        )
+        singleUseValues.has(producer.result)
       ) {
-        staticRawAddresses.add(producer.result);
+        const consumer = block.operations
+          .slice(index + 1)
+          .find(
+            (operation) =>
+              (operation.kind === "memory-read" || operation.kind === "memory-write") &&
+              operation.address === producer.result,
+          );
+        if (consumer?.kind === "memory-read" || consumer?.kind === "memory-write")
+          staticRawAddresses.set(producer.result, consumer.width);
+      }
+      if (producer.kind === "place-address" && staticRawAddresses.has(producer.result)) {
         const readIndex = nextMachineOperationIndex(block, index);
         const read = block.operations[readIndex];
         if (
+          producer.place.path.length === 0 &&
           read?.kind === "memory-read" &&
           read.address === producer.result &&
           read.width === 1 &&

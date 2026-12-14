@@ -9,7 +9,7 @@ import { lowerMemoryRead, lowerMemoryWrite } from "./lower-memory.js";
 import { advanceAggregateInductionAddress } from "./lower-induction.js";
 import { lowerAggregatePlaceCopy } from "./lower-aggregate-copy.js";
 import { lowerAggregate, lowerCapturedAggregatePlace } from "./lower-aggregate-build.js";
-import { fixedAggregateSource } from "./lower-aggregate-place.js";
+import { aggregateAddressPlan, fixedAggregateSource } from "./lower-aggregate-place.js";
 import type { MachineInstruction } from "./machine-types.js";
 import {
   lowerAggregateAddress,
@@ -1003,10 +1003,21 @@ export function lowerOperation(
         ),
       lowByteRequest: (source) => {
         const requestId = `${bindingIdentityKey(state.owner)}:temporary:word-read-low:${source.result}`;
-        if (declaredStorage(state.input, (id) => id === requestId) === undefined) {
-          throw loweringFailure("Word raw-memory read has no certified low-byte home", source.span);
-        }
-        return requestId;
+        if (declaredStorage(state.input, (id) => id === requestId) !== undefined) return requestId;
+        // The plan omits this home when the address is fixed at link time. A
+        // fixed address that still reaches the pointer path gets a temporary
+        // that lives only for this read's value.
+        return requestStorage(
+          state,
+          `word-read-low:${source.result}`,
+          "temporary",
+          1,
+          "ram",
+          source.span,
+          "Low byte retained while the high byte is read",
+          null,
+          source.result,
+        ).id;
       },
     });
     const retained = retainMachineValue(
@@ -1138,9 +1149,19 @@ export function lowerOperation(
       state.values.set(operation.result, captured.result);
       return captured.instructions;
     }
+    // Field offsets and constant indices add a fixed displacement to a root
+    // whose own address is fixed, so the element address is fixed too. Any
+    // runtime index, or a displacement past the object, keeps the pointer path.
+    const fixedPath =
+      operation.place.path.length === 0 ||
+      operation.place.rootType === undefined ||
+      state.staticRawAddresses?.has(operation.result) !== true
+        ? { staticOffset: 0, indices: [], fixedInBounds: operation.place.path.length === 0 }
+        : aggregateAddressPlan(operation.place, state, operation.span);
     if (
       state.staticRawAddresses?.has(operation.result) &&
-      operation.place.path.length === 0 &&
+      fixedPath.indices.length === 0 &&
+      fixedPath.fixedInBounds &&
       (operation.place.rootType?.kind === "array" ||
         operation.place.rootType?.kind === "struct" ||
         operation.place.rootType?.kind === "scalar") &&
@@ -1157,13 +1178,20 @@ export function lowerOperation(
       const aggregate =
         operation.place.rootType?.kind === "array" || operation.place.rootType?.kind === "struct";
       const placed = loweredPlace(operation.place, 2, false, state);
-      if (!(parameter === true && aggregate) && placed.kind === "storage") {
+      // A private home is addressed by request and offset, so every byte the
+      // raw access touches must lie inside it. A read or write that runs past
+      // the object is still legal raw memory access and keeps the pointer path.
+      const accessWidth = state.staticRawAddresses?.get(operation.result) ?? 2;
+      const insideHome =
+        operation.place.rootType !== undefined &&
+        fixedPath.staticOffset + accessWidth <= typeBytes(operation.place.rootType);
+      if (!(parameter === true && aggregate) && placed.kind === "storage" && insideHome) {
         state.values.set(
           operation.result,
           Object.freeze({
             kind: "static-address" as const,
             requestId: placed.requestId,
-            offset: placed.offset ?? 0,
+            offset: (placed.offset ?? 0) + fixedPath.staticOffset,
             bytes: 2 as const,
             signed: false as const,
           }),
@@ -1176,7 +1204,7 @@ export function lowerOperation(
           Object.freeze({
             kind: "static-address" as const,
             label: placed.label,
-            offset: placed.offset ?? 0,
+            offset: (placed.offset ?? 0) + fixedPath.staticOffset,
             bytes: 2,
             signed: false,
             ...(placed.zeroPage === true ? { zeroPage: true } : {}),
