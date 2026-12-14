@@ -10,7 +10,7 @@ import type { BindingId } from "../frontend/semantic-types.js";
 import type { FixedLoopFacts } from "../semantic/fixed-loop-facts.js";
 import { deriveFixedLoopFacts, fixedLoopValueBounds } from "../semantic/fixed-loop-facts.js";
 import { instructionAccessEnvelope } from "../machine/nmos6510-access.js";
-import { isTerminalSafetyStop } from "../machine/bounds-stop.js";
+import { isTerminalSafetyStop } from "../machine/safety-stop.js";
 import {
   bindingLabel,
   machineSuccessors as targets,

@@ -3,7 +3,7 @@ import type { BindingId, SemanticType } from "../frontend/semantic-types.js";
 import type { LoadOperation, SemanticFunction, SemanticOperation } from "../semantic/operations.js";
 import { valueDefinitions } from "../semantic/aggregate-place-proof.js";
 import { bindingLabel, BYTE_WINDOW_CHANGED as STATE } from "../machine/lower-control.js";
-import { boundsStopLoop } from "../machine/bounds-stop.js";
+import { boundsStopLoop } from "../machine/safety-stop.js";
 import { instructionAccessEnvelope } from "../machine/nmos6510-access.js";
 import { provedProducer } from "../machine/optimization-cleanup.js";
 import type { InstructionAccessEnvelope } from "../machine/nmos6510-access.js";

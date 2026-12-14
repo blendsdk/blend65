@@ -72,7 +72,7 @@ import { selectRetainedByteCapture } from "./lower-retained-byte.js";
 import { selectSwitchDispatch } from "./switch-dispatch.js";
 import { lowerCheckedDivision } from "./lower-checked-division.js";
 import { lowerBoundsGuards, ordinalBoundsForFunction } from "./lower-bounds.js";
-import { boundsStopLabels, lowerBoundsStop } from "./bounds-stop.js";
+import { boundsStopLabels, lowerSafetyStop } from "./safety-stop.js";
 import { lowerHeldRawRowBlock, lowerOrderedScreenFillBlock } from "./lower-ordered-screen-fill.js";
 import { lowerPointerScreenFillBlock } from "./lower-pointer-screen-fill.js";
 import { lowerAggregateReturn, lowerAggregateReturnLoop } from "./lower-aggregate-return.js";
@@ -1349,7 +1349,7 @@ export function lowerFunction(
     );
   appendMergeCopies(state, loweredBlocks, semanticExitLabels);
   if (boundsStopSource !== null) {
-    loweredBlocks.push(...lowerBoundsStop(input.profile.cpu, boundsStop, boundsStopSource));
+    loweredBlocks.push(...lowerSafetyStop(input.profile.cpu, boundsStop.entry, boundsStopSource));
   }
   helperUses.push(...state.helperUses.map((use) => Object.freeze({ ...use, caller: owner })));
   warnings.push(...state.warnings);

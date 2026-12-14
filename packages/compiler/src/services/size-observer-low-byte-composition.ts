@@ -10,7 +10,7 @@ import {
 import type { FixedLoopFacts } from "../semantic/fixed-loop-facts.js";
 import type { LoadOperation, SemanticFunction } from "../semantic/operations.js";
 import { C64_STARTUP_STATE_ID } from "../layout/startup.js";
-import { isTerminalSafetyStop } from "../machine/bounds-stop.js";
+import { isTerminalSafetyStop } from "../machine/safety-stop.js";
 import {
   byteContinuationQuery,
   BYTE_WINDOW_CHANGED as STATE,

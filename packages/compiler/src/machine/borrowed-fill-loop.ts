@@ -11,7 +11,7 @@ import type { StorageRequest } from "../storage/storage-types.js";
 import type { CpuFacts } from "../target/nmos6510.js";
 import { directCallSites } from "./call-site-facts.js";
 import { ascendingIndirectFillBlock } from "./lower-aggregate-fill.js";
-import { boundsStopLabels } from "./bounds-stop.js";
+import { boundsStopLabels } from "./safety-stop.js";
 import {
   machineCost,
   machineInstruction,

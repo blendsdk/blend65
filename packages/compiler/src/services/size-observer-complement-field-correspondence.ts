@@ -10,7 +10,7 @@ import {
 } from "../semantic/aggregate-place-proof.js";
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import { ordinalBoundsForFunction } from "../machine/lower-bounds.js";
-import { boundsStopLoop, isTerminalSafetyStop } from "../machine/bounds-stop.js";
+import { isTerminalSafetyStop, safetyStopLoop } from "../machine/safety-stop.js";
 import { operandAddress } from "../machine/nmos6510-access.js";
 import { validateByteWindowObservers } from "./size-observer-byte-windows.js";
 import { stateSafe } from "./size-observer-complement-field-state.js";
@@ -867,11 +867,11 @@ export function unchanged(
   const removedStops = new Set<string>();
   if (expandedReference) {
     for (const entry of before.blocks.values()) {
-      if (after.blocks.has(entry.label) || !isTerminalSafetyStop(before.blocks, entry)) continue;
-      const loop = boundsStopLoop(before.blocks, entry);
-      if (loop !== undefined && after.blocks.has(loop.label)) continue;
+      if (after.blocks.has(entry.label)) continue;
+      const loop = safetyStopLoop(before.blocks, entry);
+      if (loop === undefined || after.blocks.has(loop.label)) continue;
       removedStops.add(entry.label);
-      if (loop !== undefined) removedStops.add(loop.label);
+      removedStops.add(loop.label);
     }
   }
   const used = new Set<string>();

@@ -1,5 +1,9 @@
 import { bindingLabel, machineSuccessors as machineTargets } from "../machine/lower-control.js";
-import { boundsStopLoop, isBoundsStopBackEdge } from "../machine/bounds-stop.js";
+import {
+  isSafetyStopBackEdge,
+  isSafetyStopEntryLabel,
+  safetyStopLoop,
+} from "../machine/safety-stop.js";
 import { operandAddress } from "../machine/nmos6510-access.js";
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import type { BindingId } from "../frontend/semantic-types.js";
@@ -14,7 +18,7 @@ import type { SemanticFunction } from "../semantic/operations.js";
 import { isOriginalSharedByteReturn } from "./size-observer-original-returns.js";
 
 /**
- * Resolve free aliases and validated costed bridges. The bounds stop's
+ * Resolve free aliases and validated costed bridges. The safety stop's
  * self-jump executes forever, so it is an endpoint rather than a bridge.
  */
 function destination(
@@ -31,7 +35,7 @@ function destination(
     if (
       block.instructions.length !== 0 ||
       (term.kind !== "fallthrough" && (!bridges || term.kind !== "jump")) ||
-      (term.kind === "jump" && term.target === label && isBoundsStopBackEdge(actual, block))
+      (term.kind === "jump" && term.target === label && isSafetyStopBackEdge(actual, block))
     )
       return label;
     const next = actual.get(term.target);
@@ -267,11 +271,13 @@ export function body(view: Side, owner: BindingId, source?: SemanticFunction) {
   for (const block of symbolic.blocks) {
     const final = blocks.get(block.label);
     if (final?.origin === undefined || !Number.isSafeInteger(final.origin)) return null;
-    // Both edge comparisons use placed aliases. Verify the stop in each
-    // layout first so a retargeted JMP cannot change the expected endpoint.
-    const symbolicLoop = boundsStopLoop(originals, block);
-    if (symbolicLoop !== undefined && boundsStopLoop(blocks, final)?.label !== symbolicLoop.label)
-      return null;
+    // Both edge comparisons use placed aliases. Require the exact stop in
+    // each layout even if both layouts agree on a wrong jump target.
+    if (isSafetyStopEntryLabel(block.label)) {
+      const symbolicLoop = safetyStopLoop(originals, block);
+      if (symbolicLoop === undefined || safetyStopLoop(blocks, final)?.label !== symbolicLoop.label)
+        return null;
+    }
     const alias = destination(final.label, blocks);
     const sourceBlock = symbolic.observerBlocks?.find(([, labels]) =>
       labels.includes(block.label),

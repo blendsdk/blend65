@@ -64,7 +64,7 @@ function assertBehavior(
   expect(actual.stops, "The safety stop remains in its bounded observable loop").toEqual([
     safetyStop,
     safetyStop + 1,
-    safetyStop,
+    safetyStop + 1,
   ]);
   assertInterruptReturn(actual.irq, interrupted);
 }
@@ -88,7 +88,7 @@ function goodObservation(): Observation {
     status: 0x04,
     operands: [1, 1],
     protectedStore: 0xa5,
-    stops: [controlStop, controlStop + 1, controlStop],
+    stops: [controlStop, controlStop + 1, controlStop + 1],
     irq: {
       pc: controlInterrupt.pc,
       cpu: { ...controlInterrupt.cpu },
@@ -340,12 +340,13 @@ describe.sequential("independent runtime oracle integrity", () => {
       const origin = prg.readUInt16LE(0);
       const safetyStops = [...new Set(addresses.values())].filter((address) => {
         const offset = address - origin + 2;
+        const jumpAddress = address + 1;
         return (
           offset >= 2 &&
           prg[offset] === 0x78 &&
           prg[offset + 1] === 0x4c &&
-          prg[offset + 2] === (address & 0xff) &&
-          prg[offset + 3] === address >> 8
+          prg[offset + 2] === (jumpAddress & 0xff) &&
+          prg[offset + 3] === jumpAddress >> 8
         );
       });
       expect(safetyStops).toHaveLength(1);

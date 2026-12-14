@@ -8,6 +8,7 @@ import {
   typeBytes,
 } from "./lower-state.js";
 import { lowerOperation } from "./lower-operation.js";
+import { divisionStopLabel, lowerSafetyStop } from "./safety-stop.js";
 
 /** Split a selected divider call after its operand staging, before any division executes. */
 export function lowerCheckedDivision(
@@ -30,7 +31,7 @@ export function lowerCheckedDivision(
   if (callIndex < 0) throw loweringFailure("Checked divider has no call boundary", operation.span);
   const cpu = state.input.profile.cpu;
   const callLabel = `${entryLabel}.divide.${ordinal}.call`;
-  const stopLabel = `${entryLabel}.divide.${ordinal}.zero-stop`;
+  const stopLabel = divisionStopLabel(entryLabel, ordinal);
   const continuation = `${entryLabel}.divide.${ordinal}.continue`;
   const test = [...prefix, ...instructions.slice(0, callIndex)];
   test.push(
@@ -73,18 +74,7 @@ export function lowerCheckedDivision(
       instructions: Object.freeze(instructions.slice(callIndex)),
       terminator: Object.freeze({ kind: "fallthrough", target: continuation }),
     }),
-    Object.freeze({
-      label: stopLabel,
-      instructions: Object.freeze([
-        machineInstruction(cpu, "sei", "implied", null, [], operation.span),
-      ]),
-      terminator: Object.freeze({
-        kind: "jump",
-        opcode: "jmp",
-        target: stopLabel,
-        cost: machineCost(cpu, "jmp", "absolute"),
-      }),
-    }),
+    ...lowerSafetyStop(cpu, stopLabel, operation.span),
   ]);
   return Object.freeze({ blocks, continuation });
 }

@@ -1,7 +1,7 @@
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import { semanticTypesEqual } from "../frontend/semantic-type-relations.js";
 import { validByteComplementFacts } from "../machine/byte-value-availability.js";
-import { isTerminalSafetyStop } from "../machine/bounds-stop.js";
+import { isTerminalSafetyStop } from "../machine/safety-stop.js";
 import {
   bindingLabel,
   byteContinuationQuery,

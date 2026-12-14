@@ -230,13 +230,14 @@ describe.sequential("runtime arithmetic operations", () => {
       const stops = new Set<number>();
       for (const match of labels.matchAll(/^\s*\S+\s*=\s*\$([0-9a-f]{1,4})/gimu)) {
         const address = Number.parseInt(match[1]!, 16);
+        const jumpAddress = address + 1;
         if (
           address >= 0x0800 &&
           address <= 0xfffc &&
           memory[address - 0x0800] === 0x78 &&
           memory[address - 0x0800 + 1] === 0x4c &&
-          memory[address - 0x0800 + 2] === (address & 0xff) &&
-          memory[address - 0x0800 + 3] === address >> 8
+          memory[address - 0x0800 + 2] === (jumpAddress & 0xff) &&
+          memory[address - 0x0800 + 3] === jumpAddress >> 8
         ) {
           stops.add(address);
         }
@@ -253,7 +254,7 @@ describe.sequential("runtime arithmetic operations", () => {
         expect([...(await monitor.readMemory(0x0430, 0x0432))]).toEqual([1, 1, 1]);
         await resumeTo(monitor, stopAddress + 1);
         expect((await monitor.readCpuRegisters()).p & 0x04).toBe(0x04);
-        await resumeTo(monitor, stopAddress);
+        await resumeTo(monitor, stopAddress + 1);
         expect([...(await monitor.readMemory(0x0420, 0x0421))]).toEqual([165, 165]);
       } finally {
         await monitor.deleteCheckpoint(entryCheckpoint);
