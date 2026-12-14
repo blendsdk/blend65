@@ -30,9 +30,9 @@ describe("measured optimizer output identity", () => {
       "0dcf3b28e8c7733734358c463ac9cffa7583a0c3164ad023da53dfc19deca8ec",
     );
     const none = await buildProfileSource(source, PROFILE, "none");
-    expect(none.prg.length - 2, "saved none payload").toBe(2159);
+    expect(none.prg.length - 2, "saved none payload").toBe(2076);
     expect(digest(none.prg), "saved none PRG").toBe(
-      "f40c0fa82e77b7ab74fc932d8267d84934724851be65170c71282f757271f6e6",
+      "aab1ce9a1b4c75c533076246e93ee7a6ea6a4874aa0d5a8faf39aa872a2f62a0",
     );
   }, 180_000);
 
@@ -40,15 +40,15 @@ describe("measured optimizer output identity", () => {
     {
       label: "saved",
       sourceFile: "input-saved-caller.blend",
-      balancedBytes: 2159,
-      balancedSha256: "f40c0fa82e77b7ab74fc932d8267d84934724851be65170c71282f757271f6e6",
+      balancedBytes: 2076,
+      balancedSha256: "aab1ce9a1b4c75c533076246e93ee7a6ea6a4874aa0d5a8faf39aa872a2f62a0",
       speedBytes: 701,
     },
     {
       label: "acquisition",
       sourceFile: "input-caller.blend",
-      balancedBytes: 2386,
-      balancedSha256: "f1a80e5f9254604d27fcdedf81f0e43ab9995cf37e8c83d8fe91b04f633a84ba",
+      balancedBytes: 2303,
+      balancedSha256: "c065766bae3f6364a9efc56d179d30e490d59b7bb5cfad81b1256c4381495f80",
       speedBytes: 935,
     },
   ])(

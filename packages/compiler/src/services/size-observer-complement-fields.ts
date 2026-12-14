@@ -1,7 +1,6 @@
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import { semanticTypesEqual } from "../frontend/semantic-type-relations.js";
 import { validByteComplementFacts } from "../machine/byte-value-availability.js";
-import { isTerminalSafetyStop } from "../machine/safety-stop.js";
 import {
   bindingLabel,
   byteContinuationQuery,
@@ -11,6 +10,11 @@ import {
 import { instructionAccessEnvelope, operandAddress } from "../machine/nmos6510-access.js";
 import { nmosInstructionForm } from "../target/nmos6510.js";
 import { findNamedObjectBacking } from "./size-observer-backing.js";
+import {
+  borrowedFieldAccess,
+  observerContinuation as continuation,
+  stagesClosed,
+} from "./size-observer-borrowed-field.js";
 import type { SemanticType } from "../frontend/semantic-types.js";
 import type { MachineFunction, MachineFunctionSourceFacts } from "../machine/machine-types.js";
 import type { ObjectRoot } from "./size-observer-backing.js";
@@ -62,19 +66,6 @@ function field(
     type = member.type;
   }
   return type.kind === "scalar" && type.name === "byte" ? offset : null;
-}
-
-/** A generated terminal halt has no register consumer or ordinary return ABI. No target code is changed. */
-function continuation(pair: Body) {
-  const blocks = new Map(
-    pair.actual.blocks.map((block) => [
-      block.label,
-      isTerminalSafetyStop(pair.blocks, block)
-        ? { ...block, terminator: { kind: "return" as const } }
-        : block,
-    ]),
-  );
-  return byteContinuationQuery(blocks);
 }
 
 /** Check the small actual caller suffix, then hand remaining A/N/Z differences to each callee entry. */
@@ -324,29 +315,16 @@ export function validateFieldComplements(
     (pointer.offset ?? 0) !== 0
   )
     return "Original entry pointer or inverse template disagrees";
-  // Zero displacement copies the pointer; nonzero displacement closes the exact carry chain.
-  const prefix = localBefore.slice(load.index - (offset === 0 ? 5 : 8), load.index);
-  const copied =
-    offset === 0 &&
-    prefix.length === 5 &&
-    storage(prefix[0], "lda", param.declared.id) &&
-    storage(prefix[1], "sta", pointer.requestId) &&
-    storage(prefix[2], "lda", param.declared.id, 1) &&
-    storage(prefix[3], "sta", pointer.requestId, 1) &&
-    immediate(prefix[4], "ldy", 0);
-  const added =
-    offset !== 0 &&
-    prefix.length === 8 &&
-    immediate(prefix[0], "ldy", 0) &&
-    storage(prefix[1], "lda", param.declared.id) &&
-    prefix[2]?.source.opcode === "clc" &&
-    immediate(prefix[3], "adc", offset) &&
-    storage(prefix[4], "sta", pointer.requestId) &&
-    prefix[5]?.source.opcode === "tya" &&
-    storage(prefix[6], "adc", param.declared.id, 1) &&
-    storage(prefix[7], "sta", pointer.requestId, 1);
+  // The staged base and Y selection must serve this read alone to be removable with it.
+  const access = borrowedFieldAccess(
+    input.checked.profile.cpu,
+    before,
+    load,
+    param.declared.id,
+    offset,
+  );
   if (
-    !(copied || added) ||
+    access === null ||
     !direct(after, fixed, "lda", rootAfter.range.start + offset, input) ||
     !immediate(localBefore[load.index + 1], "eor", 255) ||
     !immediate(localAfter[fixed.index + 1], "eor", 255) ||
@@ -356,12 +334,9 @@ export function validateFieldComplements(
     return "Original entry pointer or inverse template disagrees";
   const invBefore = localBefore[load.index + 2]!,
     invAfter = localAfter[fixed.index + 2]!;
-  for (const item of prefix) removed.add(item.key);
+  for (const item of [...access.stage, ...access.select]) removed.add(item.key);
   replacements.set(load.key, fixed.key);
-  if (
-    !pointerDead(before, pointer.requestId, load) ||
-    !pointerDead(after, pointer.requestId, fixed)
-  )
+  if (!pointerDead(after, pointer.requestId, [fixed]))
     return "Original removed pointer state can reach a later read";
   const changed = BYTE_WINDOW_CHANGED.y | BYTE_WINDOW_CHANGED.c | BYTE_WINDOW_CHANGED.v;
   const composed = effects.lowByteComposition?.functions.get(source);
@@ -405,6 +380,8 @@ export function validateFieldComplements(
   if (typeof changes === "string") return changes;
   for (const key of changes.removed) removed.add(key);
   for (const [from, to] of changes.replacements) replacements.set(from, to);
+  if (!stagesClosed(before, [access, ...changes.stages], replacements))
+    return "Original removed pointer state can reach a later read";
   watchesBefore.push(...changes.watchesBefore);
   if (!writes(input, before, watchesBefore))
     return "Original reference field or private write disagrees";
@@ -640,6 +617,8 @@ export function validateFieldComplements(
         return "Original caller occurrence is multiply accounted";
       callerReplacements.set(from, to);
     }
+    if (!stagesClosed(oldCaller, changes.stages, callerReplacements))
+      return "Original retained field address disagrees";
     if (!writes(input, oldCaller, [...watched, ...changes.watchesBefore]))
       return "Original caller private writes disagree";
     const callerRedirected = new Map<string, string>(),

@@ -1,5 +1,6 @@
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import type { SemanticOperation } from "../semantic/operations.js";
+import type { SourceSpan } from "../project/types.js";
 import type { FixedLoopFacts } from "../semantic/fixed-loop-facts.js";
 import { declaredStorage } from "../storage/selection.js";
 import { potentialValueInputs } from "../semantic/value-lifetimes.js";
@@ -57,6 +58,28 @@ export function bodyValuesStayLocal(loop: FixedLoopFacts, values: ReadonlySet<st
       return false;
   }
   return true;
+}
+
+/**
+ * Select one byte of a field through its staged pointer: load Y with the
+ * field's displacement for the first byte, then step it for each later byte.
+ */
+function selectFieldByte(
+  displacement: number,
+  offset: number,
+  state: FunctionLoweringState,
+  source: SourceSpan,
+): MachineInstruction {
+  return offset === 0
+    ? machineInstruction(
+        state.input.profile.cpu,
+        "ldy",
+        "immediate",
+        Object.freeze({ kind: "immediate", value: displacement }),
+        [],
+        source,
+      )
+    : machineInstruction(state.input.profile.cpu, "iny", "implied", null, [], source);
 }
 
 /** Load one packed indexed place now, preserving source read order in an SFA value. */
@@ -173,19 +196,8 @@ export function lowerAggregateLoad(
         });
   const instructions = [...address.instructions];
   for (let offset = 0; offset < bytes; offset += 1) {
-    // A short borrowed-field construction may already establish this exact Y.
-    // No instruction intervenes before the read, so reloading zero is redundant.
-    if (address.zeroIndexInY !== true || offset !== 0 || address.displacement !== 0)
-      instructions.push(
-        machineInstruction(
-          state.input.profile.cpu,
-          "ldy",
-          "immediate",
-          Object.freeze({ kind: "immediate", value: address.displacement + offset }),
-          [],
-          operation.span,
-        ),
-      );
+    // Nothing between the bytes changes Y, so each later byte only steps it.
+    instructions.push(selectFieldByte(address.displacement, offset, state, operation.span));
     const access = machineInstruction(
       state.input.profile.cpu,
       "lda",
@@ -328,18 +340,9 @@ export function lowerAggregateStore(
   const address = lowerAggregateAddress(operation.place, state, operation.span, null, bytes);
   instructions.push(...address.instructions);
   for (let offset = 0; offset < bytes; offset += 1) {
-    // Value loading below writes A only; this construction-owned Y remains zero.
-    if (address.zeroIndexInY !== true || offset !== 0 || address.displacement !== 0)
-      instructions.push(
-        machineInstruction(
-          state.input.profile.cpu,
-          "ldy",
-          "immediate",
-          Object.freeze({ kind: "immediate", value: address.displacement + offset }),
-          [],
-          operation.span,
-        ),
-      );
+    // Loading the stored value below writes only A, so Y still selects the
+    // previous byte and each later byte only steps it.
+    instructions.push(selectFieldByte(address.displacement, offset, state, operation.span));
     if (adjacentRead !== null && offset === 0) {
       instructions.push(adjacentRead.instruction);
       delete state.adjacentByteRead;

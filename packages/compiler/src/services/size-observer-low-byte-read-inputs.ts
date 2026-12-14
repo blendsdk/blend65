@@ -16,6 +16,7 @@ import { bindingLabel } from "../machine/lower-control.js";
 import { instructionAccessEnvelope } from "../machine/nmos6510-access.js";
 import type { MachineFunctionSourceFacts } from "../machine/machine-types.js";
 import type { StorageRange } from "../storage/storage-types.js";
+import { borrowedFieldAccess } from "./size-observer-borrowed-field.js";
 import { body, immediate, request, storage } from "./size-observer-complement-field-layout.js";
 import type { Body, Item } from "./size-observer-complement-field-layout.js";
 import { findNamedObjectBacking } from "./size-observer-backing.js";
@@ -540,10 +541,7 @@ function typedReadInputs(
       } else return "Typed pointer path is outside the byte-access class";
     }
     const prefix = pair.items.filter(
-      (old) =>
-        old.block === item.block &&
-        old.index >= item.index - (indexValue === undefined && offset === 0 ? 5 : 8) &&
-        old.index < item.index,
+      (old) => old.block === item.block && old.index >= item.index - 8 && old.index < item.index,
     );
     let maximum = 0n;
     if (indexValue !== undefined) {
@@ -577,32 +575,27 @@ function typedReadInputs(
         !immediate(prefix[7], "ldy", 0)
       )
         return `Typed indexed pointer arithmetic is unproved at ${operation.span.start} (maximum ${maximum}; prefix ${prefix.length})`;
-    } else if (offset === 0) {
-      if (
-        prefix.length !== 5 ||
-        !storage(prefix[0], "lda", formal.id) ||
-        !storage(prefix[1], "sta", pointer) ||
-        !storage(prefix[2], "lda", formal.id, 1) ||
-        !storage(prefix[3], "sta", pointer, 1) ||
-        !immediate(prefix[4], "ldy", 0)
-      )
-        return "Typed base pointer copy is unproved";
-    } else if (
-      prefix.length !== 8 ||
-      !immediate(prefix[0], "ldy", 0) ||
-      !storage(prefix[1], "lda", formal.id) ||
-      prefix[2]?.source.opcode !== "clc" ||
-      !immediate(prefix[3], "adc", offset) ||
-      !storage(prefix[4], "sta", pointer) ||
-      prefix[5]?.source.opcode !== "tya" ||
-      !storage(prefix[6], "adc", formal.id, 1) ||
-      !storage(prefix[7], "sta", pointer, 1)
+    }
+    // A field read keeps the staged page in the pointer and its low offset in Y;
+    // the bus envelope must see both, including any page-crossing dummy read.
+    const field =
+      indexValue === undefined
+        ? borrowedFieldAccess(input.checked.profile.cpu, pair, item, formal.id, offset)
+        : null;
+    if (indexValue === undefined && field === null)
+      return offset === 0
+        ? "Typed base pointer copy is unproved"
+        : "Typed field pointer addition is unproved";
+    if (
+      (indexValue !== undefined && !contiguous(prefix)) ||
+      root.start + offset + Number(maximum) > root.end
     )
-      return "Typed field pointer addition is unproved";
-    if (!contiguous(prefix) || root.start + offset + Number(maximum) > root.end)
       return "Typed pointer domain is not contained in its object";
-    const index = { start: 0, end: 0 },
-      pointees = [{ start: root.start + offset, end: root.start + offset + Number(maximum) }];
+    const index = field === null ? { start: 0, end: 0 } : { start: field.y, end: field.y },
+      pointees =
+        field === null
+          ? [{ start: root.start + offset, end: root.start + offset + Number(maximum) }]
+          : [{ start: root.start + field.displacement, end: root.start + field.displacement }];
     const envelope = instructionAccessEnvelope({
       ...accessInput(input, pair, item),
       index,

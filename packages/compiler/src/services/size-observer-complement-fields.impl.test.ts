@@ -206,15 +206,12 @@ describe("final Original-field complement observers", () => {
     const after = input.candidate.shared.layout.program.functions.find(
       (fn) => fn.id === selected.id,
     )!;
-    expect(before.blocks[0]!.instructions.slice(0, 11).map(({ opcode }) => opcode)).toEqual([
-      "ldy",
+    expect(before.blocks[0]!.instructions.slice(0, 8).map(({ opcode }) => opcode)).toEqual([
       "lda",
-      "clc",
-      "adc",
       "sta",
-      "tya",
-      "adc",
+      "lda",
       "sta",
+      "ldy",
       "lda",
       "eor",
       "sta",

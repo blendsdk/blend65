@@ -1352,7 +1352,8 @@ describe("packed aggregate addressing", () => {
           ? [operand.value]
           : [],
       ),
-    ).toEqual([1, 2]);
+    ).toEqual([1]);
+    expect(instructions.filter(({ opcode }) => opcode === "iny")).toHaveLength(1);
     expect(
       instructions.filter(({ opcode, mode }) => opcode === "sta" && mode === "indirect-indexed-y"),
     ).toHaveLength(2);

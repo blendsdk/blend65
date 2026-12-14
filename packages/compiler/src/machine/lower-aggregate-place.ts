@@ -190,8 +190,6 @@ export function lowerAggregateAddress(
   readonly instructions: readonly MachineInstruction[];
   readonly pointer: Extract<LoweredValue, { readonly kind: "storage" }>;
   readonly displacement: number;
-  /** This construction itself leaves Y=0 for its immediate zero-displacement byte access. */
-  readonly zeroIndexInY?: true;
 } {
   const plan = aggregateAddressPlan(place, state, source);
   const returnedRoot =
@@ -214,9 +212,34 @@ export function lowerAggregateAddress(
       displacement: plan.staticOffset,
     });
   }
+  // A borrowed object is ordinary storage: the language forbids placing objects
+  // over device registers. An NMOS `(zp),Y` read or write that crosses a page
+  // performs its extra dummy read inside the base address's own page, so it can
+  // only touch ordinary memory. The base can therefore be staged once, with
+  // whole pages of a constant offset added, and every constant field selected
+  // with Y. Only plain field reads and writes publish that pointer for reuse;
+  // copies and fills that later move the pointer keep their own requests.
+  const borrowedBase =
+    !returnedRoot &&
+    (place.rootType?.kind === "array" || place.rootType?.kind === "struct") &&
+    root.kind === "storage" &&
+    root.requestId.includes(":parameter:");
+  const fieldLow = plan.staticOffset & 0xff;
+  const fieldPage = plan.staticOffset - fieldLow;
+  const borrowedField =
+    borrowedBase &&
+    retainedId === null &&
+    accessBytes > 0 &&
+    plan.indices.length === 0 &&
+    plan.staticOffset >= 0 &&
+    fieldLow + accessBytes <= 0x100;
   const cache =
-    retainedId === null ? reusableAggregateAddressCache(place, plan, accessBytes, state) : null;
-  const displacement = cache === null ? 0 : plan.staticOffset;
+    retainedId !== null
+      ? null
+      : borrowedField
+        ? createAggregateAddressCache(bindingIdentityKey(place.root), [], fieldPage)
+        : reusableAggregateAddressCache(place, plan, accessBytes, state);
+  const displacement = cache === null ? 0 : borrowedField ? fieldLow : plan.staticOffset;
   const pointerRequest = requestStorage(
     state,
     retainedId === null ? "aggregate-address" : `aggregate-address:${retainedId}`,
@@ -243,15 +266,8 @@ export function lowerAggregateAddress(
     ((place.rootType?.kind === "array" || place.rootType?.kind === "struct") &&
       root.kind === "storage" &&
       root.requestId.includes(":parameter:"));
-  const addressStaticOffset = cache === null ? plan.staticOffset : 0;
+  const addressStaticOffset = cache === null ? plan.staticOffset : borrowedField ? fieldPage : 0;
   const instructions: MachineInstruction[] = [];
-  const zeroIndexInY =
-    parameterRoot &&
-    retainedId === null &&
-    accessBytes === 1 &&
-    plan.indices.length === 0 &&
-    addressStaticOffset > 0 &&
-    addressStaticOffset <= 0xff;
   const term = plan.indices.length === 1 ? plan.indices[0]! : null;
   const ordinal = term === null ? undefined : state.values.get(term.value);
   const ordinalMaximum = term === null ? undefined : state.ordinalBounds?.get(term.value);
@@ -362,20 +378,26 @@ export function lowerAggregateAddress(
         loadA(root, 1, state, source),
         storeA(pointer, 1, state, source),
       );
+    } else if ((addressStaticOffset & 0xff) === 0) {
+      // Whole pages change only the high byte: copy the low byte unchanged.
+      instructions.push(
+        loadA(root, 0, state, source),
+        storeA(pointer, 0, state, source),
+        loadA(root, 1, state, source),
+        machineInstruction(state.input.profile.cpu, "clc", "implied", null, [], source),
+        machineInstruction(
+          state.input.profile.cpu,
+          "adc",
+          "immediate",
+          Object.freeze({ kind: "immediate", value: (addressStaticOffset >> 8) & 0xff }),
+          [],
+          source,
+        ),
+        storeA(pointer, 1, state, source),
+      );
     } else {
       // Add while loading the borrowed base, without first copying and reloading
-      // the pair. Carry still joins both bytes before the unchanged final access.
-      if (zeroIndexInY)
-        instructions.push(
-          machineInstruction(
-            state.input.profile.cpu,
-            "ldy",
-            "immediate",
-            Object.freeze({ kind: "immediate", value: 0 }),
-            [],
-            source,
-          ),
-        );
+      // the pair. Carry joins both bytes before the final access.
       instructions.push(
         loadA(root, 0, state, source),
         machineInstruction(state.input.profile.cpu, "clc", "implied", null, [], source),
@@ -388,16 +410,12 @@ export function lowerAggregateAddress(
           source,
         ),
         storeA(pointer, 0, state, source),
-        zeroIndexInY
-          ? machineInstruction(state.input.profile.cpu, "tya", "implied", null, [], source)
-          : loadA(root, 1, state, source),
+        loadA(root, 1, state, source),
         machineInstruction(
           state.input.profile.cpu,
           "adc",
-          zeroIndexInY ? modeForValue(root, 1) : "immediate",
-          zeroIndexInY
-            ? operandForValue(root, 1)
-            : Object.freeze({ kind: "immediate", value: (addressStaticOffset >> 8) & 0xff }),
+          "immediate",
+          Object.freeze({ kind: "immediate", value: (addressStaticOffset >> 8) & 0xff }),
           [],
           source,
         ),
@@ -469,6 +487,5 @@ export function lowerAggregateAddress(
     instructions: Object.freeze(instructions),
     pointer,
     displacement,
-    ...(zeroIndexInY ? { zeroIndexInY: true as const } : {}),
   });
 }

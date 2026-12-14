@@ -95,7 +95,11 @@ export function isLoweringFailure(error: unknown): error is LoweringFailure {
 /** Keep existing scalar-width and label entries with their common value/control owner. */
 export { typeBytes, bindingLabel, isSignedType } from "./lower-control.js";
 
-/** Build one canonical aggregate-address fact shared by local and loop-carried reuse. */
+/**
+ * Build one canonical aggregate-address fact shared by local and loop-carried reuse.
+ * `page` is a whole-page displacement already added into the pointer; two facts
+ * for the same root and indices but different pages name different pointers.
+ */
 export function createAggregateAddressCache(
   rootBindingKey: string,
   indices: readonly {
@@ -104,9 +108,10 @@ export function createAggregateAddressCache(
     readonly signed: boolean;
     readonly stride: number;
   }[],
+  page = 0,
 ): AggregateAddressCache {
   return Object.freeze({
-    key: JSON.stringify({ root: rootBindingKey, indices }),
+    key: JSON.stringify({ root: rootBindingKey, indices, page }),
     rootBindingKey,
     indexRequestIds: Object.freeze(indices.map(({ requestId }) => requestId)),
   });

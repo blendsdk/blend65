@@ -89,59 +89,45 @@ function lowerField(offset: number, indexed = false) {
 }
 
 describe("borrowed fixed-offset address formation", () => {
-  it.each([1, 255])(
-    "uses the required zero index to add short offset %i before access",
-    (offset) => {
-      const { parameter, pointer, instructions } = lowerField(offset);
-      expect(instructions.slice(0, 8).map(({ opcode }) => opcode)).toEqual([
-        "ldy",
-        "lda",
-        "clc",
-        "adc",
-        "sta",
-        "tya",
-        "adc",
-        "sta",
-      ]);
-      expect(instructions[1]!.operand).toMatchObject({
-        kind: "storage",
-        requestId: parameter,
-        offset: 0,
-      });
-      expect(instructions[6]!.operand).toMatchObject({
-        kind: "storage",
-        requestId: parameter,
-        offset: 1,
-      });
-      expect(instructions[3]!.operand).toEqual({ kind: "immediate", value: offset });
-      expect(instructions[0]!.operand).toEqual({ kind: "immediate", value: 0 });
-      expect(instructions.filter(({ opcode }) => opcode === "clc")).toHaveLength(1);
-      expect(
-        instructions.filter(({ opcode }) => opcode === "sta").map(({ operand }) => operand),
-      ).toEqual([
-        { kind: "storage", requestId: pointer, offset: 0 },
-        { kind: "storage", requestId: pointer, offset: 1 },
-      ]);
-      expect(instructions.filter(({ mode }) => mode === "indirect-indexed-y")).toHaveLength(1);
-      expect(instructions.filter(({ opcode }) => opcode === "ldy")).toHaveLength(1);
-    },
-  );
+  it.each([1, 255])("stages the base unchanged and selects short offset %i with Y", (offset) => {
+    const { parameter, pointer, instructions } = lowerField(offset);
+    expect(instructions.map(({ opcode }) => opcode)).toEqual([
+      "lda",
+      "sta",
+      "lda",
+      "sta",
+      "ldy",
+      "lda",
+    ]);
+    expect(instructions[0]!.operand).toMatchObject({ requestId: parameter, offset: 0 });
+    expect(instructions[2]!.operand).toMatchObject({ requestId: parameter, offset: 1 });
+    expect(
+      instructions.filter(({ opcode }) => opcode === "sta").map(({ operand }) => operand),
+    ).toEqual([
+      { kind: "storage", requestId: pointer, offset: 0 },
+      { kind: "storage", requestId: pointer, offset: 1 },
+    ]);
+    expect(instructions[4]!.operand).toEqual({ kind: "immediate", value: offset });
+    expect(instructions[5]).toMatchObject({ mode: "indirect-indexed-y" });
+  });
 
-  it("keeps both immediate addend bytes for a high fixed offset", () => {
-    const { parameter, instructions } = lowerField(257);
-    expect(instructions.slice(0, 8).map(({ opcode }) => opcode)).toEqual([
+  it("adds only the whole-page part of a high fixed offset and selects the rest with Y", () => {
+    const { parameter, pointer, instructions } = lowerField(257);
+    expect(instructions.map(({ opcode }) => opcode)).toEqual([
+      "lda",
+      "sta",
       "lda",
       "clc",
       "adc",
       "sta",
-      "lda",
-      "adc",
-      "sta",
       "ldy",
+      "lda",
     ]);
-    expect(instructions[4]!.operand).toMatchObject({ requestId: parameter, offset: 1 });
-    expect(instructions[2]!.operand).toEqual({ kind: "immediate", value: 1 });
-    expect(instructions[5]!.operand).toEqual({ kind: "immediate", value: 1 });
+    expect(instructions[1]!.operand).toEqual({ kind: "storage", requestId: pointer, offset: 0 });
+    expect(instructions[2]!.operand).toMatchObject({ requestId: parameter, offset: 1 });
+    expect(instructions[4]!.operand).toEqual({ kind: "immediate", value: 1 });
+    expect(instructions[5]!.operand).toEqual({ kind: "storage", requestId: pointer, offset: 1 });
+    expect(instructions[6]!.operand).toEqual({ kind: "immediate", value: 1 });
   });
 
   it("preserves the zero-offset copy without inserting arithmetic", () => {

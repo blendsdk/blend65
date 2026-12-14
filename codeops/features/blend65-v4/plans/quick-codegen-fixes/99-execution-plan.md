@@ -2,7 +2,7 @@
 
 > **Type**: Task (lightweight) · **Feature**: blend65-v4 · **CodeOps Artifact Schema**: 1
 > **Implements**: blend65-v4/T-337, blend65-v4/T-338, blend65-v4/T-339
-> **Progress**: 2/6 tasks (33%)
+> **Progress**: 4/6 tasks (67%)
 > **Reasoning**: high — storage lifetimes and NMOS bus effects need exact proofs.
 > **Baseline**: `86f70885`
 
@@ -49,8 +49,8 @@ No new subsystem, pass or dependency.
 
 - [x] T-337.1 Independent spec oracle `test/rd04/constant-element-address.spec.test.ts`; record RED. ✅ (completed: 2026-12-14 17:15)
 - [x] T-337.2 Lower constant-path addresses of fixed objects as static addresses; GREEN, reviews, affected gate, Slither remeasure, commit. ✅ (completed: 2026-12-14 17:15)
-- [ ] T-338.1 Independent spec oracle `test/rd05/borrowed-field-offset.spec.test.ts` and the exact fixed-offset amendment; record RED.
-- [ ] T-338.2 Y-offset borrowed fields with one staged pointer; GREEN, reviews, affected gate, Slither remeasure, commit.
+- [x] T-338.1 Independent spec oracle `test/rd05/borrowed-field-offset.spec.test.ts` and the exact fixed-offset amendment; record RED. ✅ (completed: 2026-12-14 20:49)
+- [x] T-338.2 Y-offset borrowed fields with one staged pointer; GREEN, reviews, affected gate, Slither remeasure, commit. ✅ (completed: 2026-12-14 20:49)
 - [ ] T-339.1 Spec oracle for overlaid temporaries; record RED.
 - [ ] T-339.2 Value lifetimes for result and scratch temporaries; GREEN, SFA review, affected gate, Slither remeasure, commit.
 - [ ] Verify each task with `yarn typecheck` and `yarn test:changed` including its new spec files and an affected serial VICE case.
@@ -93,3 +93,48 @@ compiler package 5,141 passed, 2 skipped; 93 affected root files: fast 124,
 integration 1,369, serial VICE 1,012, all passing. Two implementation
 cost-locks were updated to the smaller exact outputs (57 bytes, 4 ZP bytes
 less each). Residual: none for this path.
+
+## T-338 result (2026-12-14)
+
+A constant field of a borrowed object now stages the base pointer once, adds
+only whole pages of the offset to the high byte, and selects each byte with
+`LDY #k`/`INY`/`DEY` and `(zp),Y`. Later fields reuse the staged pointer, also
+across blocks, until a call or another write to it. Specification 4.0 §11 §2.3
+keeps objects out of MMIO, so the NMOS page-cross dummy read stays in the
+object's own pages (machine-code audit: confirmed for the selected profile).
+
+The size-mode proofs matched the old per-read pointer rebuild. One shared
+recogniser (`services/size-observer-borrowed-field.ts`) replaces three copies:
+a per-byte reaching-definition analysis over the placed blocks proves the read
+address, and a stage is removed only when every consumer it may reach is a
+replaced read and the A/N/Z/C/V it leaves are dead. Three correctness-review
+rounds closed RV-001 (aliases, indirect stores), RV-002 (per-byte reach,
+possible versus certain writes, indexed forms), RV-003 (envelope Y and page)
+and RV-004 (fixture types); each protection has a mutation-checked negative.
+
+| Unchanged Slither witness | `none` | `size` |
+|---|---:|---:|
+| PRG bytes | 3,548 → 3,262 | 3,308 → 3,022 |
+| Function code | 2,857 → 2,571 | 2,597 → 2,311 |
+
+Other exact outputs shrank and were re-pinned: four implementation cost
+locks (2–4 bytes each), `optimizer-exact-output` `none`/`balanced` payloads
+(2,159 → 2,076, 2,386 → 2,303; `size` and `speed` unchanged), and the frozen
+`test/m1/pipeline.spec.test.ts` sprite padding (2,938 → 2,948, because code
+before the sprite shrank by 10 bytes; user permission to amend frozen tests).
+New execution witness `test/rd05/borrowed-word-field-pages.impl.test.ts`:
+word fields at offsets 255/256/257 across pages, `none` and `size`, VICE.
+
+Open, owned elsewhere: MC-001 (redundant Y selection, 20 bytes in Slither) is
+a carried finding of the optimizer-foundation phase of the Slither recovery
+plan; `test/rd05/borrowed-field-values.spec.test.ts` (value handling) stays
+uncommitted until the values phase.
+
+T-338 final gate (2026-12-14): serial VICE over 133 affected files (every root
+test with a borrowed aggregate parameter, the standard-library input tests and
+both new field witnesses): 1,877 passed, 4 skipped by the `RD07_VICE` gate (then
+run explicitly: 4/4). The only failure was the frozen saved-data pin in
+`canonical-fixed-object-abi-fallback.spec.test.ts` (2,159 → 2,076 bytes, new
+SHA-256 `aab1ce9a…`); that amendment and `m1/pipeline.spec.test.ts` sprite
+padding 2,938 → 2,948 were approved by the user for these exact values.
+Slither VICE replay matches the expert reference in `none` and `size`.

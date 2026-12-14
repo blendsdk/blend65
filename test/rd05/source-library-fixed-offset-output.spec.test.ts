@@ -126,7 +126,7 @@ function decode(bytes: readonly number[]): Instruction[] {
 
 describe("opaque borrowed aggregate fixed field offset output", () => {
   for (const { profile, offset } of CASES)
-    it(`${profile}: offset ${offset} forms the full effective pointer once before its only byte read`, async () => {
+    it(`${profile}: offset ${offset} stages the base plus whole pages and selects the byte with Y`, async () => {
       const source = library(offset);
       await withLibraryBuild(GAME, source, profile, async (artifacts) => {
         expectLibraryAccounting(artifacts);
@@ -143,84 +143,48 @@ describe("opaque borrowed aggregate fixed field offset output", () => {
         const pointer = read[0]!.operand!;
         expect(pointer).toBeGreaterThanOrEqual(2);
         expect(pointer).toBeLessThanOrEqual(0xfe);
-        const short = offset >= 1 && offset <= 255;
-        if (short) {
-          expect(
-            bytes.slice(0, 2),
-            "Y=0 supplies a carry-preserving zero for the high-byte addition",
-          ).toEqual([0xa0, 0]);
-          expect(
-            bytes.slice(-3),
-            "The full effective pointer precedes the sole read and RTS",
-          ).toEqual([0xb1, pointer, 0x60]);
-        } else {
-          expect(bytes.slice(-5), "Effective address is complete before Y=0, read and RTS").toEqual(
-            [0xa0, 0, 0xb1, pointer, 0x60],
-          );
-        }
+        expect(
+          bytes.slice(-5),
+          "Y selects the low displacement before the sole read and RTS",
+        ).toEqual([0xa0, offset & 0xff, 0xb1, pointer, 0x60]);
         const low = [0xad, home & 0xff, home >>> 8];
         const high = [0xad, (home + 1) & 0xff, (home + 1) >>> 8];
-        const expected =
-          offset === 0
-            ? [...low, 0x85, pointer, ...high, 0x85, pointer + 1, 0xa0, 0, 0xb1, pointer, 0x60]
-            : short
-              ? [
-                  0xa0,
-                  0,
-                  ...low,
-                  0x18,
-                  0x69,
-                  offset,
-                  0x85,
-                  pointer,
-                  0x98,
-                  0x6d,
-                  (home + 1) & 0xff,
-                  (home + 1) >>> 8,
-                  0x85,
-                  pointer + 1,
-                  0xb1,
-                  pointer,
-                  0x60,
-                ]
-              : [
-                  ...low,
-                  0x18,
-                  0x69,
-                  offset & 0xff,
-                  0x85,
-                  pointer,
-                  ...high,
-                  0x69,
-                  offset >>> 8,
-                  0x85,
-                  pointer + 1,
-                  0xa0,
-                  0,
-                  0xb1,
-                  pointer,
-                  0x60,
-                ];
+        const expected = [
+          ...low,
+          0x85,
+          pointer,
+          ...high,
+          ...(offset >= 256 ? [0x18, 0x69, offset >>> 8] : []),
+          0x85,
+          pointer + 1,
+          0xa0,
+          offset & 0xff,
+          0xb1,
+          pointer,
+          0x60,
+        ];
 
         // Complete branch-free leaf costs include pointer formation and RTS. Caller setup,
         // object initialization, startup and every other byte remain charged separately above.
-        // Y=0 prevents an indexed-load page-cross dummy read of intermediate MMIO.
+        // Ordinary objects cannot occupy MMIO. The indexed dummy read stays in the
+        // staged base page; an actual page crossing adds one cycle to the load.
         expect
           .soft(bytes.length, "All leaf instructions, with no omitted address setup")
-          .toBeLessThanOrEqual(offset === 0 ? 15 : short ? 19 : 20);
+          .toBeLessThanOrEqual(offset < 256 ? 15 : 18);
         expect
           .soft(cycles, "All nominal NMOS leaf cycles, including return")
-          .toBeLessThanOrEqual(offset === 0 ? 27 : 33);
+          .toBeLessThanOrEqual(offset < 256 ? 27 : 31);
         expect
-          .soft(bytes, "Combine original low/high loads with the complete constant displacement")
+          .soft(
+            bytes,
+            "Stage original low/high bytes, add whole pages only, and index the low offset",
+          )
           .toEqual(expected);
         expect(
           instructions.filter(({ opcode, operand }) => opcode === 0xad && operand === home),
         ).toHaveLength(1);
         expect(
-          instructions.filter(
-            ({ opcode, operand }) => opcode === (short ? 0x6d : 0xad) && operand === home + 1,
-          ),
+          instructions.filter(({ opcode, operand }) => opcode === 0xad && operand === home + 1),
         ).toHaveLength(1);
         expect(
           instructions.filter(

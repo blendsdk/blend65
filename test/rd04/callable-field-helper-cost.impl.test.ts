@@ -57,7 +57,7 @@ function main(): void { prepare(); poke($C000, invoke(box)); }`;
         codeBytes: code,
         zeroPage: resource("zeroPage"),
         scratch: resource("scratch"),
-      }).toEqual({ prgBytes: 705, programBytes: 703, codeBytes: 691, zeroPage: 2, scratch: 0 });
+      }).toEqual({ prgBytes: 703, programBytes: 701, codeBytes: 689, zeroPage: 2, scratch: 0 });
     });
   }, 120_000);
 });

@@ -28,6 +28,8 @@ import {
   scalar,
   storage,
 } from "./size-observer-complement-field-layout.js";
+import { borrowedFieldAccess } from "./size-observer-borrowed-field.js";
+import type { BorrowedFieldAccess } from "./size-observer-borrowed-field.js";
 import type { Body, Item } from "./size-observer-complement-field-layout.js";
 import type { MachineProgram } from "../machine/machine-types.js";
 import type { FoldProof } from "./size-observer-register-retention.js";
@@ -37,6 +39,7 @@ type Changes = {
   removed: Set<string>;
   replacements: Map<string, string>;
   watchesBefore: { range: StorageRange; allowed: ReadonlySet<string> }[];
+  stages: BorrowedFieldAccess[];
 };
 
 /** Rebind a coordinate without confusing fresh wrappers with real instruction identity. */
@@ -58,7 +61,12 @@ function initialChanges(
   after: Body,
 ): Changes | string {
   const group = effects.lowByteComposition?.functions.get(source);
-  const changes: Changes = { removed: new Set(), replacements: new Map(), watchesBefore: [] };
+  const changes: Changes = {
+    removed: new Set(),
+    replacements: new Map(),
+    watchesBefore: [],
+    stages: [],
+  };
   if (group === undefined) return changes;
   if (
     group.source !== source ||
@@ -173,6 +181,7 @@ function typedReads(
     [],
   );
   const firstLoad = after.symbolic.byteComplementProofs?.[0]?.selection?.[1].load;
+  const stages = new Map<string, BorrowedFieldAccess>();
   for (const old of before.items) {
     const origin = old.source.observerOrigins?.find(
       (o) =>
@@ -249,39 +258,29 @@ function typedReads(
       return "Original retained pointer is unresolved";
     const at = a.indexOf(old),
       next = b.indexOf(current),
-      prefix = a.slice(at - (index === undefined ? (offset === 0 ? 5 : 8) : 8), at);
+      prefix = a.slice(at - 8, at);
     let pairs: (readonly [Item, Item])[] = [],
       removed: Item[] = [];
     let handoff: NonNullable<typeof composed>["delegated"][number] | undefined;
     let heldCounter = false;
     if (index === undefined) {
-      const copied =
-        offset === 0 &&
-        prefix.length === 5 &&
-        storage(prefix[0], "lda", parameter.declared.id) &&
-        storage(prefix[1], "sta", pointer.requestId) &&
-        storage(prefix[2], "lda", parameter.declared.id, 1) &&
-        storage(prefix[3], "sta", pointer.requestId, 1) &&
-        immediate(prefix[4], "ldy", 0);
-      const added =
-        offset !== 0 &&
-        prefix.length === 8 &&
-        immediate(prefix[0], "ldy", 0) &&
-        storage(prefix[1], "lda", parameter.declared.id) &&
-        prefix[2]?.source.opcode === "clc" &&
-        immediate(prefix[3], "adc", offset) &&
-        storage(prefix[4], "sta", pointer.requestId) &&
-        prefix[5]?.source.opcode === "tya" &&
-        storage(prefix[6], "adc", parameter.declared.id, 1) &&
-        storage(prefix[7], "sta", pointer.requestId, 1);
+      const access = borrowedFieldAccess(
+        input.checked.profile.cpu,
+        before,
+        old,
+        parameter.declared.id,
+        offset,
+      );
       if (
-        !(copied || added) ||
+        access === null ||
         !direct(after, current, "lda", backing.start + offset, input) ||
-        backing.start + offset > backing.end ||
-        !pointerDead(before, pointer.requestId, old)
+        backing.start + offset > backing.end
       )
         return "Original retained field address disagrees";
-      removed = prefix;
+      // A shared stage is removed once, with the first of the reads it serves.
+      const owner = access.stage[0]!.key;
+      removed = stages.has(owner) ? [...access.select] : [...access.stage, ...access.select];
+      stages.set(owner, access);
       pairs = [[old, current]];
     } else {
       const maximum =
@@ -411,6 +410,9 @@ function typedReads(
     if (handoff !== undefined && !pending.delete(handoff))
       return "Composed typed consumer is multiply accounted";
   }
+  // Reads through a shared stage may be replaced by another proof; the
+  // composing caller checks each stage once every replacement is known.
+  changes.stages.push(...stages.values());
   return pending.size === 0 ? null : "Composed typed consumers remain unaccounted";
 }
 
@@ -518,11 +520,11 @@ function stream(pair: Body, source: SemanticBlock) {
  * Require both pointer bytes to be redefined before later indirect reads in each source stream.
  * @param pair Independently bound function whose control/source obligations already closed.
  * @param id Removed pointer initialization's existing request identity.
- * @param read Original effective read, before the removed initialization becomes dead.
+ * @param reads Every original effective read the removed initialization served.
  * @returns False for unresolved streams or a pointer byte read before its next write.
- * @example pointerDead(before, pointer.requestId, originalRead)
+ * @example pointerDead(before, pointer.requestId, [originalRead])
  */
-export function pointerDead(pair: Body, id: string, read: Item): boolean {
+export function pointerDead(pair: Body, id: string, reads: readonly Item[]): boolean {
   const uses = (item: Item) =>
     (item.source.operand?.kind === "storage" || item.source.operand?.kind === "indirect-y") &&
     item.source.operand.requestId === id;
@@ -533,7 +535,7 @@ export function pointerDead(pair: Body, id: string, read: Item): boolean {
     if (!labels.has(block.label)) return false;
     const pending = new Set([0, 1]);
     for (const item of items) {
-      if (item === read) {
+      if (reads.includes(item)) {
         pending.add(0);
         pending.add(1);
         continue;
@@ -1048,6 +1050,8 @@ export function matchFieldCorrespondence(
         readonly range: StorageRange;
         readonly allowed: ReadonlySet<string>;
       }[];
+      /** Removed shared pointer stages whose every served read must also be replaced. */
+      readonly stages: readonly BorrowedFieldAccess[];
     } {
   const source = packet.function,
     proofs = after.symbolic.byteComplementProofs ?? [],

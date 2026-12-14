@@ -76,9 +76,9 @@ struct Box { prefix: byte; cb: fn(): byte; }
 let box: Box;
 function chosen(): byte { return 37; }
 function main(): void { box.cb = &chosen; poke(&box.prefix, 0); poke($C000, box.cb()); }`,
-    prgBytes: 696,
-    programBytes: 694,
-    codeBytes: 682,
+    prgBytes: 694,
+    programBytes: 692,
+    codeBytes: 680,
     zeroPage: 2,
     scratch: 0,
   },
@@ -89,9 +89,9 @@ struct Box { data: byte[2]; cb: fn(): byte; }
 let box: Box;
 function chosen(): byte { return 37; }
 function main(): void { box.cb = &chosen; poke(&box.data[peek($0400) & 1], 0); poke($C000, box.cb()); }`,
-    prgBytes: 773,
-    programBytes: 771,
-    codeBytes: 759,
+    prgBytes: 771,
+    programBytes: 769,
+    codeBytes: 757,
     zeroPage: 6,
     scratch: 0,
   },
@@ -104,9 +104,9 @@ let right: Box;
 function chosen(): byte { return 37; }
 function inspect(p: Box): void { poke($C000, p.cb()); }
 function main(): void { left.cb = &chosen; right.cb = &chosen; inspect(left); inspect(right); pokew(&left.cb, 0); poke($C000, right.cb()); }`,
-    prgBytes: 804,
-    programBytes: 802,
-    codeBytes: 790,
+    prgBytes: 800,
+    programBytes: 798,
+    codeBytes: 786,
     zeroPage: 4,
     scratch: 0,
   },
@@ -128,9 +128,9 @@ let box: Box;
 function chosen(): byte { return 37; }
 function corruptPrefix(p: Box): void { poke(&p.prefix, 0); }
 function main(): void { box.cb = &chosen; corruptPrefix(box); poke($C000, box.cb()); }`,
-    prgBytes: 769,
-    programBytes: 767,
-    codeBytes: 755,
+    prgBytes: 767,
+    programBytes: 765,
+    codeBytes: 753,
     zeroPage: 6,
     scratch: 0,
   },
