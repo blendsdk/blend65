@@ -932,7 +932,8 @@ export function lowerOperation(
       );
     } else if (selectedConstantMultiply !== null) {
       const hasShift = lowered.instructions.some(
-        ({ opcode }) => opcode === "asl" || opcode === "rol",
+        ({ opcode }) =>
+          opcode === "asl" || opcode === "rol" || opcode === "lsr" || opcode === "ror",
       );
       const hasAdd = lowered.instructions.some(
         ({ opcode }) => opcode === "adc" || opcode === "sbc",

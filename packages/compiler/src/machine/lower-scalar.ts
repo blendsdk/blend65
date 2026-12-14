@@ -21,6 +21,7 @@ import {
   type FunctionLoweringState,
   typeBytes,
 } from "./lower-state.js";
+import { lowerWordMultiplyBy320 } from "./lower-word-stride.js";
 
 /** Recognize one official immediate byte operation without a memory effect. */
 function immediateByte(
@@ -715,6 +716,11 @@ export function lowerConstantMultiply(
   }
   if ((factor & (factor - 1)) === 0) {
     return lowerFixedShift(operation, value, Math.log2(factor), "left", state);
+  }
+  // The byte-lane form uses X and Y. Keep the existing lowering in NMI
+  // bodies, where one extra clobber can increase the entry save and stack.
+  if (width === 2 && factor === 320 && state.interruptDepth.domain !== "nmi") {
+    return lowerWordMultiplyBy320(operation, value, state);
   }
   if (width === 1 && factor === 255) {
     const instructions: MachineInstruction[] = [];
