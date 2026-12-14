@@ -10,6 +10,7 @@ import type { BindingId } from "../frontend/semantic-types.js";
 import type { FixedLoopFacts } from "../semantic/fixed-loop-facts.js";
 import { deriveFixedLoopFacts, fixedLoopValueBounds } from "../semantic/fixed-loop-facts.js";
 import { instructionAccessEnvelope } from "../machine/nmos6510-access.js";
+import { isTerminalSafetyStop } from "../machine/bounds-stop.js";
 import {
   bindingLabel,
   machineSuccessors as targets,
@@ -558,13 +559,9 @@ function loopRepresentation(
             for (const labels of matches) delivered.add(labels);
             continue;
           }
-          const trap = actual.get(target);
           const stop =
             input.checked.snapshot.manifest.boundsCheck &&
-            trap?.instructions.length === 1 &&
-            trap.instructions[0]!.opcode === "sei" &&
-            trap.terminator.kind === "jump" &&
-            trap.terminator.target === trap.label;
+            isTerminalSafetyStop(actual, actual.get(target));
           // The entry function's return may instead continue into the body it
           // called last, which continues into the restoration in its turn. The
           // edge must stand for this source block's last call, exactly.

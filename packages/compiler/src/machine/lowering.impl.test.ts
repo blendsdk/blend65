@@ -672,8 +672,16 @@ describe("packed aggregate addressing", () => {
     }
     const checkedBlocks = checked.program.functions[0]!.blocks;
     const stop = checkedBlocks.find(({ label }) => label.endsWith(".bounds.stop"));
+    const loop = checkedBlocks.find(({ label }) => label === `${stop?.label}.loop`);
+    expect(loop).toBeDefined();
     expect(stop?.instructions.map(({ opcode }) => opcode)).toEqual(["sei"]);
-    expect(stop?.terminator).toMatchObject({ kind: "jump", target: stop.label });
+    expect(stop?.terminator).toEqual({ kind: "fallthrough", target: loop?.label });
+    expect(loop?.instructions).toEqual([]);
+    expect(loop?.terminator).toMatchObject({
+      kind: "jump",
+      target: loop?.label,
+      cost: { bytes: 3, minCycles: 3, maxCycles: 3 },
+    });
     expect(
       checkedBlocks.some(
         ({ terminator }) =>
@@ -683,7 +691,7 @@ describe("packed aggregate addressing", () => {
       ),
     ).toBe(true);
     expect(
-      unchecked.program.functions[0]!.blocks.some(({ label }) => label.endsWith(".bounds.stop")),
+      unchecked.program.functions[0]!.blocks.some(({ label }) => label.includes(".bounds.stop")),
     ).toBe(false);
   });
 

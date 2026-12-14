@@ -3,6 +3,7 @@ import type { BindingId, SemanticType } from "../frontend/semantic-types.js";
 import type { LoadOperation, SemanticFunction, SemanticOperation } from "../semantic/operations.js";
 import { valueDefinitions } from "../semantic/aggregate-place-proof.js";
 import { bindingLabel, BYTE_WINDOW_CHANGED as STATE } from "../machine/lower-control.js";
+import { boundsStopLoop } from "../machine/bounds-stop.js";
 import { instructionAccessEnvelope } from "../machine/nmos6510-access.js";
 import { provedProducer } from "../machine/optimization-cleanup.js";
 import type { InstructionAccessEnvelope } from "../machine/nmos6510-access.js";
@@ -474,10 +475,7 @@ export function matchLowByteOccurrences(
     const headItems = before.items.filter((item) => item.block.label === labels[0]);
     const lowItems = before.items.filter((item) => item.block.label === labels[1]);
     const stopLabel = head?.terminator.kind === "branch" ? head.terminator.target : undefined;
-    const stop =
-      stopLabel === undefined
-        ? undefined
-        : before.actual.blocks.find((block) => block.label === stopLabel);
+    const stop = stopLabel === undefined ? undefined : before.blocks.get(stopLabel);
     let type = consumer.place.rootType,
       length: number | undefined;
     for (const part of consumer.place.path) {
@@ -500,7 +498,6 @@ export function matchLowByteOccurrences(
       headItems.length !== 1 ||
       lowItems.length !== 2 ||
       pass === undefined ||
-      stop === undefined ||
       !storage(headItems[0], "lda", view.original.declared.id, 1) ||
       head?.terminator.kind !== "branch" ||
       head.terminator.opcode !== "bne" ||
@@ -511,10 +508,7 @@ export function matchLowByteOccurrences(
       low.terminator.opcode !== "bcs" ||
       low.terminator.fallthrough !== labels[2] ||
       low.terminator.target !== stopLabel ||
-      stop.instructions.length !== 1 ||
-      stop.instructions[0]?.opcode !== "sei" ||
-      stop.terminator.kind !== "jump" ||
-      stop.terminator.target !== stopLabel ||
+      boundsStopLoop(before.blocks, stop) === undefined ||
       length === undefined ||
       loop.initial.domain.minimum < 0 ||
       loop.initial.domain.maximum > loop.bound ||

@@ -1,5 +1,6 @@
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import { validByteComplementFacts } from "../machine/byte-value-availability.js";
+import { isTerminalSafetyStop } from "../machine/bounds-stop.js";
 import {
   byteContinuationQuery,
   bindingLabel,
@@ -221,14 +222,7 @@ function sequence(view: Image, source: SemanticBlock) {
       const targets = machineSuccessors(block);
       if (!targets.includes(labels[index + 1]!)) return null;
       for (const target of targets.filter((target) => target !== labels[index + 1])) {
-        const stop = view.blocks.get(target);
-        if (
-          stop?.instructions.length !== 1 ||
-          stop.instructions[0]?.opcode !== "sei" ||
-          stop.terminator.kind !== "jump" ||
-          stop.terminator.target !== stop.label
-        )
-          return null;
+        if (!isTerminalSafetyStop(view.blocks, view.blocks.get(target))) return null;
       }
     }
     result.push(...block.instructions.map((instruction, index) => ({ block, index, instruction })));

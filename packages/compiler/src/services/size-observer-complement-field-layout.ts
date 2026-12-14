@@ -1,4 +1,5 @@
 import { bindingLabel, machineSuccessors as machineTargets } from "../machine/lower-control.js";
+import { boundsStopLoop, isBoundsStopBackEdge } from "../machine/bounds-stop.js";
 import { operandAddress } from "../machine/nmos6510-access.js";
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import type { BindingId } from "../frontend/semantic-types.js";
@@ -12,7 +13,10 @@ import type { StorageRange } from "../storage/storage-types.js";
 import type { SemanticFunction } from "../semantic/operations.js";
 import { isOriginalSharedByteReturn } from "./size-observer-original-returns.js";
 
-/** Resolve free aliases; costed bridge traversal is allowed only after body validates ownership. */
+/**
+ * Resolve free aliases and validated costed bridges. The bounds stop's
+ * self-jump executes forever, so it is an endpoint rather than a bridge.
+ */
 function destination(
   label: string,
   actual: ReadonlyMap<string, MachineBlock>,
@@ -26,7 +30,8 @@ function destination(
     const term = block.terminator;
     if (
       block.instructions.length !== 0 ||
-      (term.kind !== "fallthrough" && (!bridges || term.kind !== "jump"))
+      (term.kind !== "fallthrough" && (!bridges || term.kind !== "jump")) ||
+      (term.kind === "jump" && term.target === label && isBoundsStopBackEdge(actual, block))
     )
       return label;
     const next = actual.get(term.target);
@@ -262,6 +267,11 @@ export function body(view: Side, owner: BindingId, source?: SemanticFunction) {
   for (const block of symbolic.blocks) {
     const final = blocks.get(block.label);
     if (final?.origin === undefined || !Number.isSafeInteger(final.origin)) return null;
+    // Both edge comparisons use placed aliases. Verify the stop in each
+    // layout first so a retargeted JMP cannot change the expected endpoint.
+    const symbolicLoop = boundsStopLoop(originals, block);
+    if (symbolicLoop !== undefined && boundsStopLoop(blocks, final)?.label !== symbolicLoop.label)
+      return null;
     const alias = destination(final.label, blocks);
     const sourceBlock = symbolic.observerBlocks?.find(([, labels]) =>
       labels.includes(block.label),

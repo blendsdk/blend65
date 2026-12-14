@@ -73,7 +73,7 @@ describe("borrowed fill admission", () => {
       }
       expect(body.executionContext?.domain).toBe("main");
       expect(body.unmaterializedHomes).toHaveLength(1);
-      expect(body.blocks.some(({ label }) => label.endsWith(".bounds.stop"))).toBe(false);
+      expect(body.blocks.some(({ label }) => label.includes(".bounds.stop"))).toBe(false);
     },
   );
 

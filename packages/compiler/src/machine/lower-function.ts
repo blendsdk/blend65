@@ -72,6 +72,7 @@ import { selectRetainedByteCapture } from "./lower-retained-byte.js";
 import { selectSwitchDispatch } from "./switch-dispatch.js";
 import { lowerCheckedDivision } from "./lower-checked-division.js";
 import { lowerBoundsGuards, ordinalBoundsForFunction } from "./lower-bounds.js";
+import { boundsStopLabels, lowerBoundsStop } from "./bounds-stop.js";
 import { lowerHeldRawRowBlock, lowerOrderedScreenFillBlock } from "./lower-ordered-screen-fill.js";
 import { lowerPointerScreenFillBlock } from "./lower-pointer-screen-fill.js";
 import { lowerAggregateReturn, lowerAggregateReturnLoop } from "./lower-aggregate-return.js";
@@ -630,7 +631,7 @@ export function lowerFunction(
   const unitStepDefinitions = valueDefinitions(blocks);
   const semanticExitLabels = new Map<string, string>();
   const aggregateAddressCacheAtExit = new Map<string, AggregateAddressCache | null>();
-  const boundsStopLabel = `${blocks[0]?.id ?? id}.bounds.stop`;
+  const boundsStop = boundsStopLabels(blocks[0]?.id ?? id);
   let boundsStopSource: SourceSpan | null = null;
   let indirectCallIndex = 0;
   for (const block of fixedLoops.blocks) {
@@ -785,7 +786,7 @@ export function lowerFunction(
           currentLabel,
           currentInstructions,
           checkedBoundsIndex,
-          boundsStopLabel,
+          boundsStop.entry,
           operation.span,
         );
         if (checked !== null) {
@@ -1348,20 +1349,7 @@ export function lowerFunction(
     );
   appendMergeCopies(state, loweredBlocks, semanticExitLabels);
   if (boundsStopSource !== null) {
-    loweredBlocks.push(
-      Object.freeze({
-        label: boundsStopLabel,
-        instructions: Object.freeze([
-          machineInstruction(input.profile.cpu, "sei", "implied", null, [], boundsStopSource),
-        ]),
-        terminator: Object.freeze({
-          kind: "jump" as const,
-          opcode: "jmp" as const,
-          target: boundsStopLabel,
-          cost: machineCost(input.profile.cpu, "jmp", "absolute"),
-        }),
-      }),
-    );
+    loweredBlocks.push(...lowerBoundsStop(input.profile.cpu, boundsStop, boundsStopSource));
   }
   helperUses.push(...state.helperUses.map((use) => Object.freeze({ ...use, caller: owner })));
   warnings.push(...state.warnings);

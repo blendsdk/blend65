@@ -40,7 +40,8 @@ function sourceStops(artifacts: LibraryArtifacts): number[] {
     const candidates: number[] = [];
     for (let offset = 0; offset + 4 <= variant.bytes.length; offset += 1) {
       const address = variant.start + offset;
-      const expected = [0x78, 0x4c, address & 0xff, address >>> 8];
+      const jumpAddress = address + 1;
+      const expected = [0x78, 0x4c, jumpAddress & 0xff, jumpAddress >>> 8];
       if (!expected.every((byte, index) => variant.bytes[offset + index] === byte)) continue;
       const provenance = ranges.some((range) => {
         const machine = profileRecord(range.machine);
@@ -127,9 +128,14 @@ function main(): void { let value: byte = rows[ORDINAL]; }
             if (failed) {
               expect(stops).toContain(stopped);
               const stack = (await monitor.readCpuRegisters()).sp;
-              const repeatedStop = monitor.waitForStop();
-              await monitor.resume();
-              expect(await repeatedStop).toBe(stopped);
+              // Keep the entry breakpoint armed so re-executing SEI fails the loop check.
+              const jumpAddress = stopped + 1;
+              await monitor.setExecuteCheckpoint(jumpAddress);
+              for (let visit = 0; visit < 2; visit += 1) {
+                const loopStop = monitor.waitForStop();
+                await monitor.resume();
+                expect(await loopStop).toBe(jumpAddress);
+              }
               expect((await monitor.readCpuRegisters()).sp).toBe(stack);
             } else expect(stopped).toBe(observed);
             const hits = await monitor.takeCheckpointHits();

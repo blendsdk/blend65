@@ -145,14 +145,14 @@ place(at:$3408)let marker:byte=$5A;
 function work():void{for(let row:word=0;row<8;row+=1){answers[row+1]=1;}}
 function main():void{work();}`);
     expect(fixture.machine.fixedLoopProofs).toBeUndefined();
-    expect(
-      fixture.machine.blocks.some(
-        (block) =>
-          block.terminator.kind === "jump" &&
-          block.terminator.target === block.label &&
-          block.instructions.some((instruction) => instruction.opcode === "sei"),
-      ),
-    ).toBe(true);
+    const stop = fixture.machine.blocks.find(({ label }) => label.endsWith(".bounds.stop"));
+    expect(stop?.instructions.map(({ opcode }) => opcode)).toEqual(["sei"]);
+    expect(stop?.terminator.kind).toBe("fallthrough");
+    if (stop?.terminator.kind !== "fallthrough") throw new Error("Missing bounds stop entry");
+    const { target } = stop.terminator;
+    const loop = fixture.machine.blocks.find(({ label }) => label === target);
+    expect(loop?.instructions).toEqual([]);
+    expect(loop?.terminator).toMatchObject({ kind: "jump", target });
   });
   it.each([8, 16] as const)(
     "should interpret %i-bit signed constant representations before a right shift",

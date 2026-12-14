@@ -11,6 +11,7 @@ import type { StorageRequest } from "../storage/storage-types.js";
 import type { CpuFacts } from "../target/nmos6510.js";
 import { directCallSites } from "./call-site-facts.js";
 import { ascendingIndirectFillBlock } from "./lower-aggregate-fill.js";
+import { boundsStopLabels } from "./bounds-stop.js";
 import {
   machineCost,
   machineInstruction,
@@ -284,7 +285,7 @@ function originalBlocks(
   const blocks = new Map(fn.blocks.map((block) => [block.label, block]));
   const first = fn.blocks[0];
   const condition = blocks.get(header.id);
-  const boundsStop = blocks.get(`${preheader.id}.bounds.stop`);
+  const boundsStop = blocks.get(boundsStopLabels(preheader.id).entry);
   if (
     first?.label !== preheader.id ||
     condition?.terminator.kind !== "branch" ||
@@ -470,17 +471,20 @@ function lowerBorrowedFill(
   restore.push(implied("clv", exitSource));
   blocks.push(fallthrough(done, restore, exit));
   const remaining = fn.blocks.filter((block) => !removed.has(block));
-  const stop = `${setup}.bounds.stop`;
-  // A safety block's own back edge cannot make it reachable after its last
-  // checked access goes away. Keep it when another access still targets it.
+  const stop = boundsStopLabels(setup);
+  const stopBlocks = new Set([stop.entry, stop.loop]);
+  // The stop's internal edges do not keep it alive after its last checked
+  // access goes away. Drop both SEI and JMP together.
   const needsStop = remaining.some(
-    (block) => block.label !== stop && machineSuccessors(block).includes(stop),
+    (block) =>
+      !stopBlocks.has(block.label) &&
+      machineSuccessors(block).some((label) => stopBlocks.has(label)),
   );
   return Object.freeze({
     ...fn,
     blocks: Object.freeze([
       ...blocks,
-      ...remaining.filter(({ label }) => label !== stop || needsStop),
+      ...remaining.filter(({ label }) => needsStop || !stopBlocks.has(label)),
     ]),
     unmaterializedHomes: Object.freeze([...(fn.unmaterializedHomes ?? []), counter]),
   });

@@ -1,6 +1,7 @@
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import { semanticTypesEqual } from "../frontend/semantic-type-relations.js";
 import { validByteComplementFacts } from "../machine/byte-value-availability.js";
+import { isTerminalSafetyStop } from "../machine/bounds-stop.js";
 import {
   bindingLabel,
   byteContinuationQuery,
@@ -68,10 +69,7 @@ function continuation(pair: Body) {
   const blocks = new Map(
     pair.actual.blocks.map((block) => [
       block.label,
-      block.instructions.length === 1 &&
-      block.instructions[0]?.opcode === "sei" &&
-      block.terminator.kind === "jump" &&
-      block.terminator.target === block.label
+      isTerminalSafetyStop(pair.blocks, block)
         ? { ...block, terminator: { kind: "return" as const } }
         : block,
     ]),

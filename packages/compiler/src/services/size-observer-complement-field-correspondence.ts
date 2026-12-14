@@ -10,6 +10,7 @@ import {
 } from "../semantic/aggregate-place-proof.js";
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import { ordinalBoundsForFunction } from "../machine/lower-bounds.js";
+import { boundsStopLoop, isTerminalSafetyStop } from "../machine/bounds-stop.js";
 import { operandAddress } from "../machine/nmos6510-access.js";
 import { validateByteWindowObservers } from "./size-observer-byte-windows.js";
 import { stateSafe } from "./size-observer-complement-field-state.js";
@@ -507,14 +508,7 @@ function stream(pair: Body, source: SemanticBlock) {
     const targets = machineSuccessors(block);
     if (!targets.includes(labels[index + 1]!)) return null;
     for (const target of targets.filter((target) => target !== labels[index + 1])) {
-      const stop = pair.blocks.get(target);
-      if (
-        stop?.instructions.length !== 1 ||
-        stop.instructions[0]?.opcode !== "sei" ||
-        stop.terminator.kind !== "jump" ||
-        stop.terminator.target !== stop.label
-      )
-        return null;
+      if (!isTerminalSafetyStop(pair.blocks, pair.blocks.get(target))) return null;
     }
   }
   return labels.flatMap((label) => pair.items.filter((item) => item.block.label === label));
@@ -870,6 +864,16 @@ export function unchanged(
   }
   if (before.mapping.size !== after.mapping.size) return false;
   for (const [source] of before.mapping) if (!after.mapping.has(source)) return false;
+  const removedStops = new Set<string>();
+  if (expandedReference) {
+    for (const entry of before.blocks.values()) {
+      if (after.blocks.has(entry.label) || !isTerminalSafetyStop(before.blocks, entry)) continue;
+      const loop = boundsStopLoop(before.blocks, entry);
+      if (loop !== undefined && after.blocks.has(loop.label)) continue;
+      removedStops.add(entry.label);
+      if (loop !== undefined) removedStops.add(loop.label);
+    }
+  }
   const used = new Set<string>();
   for (const original of before.symbolic.blocks) {
     const block = before.blocks.get(original.label)!;
@@ -881,11 +885,6 @@ export function unchanged(
       [block.terminator.target, block.terminator.fallthrough].some((target) =>
         target?.includes(".bounds."),
       );
-    const trap =
-      block.instructions.length === 1 &&
-      block.instructions[0]?.opcode === "sei" &&
-      block.terminator.kind === "jump" &&
-      block.terminator.target === block.label;
     let other = after.blocks.get(block.label),
       next = after.symbolic.blocks.find((item) => item.label === block.label);
     const otherHead =
@@ -902,7 +901,12 @@ export function unchanged(
     if (other === undefined && expandedReference && block.label.endsWith(".pass")) {
       other = after.blocks.get(base);
       next = after.symbolic.blocks.find((item) => item.label === base);
-    } else if (other === undefined && expandedReference && (expanded || head || trap)) continue;
+    } else if (
+      other === undefined &&
+      expandedReference &&
+      (expanded || head || removedStops.has(block.label))
+    )
+      continue;
     if (other === undefined || next === undefined) return false;
     used.add(other.label);
     if (

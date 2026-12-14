@@ -10,6 +10,7 @@ import {
 import type { FixedLoopFacts } from "../semantic/fixed-loop-facts.js";
 import type { LoadOperation, SemanticFunction } from "../semantic/operations.js";
 import { C64_STARTUP_STATE_ID } from "../layout/startup.js";
+import { isTerminalSafetyStop } from "../machine/bounds-stop.js";
 import {
   byteContinuationQuery,
   BYTE_WINDOW_CHANGED as STATE,
@@ -361,14 +362,11 @@ function compactSavedState(input: FinalObserverInput, view: Body["view"]) {
       for (const instruction of block.instructions)
         if (writesState(instruction) && !captures.has(instruction)) return null;
   let quietY = true;
-  for (const fn of [program.startup, ...program.functions])
+  for (const fn of [program.startup, ...program.functions]) {
+    const blocks = new Map(fn.blocks.map((block) => [block.label, block]));
     for (const block of fn.blocks) {
       let definedY = false;
-      const trap =
-        block.instructions.length === 1 &&
-        block.instructions[0]?.opcode === "sei" &&
-        block.terminator.kind === "jump" &&
-        block.terminator.target === block.label;
+      const trap = isTerminalSafetyStop(blocks, block);
       for (const item of block.instructions) {
         const decoded = nmosInstructionState(input.checked.profile.cpu, item.opcode, item.mode);
         if (decoded === null) return null;
@@ -390,6 +388,7 @@ function compactSavedState(input: FinalObserverInput, view: Body["view"]) {
         if (["php", "plp", "pha", "pla", "brk", "rti"].includes(item.opcode)) return null;
       }
     }
+  }
   return {
     quietY,
     range: { start: state.start, end: state.end },
@@ -450,14 +449,11 @@ function savedState(input: FinalObserverInput, view: Body["view"]) {
   )
     return null;
   let quietY = true;
-  for (const fn of [program.startup, ...program.functions])
+  for (const fn of [program.startup, ...program.functions]) {
+    const blocks = new Map(fn.blocks.map((block) => [block.label, block]));
     for (const block of fn.blocks) {
       let definedY = false;
-      const trap =
-        block.instructions.length === 1 &&
-        block.instructions[0]?.opcode === "sei" &&
-        block.terminator.kind === "jump" &&
-        block.terminator.target === block.label;
+      const trap = isTerminalSafetyStop(blocks, block);
       for (const [index, item] of block.instructions.entries()) {
         const decoded = nmosInstructionState(input.checked.profile.cpu, item.opcode, item.mode);
         if (decoded === null) return null;
@@ -494,6 +490,7 @@ function savedState(input: FinalObserverInput, view: Body["view"]) {
           return null;
       }
     }
+  }
   return {
     quietY,
     range: { start: state.start, end: state.start + 4 },

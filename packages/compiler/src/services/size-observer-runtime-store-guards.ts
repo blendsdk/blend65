@@ -1,6 +1,7 @@
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import type { BindingId } from "../frontend/semantic-types.js";
 import { retentionByteAccess } from "../machine/call-register-retention.js";
+import { boundsStopLoop } from "../machine/bounds-stop.js";
 import { bindingLabel, machineSuccessors, semanticSuccessors } from "../machine/lower-control.js";
 import { literalResolver, valueDefinitions } from "../semantic/aggregate-place-proof.js";
 import type { FixedLoopFacts } from "../semantic/fixed-loop-facts.js";
@@ -87,18 +88,11 @@ function guardTail(pair: Body, block: MachineBlock, extent: number): readonly [I
   return [load, compare];
 }
 
-/** The failure edge must reach a self-contained stop block and never the store. */
+/** The failure edge must enter the stop and never reach the store. */
 function stopBlock(pair: Body, label: string, store: string): boolean {
   if (label === store) return false;
-  const block = pair.actual.blocks.find((candidate) => candidate.label === label);
-  return (
-    block !== undefined &&
-    block.instructions.length === 1 &&
-    block.instructions[0]?.opcode === "sei" &&
-    block.terminator.kind === "jump" &&
-    block.terminator.target === block.label &&
-    !machineSuccessors(block).includes(store)
-  );
+  const loop = boundsStopLoop(pair.blocks, pair.blocks.get(label));
+  return loop !== undefined && loop.label !== store;
 }
 
 /** Identify the branch form that sends an out-of-range index to the shared stop block. */
