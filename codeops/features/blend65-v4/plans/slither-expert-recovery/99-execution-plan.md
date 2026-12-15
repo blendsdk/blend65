@@ -2,7 +2,7 @@
 
 > **CodeOps Artifact Schema**: 1
 > **Feature**: blend65-v4 · **Created**: 2026-12-15 01:19
-> **Progress**: 2/32 tasks (6%)
+> **Progress**: 3/32 tasks (9%)
 > **Reasoning**: high — selection, storage and proof changes touch every optimized program.
 
 ## Overview
@@ -26,8 +26,8 @@ Seven phases in the AR-2 order. Each task cites its design (`03-xx`) and its ST-
 
 - [x] 1.1 Spec author: ST-1..ST-6 witnesses; record RED. ✅ (completed: 2026-12-15 15:05)
 - [x] 1.2 Burn down whole-program refusals: unknown-address reads with the protected-state proof, constant element addresses of globals, then Slither's next refusals (03-01 §Implementation Details, AR-8, AR-17, AR-18). ✅ (completed: 2026-12-15 14:57)
-- [ ] 1.3 Group search with recorded timings and memory (03-01 §3, AR-7, AR-15), built only if 1.2 ends on a correct refusal that still discards unrelated functions; it then gets its own failing witness. Otherwise close it with that evidence; either way it adds ST-2 as an implementation test with an injected fault.
-- [ ] 1.4 Region cycle cover for non-returning programs (03-01 §4, AR-9).
+- [x] 1.3 Group search with recorded timings and memory (03-01 §3, AR-7, AR-15), built only if 1.2 ends on a correct refusal that still discards unrelated functions; it then gets its own failing witness. Otherwise close it with that evidence; either way it adds ST-2 as an implementation test with an injected fault. ✅ (completed: 2026-12-15 15:10)
+- [ ] 1.4 Region cycle cover for non-returning programs (03-01 §4, AR-9); includes Boing Ball's whole-program refusal in `main` (see 1.3 result).
 - [ ] 1.5 Known-register propagation; MC-001 (03-01 §5).
 - [ ] 1.6 Time-shared homes in size observers (03-01 §6, AR-10); ST-6 as an implementation pair (legal reuse accepted, overlapping-live owner rejected).
 - [ ] 1.7 Reviews (correctness, machine-code, SFA, target-platform), full gate, Slither + Boing Ball, commit.
@@ -135,3 +135,22 @@ scratch commit: 327 files, 5,190 passed, 2 skipped. Host tier after the port: 7,
 11 failures are the owned RED oracles (`rd04/temporary-storage-values`, `rd05/borrowed-field-values`,
 ST-4, ST-5) and two `rd06` 60-second timeouts under parallel load that pass alone in the same time
 as on `37f16003` (35.3 s vs 35.5 s; 35.9 s vs 34.7 s). VICE (all 209 files, nine serial batches): 2,723 passed, 4 skipped, 0 failed.
+
+## 1.3 result (2026-12-15)
+
+The group search is not built: no measured refusal discards an unrelated function.
+
+- Slither `size`/`speed` on `4316715d`: two whole-program candidates; `closed:original:full` is
+  selected and `direct:original:full` is refused for a layout reason ("Named borrowing needs active
+  Closed recipes and both actual layouts"). Nothing is refused per function.
+- Boing Ball `size`/`speed`: both optimized candidates are refused, "Raw indirect calls, control
+  flow, platform or asynchronous observations remain unproved", and `canonical` is published. The
+  only trigger is `main` (`src/main.blend` 1485–5978, 52 blocks: raw writes under control flow and
+  the `c64.vic.vicSpriteBlock` platform operation). `main` is Boing Ball's only function, so no
+  unrelated work is lost; the refusal is a proof gap in a non-returning loop and goes to 1.4.
+
+ST-2 is the implementation test `services/refusal-terminal-split.impl.test.ts`. On a two-routine
+`size` program it injects an observer result for real candidates only (the published canonical
+build's self-check stays genuine). An internal invariant fails the build with `COMPILER_INCOMPLETE`
+and leaves the published generations and primary artifact unchanged; an ordinary refusal publishes
+the canonical build. Treating a candidate's internal error as a refusal makes the first case fail.
