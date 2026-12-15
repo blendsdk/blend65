@@ -183,5 +183,10 @@ object, an unplaced object or free memory beside the object stay refused. ST-4's
   exact returning machine cycle" (output unchanged: canonical, byte-identical to `none`).
 - Host tier: the only failures are the owned RED oracles (`rd04`, `rd05`, ST-4, ST-5, ST-4a) and six
   `rd06` Ledge Room `size` tests that time out at 60 s under parallel load and pass alone in 35–42 s,
-  as before 1.2. VICE: the 14 files whose programs read placed memory at fixed addresses pass (355).
+  as before 1.2. The 14 root files whose programs read placed memory at fixed addresses (VICE and
+  integration tiers together) pass (355).
 - ST-4a RED recorded: `size` main is smaller than `none`; `balanced` keeps the `none` main.
+  Authoring independence: the author read two other VICE spec files
+  (`entry-path-cycles-vice`, `finite-loop-invariant-load-vice`) as harness examples, which the
+  packet allowed. It read no implementation and used none of their expectations as an oracle; the
+  parent accepted the exposure as harness-only.

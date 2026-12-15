@@ -144,6 +144,38 @@ variation of the frozen `unconditional-raw-read-fallback` test on its pinned rea
 fixed-address reads there should also be admitted through the same comparison is a frozen-pin question
 for the user when it is reached.
 
+## Implementation Details (task 1.4 region cover, design check 2026-12-15)
+
+Independent `design-challenger` verdict (expert 2.0.4, content `0e2a6280`), adopted:
+
+1. **Replace, not extend.** For a program whose original semantic CFG proves `main` never returns,
+   a region catalogue replaces `program.entry-to-return`. Programs that may return, or whose
+   non-return is unproved, keep today's single path unchanged. No new measurement kind.
+2. **One catalogue, built once from source** before candidate construction and handed to the `none`
+   baseline, every candidate and final evidence. Region ids come from source function, execution
+   context, loop identity and route/outcome, never machine addresses.
+3. **Non-return proof** is conservative reachability over the original CFG: any reachable return,
+   unproved branch arm, or call whose targets are not all resolved and proved non-returning defeats
+   it. Each final candidate is then checked against the catalogue: no unexpected return, restore edge
+   or uncovered transfer may escape it.
+4. **Anchors** are instruction boundaries carried as source-to-machine provenance in every mode,
+   including `none`, without turning on observer-only lowering choices. For `while (true)` the
+   anchor is body entry. A missing, conflicting or unexplained duplicate anchor gives unknown.
+5. **Complete-cover gate.** A partial cover never authorises selection: startup into the steady
+   state, every loop route (inner finite loops included), returning call summaries, polls and
+   IRQ/NMI routes must all be covered, or the program keeps the legacy unknown path. The gate runs
+   before cycle-based selection in both `balanced` and `speed` (the `speed` comparator can otherwise
+   decide on a known path before it sees an unknown one). Distinct source routes stay separate
+   regions, never merged into one range.
+6. **Evidence:** one cycle entry per region from the same catalogue, with source sites; equal
+   region-id sets across a decision's candidates.
+
+Expected frozen movement (to be confirmed by a prototype, then approved by the user as exact values):
+`test/rd05/vic-sprite-cost-selection.spec.test.ts:252–254` and `test/rd06/qp15.spec.test.ts:117–122`
+only if their unknown actually disappears; returning-program tests (`rd08/entry-path-cycles`,
+`rd08/inactive-startup-selection`) and the comparator specs stay unchanged; plus any `balanced`/
+`speed` output pins of non-returning programs whose winner changes.
+
 ## Integration Points
 
 `services.ts` selection loop; `size-selection.ts` recipe construction and `closeSizeCandidate`;
