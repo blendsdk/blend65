@@ -164,3 +164,24 @@ ST-4's program is refused for three separate reasons, not only the region cover:
 | `balanced` keeps `none` for a non-returning loop even when an optimized candidate is feasible | ST-4 with the `rows` read-back moved to `$C200`: `size` selects `closed:original:full`, `balanced` selects `none` with that candidate feasible; Slither `balanced` likewise | 1.4 (ST-4a) |
 | Fixed-address read of a placed object refuses every optimized candidate | "Raw observation overlaps an actual original or selected object" at `peek($C100)` (bytes 237–248) | 1.4 (AR-22) |
 | Register induction is refused in any program with raw accesses | every induction recipe: "Selected loops need synchronous scalar source and both actual layouts" (`synchronous()` admits only scalar operations) or "Conditional induction needs actual Original homes in both layouts" | 4.3 (AR-13 effectful bodies) |
+
+### AR-22 result (2026-12-15)
+
+A raw read whose every byte lies inside one `place(at:)` object records that object
+(`RawSite.placed`). The per-byte overlap check accepts it as reading its own object, and the read
+joins the protected-write comparison with the run-time-address reads. Reads that reach a neighbouring
+object, an unplaced object or free memory beside the object stay refused. ST-4's program now selects
+`closed:original:full` in `size` (was canonical); `balanced` still keeps `none` (region cover pending).
+
+- Tests: `services/size-observer-placed-reads.impl.test.ts` (admitted read; neighbour refused; read
+  moved ahead of the store into its object refused). Mutations: dropping the comparison or the
+  ownership acceptance each fail a test; widening the find to partial overlap is still caught by the
+  per-byte ownership check. VICE witness `test/rd08/placed-object-read-vice.impl.test.ts`
+  (`none`/`size`; the `size` case fails with AR-22 disabled because the build falls back to canonical).
+- Frozen edit approved by the user: `test/rd08/unconditional-raw-read-fallback.spec.test.ts:45`
+  reason "Raw observation overlaps an actual original or selected object" → "Fixed raw read has no
+  exact returning machine cycle" (output unchanged: canonical, byte-identical to `none`).
+- Host tier: the only failures are the owned RED oracles (`rd04`, `rd05`, ST-4, ST-5, ST-4a) and six
+  `rd06` Ledge Room `size` tests that time out at 60 s under parallel load and pass alone in 35–42 s,
+  as before 1.2. VICE: the 14 files whose programs read placed memory at fixed addresses pass (355).
+- ST-4a RED recorded: `size` main is smaller than `none`; `balanced` keeps the `none` main.

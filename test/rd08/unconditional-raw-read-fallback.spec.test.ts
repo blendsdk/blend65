@@ -42,7 +42,7 @@ const variations = [
     name: "an initialized object owns the raw word",
     original: "place(at: $3202) let result: byte;",
     replacement: "place(at: $3200) let input: word = 42;\nplace(at: $3202) let result: byte;",
-    reason: "Raw observation overlaps an actual original or selected object",
+    reason: "Fixed raw read has no exact returning machine cycle",
   },
   {
     name: "the raw word is read from a platform address",

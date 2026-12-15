@@ -26,7 +26,12 @@ import {
   placeUses,
   placeMayEscapeRoot,
 } from "../semantic/aggregate-place-proof.js";
-import type { SemanticOperation, SemanticBlock, SemanticFunction } from "../semantic/operations.js";
+import type {
+  SemanticBlock,
+  SemanticFunction,
+  SemanticGlobal,
+  SemanticOperation,
+} from "../semantic/operations.js";
 import { counterByteWrites } from "../semantic/ordered-raw-writes.js";
 import {
   admittedRawRam,
@@ -1243,6 +1248,23 @@ function unchangedByteLoopAdmission(
 }
 
 /**
+ * Byte ranges of module data the source placed at a fixed address.
+ * @param globals The program's declared module data.
+ * @returns Each placed global's layout identity and its first and last byte.
+ */
+function placedGlobalRanges(
+  globals: readonly SemanticGlobal[],
+): readonly { readonly id: string; readonly start: number; readonly end: number }[] {
+  return globals.flatMap((global) => {
+    const at = global.placement?.at;
+    const size = semanticTypeSize(global.type);
+    return at === null || at === undefined || size === 0
+      ? []
+      : [{ id: bindingLabel("global", global.id), start: at, end: at + size - 1 }];
+  });
+}
+
+/**
  * Resolve a raw address formed from a declared global at a fixed offset.
  * @param operation Raw read whose address the source formed.
  * @param definitions Once-indexed source value definitions of its body.
@@ -1668,8 +1690,10 @@ export function validateResidualEffects(input: FinalObserverInput): ResidualEffe
           range.start === 0xd418)) // SID volume/filter mode.
     );
   };
-  const unknownReads = new Set<SemanticOperation>();
+  // Reads whose order against every protected write must match in both builds.
+  const comparedReads = new Set<SemanticOperation>();
   const declaredGlobals = new Set(program.semantic.globals.map(({ id }) => bindingIdentityKey(id)));
+  const placedObjects = placedGlobalRanges(program.semantic.globals);
   for (const { body, block, operation } of raw) {
     const query = queries.get(body)!;
     const base = rawAccessFootprint(
@@ -1692,7 +1716,7 @@ export function validateResidualEffects(input: FinalObserverInput): ResidualEffe
         query.literal,
         declaredGlobals,
       );
-      unknownReads.add(operation);
+      comparedReads.add(operation);
       sites.push({ operation, owner: body.id, ranges: [], block, ...(object ? { object } : {}) });
       operations.add(operation);
       continue;
@@ -1731,6 +1755,15 @@ export function validateResidualEffects(input: FinalObserverInput): ResidualEffe
         );
       }
     }
+    // A read at an address the source fixed inside a placed object finds
+    // that object in every build; it joins the protected-memory comparison.
+    const placed =
+      operation.kind === "memory-read"
+        ? placedObjects.find(({ start, end }) =>
+            ranges.every((range) => range.start >= start && range.end + operation.width - 1 <= end),
+          )?.id
+        : undefined;
+    if (placed !== undefined) comparedReads.add(operation);
     const site = {
       operation,
       owner: body.id,
@@ -1740,6 +1773,7 @@ export function validateResidualEffects(input: FinalObserverInput): ResidualEffe
         ? { ordinalRow: ordinalRows.get(operation)! }
         : {}),
       ...(ranges === base ? {} : { indexMinimum }),
+      ...(placed === undefined ? {} : { placed }),
     };
     for (let byte = 0; byte < operation.width; byte += 1) {
       if (
@@ -1812,8 +1846,8 @@ export function validateResidualEffects(input: FinalObserverInput): ResidualEffe
     ownedWord,
   );
   if (before !== null) return before;
-  if (unknownReads.size > 0) {
-    const changed = protectedWriteFailure(input, unknownReads);
+  if (comparedReads.size > 0) {
+    const changed = protectedWriteFailure(input, comparedReads);
     if (changed !== null) return changed;
   }
   if (originalSpriteEffects || fixedSpriteEffects) {

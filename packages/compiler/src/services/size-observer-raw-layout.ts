@@ -41,6 +41,12 @@ export interface RawSite {
    * differ between the two builds, so each layout resolves the base itself.
    */
   readonly object?: { readonly id: string; readonly offset: number };
+  /**
+   * A placed declared object that holds every byte this read can touch. Its
+   * address is the same in both builds, and the protected-memory comparison
+   * covers its contents, so reading it is the point of the access.
+   */
+  readonly placed?: string;
 }
 
 /** Internal residual check, not an atomic whole-program acceptance decision. */
@@ -515,12 +521,12 @@ export function checkLayout(
       const range = byteRanges(site, byte).find((range) => owned.intersects(range));
       // Reading the declared data the address was formed from is the point of
       // the access; the protected-memory comparison covers that data's state.
+      const ownId = site.object?.id ?? site.placed;
       const ownObject =
         range !== undefined &&
-        site.object !== undefined &&
+        ownId !== undefined &&
         shared.layout.intervals.some(
-          ({ id, start, end }) =>
-            id === site.object!.id && start <= range.start && end >= range.end,
+          ({ id, start, end }) => id === ownId && start <= range.start && end >= range.end,
         );
       if (
         range !== undefined &&
