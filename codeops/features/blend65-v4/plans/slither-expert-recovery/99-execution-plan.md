@@ -27,7 +27,7 @@ Seven phases in the AR-2 order. Each task cites its design (`03-xx`) and its ST-
 - [x] 1.1 Spec author: ST-1..ST-6 witnesses; record RED. ✅ (completed: 2026-12-15 15:05)
 - [x] 1.2 Burn down whole-program refusals: unknown-address reads with the protected-state proof, constant element addresses of globals, then Slither's next refusals (03-01 §Implementation Details, AR-8, AR-17, AR-18). ✅ (completed: 2026-12-15 14:57)
 - [x] 1.3 Group search with recorded timings and memory (03-01 §3, AR-7, AR-15), built only if 1.2 ends on a correct refusal that still discards unrelated functions; it then gets its own failing witness. Otherwise close it with that evidence; either way it adds ST-2 as an implementation test with an injected fault. ✅ (completed: 2026-12-15 15:10)
-- [ ] 1.4 Region cycle cover for non-returning programs (03-01 §4, AR-9); includes Boing Ball's whole-program refusal in `main` (see 1.3 result).
+- [ ] 1.4 Region cycle cover for non-returning programs (03-01 §4, AR-9), with a pure witness (ST-4a); fixed-address reads of placed objects through the protected-write comparison (AR-22); Boing Ball's whole-program refusal in `main` (see 1.3 result). ST-4 itself goes GREEN with 4.3.
 - [ ] 1.5 Known-register propagation; MC-001 (03-01 §5).
 - [ ] 1.6 Time-shared homes in size observers (03-01 §6, AR-10); ST-6 as an implementation pair (legal reuse accepted, overlapping-live owner rejected).
 - [ ] 1.7 Reviews (correctness, machine-code, SFA, target-platform), full gate, Slither + Boing Ball, commit.
@@ -52,7 +52,7 @@ Seven phases in the AR-2 order. Each task cites its design (`03-xx`) and its ST-
 
 - [ ] 4.1 Spec author: ST-13..ST-16; record RED.
 - [ ] 4.2 Direct construction (03-04 §1, AR-12).
-- [ ] 4.3 Induction eligibility matrix (03-04 §2, AR-13).
+- [ ] 4.3 Induction eligibility matrix (03-04 §2, AR-13), including programs with raw accesses; closes ST-4.
 - [ ] 4.4 Per-loop borrowed fill (03-04 §3).
 - [ ] 4.5 Reviews, affected gate, Slither + Ledge Room, commit.
 
@@ -154,3 +154,13 @@ ST-2 is the implementation test `services/refusal-terminal-split.impl.test.ts`. 
 build's self-check stays genuine). An internal invariant fails the build with `COMPILER_INCOMPLETE`
 and leaves the published generations and primary artifact unchanged; an ordinary refusal publishes
 the canonical build. Treating a candidate's internal error as a refusal makes the first case fail.
+
+## 1.4 measurements (2026-12-15, `7ea7d5ed`)
+
+ST-4's program is refused for three separate reasons, not only the region cover:
+
+| Gap | Evidence | Owner |
+|---|---|---|
+| `balanced` keeps `none` for a non-returning loop even when an optimized candidate is feasible | ST-4 with the `rows` read-back moved to `$C200`: `size` selects `closed:original:full`, `balanced` selects `none` with that candidate feasible; Slither `balanced` likewise | 1.4 (ST-4a) |
+| Fixed-address read of a placed object refuses every optimized candidate | "Raw observation overlaps an actual original or selected object" at `peek($C100)` (bytes 237–248) | 1.4 (AR-22) |
+| Register induction is refused in any program with raw accesses | every induction recipe: "Selected loops need synchronous scalar source and both actual layouts" (`synchronous()` admits only scalar operations) or "Conditional induction needs actual Original homes in both layouts" | 4.3 (AR-13 effectful bodies) |

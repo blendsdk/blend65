@@ -17,7 +17,8 @@ differential runs are supporting evidence only.
 | ST-1 | Two independent functions, each with a size-improving rule; one rule's observer proof is forced to refuse | `size` keeps the other function's improvement; output is smaller than with both off |
 | ST-2 | A rule whose proof fails for an internal-invariant reason | Build fails with the existing diagnostic; nothing is published. Implementation test in task 1.3 with an injected fault: no public interface can force an internal failure |
 | ST-3 | A shared helper used by two callers, where inlining at one site alone loses and at both wins | The joint choice is found (no greedy loss) |
-| ST-4 | A non-returning game loop whose body has a provably cheaper candidate | `balanced` selects it (differs from `none`); a change in an unprovable region keeps the incumbent |
+| ST-4 | A non-returning game loop whose body has a provably cheaper candidate | `balanced` selects it (differs from `none`); a change in an unprovable region keeps the incumbent. The authored file also needs AR-22 and register induction in a program with raw accesses, so it goes GREEN with task 4.3 |
+| ST-4a | A non-returning loop with raw reads and writes that touch no declared object, whose `size` build already selects an optimized candidate | `balanced` selects an optimized candidate too (bytes differ from `none` and are fewer) |
 | ST-5 | Field reads with Y already holding k, k+1 or k−1, across a fall-through and a branch edge | No redundant `LDY`; `INY`/`DEY` used; N/Z consumers still correct (MC-001) |
 | ST-6 | Two values sharing one home at different times inside a size-observed construction | Size candidate accepted; an overlapping-live variant is rejected. Implementation pair in task 1.6: size builds share no homes before Phase 2, so ST-7/ST-8 are its public witnesses |
 
