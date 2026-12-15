@@ -190,3 +190,25 @@ object, an unplaced object or free memory beside the object stay refused. ST-4's
   (`entry-path-cycles-vice`, `finite-loop-invariant-load-vice`) as harness examples, which the
   packet allowed. It read no implementation and used none of their expectations as an oracle; the
   parent accepted the exposure as harness-only.
+- Reviews of `6f4b641a` (2026-12-16), on the full diff and `ar22-evidence.log` (compiler 34/34;
+  14 root files serially 360/360, no skips): correctness **clear, no findings** (RV-501/502 closed;
+  the one frozen edit matches the approved value); SFA/ABI **clear, no findings** (0 bytes of
+  storage, ABI or code; the read is pinned against calls and CPU-state changes). Open limits, both
+  non-blocking: no test independently refuses a read that runs past a placed object into free
+  memory (the containment predicate covers it); no runtime witness combines placed reads with
+  interrupt writers.
+
+## 1.4 region-cover prototype measurements (2026-12-16)
+
+- Slither's rules harness `main` returns (it is a test driver), so the region cover does not apply
+  to it. Its `balanced` result stays `none` because its single entry-to-return path is unknown:
+  the harness loops with bounds 8000 and 512 exceed the cycle walker's counted-loop limit (256), and
+  `resetBoard`'s loop is not registered. That is walker precision for large word loops, separate
+  from the region cover.
+- ST-4a: `none` iteration was unknown because the walker could not prove that `none`'s pointer
+  store `sta (zp),y` into `cells` misses the loop counter. A machine-level recogniser now proves it
+  when the pointer is built in the same block from the counter's low byte and the object's
+  link-time address. With that, `none` 715/448 cycles (iteration/startup) versus optimized
+  579/441; `balanced` selects `closed:original:full`; ST-4a and its VICE variant pass.
+- `speed` decision (compiler's call, on expert expectation): for a never-returning program the
+  steady-state iteration decides before the one-time startup.
