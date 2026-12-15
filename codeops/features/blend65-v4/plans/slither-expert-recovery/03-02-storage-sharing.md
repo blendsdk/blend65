@@ -24,6 +24,12 @@ lifetimes because observers assumed one owner per home. Narrowing the reference 
    block (`storage/lifetime-narrowing.ts`).
 3. Remove the empty-frontier rebuild in `services.ts` once the reference itself is narrowed; keep
    `betterCanonical` only if a second form is still produced.
+4. Address-formed locals. Today any address-forming access keeps a local's declared (whole-function)
+   lifetime, so two such locals never share a byte even when the first is dead before the second is
+   defined. Narrow such a local when every formed address is consumed by a raw access or a call
+   argument before the local's last use and is never stored, returned or captured. Its occupancy then
+   covers those uses (AR-19: the address finds the object while it is live). Any other address flow
+   keeps the declared lifetime. Witness: ST-23.
 
 ## Integration Points
 

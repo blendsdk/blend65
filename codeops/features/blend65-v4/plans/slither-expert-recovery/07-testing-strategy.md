@@ -19,7 +19,7 @@ differential runs are supporting evidence only.
 | ST-3 | A shared helper used by two callers, where inlining at one site alone loses and at both wins | The joint choice is found (no greedy loss) |
 | ST-4 | A non-returning game loop whose body has a provably cheaper candidate | `balanced` selects it (differs from `none`); a change in an unprovable region keeps the incumbent |
 | ST-5 | Field reads with Y already holding k, k+1 or k−1, across a fall-through and a branch edge | No redundant `LDY`; `INY`/`DEY` used; N/Z consumers still correct (MC-001) |
-| ST-6 | Two values sharing one home at different times inside a size-observed construction | Size candidate accepted; an overlapping-live variant is rejected |
+| ST-6 | Two values sharing one home at different times inside a size-observed construction | Size candidate accepted; an overlapping-live variant is rejected. Implementation pair in task 1.6: size builds share no homes before Phase 2, so ST-7/ST-8 are its public witnesses |
 
 ### Storage sharing (03-02)
 
@@ -27,6 +27,7 @@ differential runs are supporting evidence only.
 |---|---|---|
 | ST-7 | The three shapes of `temporary-storage-lifetime.spec` | Storage does not grow from 2 to 8 repetitions in `size`, `speed`, `balanced` |
 | ST-8 | Any program | Optimized private storage ≤ `none` private storage |
+| ST-23 | Two byte locals each read once through `peek(&x)` right after their uses, the first dead before the second is defined; plus a variant that stores `&x` in a word and reads it after the second is defined | All modes: the first pair shares one home (debug homes equal, live ranges disjoint) and values are correct in VICE; the stored-address variant keeps separate homes |
 
 ### Values and layout (03-03)
 

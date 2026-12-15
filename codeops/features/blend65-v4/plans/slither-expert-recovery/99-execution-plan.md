@@ -2,7 +2,7 @@
 
 > **CodeOps Artifact Schema**: 1
 > **Feature**: blend65-v4 · **Created**: 2026-12-15 01:19
-> **Progress**: 1/31 tasks (3%)
+> **Progress**: 2/32 tasks (6%)
 > **Reasoning**: high — selection, storage and proof changes touch every optimized program.
 
 ## Overview
@@ -15,7 +15,7 @@ Seven phases in the AR-2 order. Each task cites its design (`03-xx`) and its ST-
 | Phase | Owns | Exit |
 |---|---|---|
 | 1 Optimizer foundation | 03-01 | ST-1..ST-6; full gate |
-| 2 Storage sharing | 03-02 | ST-7, ST-8; full gate |
+| 2 Storage sharing | 03-02 | ST-7, ST-8, ST-23; full gate |
 | 3 Values and layout | 03-03 | ST-9..ST-12 |
 | 4 Structs and loops | 03-04 | ST-13..ST-16 |
 | 5 Arithmetic | 03-05 | ST-17..ST-20 |
@@ -24,12 +24,12 @@ Seven phases in the AR-2 order. Each task cites its design (`03-xx`) and its ST-
 
 ## Phase 1: Optimizer foundation
 
-- [ ] 1.1 Spec author: ST-1..ST-6 witnesses; record RED.
+- [x] 1.1 Spec author: ST-1..ST-6 witnesses; record RED. ✅ (completed: 2026-12-15 15:05)
 - [x] 1.2 Burn down whole-program refusals: unknown-address reads with the protected-state proof, constant element addresses of globals, then Slither's next refusals (03-01 §Implementation Details, AR-8, AR-17, AR-18). ✅ (completed: 2026-12-15 14:57)
 - [ ] 1.3 Group search with recorded timings and memory (03-01 §3, AR-7, AR-15), built only if 1.2 ends on a correct refusal that still discards unrelated functions; it then gets its own failing witness. Otherwise close it with that evidence; either way it adds ST-2 as an implementation test with an injected fault.
 - [ ] 1.4 Region cycle cover for non-returning programs (03-01 §4, AR-9).
 - [ ] 1.5 Known-register propagation; MC-001 (03-01 §5).
-- [ ] 1.6 Time-shared homes in size observers (03-01 §6, AR-10).
+- [ ] 1.6 Time-shared homes in size observers (03-01 §6, AR-10); ST-6 as an implementation pair (legal reuse accepted, overlapping-live owner rejected).
 - [ ] 1.7 Reviews (correctness, machine-code, SFA, target-platform), full gate, Slither + Boing Ball, commit.
 
 ## Phase 2: Storage sharing
@@ -37,7 +37,8 @@ Seven phases in the AR-2 order. Each task cites its design (`03-xx`) and its ST-
 - [ ] 2.1 Spec author: ST-7 (extend lifetime oracle to `speed`/`balanced`), ST-8; record RED.
 - [ ] 2.2 Narrow the proof reference and candidates (03-02 §1–2).
 - [ ] 2.3 Remove the empty-frontier rebuild when redundant (03-02 §3).
-- [ ] 2.4 Reviews, full gate, Slither + Ledge Room, commit.
+- [ ] 2.4 Spec author: ST-23; record RED. Then narrow address-formed locals whose formed address is used up before the local's last use (03-02 §4).
+- [ ] 2.5 Reviews, full gate, Slither + Ledge Room, commit.
 
 ## Phase 3: Values and layout
 
@@ -89,13 +90,21 @@ ST-1 (`test/rd08/local-choice-retention.spec.test.ts` and `-vice`), ST-4
 was recorded on `37f16003` (ST-1 `clean` 75 vs 63; ST-4 balanced `main` equals `none`; ST-5 `LDY` at
 `same+27`). The VICE variants pass on `37f16003`, as behaviour guards for the optimized output.
 ST-1 is GREEN after 1.2 and committed with it. ST-4 (task 1.4) and ST-5 (task 1.5) stay RED and
-uncommitted until their tasks. ST-6 is being authored from requirement excerpts only (a first
-author saw plan measurements and withdrew). ST-2 has no public, implementation-independent way to
-force a proof to fail for an internal reason, so it moves to task 1.3 as an implementation test with
-an injected fault: it guards the split that the search must keep (an ordinary refusal turns one choice
-off; an internal failure stays terminal with nothing published, AR-8), and it is written whether or
-not 1.3 builds the search. ST-3 belongs to 1.3 and is written only if 1.3 is built. 1.1 closes when
-ST-6 exists with its RED recorded.
+uncommitted until their tasks. ST-2 has no public, implementation-independent way to force a proof
+to fail for an internal reason, so it moves to task 1.3 as an implementation test with an injected
+fault: it guards the split that the search must keep (an ordinary refusal turns one choice off; an
+internal failure stays terminal with nothing published, AR-8), and it is written whether or not 1.3
+builds the search. ST-3 belongs to 1.3 and is written only if 1.3 is built.
+
+ST-6 has no public RED either. Size candidates of programs without address-taking
+(two plain locals with disjoint lifetimes beside fill loops; repeated word temporaries) select
+`closed:original:full`, and no refusal names a shared home: size builds do not time-share homes until
+Phase 2 narrows them. ST-6 therefore moves to task 1.6 as an implementation pair, with ST-7/ST-8 as its
+public witnesses. A first public draft read its locals through `&first`/`&second`; on `4316715d` both
+locals are reported live over the whole routine with separate homes in `none` and `size`
+(`$0B6A`/`$0B6B`; zero page `$04`/`$05`). Address-formed locals are excluded from lifetime narrowing, so
+that shape can never time-share. It exposed a separate general defect, now task 2.4 (ST-23). The
+draft is kept in scratch only. 1.1 is complete.
 
 ## 1.2 result (2026-12-15)
 
