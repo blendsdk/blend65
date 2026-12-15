@@ -1,0 +1,70 @@
+# Testing Strategy: Slither expert-cost recovery
+
+## Testing Overview
+
+Every fix is spec-first: an implementation-blind author writes a non-Slither witness from this
+document, it is recorded RED on the pre-fix compiler, then implemented. Expert byte/cycle bounds
+apply to optimized modes; `none` checks behavior and competent shape (AR-3, AR-5). Behavior oracles
+come from language/CPU/platform semantics and run in serial VICE; optimized-versus-`none`
+differential runs are supporting evidence only.
+
+## 🚨 Specification Test Cases (MANDATORY — NON-NEGOTIABLE)
+
+### Optimizer foundation (03-01)
+
+| ST | Input | Expected |
+|---|---|---|
+| ST-1 | Two independent functions, each with a size-improving rule; one rule's observer proof is forced to refuse | `size` keeps the other function's improvement; output is smaller than with both off |
+| ST-2 | A rule whose proof fails for an internal-invariant reason | Build fails with the existing diagnostic; nothing is published |
+| ST-3 | A shared helper used by two callers, where inlining at one site alone loses and at both wins | The joint choice is found (no greedy loss) |
+| ST-4 | A non-returning game loop whose body has a provably cheaper candidate | `balanced` selects it (differs from `none`); a change in an unprovable region keeps the incumbent |
+| ST-5 | Field reads with Y already holding k, k+1 or k−1, across a fall-through and a branch edge | No redundant `LDY`; `INY`/`DEY` used; N/Z consumers still correct (MC-001) |
+| ST-6 | Two values sharing one home at different times inside a size-observed construction | Size candidate accepted; an overlapping-live variant is rejected |
+
+### Storage sharing (03-02)
+
+| ST | Input | Expected |
+|---|---|---|
+| ST-7 | The three shapes of `temporary-storage-lifetime.spec` | Storage does not grow from 2 to 8 repetitions in `size`, `speed`, `balanced` |
+| ST-8 | Any program | Optimized private storage ≤ `none` private storage |
+
+### Values and layout (03-03)
+
+| ST | Input | Expected |
+|---|---|---|
+| ST-9 | `temporary-storage-values.spec` (existing, RED) | GREEN: ≤ two intermediates in `size` |
+| ST-10 | `borrowed-field-values.spec` (existing, RED) | GREEN: matching expert budgets in `size` |
+| ST-11 | `sink(peekw(a) + peekw(b))` | `size` emits `LDA a; CLC; ADC b; STA p; LDA a+1; ADC b+1; STA p+1; JSR` |
+| ST-12 | Counted and conditional loops | Body on the fall-through path; no `bcs; jmp` pair; zero-trip loop skips the body |
+
+### Structs and loops (03-04)
+
+| ST | Input | Expected |
+|---|---|---|
+| ST-13 | Nested struct literal assigned to a global and returned to a caller | Fields stored straight into the destination in `size` |
+| ST-14 | Swap-shaped aggregate assignment; field expression reading the destination | Staged construction kept; values correct in VICE |
+| ST-15 | Word-counter fill crossing 255/256, nonzero base, `break`, zero trips | Pointer induction used; values and exit state correct |
+| ST-16 | Two fills, one ineligible | The eligible one still gets the fast form |
+
+### Arithmetic (03-05)
+
+| ST | Input | Expected |
+|---|---|---|
+| ST-17 | `x * k` for byte/word `x` and every k in 0..64, 255, 320, 1000 | Correct values; no worse than the old special cases at 3, 5, 7, 10, 255, 320 |
+| ST-18 | `1 << (x % 8)` and `v >> (x & 7)` | No general-shift guard |
+| ST-19 | `let b: byte = cond ? 1 : 0` | Branch-free where flags allow |
+| ST-20 | `score += 1` on a ZP byte with A/C/V dead | `INC`; with C live, `ADC` kept |
+
+### Requalification (03-06)
+
+| ST | Input | Expected |
+|---|---|---|
+| ST-21 | Amended frozen Slither gate (approved) | Passes in `balanced`, `speed`, `size`; `none` behavior passes |
+| ST-22 | Helper extraction or home sharing in a control fixture | Routine charges do not drop |
+
+## Verification Checklist
+
+Per AR-16: `yarn test:changed --include <spec files>` per task; affected integration + serial VICE
+for generated-execution changes; `yarn test:full` at the end of phases that change storage,
+selection or proofs; Slither VICE replay and per-mode size dump at every phase exit; Ledge Room or
+Boing Ball recheck (AR-6); compile time and peak memory recorded (AR-15).

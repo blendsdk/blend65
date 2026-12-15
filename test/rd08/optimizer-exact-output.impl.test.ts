@@ -27,12 +27,12 @@ describe("measured optimizer output identity", () => {
     const baseline = candidates.find((candidate) => candidate.id === decision.baselineCandidateId)!;
     expect((baseline.feasibility as Record<string, unknown>).kind).toBe("feasible");
     expect(digest(size.prg), "saved size PRG").toBe(
-      "0dcf3b28e8c7733734358c463ac9cffa7583a0c3164ad023da53dfc19deca8ec",
+      "bf0700569e4069a69f2b4e63fe9afcf0bc6403844c6d0e3bf8965abc4b375257",
     );
     const none = await buildProfileSource(source, PROFILE, "none");
-    expect(none.prg.length - 2, "saved none payload").toBe(2076);
+    expect(none.prg.length - 2, "saved none payload").toBe(2056);
     expect(digest(none.prg), "saved none PRG").toBe(
-      "aab1ce9a1b4c75c533076246e93ee7a6ea6a4874aa0d5a8faf39aa872a2f62a0",
+      "0bcc0dd25d5d7a6a333007ec38cb3e7afa528e12132ea5b7bade755910f4600f",
     );
   }, 180_000);
 
@@ -40,15 +40,15 @@ describe("measured optimizer output identity", () => {
     {
       label: "saved",
       sourceFile: "input-saved-caller.blend",
-      balancedBytes: 2076,
-      balancedSha256: "aab1ce9a1b4c75c533076246e93ee7a6ea6a4874aa0d5a8faf39aa872a2f62a0",
+      balancedBytes: 2056,
+      balancedSha256: "0bcc0dd25d5d7a6a333007ec38cb3e7afa528e12132ea5b7bade755910f4600f",
       speedBytes: 701,
     },
     {
       label: "acquisition",
       sourceFile: "input-caller.blend",
       balancedBytes: 2303,
-      balancedSha256: "c065766bae3f6364a9efc56d179d30e490d59b7bb5cfad81b1256c4381495f80",
+      balancedSha256: "f23ca207ae33f3ab98e5ba79535db179ccd1be636ac27912822bf9d6fa3e3714",
       speedBytes: 935,
     },
   ])(
@@ -69,7 +69,7 @@ describe("measured optimizer output identity", () => {
     const size = await buildProfileSource(source, PROFILE, "size");
     expect(size.prg.length - 2, "acquisition size payload").toBe(881);
     expect(digest(size.prg), "acquisition size PRG").toBe(
-      "af529aaad73af3aecb0a5314571ecef340d0e5b6fa8301ca95c7a512ad2fb3fb",
+      "cb8bf53a02af50e4d9dd86f8dbbe683e9498ed9ff712ef69061ed43f1981304b",
     );
   }, 180_000);
 });

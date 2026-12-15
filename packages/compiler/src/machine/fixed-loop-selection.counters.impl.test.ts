@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { validFixedLoopFacts } from "../semantic/aggregate-place-proof.js";
-import { inventoryStorage } from "../storage/inventory.js";
 import { closeStorage } from "../storage/closure.js";
 import { closeSharedStorage } from "../services/shared-storage.js";
 import { lowerMachineProgram } from "./lower.js";
@@ -167,8 +166,11 @@ function work():void{let items:byte[4]=[;0];for(let row:word=0;row<4;row+=1){ite
 function main():void{work();}`,
       "x-first",
     );
-    const inventory = inventoryStorage(fixture.input.program);
-    const closed = closeStorage(inventory, fixture.input.profile.storage, fixture.lowered.binder);
+    const closed = closeStorage(
+      fixture.lowered.inventory,
+      fixture.input.profile.storage,
+      fixture.lowered.binder,
+    );
     expect(closed.kind).toBe("complete");
     if (closed.kind !== "complete") return;
     const shared = closeSharedStorage(
@@ -195,7 +197,16 @@ function main():void{work();}`,
       );
       const lifetime = fixture.input.program.lifetimes.find((value) => value.value === read.value);
       expect(lifetime).toBeDefined();
-      expect(request?.lifetime).toBe(lifetime);
+      // The snapshot keeps exactly its value's occupancy. Its call list may also
+      // name the calls that consume or define the value, whose frames must not
+      // overlay the snapshot while they run.
+      expect(request?.lifetime.function).toBe(lifetime!.function);
+      expect(request?.lifetime.value).toBe(lifetime!.value);
+      expect(request?.lifetime.definition).toBe(lifetime!.definition);
+      expect(request?.lifetime.liveAt).toBe(lifetime!.liveAt);
+      expect(request?.lifetime.callsCrossed).toEqual(
+        expect.arrayContaining([...lifetime!.callsCrossed]),
+      );
     }
   });
 
@@ -214,7 +225,7 @@ function main():void{work();}`,
     );
     expect(requests).toHaveLength(2);
     const closed = closeStorage(
-      inventoryStorage(fixture.input.program),
+      fixture.lowered.inventory,
       fixture.input.profile.storage,
       fixture.lowered.binder,
     );
@@ -239,8 +250,11 @@ function main():void{work();}`,
       const loop = fixture.machine.fixedCounterProofs![0]!.loop;
       const entry = fixture.machine.blocks.find((block) => block.label === loop.preheader.id)!;
       expect(entry.terminator).toMatchObject({ target: loop.body.id });
-      const inventory = inventoryStorage(fixture.input.program);
-      const closed = closeStorage(inventory, fixture.input.profile.storage, fixture.lowered.binder);
+      const closed = closeStorage(
+        fixture.lowered.inventory,
+        fixture.input.profile.storage,
+        fixture.lowered.binder,
+      );
       expect(closed.kind).toBe("complete");
       if (closed.kind !== "complete") return;
       const shared = closeSharedStorage(

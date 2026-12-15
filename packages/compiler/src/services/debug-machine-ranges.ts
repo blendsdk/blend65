@@ -4,8 +4,9 @@ import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import { placeUses } from "../semantic/aggregate-place-proof.js";
 import type { SemanticFunction, SemanticGlobal } from "../semantic/operations.js";
 import type { StorageRequest } from "../storage/storage-types.js";
-import { machineSuccessors } from "../machine/lower-control.js";
+import { machineSuccessors, typeBytes } from "../machine/lower-control.js";
 import type { MachineFunction } from "../machine/machine-types.js";
+import { semanticBlockOwner } from "../machine/semantic-block-owner.js";
 
 /** Return whether two retained source spans identify the same source bytes. */
 export function sameSpan(left: SourceSpan | null, right: SourceSpan): boolean {
@@ -18,24 +19,25 @@ export function sameSpan(left: SourceSpan | null, right: SourceSpan): boolean {
 }
 
 /**
- * An unused byte parameter still arrives in its ABI home, but has no source read
- * instruction. Its declaration-only lifetime needs a real entry anchor. The
+ * An unused parameter still arrives in its ABI home, but has no source read
+ * instruction. Its declaration-only lifetime needs a real entry anchor. Every
+ * byte is delivered before the body runs, so a word, or the pointer of a
+ * borrowed array or struct, anchors the same way as a byte. The
  * consumer must separately prove that PC cannot be revisited before reporting
  * the ABI home as available. Used or longer lifetimes retain their normal proof.
  * @param request Actual allocated parameter request, not a reconstructed debug symbol.
  * @param semantic Original source owner, including every possible parameter reference.
  * @returns Whether only the implicit function-entry definition needs a machine anchor.
  */
-export function unusedByteParameterAtEntry(
+export function unusedParameterAtEntry(
   request: StorageRequest,
   semantic: SemanticFunction | SemanticGlobal,
 ): boolean {
   if (
     request.storageClass !== "parameter" ||
     request.binding === null ||
-    request.bytes !== 1 ||
-    request.type?.kind !== "scalar" ||
-    request.type.name !== "byte" ||
+    request.type === null ||
+    (request.type.kind === "scalar" && request.bytes !== typeBytes(request.type)) ||
     !("parameters" in semantic) ||
     request.lifetime.definition.block !== semantic.entry ||
     request.lifetime.definition.operation !== 0 ||
@@ -121,34 +123,7 @@ export function machineFunctionSegments(
   }[] = [];
   for (const block of machine.blocks) {
     if (block.origin === undefined) throw new Error("Final machine block has no origin");
-    const sourceBlock = semantic.blocks.find(
-      ({ id }) =>
-        block.label === id ||
-        block.label.startsWith(`${id}.main.`) ||
-        block.label.startsWith(`${id}.irq`) ||
-        block.label.startsWith(`${id}.nmi`) ||
-        block.label.startsWith(`${id}.interrupt.`) ||
-        block.label.startsWith(`${id}.fn.`) ||
-        block.label.startsWith(`${id}.wait.`) ||
-        block.label.startsWith(`${id}.shift.`) ||
-        block.label.startsWith(`${id}.multiply.`) ||
-        block.label.startsWith(`${id}.divide.`) ||
-        block.label.startsWith(`${id}.boolean.`) ||
-        // A two-byte unit step split so its carry test can be a real branch.
-        block.label.startsWith(`${id}.unit.`) ||
-        block.label.startsWith(`${id}.copy.`) ||
-        block.label.startsWith(`${id}.move.`) ||
-        block.label.startsWith(`${id}.fill.`) ||
-        // A switch dispatch test split into its low/high byte comparisons.
-        block.label.startsWith(`${id}.switch.`) ||
-        block.label.startsWith(`${id}.indirect.`) ||
-        // Code after a call that cannot return, which the call closed off from the block it
-        // was filling. It is still this source block's own unreachable remainder.
-        block.label.startsWith(`${id}.call.`) ||
-        // A layout bridge belongs to the same source edge, not a new source operation.
-        block.label.startsWith(`${id}.fallthrough.`) ||
-        block.label.startsWith(`${id}.bounds.`),
-    );
+    const sourceBlock = semanticBlockOwner(block.label, semantic.blocks);
     if (sourceBlock === undefined) throw new Error("Final machine block has no semantic CFG owner");
     let address = block.origin;
     for (const instruction of block.instructions) {

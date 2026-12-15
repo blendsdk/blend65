@@ -361,6 +361,8 @@ function completedPipeline(
  * @param startupPolicy Explicit existing constructor for a resource-driven retry.
  * @param metadataOnly Collect authentic observer metadata without changing operation selection.
  * @param borrowedFill Select the alternate direct fill, subject to later physical observer proof.
+ * @param narrowLifetimes Give values only the occupancy they need; for builds published as they
+ * stand, never for an optimized proof reference.
  * @returns Bound direct machine operations, a resource rejection, or a terminal failure.
  */
 export function closeCanonicalStorage(
@@ -369,6 +371,7 @@ export function closeCanonicalStorage(
   startupPolicy?: C64StartupPolicy,
   metadataOnly = false,
   borrowedFill?: BorrowedFillOrder,
+  narrowLifetimes = input.snapshot.manifest.optimization === "none",
 ): CanonicalStorageOutcome {
   const { program, profile, resourceSpans, snapshot } = input;
   const zeroPageOverflow = sourceZeroPageOverflow(program, profile, resourceSpans);
@@ -411,6 +414,7 @@ export function closeCanonicalStorage(
         ? { observerEvidence: true }
         : {}),
       ...(metadataOnly ? { metadataOnly: true as const } : {}),
+      ...(narrowLifetimes ? { narrowLifetimes: true as const } : {}),
       ...(facts === undefined ? {} : { optimizationFacts: facts }),
       preferZeroPage: input.snapshot.manifest.optimization !== "none",
       bindingNames: input.bindingNames,
@@ -448,7 +452,27 @@ export function closeCanonicalStorage(
   // round. Validate it before closure can interpret an allocation rejection.
   if (!validStorageDemands(lowered.program.requiredStorage))
     return incomplete("static storage closure");
-  const certificate = closeStorage(inventory, reserved.storage, lowered.binder);
+  // Lowering may narrow a declaration's lifetime once its actual accesses are
+  // known; closure must certify that lifetime. Every other property, such as a
+  // zero-page preference, stays as this build declared it.
+  const narrowed = new Map(
+    lowered.inventory.requests.map((request) => [request.id, request.lifetime]),
+  );
+  const certificate = closeStorage(
+    Object.freeze({
+      ...inventory,
+      requests: Object.freeze(
+        inventory.requests.map((request) => {
+          const lifetime = narrowed.get(request.id);
+          return lifetime === undefined || lifetime === request.lifetime
+            ? request
+            : Object.freeze({ ...request, lifetime });
+        }),
+      ),
+    }),
+    reserved.storage,
+    lowered.binder,
+  );
   if (
     startupPolicy === undefined &&
     snapshot.manifest.optimization === "none" &&
@@ -468,6 +492,7 @@ export function closeCanonicalStorage(
       "compact-stored",
       metadataOnly,
       borrowedFill,
+      narrowLifetimes,
     );
     if (stored.kind === "failure") return stored;
     if (

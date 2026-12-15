@@ -34,6 +34,7 @@ import type { MachineStorageProjection } from "./storage-types.js";
 import type { FixedLoopFacts } from "../semantic/fixed-loop-facts.js";
 import { validFixedLoopFacts } from "../semantic/aggregate-place-proof.js";
 import { machineStorageAccesses, coveredBindingRequests } from "./interference.js";
+import { coveredLocalRequests, valueScopedTemporaries } from "./lifetime-narrowing.js";
 import type { MachineFunction, MachineLoweringInput } from "../machine/machine-types.js";
 import { retainedIndexSource } from "../machine/retained-index-local.js";
 import { releasableHomes } from "./released-homes.js";
@@ -566,14 +567,28 @@ export function projectMachineStorage(
   );
   const originalInventory = Object.freeze({ ...canonical, requests });
   const facts = input.sourceFacts;
-  if (input.logicalStorage === undefined || facts === undefined)
+  const accesses = machineStorageAccesses([startup, ...functions]);
+  if (input.logicalStorage === undefined || facts === undefined) {
+    // A published build keeps a local or a temporary only as long as the values
+    // it holds; each narrowing still requires every actual access to fall inside
+    // that occupancy. An optimized proof reference keeps declared lifetimes,
+    // because its candidates are proved against homes with one owner each.
+    const narrowed =
+      input.narrowLifetimes === true
+        ? valueScopedTemporaries(
+            input.program,
+            coveredLocalRequests(input.program, requests, accesses),
+            accesses,
+          )
+        : requests;
+    const byId = new Map(narrowed.map((request) => [request.id, request]));
     return {
       kind: "complete",
-      inventory: originalInventory,
-      lateRequests: Object.freeze([...late]),
+      inventory: Object.freeze({ ...canonical, requests: Object.freeze([...narrowed]) }),
+      lateRequests: Object.freeze(late.map((request) => byId.get(request.id) ?? request)),
     };
+  }
   const declarations = new Map(requests.map((request) => [request.id, request]));
-  const accesses = machineStorageAccesses([startup, ...functions]);
   const permitted = new Set<string>();
   for (const fn of functions) {
     const retained = fn.retainedIndexLocal;
@@ -806,9 +821,13 @@ export function projectMachineStorage(
   const inventory = Object.freeze({
     ...canonical,
     requests: Object.freeze(
-      coveredBindingRequests(
-        facts,
-        requests.filter((request) => !removed.has(request.id)),
+      valueScopedTemporaries(
+        input.program,
+        coveredBindingRequests(
+          facts,
+          requests.filter((request) => !removed.has(request.id)),
+          accesses,
+        ),
         accesses,
       ).filter(
         (request) =>
@@ -823,20 +842,21 @@ export function projectMachineStorage(
     ),
     results,
   });
+  // Late requests carry the same narrowed declarations the inventory certifies.
+  const narrowedById = new Map(inventory.requests.map((request) => [request.id, request]));
   return Object.freeze({
     kind: "complete",
     inventory,
     lateRequests: Object.freeze(
-      late.filter(
-        (request) =>
-          !removed.has(request.id) &&
-          !(
-            input.observerEvidence === true &&
-            input.metadataOnly !== true &&
-            request.storageClass === "temporary" &&
-            request.persistent !== true &&
-            !accesses.has(request.id)
-          ),
+      late.flatMap((request) =>
+        removed.has(request.id) ||
+        (input.observerEvidence === true &&
+          input.metadataOnly !== true &&
+          request.storageClass === "temporary" &&
+          request.persistent !== true &&
+          !accesses.has(request.id))
+          ? []
+          : [narrowedById.get(request.id) ?? request],
       ),
     ),
     evidence: Object.freeze({

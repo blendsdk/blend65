@@ -859,6 +859,13 @@ export interface MachineLoweringInput {
   readonly borrowedFill?: BorrowedFillOrder;
   /** Retain internal source/access evidence for size reference/candidate closure; none omits it. */
   readonly observerEvidence?: boolean;
+  /**
+   * Give canonical temporaries and private locals only the occupancy their
+   * values need. Set for a build that is published as it stands; an optimized
+   * proof reference leaves it unset because its candidates are proved against
+   * homes that each have one owner for the whole function.
+   */
+  readonly narrowLifetimes?: true;
   /** Collect authentic observer metadata without enabling folding, removal or stronger bounds. */
   readonly metadataOnly?: true;
   /** Source binding identities mapped to display names; never used for semantic lookup. */

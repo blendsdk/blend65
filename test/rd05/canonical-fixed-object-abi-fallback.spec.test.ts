@@ -528,9 +528,9 @@ describe.sequential("fixed-object generic fallback and unchanged output contract
     );
     const artifacts = await buildProfileSource(source, "c64-pal-prg-kernal-6581", "none");
     expectLibraryAccounting(artifacts);
-    expect(artifacts.prg.length - 2).toBe(2076);
+    expect(artifacts.prg.length - 2).toBe(2056);
     expect(createHash("sha256").update(artifacts.prg).digest("hex")).toBe(
-      "aab1ce9a1b4c75c533076246e93ee7a6ea6a4874aa0d5a8faf39aa872a2f62a0",
+      "0bcc0dd25d5d7a6a333007ec38cb3e7afa528e12132ea5b7bade755910f4600f",
     );
   }, 180_000);
 });

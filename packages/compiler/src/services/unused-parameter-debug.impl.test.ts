@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { validateDebugEvidence } from "../artifacts/evidence.js";
 import {
   BYTE,
+  WORD,
   VOID,
   semanticBlock,
   semanticFunction,
@@ -13,8 +14,9 @@ import {
   sourceSpan,
   wholeProgramFor,
 } from "../machine/lowering-test-support.js";
+import type { SemanticType } from "../frontend/semantic-types.js";
 import { inventoryStorage } from "../storage/inventory.js";
-import { unusedByteParameterAtEntry } from "./debug-machine-ranges.js";
+import { unusedParameterAtEntry } from "./debug-machine-ranges.js";
 import { buildProject } from "./services.js";
 
 const SOURCE =
@@ -228,11 +230,17 @@ describe("unused parameter entry locations", () => {
 
   it("should anchor only the unused declaration-only byte parameter", () => {
     const { body, request } = entryFixture();
-    expect(unusedByteParameterAtEntry(request, body)).toBe(true);
-    expect(unusedByteParameterAtEntry({ ...request, binding: sourceBinding(99) }, body)).toBe(
-      false,
-    );
-    expect(unusedByteParameterAtEntry({ ...request, bytes: 2 }, body)).toBe(false);
+    expect(unusedParameterAtEntry(request, body)).toBe(true);
+    expect(unusedParameterAtEntry({ ...request, binding: sourceBinding(99) }, body)).toBe(false);
+    // The request must be the declared scalar's complete home.
+    expect(unusedParameterAtEntry({ ...request, bytes: 2 }, body)).toBe(false);
+  });
+
+  it("should anchor an unused word or borrowed array parameter the same way", () => {
+    const { body, request } = entryFixture();
+    expect(unusedParameterAtEntry({ ...request, bytes: 2, type: WORD }, body)).toBe(true);
+    const rows: SemanticType = { kind: "array", element: BYTE, length: 8, size: 8 };
+    expect(unusedParameterAtEntry({ ...request, bytes: 2, type: rows }, body)).toBe(true);
   });
 
   it("should reject used parameters even when a malformed lifetime claims entry only", () => {
@@ -256,13 +264,13 @@ describe("unused parameter entry locations", () => {
         ),
       ],
     };
-    expect(unusedByteParameterAtEntry(request, used)).toBe(false);
+    expect(unusedParameterAtEntry(request, used)).toBe(false);
   });
 
   it("should retain normal range obligations for longer or non-entry lifetimes", () => {
     const { body, request } = entryFixture();
     expect(
-      unusedByteParameterAtEntry(
+      unusedParameterAtEntry(
         {
           ...request,
           lifetime: {
@@ -274,7 +282,7 @@ describe("unused parameter entry locations", () => {
       ),
     ).toBe(false);
     expect(
-      unusedByteParameterAtEntry(
+      unusedParameterAtEntry(
         {
           ...request,
           lifetime: { ...request.lifetime, definition: { block: "other", operation: 0 } },

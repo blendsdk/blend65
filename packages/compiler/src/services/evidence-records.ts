@@ -4,7 +4,7 @@ import {
   machineFunctionSegments,
   sameSpan,
   singleVisitMachineEntry,
-  unusedByteParameterAtEntry,
+  unusedParameterAtEntry,
 } from "./debug-machine-ranges.js";
 import {
   capturedByteLocations,
@@ -846,7 +846,7 @@ export function deriveDebugRecords(input: DebugDerivationInput): DerivedDebugRec
       if (
         liveRangeIndexes.length === 0 &&
         machine !== undefined &&
-        unusedByteParameterAtEntry(request, sourceFunction.body)
+        unusedParameterAtEntry(request, sourceFunction.body)
       ) {
         const entryRange = functionRanges.find(
           (rangeIndex) => rangeDrafts[rangeIndex]!.start === machine.origin,

@@ -226,7 +226,7 @@ describe("Boing Ball palette join in the PAL size build", () => {
     expect(cpu.some(({ id }) => id === "code.startup.restore")).toBe(false);
     const startup = code.filter(({ id }) => id === "code.startup.entry").map(codeRange);
     expect(startup).toHaveLength(1);
-    expect(startup[0]!.end - startup[0]!.start).toBe(371);
+    expect(startup[0]!.end - startup[0]!.start).toBe(366);
 
     expect(artifacts.prg.length).toBe(7_169);
     expect(cpu.filter(({ kind }) => kind === "asset")).toMatchObject([

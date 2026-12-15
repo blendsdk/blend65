@@ -13,10 +13,12 @@ import {
 
 const TARGET = "c64-pal-prg-kernal-6581";
 const OPTIMIZED = ["size", "speed"] as const;
-const STARTUP_SHA256 =
-  "ee3e3456480b4a844d317e3d6d1792e4800be33f0a740410517bc955fdff2c9d";
+const STARTUP_SHA256 = {
+  size: "99b54fdb94374c6a27491ab587139635a86ad8d2557b66d22504d82d1b7a2287",
+  speed: "ee3e3456480b4a844d317e3d6d1792e4800be33f0a740410517bc955fdff2c9d",
+} as const;
 const NONE_PRG_SHA256 =
-  "2cba40b864f8bc4b0db8cf5988850c06b06a3d27fa2bec9f063994b699f56cbd";
+  "1db4778767b225b37fd9d5c6a73212d1d8921ca24f42dd7f167ea6481e04dcc1";
 const APPLICATION = 0x0980;
 
 type Mode = (typeof OPTIMIZED)[number] | "none" | "balanced";
@@ -130,7 +132,7 @@ it.each(OPTIMIZED)(
           .update(at(prg, 0x080d, APPLICATION - 0x080d))
           .digest("hex"),
       )
-      .toBe(STARTUP_SHA256);
+      .toBe(STARTUP_SHA256[mode]);
 
     const starts = instructionStarts(artifacts);
     expect(starts).toContain(APPLICATION);
@@ -186,7 +188,7 @@ it("uses the canonical image and layout when balanced timing is unknown", async 
   );
   expect(code.reduce((sum, entry) => sum + Number(entry.bytes), 0)).toBe(1_100);
   const resources = profileRecords(profileRecord(costs.totals).resources);
-  expect(resources.find(({ id }) => id === "residentRam")?.value).toBe(7_238);
+  expect(resources.find(({ id }) => id === "residentRam")?.value).toBe(7_229);
   expect(resources.find(({ id }) => id === "zeroPage")?.value).toBe(0);
   expect(resources.find(({ id }) => id === "hardwareStack")?.value).toBe(1);
   expect(resources.find(({ id }) => id === "scratch")?.value).toBe(0);

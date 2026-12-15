@@ -13,7 +13,7 @@ const TARGET = "c64-pal-prg-kernal-6581";
 const MAIN = "src/game.blend::Game.main";
 const DECLARATION = "let column: byte = ordinal >> 3;";
 const NONE_SHA256 =
-  "731ec29c70acc7e004d46cee3fb964dfd64d32d83ac55a8569794486d3582dcc";
+  "c507a0fd40582f63ec29e71c4145380156556d81f1bd5226da9f2b5bf5c72d71";
 
 const SOURCE = `module Game;
 let data: byte[8] = [;0];

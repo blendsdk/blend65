@@ -17,7 +17,7 @@ it("keeps the accepted raster order if the optional layout fails a late serializ
   const check = vi.spyOn(serializer, "serializeAcme").mockImplementation((input) => {
     const result = serialize(input);
     const dispatch = input.layout.program.functions[0]?.blocks.find(
-      ({ origin }) => origin === 0x0a6d,
+      ({ origin }) => origin === 0x0a68,
     );
     if (dispatch?.terminator.kind === "branch") {
       // Force the last pure gate to refuse only after the actual moved body
@@ -53,7 +53,7 @@ it("keeps the accepted raster order if the optional layout fails a late serializ
       join(result.generation.directory, result.generation.primaryArtifact),
     );
     expect(createHash("sha256").update(prg).digest("hex")).toBe(
-      "02dcc5d489f0f4623f63b9886a12f010b63f674fbc85856623546a353ae6860a",
+      "feeed71e9ee02d97b41d1ce6008920fb0f2e9b60144cb08d2434116da932352a",
     );
   } finally {
     check.mockRestore();

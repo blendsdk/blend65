@@ -160,7 +160,7 @@ function main():void{setIRQ(&handler);shared();restoreIRQ();}`);
       (request) => bindingIdentityKey(request.owner) === bindingIdentityKey(shared.id),
     );
     expect(new Set(homes.map((request) => request.domain))).toEqual(new Set(["main", "irq"]));
-    const closed = closeStorage(fixture.inventory, fixture.input.profile.storage, lowered.binder);
+    const closed = closeStorage(lowered.inventory, fixture.input.profile.storage, lowered.binder);
     expect(closed.kind).toBe("complete");
     if (closed.kind !== "complete") return;
     expect(bindMachineProgram(lowered.program, closed.certificate).kind).toBe("complete");
@@ -180,7 +180,7 @@ function main():void{let target:fn():byte=peek($C110)!=0?&left:&right;poke($C100
         .some((instruction) => instruction.opcode === "jmp" && instruction.mode === "indirect"),
     ).toBe(false);
     expect(main.blocks.some((block) => block.terminator.kind === "branch")).toBe(true);
-    const closed = closeStorage(fixture.inventory, fixture.input.profile.storage, lowered.binder);
+    const closed = closeStorage(lowered.inventory, fixture.input.profile.storage, lowered.binder);
     expect(closed.kind).toBe("complete");
     if (closed.kind !== "complete") return;
     expect(bindMachineProgram(lowered.program, closed.certificate).kind).toBe("complete");
@@ -271,7 +271,7 @@ function main():void{pokew($C100,work());}`);
     expect(reference.kind).toBe("complete");
     if (reference.kind !== "complete") return;
     expect(lowered.program).toEqual(reference.program);
-    const closed = closeStorage(fixture.inventory, fixture.input.profile.storage, lowered.binder);
+    const closed = closeStorage(lowered.inventory, fixture.input.profile.storage, lowered.binder);
     expect(closed.kind).toBe("complete");
     if (closed.kind !== "complete") return;
     expect(bindMachineProgram(lowered.program, closed.certificate).kind).toBe("complete");
@@ -295,7 +295,7 @@ function main():void{let result:Pair=pair();poke($C100,result.left);poke($C101,r
           instruction.operand.label !== "global.Game",
       ),
     ).toBe(false);
-    const closed = closeStorage(fixture.inventory, fixture.input.profile.storage, lowered.binder);
+    const closed = closeStorage(lowered.inventory, fixture.input.profile.storage, lowered.binder);
     expect(closed.kind).toBe("complete");
     if (closed.kind !== "complete") return;
     expect(bindMachineProgram(lowered.program, closed.certificate).kind).toBe("complete");
@@ -447,7 +447,11 @@ function main():void{work();}`);
       const untouched = lowered.program.storageSelection!.originalInventory.requests.filter(
         (request) => request.id !== counter.id,
       );
-      expect(lowered.inventory.requests).toEqual(untouched);
+      // Projection may shorten a temporary to its value's lifetime; every other
+      // field, and the set of retained requests, stays exactly as declared.
+      const withoutLifetime = (requests: typeof untouched) =>
+        requests.map(({ lifetime: _lifetime, ...rest }) => rest);
+      expect(withoutLifetime(lowered.inventory.requests)).toEqual(withoutLifetime(untouched));
       const closed = closeStorage(lowered.inventory, input.profile.storage, lowered.binder);
       expect(closed.kind).toBe("complete");
       if (closed.kind !== "complete") return;

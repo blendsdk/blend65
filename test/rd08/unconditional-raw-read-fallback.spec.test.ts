@@ -55,7 +55,7 @@ const variations = [
     original: "peekw($3200)",
     replacement: "peekw($3200 + word(peek($3300)))",
     reason: unprovedObservation,
-    optimizedBaseline: "293174a454c3ad5611664f0127762b11a60a56c7acb847a7f8f014c22b12e92e",
+    optimizedBaseline: "6ebe7962bfcd7c977f887838f9b7a47273ca2b1041d7c5d42577fac56f755ddd",
   },
   {
     name: "the loop also writes to the raw word",

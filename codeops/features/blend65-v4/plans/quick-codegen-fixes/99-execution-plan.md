@@ -2,7 +2,7 @@
 
 > **Type**: Task (lightweight) · **Feature**: blend65-v4 · **CodeOps Artifact Schema**: 1
 > **Implements**: blend65-v4/T-337, blend65-v4/T-338, blend65-v4/T-339
-> **Progress**: 4/6 tasks (67%)
+> **Progress**: 6/6 tasks (100%)
 > **Reasoning**: high — storage lifetimes and NMOS bus effects need exact proofs.
 > **Baseline**: `86f70885`
 
@@ -51,8 +51,8 @@ No new subsystem, pass or dependency.
 - [x] T-337.2 Lower constant-path addresses of fixed objects as static addresses; GREEN, reviews, affected gate, Slither remeasure, commit. ✅ (completed: 2026-12-14 17:15)
 - [x] T-338.1 Independent spec oracle `test/rd05/borrowed-field-offset.spec.test.ts` and the exact fixed-offset amendment; record RED. ✅ (completed: 2026-12-14 20:49)
 - [x] T-338.2 Y-offset borrowed fields with one staged pointer; GREEN, reviews, affected gate, Slither remeasure, commit. ✅ (completed: 2026-12-14 20:49)
-- [ ] T-339.1 Spec oracle for overlaid temporaries; record RED.
-- [ ] T-339.2 Value lifetimes for result and scratch temporaries; GREEN, SFA review, affected gate, Slither remeasure, commit.
+- [x] T-339.1 Spec oracle for overlaid temporaries; record RED. ✅ (completed: 2026-12-15 10:39)
+- [x] T-339.2 Value lifetimes for result and scratch temporaries; GREEN, SFA review, affected gate, Slither remeasure, commit. ✅ (completed: 2026-12-15 10:39)
 - [ ] Verify each task with `yarn typecheck` and `yarn test:changed` including its new spec files and an affected serial VICE case.
 - [ ] Replay the unchanged Slither witness in VICE after each commit; frozen hashes and pin unchanged.
 - [ ] Update roadmaps and clean temporary files.
@@ -138,3 +138,51 @@ run explicitly: 4/4). The only failure was the frozen saved-data pin in
 SHA-256 `aab1ce9a…`); that amendment and `m1/pipeline.spec.test.ts` sprite
 padding 2,938 → 2,948 were approved by the user for these exact values.
 Slither VICE replay matches the expert reference in `none` and `size`.
+
+T-338 post-split RED (2026-12-14): `test/rd05/borrowed-field-offset.spec.test.ts`
+on the `bd1a6580` compiler fails its three shape checks (three base stagings
+instead of one; `ADC #4` address arithmetic instead of restaging the borrowed
+home after a call) and passes its two VICE behavior checks.
+
+
+## T-339 result (2026-12-15)
+
+Published canonical builds (`none`, the `balanced` fallback, and the optimized empty-frontier
+fallback when the mode's own cost order proves it better) give compiler temporaries and private
+locals only the occupancy their values need.
+
+- `storage/lifetime-narrowing.ts`: a temporary takes the lifetime of the operation result it serves,
+  widened to every position where a value computed from it is live; locals reuse the covered-access
+  proof with the same widening. Every narrowed home also conflicts with each call at an occupied
+  position (including the call that consumes or defines it). Address-forming accesses and accesses
+  that execute outside their attributed source block (`machine/semantic-block-owner.ts`) keep the
+  declared lifetime.
+- Size candidates narrow temporaries the same way; the optimized proof reference keeps declared
+  lifetimes until the size observers prove time-shared homes (recovery plan, Phases 1–2).
+- `services.ts`: the empty-frontier fallback rebuilds the canonical program with narrowing and
+  publishes it only when `compareOptimizationCosts` for the mode says it is strictly better and its
+  code is no larger; the size-only raster-dispatch step follows whichever form is published.
+- Debug evidence anchors every unused parameter (word, borrowed aggregate) at entry.
+
+| Witness | Before (`420b220f`) | After |
+|---|---|---|
+| Lifetime oracle, storage 2 → 8 repetitions | 12 → 48 B (none, size) | constant (6/6 with serial VICE) |
+| Slither `none` private storage | 118 B | 74 B (code unchanged; VICE replay matches) |
+| Boing Ball `size` | 974 code, ZP 10 | 969, ZP 9 |
+| Raw-read fallback witness `size` | 772 B payload | 762 B |
+
+Reviews: correctness RV-001..RV-004 closed; SFA SF-001, SF-002 closed (round 5/6 no findings).
+Regression `test/rd04/narrowed-call-storage.impl.test.ts` (argument and aggregate-result homes
+versus the callee frame). Dropping the call positions from narrowed lifetimes fails its `none` case
+(values `[17, 17, 91, 91, 130, 17]` instead of `[17, 90, 91, 53, 130, 17]`); the `size` witness does
+not depend on that fact.
+Frozen expectation changes: 13 values in six spec files plus one helper rule in
+`returned-local-safety.spec` (an overlay interval naming the function counts as its home), each
+shown to and approved by the user (2026-12-15).
+
+Gate: compiler package 5,152 passed (2 skipped); root host tier green except the two RED value
+oracles below; serial VICE tier 2,692 passed, 24 failed: 20 were the `returned-local-safety` helper
+(40/40 after the approved edit, run serially) and 4 were checkpoint timeouts in
+`source-library-roots.spec` caused by parallel host runs (8/8 run alone). Slither VICE replay matches
+the frozen expert reference in `none` and `size`. Value-cost oracles `temporary-storage-values.spec` and `borrowed-field-values.spec`
+remain RED and uncommitted; owned by the recovery plan's values phase.

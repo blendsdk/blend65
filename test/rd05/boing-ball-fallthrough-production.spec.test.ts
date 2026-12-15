@@ -64,8 +64,8 @@ it("matches the independently assembled Boing Ball program in a size-optimized p
   // The fallthrough saves code bytes and must match the independently assembled program.
   expectBoingBallOutput(
     artifacts,
-    974,
-    "11d3e4b9e04859e5f92f6f91c1a2c30faccfe9806cd4d8903f01a538a09b24fc",
+    969,
+    "a3b96118502c21595d184eb465444aaefe1d9250871382672053deda76db69ca",
     false,
   );
 
@@ -73,11 +73,11 @@ it("matches the independently assembled Boing Ball program in a size-optimized p
   const { prg } = artifacts;
   const loadAddress = prg.readUInt16LE(0);
   expect(loadAddress).toBe(0x0801);
-  const branchOffset = 2 + (0x0a6f - loadAddress);
+  const branchOffset = 2 + (0x0a6a - loadAddress);
   expect(prg.subarray(branchOffset, branchOffset + 2).toString("hex"), "BEQ bytes").toBe("f014");
   const startup = prg.subarray(2 + (0x080d - loadAddress), 2 + (0x0980 - loadAddress));
   expect(createHash("sha256").update(startup).digest("hex"), "startup SHA-256").toBe(
-    "ee3e3456480b4a844d317e3d6d1792e4800be33f0a740410517bc955fdff2c9d",
+    "99b54fdb94374c6a27491ab587139635a86ad8d2557b66d22504d82d1b7a2287",
   );
 }, 120_000);
 
@@ -86,15 +86,20 @@ it.each([
     optimization: "balanced",
     boundsCheck: false,
     codeBytes: 1100,
-    sha256: "2cba40b864f8bc4b0db8cf5988850c06b06a3d27fa2bec9f063994b699f56cbd",
+    sha256: "1db4778767b225b37fd9d5c6a73212d1d8921ca24f42dd7f167ea6481e04dcc1",
   },
   { optimization: "speed", boundsCheck: false, codeBytes: 995, sha256: GUARDED_PRG_SHA256 },
-  { optimization: "size", boundsCheck: true, codeBytes: 995, sha256: GUARDED_PRG_SHA256 },
+  {
+    optimization: "size",
+    boundsCheck: true,
+    codeBytes: 990,
+    sha256: "feeed71e9ee02d97b41d1ce6008920fb0f2e9b60144cb08d2434116da932352a",
+  },
   {
     optimization: "none",
     boundsCheck: false,
     codeBytes: 1100,
-    sha256: "2cba40b864f8bc4b0db8cf5988850c06b06a3d27fa2bec9f063994b699f56cbd",
+    sha256: "1db4778767b225b37fd9d5c6a73212d1d8921ca24f42dd7f167ea6481e04dcc1",
   },
 ] as const)(
   "preserves the Boing Ball output for $optimization with boundsCheck=$boundsCheck",

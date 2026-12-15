@@ -16,7 +16,7 @@ import {
   interruptMaterializations,
   interruptRetainedBlocks,
 } from "../semantic/interrupt-context-facts.js";
-import type { WholeProgram, SemanticPosition } from "../semantic/whole-program.js";
+import type { WholeProgram, SemanticPosition, ValueLifetime } from "../semantic/whole-program.js";
 import { validLocalStorageLifetime } from "../semantic/local-storage-lifetimes.js";
 import type {
   MachineFunction,
@@ -71,7 +71,7 @@ export function machineStorageAccesses(
 }
 
 /** One exact source operation, or a terminator whose lowering uses the owner span. */
-interface AccessPosition {
+export interface AccessPosition {
   /** Original CFG boundary; no machine address is substituted for a source position. */
   readonly position: SemanticPosition;
   /** Null represents a terminator whose selector uses the whole owner span. */
@@ -79,7 +79,7 @@ interface AccessPosition {
 }
 
 /** Index source associations once, retaining ambiguity instead of choosing a convenient match. */
-function sourceAccessPositions(
+export function sourceAccessPositions(
   fn: SemanticFunction,
 ): ReadonlyMap<string, readonly AccessPosition[]> {
   const result = new Map<string, AccessPosition[]>();
@@ -122,11 +122,47 @@ export function coveredBindingRequests(
   const byOwner = new Map(
     [...facts.functions].map(([fn, packet]) => [bindingIdentityKey(fn.id), packet]),
   );
-  const sites = new Map(
-    [...facts.functions.keys()].map((fn) => [bindingIdentityKey(fn.id), sourceAccessPositions(fn)]),
+  return narrowBindingRequests(
+    facts.program,
+    (owner) => {
+      const packet = byOwner.get(owner);
+      return packet === undefined
+        ? undefined
+        : { function: packet.function, lifetime: (key) => packet.lifetimes.get(key) };
+    },
+    requests,
+    accesses,
   );
+}
+
+/** Source function and sealed binding occupancy available for one owner. */
+export interface BindingOccupancy {
+  /** Checked source function owning the bindings. */
+  readonly function: SemanticFunction;
+  /** Sealed occupancy of one private binding key, when produced. */
+  readonly lifetime: (key: string) => ValueLifetime | undefined;
+}
+
+/**
+ * Narrow private bindings to their sealed occupancy when every actual access is covered.
+ * Unknown source association, foreign backing, callable/domain entries or a missing
+ * proof retains the original request. Machine snapshots and spills are never narrowed.
+ * @param program Original checked source owning every sealed lifetime.
+ * @param occupancy Source function and binding occupancy for one owner key.
+ * @param requests Complete retained declarations and machine demand.
+ * @param accesses Actual startup/body/helper operand and memory-effect references.
+ * @returns Original requests or covered binding copies, preserving every other constraint.
+ * @example narrowBindingRequests(program, (owner) => occupancyFor(owner), requests, accesses)
+ */
+export function narrowBindingRequests(
+  program: WholeProgram,
+  occupancy: (owner: string) => BindingOccupancy | undefined,
+  requests: readonly StorageRequest[],
+  accesses: ReadonlyMap<string, readonly MachineStorageAccess[]>,
+): readonly StorageRequest[] {
+  const sites = new Map<string, ReadonlyMap<string, readonly AccessPosition[]>>();
   const excluded = new Set(
-    facts.program.roots
+    program.roots
       .filter((root) => root.kind === "callable" || root.kind === "interrupt")
       .map((root) => bindingIdentityKey(root.function)),
   );
@@ -141,27 +177,33 @@ export function coveredBindingRequests(
     )
       return request;
     const owner = bindingIdentityKey(request.owner);
-    const packet = byOwner.get(owner);
-    const domains = facts.program.executionDomains?.find(
+    const packet = occupancy(owner);
+    const domains = program.executionDomains?.find(
       (entry) => bindingIdentityKey(entry.function) === owner,
     )?.domains;
     const key = bindingIdentityKey(request.binding);
-    const lifetime = packet?.lifetimes.get(key);
+    const lifetime = packet?.lifetime(key);
     if (
       packet === undefined ||
       excluded.has(owner) ||
       domains === undefined ||
       domains.some((domain) => domain !== "main") ||
       lifetime === undefined ||
-      !validLocalStorageLifetime(facts.program, key, lifetime)
+      !validLocalStorageLifetime(program, key, lifetime)
     )
       return request;
+    if (!sites.has(owner)) sites.set(owner, sourceAccessPositions(packet.function));
     const occupied = new Set(lifetime.liveAt.map(positionKey));
     for (const access of accesses.get(request.id) ?? []) {
       const caller = access.function.sourceFunction;
       const source = access.instruction.source;
       if (caller === undefined || source === null) return request;
       const callerKey = bindingIdentityKey(caller);
+      if (callerKey !== owner && !sites.has(callerKey)) {
+        const callerFunction = occupancy(callerKey)?.function;
+        if (callerFunction === undefined) return request;
+        sites.set(callerKey, sourceAccessPositions(callerFunction));
+      }
       const matches = sites
         .get(callerKey)
         ?.get(JSON.stringify([source.sourceId, source.start, source.end]));
@@ -272,7 +314,10 @@ function compareText(left: string, right: string): number {
 }
 
 /** Render a semantic position as a set key. */
-function positionKey(position: { readonly block: string; readonly operation: number }): string {
+export function positionKey(position: {
+  readonly block: string;
+  readonly operation: number;
+}): string {
   return `${position.block}:${position.operation}`;
 }
 

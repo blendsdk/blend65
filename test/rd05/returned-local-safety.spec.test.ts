@@ -61,6 +61,13 @@ function sourceSymbols(
   });
 }
 
+/** Functions sharing an overlay interval, read from its `overlay:[...]` owner id. */
+function overlayOwners(id: unknown): readonly unknown[] {
+  if (typeof id !== "string" || !id.startsWith("overlay:")) return [];
+  const owners: unknown = JSON.parse(id.slice("overlay:".length));
+  return Array.isArray(owners) ? owners : [];
+}
+
 /** Find complete static memory homes and prove that the function owns their storage. */
 function fullHomes(
   artifacts: LibraryArtifacts,
@@ -90,7 +97,7 @@ function fullHomes(
         return (
           interval.kind === "sfa" &&
           owner.kind === "function" &&
-          owner.id === scope &&
+          (owner.id === scope || overlayOwners(owner.id).includes(scope)) &&
           Number(interval.start) <= start &&
           Number(interval.end) >= start + width &&
           Number(interval.size) === Number(interval.end) - Number(interval.start)

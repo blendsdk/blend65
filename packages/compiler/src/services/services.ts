@@ -366,6 +366,37 @@ function referenceRejection(
   });
 }
 
+type FeasibleReference = Extract<CanonicalReferenceOutcome, { readonly kind: "feasible" }>;
+
+/** Emitted code bytes of one complete layout, excluding data, fill and storage. */
+function layoutCodeBytes(reference: FeasibleReference): number {
+  return reference.shared.layout.intervals
+    .filter(({ kind }) => kind === "code")
+    .reduce((total, { start, end }) => total + end - start + 1, 0);
+}
+
+/**
+ * Whether a rebuilt canonical program is strictly better than the proof
+ * reference under the selected mode's own cost ordering, without growing the
+ * emitted code. Each mode decides with its usual rules: `size` reaches cycles
+ * only after loaded bytes and resources, while `speed` and `balanced` compare
+ * cycles first, so a path whose cycles are unknown there keeps the reference.
+ */
+function betterCanonical(
+  mode: Parameters<typeof compareOptimizationCosts>[0],
+  candidate: FeasibleReference,
+  incumbent: FeasibleReference,
+): boolean {
+  return (
+    layoutCodeBytes(candidate) <= layoutCodeBytes(incumbent) &&
+    compareOptimizationCosts(
+      mode,
+      sizeCostVector(candidate.shared.layout, candidate.shared.certificate.certificate),
+      sizeCostVector(incumbent.shared.layout, incumbent.shared.certificate.certificate),
+    ).kind === "less"
+  );
+}
+
 /** A rejected reference carries partial storage facts for optimized observers. */
 type RejectedReference = Extract<CanonicalReferenceOutcome, { readonly kind: "resource-rejected" }>;
 
@@ -646,6 +677,8 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
   let selectedShared = direct?.kind === "feasible" ? direct.shared : null;
   let selectedDiagnostics = direct?.kind === "feasible" ? direct.diagnostics : null;
   let sizeDecision: SizeEvidenceDecision | undefined;
+  // The canonical form published by the empty-frontier fallback, when it ran.
+  let publishedCanonical: FeasibleReference | undefined;
   if (mode !== "none" && reference !== undefined) {
     const evidenceCandidates: SizeEvidenceCandidate[] = [];
     const feasible = new Map<
@@ -948,10 +981,35 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
     // reconstructed recipes cannot claim this identity proof. This fallback is
     // deliberately absent whenever a transformed recipe is already feasible.
     if (feasible.size === 0 && reference.kind === "feasible") {
+      // The proof reference keeps whole-function lifetimes for its candidates.
+      // Published unchanged, the canonical program takes the same narrowed
+      // occupancy as the direct build when the mode's own ordering prefers it,
+      // so an optimized fallback does not hold more private storage than the
+      // unoptimized one for nothing. Narrowing moves homes, which can change
+      // later layout choices, so a form the mode cannot prove better, or one
+      // with more code, keeps the declared lifetimes instead.
+      const narrowed = closeCanonicalStorage(
+        source.value,
+        optimizationFacts,
+        undefined,
+        false,
+        undefined,
+        true,
+      );
+      if (narrowed.kind === "failure") return narrowed;
+      // The rebuild is optional: a placement-dependent refusal keeps the reference.
+      const rebuilt =
+        narrowed.kind === "complete" ? closeCanonicalReference(narrowed.value, true) : reference;
+      if (rebuilt.kind === "failure") return rebuilt;
+      const canonical =
+        rebuilt.kind === "feasible" && betterCanonical(mode, rebuilt, reference)
+          ? rebuilt
+          : reference;
+      publishedCanonical = canonical;
       const observers = validateSizeObservers({
         checked: source.value,
-        reference,
-        candidate: { lowered: reference.checked.lowered, shared: reference.shared },
+        reference: canonical,
+        candidate: { lowered: canonical.checked.lowered, shared: canonical.shared },
       });
       if (observers.kind !== "complete")
         return {
@@ -962,13 +1020,13 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
         };
       const id = `${source.value.snapshot.inputSha256}:${source.value.profile.id}:canonical`;
       const cost = sizeCostVector(
-        reference.shared.layout,
-        reference.shared.certificate.certificate,
+        canonical.shared.layout,
+        canonical.shared.certificate.certificate,
       );
       feasible.set(id, {
-        pipeline: reference.checked,
-        shared: reference.shared,
-        diagnostics: reference.diagnostics,
+        pipeline: canonical.checked,
+        shared: canonical.shared,
+        diagnostics: canonical.diagnostics,
         cost,
       });
       evidenceCandidates.push({ id, feasibility: { kind: "feasible", vector: cost } });
@@ -1452,10 +1510,10 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
     predicate === undefined &&
     mode === "size" &&
     !snapshot.manifest.boundsCheck &&
-    reference?.kind === "feasible" &&
-    selectedPipeline === reference.checked &&
-    selectedShared === reference.shared
-      ? tryRasterDispatchPublication(source.value, reference, baselineSerialization)
+    publishedCanonical !== undefined &&
+    selectedPipeline === publishedCanonical.checked &&
+    selectedShared === publishedCanonical.shared
+      ? tryRasterDispatchPublication(source.value, publishedCanonical, baselineSerialization)
       : undefined;
   if (raster !== undefined && "kind" in raster) return raster;
   const { layout, serialization } = predicate ??
