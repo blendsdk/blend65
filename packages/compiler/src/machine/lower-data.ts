@@ -10,7 +10,7 @@ import type {
 } from "./machine-types.js";
 import { machineInstruction } from "./lower-control.js";
 import { createC64StartupStateData } from "../layout/startup.js";
-import { typeBytes, bindingLabel, loweringFailure } from "./lower-state.js";
+import { typeBytes, bindingLabel, labelStore, loweringFailure } from "./lower-state.js";
 import { vicConsumerAlignment, vicConsumerBytes, type VicFieldTransform } from "./vic-fields.js";
 
 /**
@@ -40,6 +40,7 @@ export function lowerConstantInitializer(
     );
   }
   const target = bindingLabel("global", global.id);
+  const place = Object.freeze({ root: global.id, rootType: global.type, path: Object.freeze([]) });
   const instructions: MachineInstruction[] = [];
   let currentAccumulator = accumulator;
   for (const [offset, value] of bytes.entries()) {
@@ -66,13 +67,17 @@ export function lowerConstantInitializer(
       }),
     ]) satisfies readonly MachineMemoryEffect[];
     instructions.push(
-      machineInstruction(
-        input.profile.cpu,
-        "sta",
-        "absolute",
-        Object.freeze({ kind: "label", label: target, offset }),
-        memory,
-        global.source,
+      labelStore(
+        machineInstruction(
+          input.profile.cpu,
+          "sta",
+          "absolute",
+          Object.freeze({ kind: "label", label: target, offset }),
+          memory,
+          global.source,
+        ),
+        { kind: "initializer", span: global.source, place, byte: offset },
+        input,
       ),
     );
   }

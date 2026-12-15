@@ -531,14 +531,15 @@ function main():void{poke($C100,peek($31F8+word(peek($C120)&15)));poke($C101,mar
       expect(result.reason).toContain("overlaps an actual original or selected object");
   });
 
-  it("should keep an unproved raw footprint as a whole-tuple rejection", () => {
+  // The read's footprint is unknown, but nothing protected differs between the builds.
+  it("should admit an unproved raw read footprint when protected memory matches", () => {
     const fixture = effectFixture(
       "module Game;function main():void{poke($C100,peek(peekw($C110)));}",
       "size",
       true,
       "original",
     );
-    expect(validateSizeObservers(fixture).kind).toBe("rejected");
+    expect(validateSizeObservers(fixture).kind).toBe("complete");
   });
 
   it("should admit known device windows under the raw site proof", () => {

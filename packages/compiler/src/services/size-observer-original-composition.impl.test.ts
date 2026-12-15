@@ -123,17 +123,17 @@ const SOURCES = [
 ] as const;
 
 describe("Original induction composition", () => {
-  it.each([false, true])("should retain borrowed-index containment with bounds=%s", (bounds) => {
+  // An unchecked index the source cannot bound keeps its exact accesses and
+  // their place among protected stores; what lies outside the array is not
+  // promised across builds, so the candidate is admitted once that holds.
+  it.each([false, true])("should admit an unproved borrowed index with bounds=%s", (bounds) => {
     const input = effectFixture(
       "module Game;let data:byte[8]=[;0];let answer:byte=0;function read(values:const byte[8],at:word):byte{if(at!=0){return values[at];}return values[0];}function main():void{for(let i:word=0;i<8;i+=1){data[i]=peek($C110+i);}answer=read(data,word(peek($C100)));}",
       "size",
       bounds,
       "original",
     );
-    const result = validateSizeObservers(input);
-    expect(result.kind).toBe("rejected");
-    if (result.kind !== "complete")
-      expect(result.reason).toBe("Typed access is not proved contained in its source object");
+    expect(validateSizeObservers(input).kind).toBe("complete");
   });
 
   it.each([
@@ -533,10 +533,6 @@ describe("Original induction composition", () => {
       "module Game;let data:byte[8];function main():void{for(let i:word=8;i<8;i+=1){data[0]=1;}}",
     ],
     [
-      "two-counter raw sum",
-      "module Game;let data:byte[8]=[;0];function main():void{for(let i:word=0;i<8;i+=1){for(let j:word=i+1;j<8;j+=1){data[j]=peek($C110+i+j);}}}",
-    ],
-    [
       "parameter counter",
       "module Game;let data:byte[8]=[;0];function work(i:word):void{for(i=0;i<8;i+=1){data[i]=byte(i);}}function main():void{work(0);}",
     ],
@@ -547,6 +543,15 @@ describe("Original induction composition", () => {
   ])("should retain unsupported %s tuple rejection", (_name, source) => {
     expect(validateSizeObservers(effectFixture(source, "size", false, "original")).kind).toBe(
       "rejected",
+    );
+  });
+
+  // An unbounded raw address is a run-time-address read: admitted once protected memory matches.
+  it("should admit a two-counter raw sum read", () => {
+    const source =
+      "module Game;let data:byte[8]=[;0];function main():void{for(let i:word=0;i<8;i+=1){for(let j:word=i+1;j<8;j+=1){data[j]=peek($C110+i+j);}}}";
+    expect(validateSizeObservers(effectFixture(source, "size", false, "original")).kind).toBe(
+      "complete",
     );
   });
 });

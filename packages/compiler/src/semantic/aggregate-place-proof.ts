@@ -232,6 +232,40 @@ export function rawAccessFootprint(
 }
 
 /**
+ * Compute the fixed byte offset of a place inside its root object.
+ * Field offsets and literal indices add a link-time displacement; a run-time
+ * index or an index outside its array leaves the offset unknown.
+ * @param place Source place whose root type is declared.
+ * @param literal Existing exact literal/conversion query for index values.
+ * @returns The byte offset from the root's first byte, or null when not fixed.
+ * @example constantPlaceOffset(place, literal) // 5 for `&inputs[5]` on a byte array
+ */
+export function constantPlaceOffset(
+  place: SemanticPlace,
+  literal: (value: ValueId) => bigint | undefined,
+): number | null {
+  let type = place.rootType;
+  if (type === undefined) return null;
+  let offset = 0;
+  for (const part of place.path) {
+    if (part.kind === "field") {
+      if (type.kind !== "struct") return null;
+      const field: StructFieldType | undefined = type.fields.find(({ name }) => name === part.name);
+      if (field === undefined) return null;
+      offset += field.offset;
+      type = field.type;
+    } else {
+      if (type.kind !== "array") return null;
+      const index = literal(part.value);
+      if (index === undefined || index < 0n || index >= BigInt(type.length)) return null;
+      offset += Number(index) * semanticTypeSize(type.element);
+      type = type.element;
+    }
+  }
+  return offset;
+}
+
+/**
  * Prove generated constant indices safe before expanding a loop. Unknown or
  * out-of-extent counter expressions retain ordinary guards; unrelated runtime
  * indices remain untouched by the specialization.

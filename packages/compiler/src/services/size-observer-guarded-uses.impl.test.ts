@@ -6,6 +6,7 @@ import { placeUses } from "../semantic/aggregate-place-proof.js";
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import { validateResidualEffects } from "./size-observer-effects.js";
 import { validateSizeObservers } from "./size-observers.js";
+import { protectedWriteFailure } from "./size-observer-protected-writes.js";
 
 /** Each guarded index is a normal mutable local, not a compile-time input replacement. */
 const GUARDED = [
@@ -130,7 +131,21 @@ describe("operation-specific guarded containment", () => {
           induction ? 7n : undefined,
         );
         expect(result.bounds.get(fn.id)?.get(ordinal.value)).not.toBe(7n);
-        expect(validateSizeObservers(input).kind).toBe(induction ? "complete" : "rejected");
+        // Without the induction guard the index stays unproved, also with loop
+        // recurrences; it is admitted only because its accesses keep their place.
+        if (!induction)
+          expect(
+            ordinalBoundsForFunction(
+              fn.blocks,
+              { program: input.checked.program, profile: input.checked.profile },
+              [],
+              [],
+              true,
+            )
+              .get(use)
+              ?.get(ordinal.value),
+          ).toBeUndefined();
+        expect(validateSizeObservers(input).kind).toBe("complete");
         expect(snapshot()).toBe(before);
       });
     });
@@ -197,7 +212,18 @@ describe("operation-specific guarded containment", () => {
         expect(ordinal?.kind).toBe("index");
         if (ordinal?.kind !== "index") throw new Error("Expected the actual indexed source use");
         expect(query.get(use)?.get(ordinal.value)).toBeUndefined();
-        expect(validateSizeObservers(input).kind).toBe("rejected");
+        const recurrences = ordinalBoundsForFunction(
+          fn.blocks,
+          { program: input.checked.program, profile: input.checked.profile },
+          [],
+          [],
+          true,
+        );
+        expect(recurrences.get(use)?.get(ordinal.value)).toBeUndefined();
+        // An unproved index may still be admitted, but only through the
+        // comparison of its accesses between the two builds.
+        if (validateSizeObservers(input).kind === "complete")
+          expect(protectedWriteFailure(input, new Set([use]))).toBeNull();
       },
     );
   });

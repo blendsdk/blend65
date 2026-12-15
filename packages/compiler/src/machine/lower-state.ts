@@ -45,6 +45,7 @@ import type {
   MachineDataObject,
   MachineInstruction,
   MachineLoweringInput,
+  MachineStoreLabel,
   MachineFunctionSourceFacts,
   MachineFunction,
   AggregateAddressCache,
@@ -1105,6 +1106,25 @@ export function appendLoadA(
     throw loweringFailure("Register value does not retain the requested byte", source);
   }
   instructions.push(loadA(value, offset, state, source));
+}
+
+/**
+ * Label a store with the logical byte it writes, so a check of the final code
+ * can match it across builds. Canonical lowering records nothing, because
+ * nothing observes it.
+ * @param instruction The emitted store.
+ * @param label The source construct, object and byte the store writes.
+ * @param input Lowering input that says whether observers need evidence.
+ * @returns The labelled store.
+ * @example labelStore(storeA(home, 0, state, span), { kind: "store", span, place, byte: 0 }, state.input)
+ */
+export function labelStore(
+  instruction: MachineInstruction,
+  label: MachineStoreLabel,
+  input: { readonly observerEvidence?: boolean },
+): MachineInstruction {
+  if (input.observerEvidence !== true) return instruction;
+  return Object.freeze({ ...instruction, storeLabel: Object.freeze({ ...label }) });
 }
 
 /** Store A into one byte of a retained place. */

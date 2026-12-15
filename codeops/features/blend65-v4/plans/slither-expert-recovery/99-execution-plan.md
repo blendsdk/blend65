@@ -2,7 +2,7 @@
 
 > **CodeOps Artifact Schema**: 1
 > **Feature**: blend65-v4 · **Created**: 2026-12-15 01:19
-> **Progress**: 0/31 tasks (0%)
+> **Progress**: 1/31 tasks (3%)
 > **Reasoning**: high — selection, storage and proof changes touch every optimized program.
 
 ## Overview
@@ -25,8 +25,8 @@ Seven phases in the AR-2 order. Each task cites its design (`03-xx`) and its ST-
 ## Phase 1: Optimizer foundation
 
 - [ ] 1.1 Spec author: ST-1..ST-6 witnesses; record RED.
-- [ ] 1.2 Burn down whole-program refusals: unknown-address reads with the protected-state proof, constant element addresses of globals, then Slither's next refusals (03-01 §Implementation Details, AR-8, AR-17, AR-18).
-- [ ] 1.3 Group search with recorded timings and memory (03-01 §3, AR-7, AR-15), built only if 1.2 ends on a correct refusal that still discards unrelated functions; it then gets its own failing witness. Otherwise close it with that evidence.
+- [x] 1.2 Burn down whole-program refusals: unknown-address reads with the protected-state proof, constant element addresses of globals, then Slither's next refusals (03-01 §Implementation Details, AR-8, AR-17, AR-18). ✅ (completed: 2026-12-15 14:57)
+- [ ] 1.3 Group search with recorded timings and memory (03-01 §3, AR-7, AR-15), built only if 1.2 ends on a correct refusal that still discards unrelated functions; it then gets its own failing witness. Otherwise close it with that evidence; either way it adds ST-2 as an implementation test with an injected fault.
 - [ ] 1.4 Region cycle cover for non-returning programs (03-01 §4, AR-9).
 - [ ] 1.5 Known-register propagation; MC-001 (03-01 §5).
 - [ ] 1.6 Time-shared homes in size observers (03-01 §6, AR-10).
@@ -81,3 +81,48 @@ Phase 2 needs 1.6; Phase 3 needs Phase 2's homes; Phase 7 needs all phases.
 ## Success Criteria
 
 `01-requirements.md` §Acceptance Criteria.
+
+## 1.1 progress (2026-12-15)
+
+ST-1 (`test/rd08/local-choice-retention.spec.test.ts` and `-vice`), ST-4
+(`nonreturning-loop-selection`) and ST-5 (`known-y-field-selection`) are authored; integration RED
+was recorded on `37f16003` (ST-1 `clean` 75 vs 63; ST-4 balanced `main` equals `none`; ST-5 `LDY` at
+`same+27`). The VICE variants pass on `37f16003`, as behaviour guards for the optimized output.
+ST-1 is GREEN after 1.2 and committed with it. ST-4 (task 1.4) and ST-5 (task 1.5) stay RED and
+uncommitted until their tasks. ST-6 is being authored from requirement excerpts only (a first
+author saw plan measurements and withdrew). ST-2 has no public, implementation-independent way to
+force a proof to fail for an internal reason, so it moves to task 1.3 as an implementation test with
+an injected fault: it guards the split that the search must keep (an ordinary refusal turns one choice
+off; an internal failure stays terminal with nothing published, AR-8), and it is written whether or
+not 1.3 builds the search. ST-3 belongs to 1.3 and is written only if 1.3 is built. 1.1 closes when
+ST-6 exists with its RED recorded.
+
+## 1.2 result (2026-12-15)
+
+Whole-program `size`/`speed` selection no longer falls back for Slither. The refusal chain cleared:
+the `&inputs[0]` borrow, the raw-owning-body trigger in `main`, the `resetBoard` loop bound,
+`bcd_add`, and the unproved unchecked index (AR-20).
+
+- `services/size-observer-protected-writes.ts`: a run-time-address read is admitted when every
+  protected write, CPU-state change and call before and after it is the same in the reference and
+  the candidate. Stores are identified by labels set where they are generated, with their exact
+  addressing checked wherever the instruction shows it (AR-21); unlabelled stores that may reach
+  protected memory refuse.
+- Store labels (`machine-types.ts` `MachineStoreLabel`) on scalar stores, constructions and constant
+  initializers; they change no emitted byte.
+- Loop recurrences in the typed-containment observer only (`guarded-place-proof.ts`,
+  `lower-bounds.ts` `recurrences`); lowering bounds are unchanged.
+- `bcd` admitted; constant element addresses of globals read only by raw accesses go to the raw
+  observer.
+
+Slither (scratch, same source): `size`/`speed` PRG 2,762 bytes (was 3,262), function code 2,091
+(was 2,311 `size`, 2,571 `none`), homes 51 (was 118), zero page 6; serial VICE replay matches the
+frozen expert reference. `balanced` still selects `none` (1.4/1.5).
+
+Reviews: correctness RV-101..103, 201..202, 301..302, 401..404 closed; SFA SF-101..103, 401..402
+closed (interrupt boundary: no generated handler in the witnesses; verified partial); platform
+TP-101..103 closed. Mutation checks: 7 for store identity, each killed. Package suite on the final
+scratch commit: 327 files, 5,190 passed, 2 skipped. Host tier after the port: 7,146 passed; the
+11 failures are the owned RED oracles (`rd04/temporary-storage-values`, `rd05/borrowed-field-values`,
+ST-4, ST-5) and two `rd06` 60-second timeouts under parallel load that pass alone in the same time
+as on `37f16003` (35.3 s vs 35.5 s; 35.9 s vs 34.7 s). VICE (all 209 files, nine serial batches): 2,723 passed, 4 skipped, 0 failed.

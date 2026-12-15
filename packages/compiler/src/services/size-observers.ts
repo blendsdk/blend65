@@ -35,6 +35,8 @@ import type {
   CheckedSourceInput,
 } from "./size-selection.js";
 import type { SharedStorageResult } from "./shared-storage.js";
+import { protectedWriteFailure } from "./size-observer-protected-writes.js";
+import type { SemanticOperation } from "../semantic/operations.js";
 
 /** Existing successful shared closure, not a provisional placement. */
 type FinalSharedStorage = Extract<SharedStorageResult, { readonly kind: "complete" }>;
@@ -272,6 +274,11 @@ const TYPED_OBSERVER_OPERATIONS = new Set([
   "store",
   "unary",
   "binary",
+  // Decimal add/subtract is a pure value operation. Its specified inline
+  // SED...CLD region is the same in both builds; a retained firmware or
+  // predecessor handler that runs inside it sees decimal mode in the reference
+  // too, so admission adds no new exposure.
+  "bcd",
   "call",
   "aggregate",
   "merge",
@@ -400,6 +407,15 @@ function typedSourceFailure(
     ...program.semantic.functions.filter(({ id }) => functions.has(bindingIdentityKey(id))),
     ...program.semantic.globals,
   ];
+  // With bounds checks off, an index the source does not prove in range keeps
+  // its exact address arithmetic, and what it reaches outside the object is
+  // compiler-chosen memory. Such accesses are admitted only when both builds
+  // perform them, and every protected store, at the same points. An in-range
+  // execution touches only the object's own pages, which the footprint check
+  // below still requires to be ordinary RAM; the bytes, including any
+  // incidental dummy read, that an out-of-range execution reaches carry no
+  // guarantee across builds.
+  const unproved = new Set<SemanticOperation>();
   for (const body of bodies) {
     if (body.entry === null) continue;
     const definitions = valueDefinitions(body.blocks);
@@ -414,6 +430,8 @@ function typedSourceFailure(
       ],
       { program: input.checked.program, profile: input.checked.profile },
       [],
+      [],
+      true,
     );
     for (const block of blocks) {
       for (const operation of block.operations) {
@@ -456,13 +474,14 @@ function typedSourceFailure(
                 bound(value),
             )
           )
-            return observerFailure(
-              "rejected",
-              "Typed access is not proved contained in its source object",
-              operation.span,
-            );
+            unproved.add(operation);
       }
     }
+  }
+  if (unproved.size > 0) {
+    const changed = protectedWriteFailure(input, unproved);
+    if (changed !== null)
+      return observerFailure(changed.kind, changed.reason, changed.source, changed.objectId);
   }
   for (const fn of input.candidate.lowered.program.functions) {
     if (

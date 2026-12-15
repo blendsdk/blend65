@@ -9,12 +9,13 @@ import type {
 import {
   literalResolver,
   ordinalBoundResolver,
+  placeMayEscapeRoot,
   placeUses,
   rawMayObserve,
   validFixedLoopFacts,
   valueDefinitions,
 } from "../semantic/aggregate-place-proof.js";
-import { guardedOrdinalBounds } from "../semantic/guarded-place-proof.js";
+import { guardedOrdinalBounds, steppedCounters } from "../semantic/guarded-place-proof.js";
 import type { FixedLoopFacts } from "../semantic/fixed-loop-facts.js";
 import { counterByteWrites } from "../semantic/ordered-raw-writes.js";
 import { selectedStoragePlace } from "../storage/selection.js";
@@ -355,13 +356,22 @@ export function foldFixedLoopOrdinal(
  * Hand existing unsigned maxima to indexed accesses and byte shifts at the actual use.
  * Source values and their homes keep their declared widths. Shared/address-exposed
  * bindings never acquire reload facts, and unknown writes/calls discard such facts.
- * Already captured immutable values retain their meaning. No recurrence is inferred.
+ * Already captured immutable values retain their meaning. Without `recurrences`
+ * no recurrence is inferred, which keeps every lowering's selection unchanged.
+ * @param blocks Reachable blocks of one body, entry first.
+ * @param input Lowering input, or the checked program and profile of an observer.
+ * @param selectedLoops Loop facts of the selected representation.
+ * @param sourceLoops Source-level loop facts that stay valid in either layout.
+ * @param recurrences Also infer stepped counters, bounded sums of two values, facts kept
+ * across loop back edges, and in-bounds indexed stores that leave locals unchanged.
+ * @returns Per-use maxima for index values and shift counts.
  */
 export function ordinalBoundsForFunction(
   blocks: readonly SemanticBlock[],
   input: MachineLoweringInput,
   selectedLoops: readonly FixedLoopFacts[] = [],
   sourceLoops: readonly FixedLoopFacts[] = [],
+  recurrences = false,
 ): ReadonlyMap<SemanticOperation, ReadonlyMap<string, bigint>> {
   const hasIndexedAccess = blocks.some((block) =>
     block.operations.some((operation) =>
@@ -451,7 +461,19 @@ export function ordinalBoundsForFunction(
     return result;
   };
   /** Whether one operation can change an otherwise unexposed local scalar. */
-  const mayAliasLocals = (operation: SemanticOperation): boolean => {
+  const mayAliasLocals = (
+    operation: SemanticOperation,
+    boundAt: (value: string) => bigint | undefined = bound,
+  ): boolean => {
+    // An indexed store proved inside its object writes only that object, so it
+    // cannot change a local scalar whose address the program never forms.
+    if (
+      recurrences &&
+      operation.kind === "store" &&
+      operation.place.path.length > 0 &&
+      !placeUses(operation).some((use) => placeMayEscapeRoot(use, boundAt))
+    )
+      return false;
     if (operation.kind === "call") {
       // The correctness baseline keeps its conservative call barrier.
       if (input.observerEvidence !== true) return true;
@@ -469,6 +491,60 @@ export function ordinalBoundsForFunction(
         rawMayObserve(literal(operation.address), operation.width, windows))
     );
   };
+  // Parameters start from a caller's value that no store in this body describes.
+  const counterExclusions = new Set([
+    ...unstableRoots,
+    ...input.program.semantic.functions.flatMap((fn) =>
+      fn.parameters.map(({ id }) => bindingIdentityKey(id)),
+    ),
+  ]);
+  /**
+   * Keep only stepped counters whose every update provably does not wrap.
+   * The walk runs with the candidates assumed and records each counter's bound
+   * at its update; any counter whose update could wrap is dropped and the walk
+   * repeats. A kept set is sound by induction: before the first wrap every
+   * residue held, so the recorded bound at that update held too and rules the
+   * wrap out. Each round drops at least one candidate, so this terminates.
+   */
+  const provedSteppedCounters = () => {
+    let candidates = steppedCounters(blocks, definitions, literal, counterExclusions);
+    while (candidates.size > 0) {
+      const updates = new Map(
+        [...candidates.values()].flatMap(({ updates }) =>
+          updates.map(({ sum, counter }) => [sum, counter] as const),
+        ),
+      );
+      const atUpdate = new Map<SemanticOperation, bigint | undefined>();
+      guardedOrdinalBounds(
+        blocks[0]!.id,
+        blocks,
+        definitions,
+        unstableRoots,
+        literal,
+        bound,
+        mayAliasLocals,
+        (operation, boundAt) => {
+          const counter = updates.get(operation);
+          if (counter !== undefined) atUpdate.set(operation, boundAt(counter));
+        },
+        input.observerEvidence === true,
+        candidates,
+      );
+      const kept = new Map(
+        [...candidates].filter(([, counter]) =>
+          counter.updates.every(({ sum }) => {
+            const maximum = atUpdate.get(sum);
+            return (
+              maximum !== undefined && maximum + counter.step <= (1n << BigInt(counter.width)) - 1n
+            );
+          }),
+        ),
+      );
+      if (kept.size === candidates.size) return candidates;
+      candidates = kept;
+    }
+    return candidates;
+  };
   const guarded = guardedOrdinalBounds(
     blocks[0]!.id,
     blocks,
@@ -479,6 +555,7 @@ export function ordinalBoundsForFunction(
     mayAliasLocals,
     undefined,
     input.observerEvidence === true,
+    recurrences ? provedSteppedCounters() : undefined,
   );
   /**
    * A straight-line block can prove a private local's mask/conversion bound

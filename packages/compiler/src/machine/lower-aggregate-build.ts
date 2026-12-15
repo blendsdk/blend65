@@ -15,6 +15,7 @@ import type { MachineBlock, MachineInstruction, MachineOperand } from "./machine
 import {
   appendLoadA,
   isReturnedLocalPlace,
+  labelStore,
   loweredPlace,
   loweringFailure,
   requestStorage,
@@ -22,6 +23,24 @@ import {
   type FunctionLoweringState,
   typeBytes,
 } from "./lower-state.js";
+
+/** Label a construction store with the object and byte it writes. */
+function labelConstruction(
+  instruction: MachineInstruction,
+  operation: Extract<SemanticOperation, { readonly kind: "aggregate" }>,
+  byte: number,
+  state: FunctionLoweringState,
+): MachineInstruction {
+  const place =
+    operation.destination?.kind === "caller"
+      ? (state.sourceFacts?.storage?.result?.origin.place ?? null)
+      : (state.aggregatePlaces.get(operation.result) ?? null);
+  return labelStore(
+    instruction,
+    { kind: "aggregate", span: operation.span, place, byte },
+    state.input,
+  );
+}
 
 /** Capture an aggregate source at its evaluation point before later effects run. */
 export function lowerCapturedAggregatePlace(
@@ -471,21 +490,33 @@ export function lowerLargeAggregateBuild(
             [],
             operation.span,
           ),
-          machineInstruction(
-            state.input.profile.cpu,
-            "sta",
-            "indirect-indexed-y",
-            Object.freeze({
-              kind: "indirect-y",
-              requestId: destination.result.requestId,
-              offset: 0,
-            }),
-            [],
-            operation.span,
+          labelConstruction(
+            machineInstruction(
+              state.input.profile.cpu,
+              "sta",
+              "indirect-indexed-y",
+              Object.freeze({
+                kind: "indirect-y",
+                requestId: destination.result.requestId,
+                offset: 0,
+              }),
+              [],
+              operation.span,
+            ),
+            operation,
+            start + offset,
+            state,
           ),
         );
       } else if (targetPointer === null) {
-        pending.push(storeA(destination.result, start + offset, state, operation.span));
+        pending.push(
+          labelConstruction(
+            storeA(destination.result, start + offset, state, operation.span),
+            operation,
+            start + offset,
+            state,
+          ),
+        );
       } else {
         if (targetPointer.value.kind !== "storage") {
           throw loweringFailure("Nested member pointer has no home", operation.span);
@@ -499,17 +530,22 @@ export function lowerLargeAggregateBuild(
             [],
             operation.span,
           ),
-          machineInstruction(
-            state.input.profile.cpu,
-            "sta",
-            "indirect-indexed-y",
-            Object.freeze({
-              kind: "indirect-y",
-              requestId: targetPointer.value.requestId,
-              offset: 0,
-            }),
-            [],
-            operation.span,
+          labelConstruction(
+            machineInstruction(
+              state.input.profile.cpu,
+              "sta",
+              "indirect-indexed-y",
+              Object.freeze({
+                kind: "indirect-y",
+                requestId: targetPointer.value.requestId,
+                offset: 0,
+              }),
+              [],
+              operation.span,
+            ),
+            operation,
+            start + offset,
+            state,
           ),
         );
       }
@@ -615,21 +651,33 @@ export function lowerAggregate(
             [],
             operation.span,
           ),
-          machineInstruction(
-            state.input.profile.cpu,
-            "sta",
-            "indirect-indexed-y",
-            Object.freeze({
-              kind: "indirect-y",
-              requestId: destination.result.requestId,
-              offset: 0,
-            }),
-            [],
-            operation.span,
+          labelConstruction(
+            machineInstruction(
+              state.input.profile.cpu,
+              "sta",
+              "indirect-indexed-y",
+              Object.freeze({
+                kind: "indirect-y",
+                requestId: destination.result.requestId,
+                offset: 0,
+              }),
+              [],
+              operation.span,
+            ),
+            operation,
+            start + offset,
+            state,
           ),
         );
       } else {
-        instructions.push(storeA(destination.result, start + offset, state, operation.span));
+        instructions.push(
+          labelConstruction(
+            storeA(destination.result, start + offset, state, operation.span),
+            operation,
+            start + offset,
+            state,
+          ),
+        );
       }
     }
   }

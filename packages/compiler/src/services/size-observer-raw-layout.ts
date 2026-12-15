@@ -36,6 +36,11 @@ export interface RawSite {
   readonly ordinalRow?: FixedLoopFacts;
   /** Exact source block; final layout order is not source execution order. */
   readonly block: SemanticBlock;
+  /**
+   * Declared data the address was formed from (`&data[3]`). Its placement can
+   * differ between the two builds, so each layout resolves the base itself.
+   */
+  readonly object?: { readonly id: string; readonly offset: number };
 }
 
 /** Internal residual check, not an atomic whole-program acceptance decision. */
@@ -395,13 +400,37 @@ export function checkLayout(
   input: FinalObserverInput,
   shared: FinalObserverInput["candidate"]["shared"],
   symbolic: MachineProgram,
-  sites: readonly RawSite[],
+  unresolvedSites: readonly RawSite[],
   covered: Set<MachineInstruction>,
   ownedWord?: { readonly operation: RawOperation; readonly id: string },
   pagedWrites: ReadonlySet<RawOperation> = new Set(),
 ): ResidualFailure | null {
   const program = shared.layout.program;
   const labels = layoutLabels(program, shared.layout.intervals);
+  // A site formed from declared data reads that data's bytes wherever this
+  // layout placed them, so its base is resolved here, once per layout.
+  const sites: RawSite[] = [];
+  for (const site of unresolvedSites) {
+    if (site.object === undefined) {
+      sites.push(site);
+      continue;
+    }
+    const interval = shared.layout.intervals.find(({ id }) => id === site.object!.id);
+    const start = interval === undefined ? undefined : interval.start + site.object.offset;
+    if (
+      interval === undefined ||
+      start === undefined ||
+      start + site.operation.width - 1 > interval.end ||
+      !admittedRawRam({ start, end: start + site.operation.width - 1 })
+    )
+      return failure(
+        "rejected",
+        "A raw address formed from declared data has no ordinary-RAM placement",
+        site.operation.span,
+        site.object.id,
+      );
+    sites.push({ ...site, ranges: [{ start, end: start }] });
+  }
   const owners = new Map(sites.map((site) => [site.operation, site]));
   const expected = new Map<
     SemanticBlock,
@@ -484,8 +513,18 @@ export function checkLayout(
     }
     for (let byte = 0; byte < site.operation.width; byte += 1) {
       const range = byteRanges(site, byte).find((range) => owned.intersects(range));
+      // Reading the declared data the address was formed from is the point of
+      // the access; the protected-memory comparison covers that data's state.
+      const ownObject =
+        range !== undefined &&
+        site.object !== undefined &&
+        shared.layout.intervals.some(
+          ({ id, start, end }) =>
+            id === site.object!.id && start <= range.start && end >= range.end,
+        );
       if (
         range !== undefined &&
+        !ownObject &&
         (ownedWord?.operation !== site.operation ||
           !shared.layout.intervals.some(
             ({ id, start, end }) => id === ownedWord.id && start <= range.start && end >= range.end,
@@ -655,6 +694,18 @@ export function checkLayout(
           const sequence = positions.get(site.operation) ?? [];
           sequence.push(origin.position);
           positions.set(site.operation, sequence);
+          // A read with no proved address range is admitted only through the
+          // pointer form, after the protected-memory comparison of both builds.
+          const unbounded = site.ranges.length === 0;
+          if (
+            unbounded &&
+            (origin.recipe !== "raw-indirect" || site.operation.kind !== "memory-read")
+          )
+            return failure(
+              "rejected",
+              "A run-time-address access needs the pointer read form",
+              site.operation.span,
+            );
           const indexedBase =
             origin.recipe === "raw-indexed" ? indexedBases.get(site.operation) : undefined;
           const indexRange =
@@ -671,7 +722,7 @@ export function checkLayout(
             pc,
             labels,
             ...(origin.recipe === "raw-indirect" && origin.byte !== null
-              ? { pointees: site.ranges }
+              ? { pointees: unbounded ? [{ start: 0, end: 0xffff }] : site.ranges }
               : {}),
             ...(indexRange === undefined ? {} : { index: indexRange }),
           });
@@ -687,6 +738,10 @@ export function checkLayout(
               .every(
                 (access) =>
                   access.ranges.every(ordinaryRam) ||
+                  // A read whose address is known only at run time may also
+                  // make a discarded read there. Its instruction form is pinned
+                  // equal in both builds, so that read is the same in both.
+                  (unbounded && access.kind === "read" && access.role === "dummy") ||
                   // A canonical STA (zp),Y with a verified zero Y reads the
                   // same Color RAM nibble that it writes. Do not extend this
                   // exception to an indexed dummy read at another location.
@@ -737,7 +792,7 @@ export function checkLayout(
             const access = effective[0]!;
             if (
               access.kind !== (site.operation.kind === "memory-read" ? "read" : "write") ||
-              JSON.stringify(access.ranges) !== JSON.stringify(ranges) ||
+              (!unbounded && JSON.stringify(access.ranges) !== JSON.stringify(ranges)) ||
               (origin.recipe === "raw-indirect" &&
                 (instruction.operand?.kind !== "absolute" ||
                   instruction.operand.value !== pointers.get(site.operation))) ||

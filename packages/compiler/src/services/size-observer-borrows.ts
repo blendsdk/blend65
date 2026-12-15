@@ -1,7 +1,11 @@
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import type { SemanticType } from "../frontend/semantic-types.js";
 import { semanticTypesEqual } from "../frontend/semantic-type-relations.js";
-import { literalResolver, valueDefinitions } from "../semantic/aggregate-place-proof.js";
+import {
+  constantPlaceOffset,
+  literalResolver,
+  valueDefinitions,
+} from "../semantic/aggregate-place-proof.js";
 import { bindingLabel } from "../machine/lower-control.js";
 import { operationValueUses } from "../semantic/lower-control.js";
 import { reachableBlocks } from "../semantic/value-lifetimes.js";
@@ -99,6 +103,43 @@ function crosses(request: StorageRequest, call: CallOperation): boolean {
 }
 
 /**
+ * Decide whether an address of declared module data at a fixed offset is used
+ * only as the address of raw reads, so it never transports the object itself.
+ * @param fn Function that forms the address.
+ * @param operation The address-forming operation.
+ * @param declared Binding keys of the program's declared module data.
+ * @returns True when every use of the address is the address operand of a raw read.
+ */
+function rawReadOnlyAddress(
+  fn: SemanticFunction,
+  operation: Extract<SemanticOperation, { readonly kind: "place-address" }>,
+  declared: ReadonlySet<string>,
+): boolean {
+  if (
+    operation.place.asset !== undefined ||
+    !declared.has(bindingIdentityKey(operation.place.root))
+  )
+    return false;
+  if (constantPlaceOffset(operation.place, literalResolver(valueDefinitions(fn.blocks))) === null)
+    return false;
+  let uses = 0;
+  for (const block of fn.blocks) {
+    for (const user of block.operations) {
+      if (!operationValueUses(user).includes(operation.result)) continue;
+      if (user.kind !== "memory-read" || user.address !== operation.result) return false;
+      uses += 1;
+    }
+    const terminator = block.terminator;
+    if (
+      (terminator.kind === "branch" && terminator.condition === operation.result) ||
+      (terminator.kind === "return" && terminator.value === operation.result)
+    )
+      return false;
+  }
+  return uses > 0;
+}
+
+/**
  * Discharge bounded whole-object transport using named backing and existing closed constructors.
  * Direct returned locals and evaluated captures require their complete destination/copy proofs.
  * Numeric addresses and unresolved replacements remain unsupported. No instruction
@@ -124,7 +165,17 @@ export function validateNamedBorrows(input: FinalObserverInput): BorrowValidatio
       block.operations.map((operation, index) => ({ fn, block, index, operation })),
     ),
   );
-  const addressSites = sites.filter((site) => site.operation.kind === "place-address");
+  const declared = new Set(
+    input.checked.program.semantic.globals.map((global) => bindingIdentityKey(global.id)),
+  );
+  const addressSites = sites.filter((site) => {
+    if (site.operation.kind !== "place-address") return false;
+    // A fixed address of declared data that only raw reads use transports no
+    // object; the raw observer resolves it in each layout and proves the read.
+    if (!rawReadOnlyAddress(site.fn, site.operation, declared)) return true;
+    operations.add(site.operation);
+    return false;
+  });
   if (addressSites.length === 0) return Object.freeze({ kind: "complete", operations, parameters });
   if (facts?.program !== input.checked.program)
     return failure("error", "Borrow facts belong to another checked source");

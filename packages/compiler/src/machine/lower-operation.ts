@@ -41,6 +41,7 @@ import {
   loweredPlace,
   requestStorage,
   retainMachineValue,
+  labelStore,
   storeA,
   type FunctionLoweringState,
   typeBytes,
@@ -552,7 +553,13 @@ export function lowerOperation(
       );
       for (let offset = 0; offset < typeBytes(operation.type); offset += 1) {
         appendLoadA(instructions, value, offset, state, operation.span);
-        instructions.push(storeA(place, offset, state, operation.span));
+        instructions.push(
+          labelStore(
+            storeA(place, offset, state, operation.span),
+            { kind: "store", span: operation.span, place: operation.place, byte: offset },
+            state.input,
+          ),
+        );
       }
     }
     // An induction-advancing assignment still has to advance the address it drives, whether or

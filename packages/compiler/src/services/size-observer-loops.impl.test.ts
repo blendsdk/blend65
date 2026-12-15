@@ -224,20 +224,31 @@ let data:word[8];function main():void{for(let i:word=0;i<8;i+=1){data[i]=marker;
       expect(result.reason).toContain("overlaps an actual original or selected object");
   });
 
-  it.each([
-    "data[peek($C110)]=byte(i);",
-    "poke(peekw($C110),byte(i));",
-    "data[i]=peek(peekw($C110));",
-    "data[i]=peek($CFFF+i);",
-  ])("should retain unknown alias or unsafe-domain rejection for %s", (body) => {
+  it.each(["data[peek($C110)]=byte(i);", "poke(peekw($C110),byte(i));", "data[i]=peek($CFFF+i);"])(
+    "should retain unknown alias or unsafe-domain rejection for %s",
+    (body) => {
+      const input = effectFixture(
+        `module Game;let data:byte[8];function main():void{
+for(let i:word=0;i<8;i+=1){${body}}}`,
+        "size",
+        false,
+        "original",
+      );
+      expect(validateSizeObservers(input).kind).toBe("rejected");
+    },
+  );
+
+  // A read of a run-time address may land anywhere, but compiler-private homes
+  // promise it nothing; it is admitted once protected memory matches.
+  it("should admit a run-time-address read when only private homes change", () => {
     const input = effectFixture(
       `module Game;let data:byte[8];function main():void{
-for(let i:word=0;i<8;i+=1){${body}}}`,
+for(let i:word=0;i<8;i+=1){data[i]=peek(peekw($C110));}}`,
       "size",
       false,
       "original",
     );
-    expect(validateSizeObservers(input).kind).toBe("rejected");
+    expect(validateSizeObservers(input).kind).toBe("complete");
   });
 
   it("should reject a stale conditional maximum and recover only after restoration", () => {
@@ -360,7 +371,8 @@ function main():void{for(let i:word=0;i<8;i+=1){data[i]=byte(i);touch();}}`,
     if (result.kind !== "complete") expect(result.reason).toContain("Opaque induction effects");
   });
 
-  it("should not hide an unknown raw target behind a direct call", () => {
+  // The callee's read is compared with every body, so a direct call hides nothing.
+  it("should admit an unknown raw read behind a direct call once protected memory matches", () => {
     const input = effectFixture(
       `module Game;
 function sample():byte{return peek(peekw($C110));}
@@ -369,10 +381,7 @@ function main():void{poke($C100,sample());}`,
       false,
       "original",
     );
-    const result = validateSizeObservers(input);
-    expect(result.kind).toBe("rejected");
-    if (result.kind !== "complete")
-      expect(result.reason).toContain("no proved ordinary-RAM envelope");
+    expect(validateSizeObservers(input).kind).toBe("complete");
   });
 });
 
@@ -640,7 +649,7 @@ describe("Original induction with by-value parameters", () => {
       "",
       "function scan(address:word):void{for(let i:word=0;i<8;i+=1){data[i]=peek(address+i);}}",
       "scan($C110);",
-      "rejected",
+      "complete",
     ],
     [
       "aggregate",

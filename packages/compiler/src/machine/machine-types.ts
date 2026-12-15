@@ -525,10 +525,29 @@ export interface MachineMemoryEffect {
   readonly order: number;
 }
 
+/**
+ * The logical byte a store writes, recorded by the lowering that emitted it. A
+ * check of the final code identifies the store by this label rather than by its
+ * address, which differs between layouts, and still confirms the address
+ * wherever the instruction makes it visible.
+ */
+export interface MachineStoreLabel {
+  /** Source construct that owns the write: a store, a construction or a constant initializer. */
+  readonly kind: "store" | "aggregate" | "initializer";
+  /** Source span of that construct; with the byte, the store's identity in every build. */
+  readonly span: SourceSpan;
+  /** Object actually written, or null when it is reached only through the caller's result pointer. */
+  readonly place: SemanticPlace | null;
+  /** Byte offset inside the stored, constructed or initialized value. */
+  readonly byte: number;
+}
+
 /** One legal or bindable NMOS instruction with explicit effects and cost. */
 export interface MachineInstruction {
   /** Opt-in original access associations; optional memory effects are not their bus oracle. */
   readonly observerOrigins?: readonly MachineObserverOrigin[];
+  /** Opt-in logical destination of a store, construction or constant initializer. */
+  readonly storeLabel?: MachineStoreLabel;
   /** Lowercase mnemonic; validation rejects anything outside the selected CPU grid. */
   readonly opcode: string;
   /** Physical addressing mode, or `storage` before final home binding. */

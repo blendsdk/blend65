@@ -544,7 +544,12 @@ function shareBoundByteMultiplyHelpers(
       if (body.some((block) => block === undefined)) continue;
       // Source spans and private labels differ, but physical operands and costs must agree.
       const fingerprint = JSON.stringify(body, (key, value: unknown) => {
-        if (key === "source" || key === "observerOrigins" || key === "observerBodies")
+        if (
+          key === "source" ||
+          key === "observerOrigins" ||
+          key === "observerBodies" ||
+          key === "storeLabel"
+        )
           return undefined;
         if (
           (key === "label" || key === "target" || key === "fallthrough") &&
@@ -679,7 +684,7 @@ function shareBoundRootBodies(
       const fingerprint = JSON.stringify(
         [fn.sourceName ?? null, fn.blocks],
         (key, value: unknown) =>
-          key === "observerOrigins" || key === "observerBodies"
+          key === "observerOrigins" || key === "observerBodies" || key === "storeLabel"
             ? undefined
             : typeof value === "string" &&
                 (key === "label" || key === "target" || key === "fallthrough")

@@ -20,6 +20,7 @@ import {
   literalResolver,
   ordinalBoundResolver,
   rawAccessFootprint,
+  constantPlaceOffset,
   valueDefinitions,
   validFixedLoopFacts,
   placeUses,
@@ -62,6 +63,8 @@ import {
   rawReadCycleOwnedWord,
   validateRawReadCycleLayout,
 } from "./size-observer-raw-read-cycle.js";
+import { protectedWriteFailure } from "./size-observer-protected-writes.js";
+import { semanticTypeSize } from "../frontend/semantic-type-relations.js";
 
 export type { ResidualEffectsResult } from "./size-observer-raw-layout.js";
 
@@ -1240,6 +1243,29 @@ function unchangedByteLoopAdmission(
 }
 
 /**
+ * Resolve a raw address formed from a declared global at a fixed offset.
+ * @param operation Raw read whose address the source formed.
+ * @param definitions Once-indexed source value definitions of its body.
+ * @param literal Existing exact literal/conversion query.
+ * @param globals Binding keys of the program's declared module data.
+ * @returns The global's data identity and byte offset, or null for any other address.
+ */
+function declaredObjectAddress(
+  operation: RawOperation,
+  definitions: ReadonlyMap<string, SemanticOperation>,
+  literal: (value: string) => bigint | undefined,
+  globals: ReadonlySet<string>,
+): { readonly id: string; readonly offset: number } | null {
+  const address = definitions.get(operation.address);
+  if (address?.kind !== "place-address" || address.place.asset !== undefined) return null;
+  const rootType = address.place.rootType;
+  if (rootType === undefined || !globals.has(bindingIdentityKey(address.place.root))) return null;
+  const offset = constantPlaceOffset(address.place, literal);
+  if (offset === null || offset + operation.width > semanticTypeSize(rootType)) return null;
+  return { id: bindingLabel("global", address.place.root), offset };
+}
+
+/**
  * Discharge fixed or source-bounded, template-checked ordinary-RAM accesses in both layouts.
  * A successful result covers these raw members and the specifically discharged Original
  * induction premises. The caller must still validate all remaining typed, state and interrupt
@@ -1427,6 +1453,51 @@ export function validateResidualEffects(input: FinalObserverInput): ResidualEffe
   // call targets. Calls inside induction remain excluded by its separate proof.
   // Only raw-owning bodies need this control-shape premise. Typed callees still
   // pass the separate whole-source containment and borrow checks.
+  const queries = new Map(
+    bodies.map((body) => {
+      const definitions = valueDefinitions(body.blocks);
+      const literal = literalResolver(definitions);
+      const ordinary = ordinalBoundResolver(definitions, literal);
+      return [
+        body,
+        {
+          definitions,
+          literal,
+          bound: (value: string) => bounds.get(body.id)?.get(value) ?? ordinary(value),
+        },
+      ] as const;
+    }),
+  );
+  // A body whose raw accesses are all reads with no proved range keeps its
+  // control flow: each such read must pass the protected-memory comparison of
+  // both builds, which is made block by block. Fixed-address reads and raw
+  // writes in such a body keep the narrower proofs below.
+  const unboundedReadOwners = new Set(
+    bodies
+      .filter((body) => {
+        const query = queries.get(body)!;
+        const accesses = body.blocks.flatMap((block) =>
+          block.operations.filter(
+            (operation): operation is RawOperation =>
+              operation.kind === "memory-read" || operation.kind === "memory-write",
+          ),
+        );
+        return (
+          accesses.length > 0 &&
+          accesses.every(
+            (operation) =>
+              operation.kind === "memory-read" &&
+              rawAccessFootprint(
+                { ...operation, width: 1 },
+                query.definitions,
+                query.literal,
+                query.bound,
+              ) === null,
+          )
+        );
+      })
+      .map(({ id }) => id),
+  );
   /**
    * Vector-only platform controls change the CPU's interrupt entry, not data
    * visibility. Interrupt handlers are already covered by the asynchronous
@@ -1461,6 +1532,7 @@ export function validateResidualEffects(input: FinalObserverInput): ResidualEffe
           !bounds.has(body.id) &&
           !admittedByteLoops.has(body.id) &&
           !comparisonReadOwners.has(body.id) &&
+          !unboundedReadOwners.has(body.id) &&
           cycle?.main !== body &&
           body.blocks.some((block) =>
             block.operations.some(
@@ -1490,21 +1562,6 @@ export function validateResidualEffects(input: FinalObserverInput): ResidualEffe
     (facts?.rawOrdinalRows ?? []).flatMap((loop) =>
       counterByteWrites(loop).map(({ operation }) => [operation, loop] as const),
     ),
-  );
-  const queries = new Map(
-    bodies.map((body) => {
-      const definitions = valueDefinitions(body.blocks);
-      const literal = literalResolver(definitions);
-      const ordinary = ordinalBoundResolver(definitions, literal);
-      return [
-        body,
-        {
-          definitions,
-          literal,
-          bound: (value: string) => bounds.get(body.id)?.get(value) ?? ordinary(value),
-        },
-      ] as const;
-    }),
   );
   /**
    * Known C64 device registers share the same exact byte-site discipline as
@@ -1611,6 +1668,8 @@ export function validateResidualEffects(input: FinalObserverInput): ResidualEffe
           range.start === 0xd418)) // SID volume/filter mode.
     );
   };
+  const unknownReads = new Set<SemanticOperation>();
+  const declaredGlobals = new Set(program.semantic.globals.map(({ id }) => bindingIdentityKey(id)));
   for (const { body, block, operation } of raw) {
     const query = queries.get(body)!;
     const base = rawAccessFootprint(
@@ -1619,6 +1678,25 @@ export function validateResidualEffects(input: FinalObserverInput): ResidualEffe
       query.literal,
       query.bound,
     );
+    // Compiler-private homes, generated code, the stack and unplaced data
+    // addresses carry no guarantee towards a read whose address is known only
+    // at run time. It stays one ordered access in the count and order proof,
+    // with no address range, once every store to protected memory is shown to
+    // happen at the same point in both builds. A write keeps the refusal.
+    if (base === null && operation.kind === "memory-read") {
+      // An address formed from declared data (`&data[3]`) is fixed at link
+      // time in each build; each layout resolves it to that data's own bytes.
+      const object = declaredObjectAddress(
+        operation,
+        query.definitions,
+        query.literal,
+        declaredGlobals,
+      );
+      unknownReads.add(operation);
+      sites.push({ operation, owner: body.id, ranges: [], block, ...(object ? { object } : {}) });
+      operations.add(operation);
+      continue;
+    }
     if (base === null)
       return failure("rejected", "Raw address has no proved ordinary-RAM envelope", operation.span);
     const rawLoop = rawLoops.find((loop) => loop.function === body && loop.members.has(block.id));
@@ -1734,6 +1812,10 @@ export function validateResidualEffects(input: FinalObserverInput): ResidualEffe
     ownedWord,
   );
   if (before !== null) return before;
+  if (unknownReads.size > 0) {
+    const changed = protectedWriteFailure(input, unknownReads);
+    if (changed !== null) return changed;
+  }
   if (originalSpriteEffects || fixedSpriteEffects) {
     const typed = validateOriginalC64Effects(input, operations, covered, stockScreenPointers);
     if (typed !== null) return typed;

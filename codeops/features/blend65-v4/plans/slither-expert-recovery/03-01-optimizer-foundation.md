@@ -103,6 +103,17 @@ cannot be narrowed, localisation returns with its own failing witness. Task 1.2 
    - incidental accesses of the candidate's new forms (a dummy read of `sta array,y`) are decoded
      and must lie in ordinary RAM.
    Values written by a matched operation are trusted to the lowering, as every observer does today.
+   Store identity (AR-21): every store that can reach protected memory carries the emitting
+   lowering's label (operation, protected object, byte) and the addressing that lowering chose.
+   A direct store must name exactly the object's root plus recorded displacement plus byte in each
+   layout; an indexed store must use the recorded index register and name exactly root plus
+   displacement (the index supplies the byte). Only pointer-form element stores and constructions
+   (through the caller's result pointer or a by-reference destination) may write through a run-time
+   pointer, whose value is trusted like the values written; scalar stores and initializers must be
+   direct. Only homes that hold object bytes count as an object's root (a by-reference parameter's
+   pointer slot does not). A labelled instruction that does not store, or an unlabelled store that
+   may reach protected memory, refuses. Fixed-address MMIO and CPU-port stores are identified by
+   their address. Events are keyed by label, never by ordinal or offset guesses.
    Failing any item refuses the candidate with the operation's span (AR-8), exactly as today.
 
 3. **Constant element addresses of globals.** A `place-address` of a global aggregate element at a
@@ -120,7 +131,13 @@ cannot be narrowed, localisation returns with its own failing witness. Task 1.2 
 |---|---|---|---|
 | 1 | `size-observer-borrows.ts:513` at `&inputs[0]` | Fixed addresses of declared data used only by raw reads skip the whole-object borrow proof (`rawReadOnlyAddress`) | `size-observer-effects.ts:1484` (driver `main`) |
 | 2 | `:1484`, trigger "raw-owning body with control flow", only in the driver `main` (12 raw reads, 19 blocks) | Bodies whose raw accesses are all reads with no proved range skip that trigger; each read is an object site (`&G[k]`, resolved per layout) or a run-time-address read, and all pass `protectedWriteFailure` | `size-observers.ts:461` "Typed access is not proved contained" at `bitmap[leftEdge]` in `resetBoard` |
-| 3 | `bitmap[leftEdge]`, `leftEdge = band + scanline`, `band < 8000` stepping by 320 | Next: step-aware loop maxima (the guarded walk in `machine/lower-bounds.ts:358` infers no recurrence, so `band` is bounded by 7999 and the sum by 8006) | — |
+| 3 | `bitmap[leftEdge]`, `leftEdge = band + scanline`, `band < 8000` stepping by 320 | Loop recurrences in the guarded bound walk, on request only (the typed-containment observer): stepped counters, sums of two bounded values, facts kept across loop back edges with widening limited to what each natural loop changes, and in-bounds indexed stores that leave locals unchanged. Lowering keeps the loop-blind bounds, so no generated code changes | `score.blend` "Source needs a stronger physical observer proof" at `bcd_add` |
+| 4 | `bcd_add` not on the typed observer's operation list | `bcd` admitted: a pure value operation, and every generated interrupt entry clears the decimal flag (`lower-c64-interrupt.ts:145`) | `bitmap[offset]` in `isOccupied`/`markPixel`, offset from `pixelByteOffset(position)` with `Position.x` a `word` |
+| 5 | Unprovable unchecked index (AR-20) | Such typed accesses join the protected-memory comparison as pinned events (span, opcode, mode) instead of refusing the program | none: `size` and `speed` select `closed:original:full` |
+
+Result (scratch, 2026-12-15): Slither `size`/`speed` PRG 2,762 bytes, function code 2,091 (was 2,311 in
+`size` and 2,571 in `none`), function homes 51 bytes (was 118), zero page 6; VICE replay matches the
+frozen expert reference in both modes. `balanced` still selects `none` (plan Phase 1.4/1.5).
 
 Fixed-address reads and raw writes in control-flow bodies keep the line-1484 refusal, which keeps every
 variation of the frozen `unconditional-raw-read-fallback` test on its pinned reason. Whether
