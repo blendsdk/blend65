@@ -564,6 +564,9 @@ export function validateNamedBorrows(input: FinalObserverInput): BorrowValidatio
    * call can reach, so this forwarding needs no backing proof of its own.
    */
   const forwardsPointerParameter = (fn: SemanticFunction, operation: PlaceAddress): boolean =>
+    // A scalar parameter lives in the routine's own home; its address names
+    // that home, not a caller's record, so it needs the ordinary backing proof.
+    (operation.type.kind === "array" || operation.type.kind === "struct") &&
     operation.place.path.length === 0 &&
     operation.place.asset === undefined &&
     packets.get(fn)?.storage === undefined &&

@@ -35,6 +35,17 @@ function viaOuter(routines: string): string {
 const FORWARDED = viaOuter(
   "function inner(r: Rec): void { if (r.a == 0) { r.b = 5; } else { r.c = 6; } }function outer(r: Rec): void { inner(r); poke($C201, r.b); }",
 );
+const CONST_FORWARDED = viaOuter(
+  "function inner(r: const Rec): void { if (r.a == 0) { poke($C201, r.b); } else { poke($C202, r.c); } }function outer(r: const Rec): void { inner(r); poke($C203, r.b); }",
+);
+/** Three routines deep, ending in one that needs a runtime helper. */
+const DEEP = viaOuter(
+  "function leaf(r: Rec): void { r.b = r.a * r.c; poke($C201, r.b / 3); }function mid(r: Rec): void { leaf(r); poke($C202, r.a); }function outer(r: Rec): void { mid(r); poke($C203, r.c); }",
+);
+/** An interrupt handler forwards a record that the main program never touches. */
+const INTERRUPT_FORWARDED = `module Game;import { setIRQ, restoreIRQ } from c64.system;struct Rec { a: byte; b: byte; c: byte; }place(at: $C100) let object: Rec;place(at: $C120) let third: Rec;function inner(r: Rec): void { r.b = r.a + 1; }function outer(r: Rec): void { inner(r); }interrupt function onIRQ(): void { outer(third); }function main(): void { asm_cli(); setIRQ(&onIRQ); poke($C201, object.a); restoreIRQ(); }`;
+/** A scalar parameter's address names that parameter's own home, never a caller's record. */
+const SCALAR_ADDRESS = `module Game;function inner(p: word): void { poke($C201, peek(p)); }function outer(v: word): void { inner(&v); }function main(): void { outer(peekw($C300)); outer(peekw($C310)); }`;
 const HELPERS = viaOuter("function outer(r: Rec): void { r.b = r.a * r.c; poke($C201, r.b / 3); }");
 
 /** Two placed records passed to one routine while an interrupt handler runs `write`. */
@@ -138,6 +149,48 @@ describe("a routine shared by several records", () => {
     const input = effectFixture(FORWARDED, "size", false, "original");
     expect(borrowVerdict(input)).toBe("complete");
     expect(verdict(input)).toBe("complete");
+  });
+
+  it("should accept a read-only record forwarded to another shared routine", () => {
+    const input = effectFixture(CONST_FORWARDED, "size", false, "original");
+    expect(borrowVerdict(input)).toBe("complete");
+    expect(verdict(input)).toBe("complete");
+  });
+
+  it("should accept a record forwarded through three routines to one that uses a helper", () => {
+    const input = effectFixture(DEEP, "size", false, "original");
+    expect(borrowVerdict(input)).toBe("complete");
+    expect(verdict(input)).toBe("complete");
+  });
+
+  it("should refuse when the deepest forwarded-to routine's storage overlaps the record", () => {
+    const input = effectFixture(DEEP, "size", false, "original");
+    const first = request(input, "Game.main", "first");
+    const leaf = request(input, "Game.leaf", "r");
+    const changed = withCertificate(input, (certificate) => {
+      const target = certificate.homes.find(({ requestId }) => requestId === first.id)!;
+      return {
+        ...certificate,
+        homes: certificate.homes.map((home) =>
+          home.requestId === leaf.id ? { ...home, address: target.address } : home,
+        ),
+      };
+    });
+    expect(borrowVerdict(changed)).toBe(
+      "Borrowed object overlaps or lacks conflict proof against live call storage",
+    );
+  });
+
+  // Writes through a pointer an interrupt handler forwards are not yet proved; the
+  // build keeps the ordinary form instead of trusting them.
+  it("should keep refusing writes through a record an interrupt handler forwards", () => {
+    const input = effectFixture(INTERRUPT_FORWARDED, "size", false, "original");
+    expect(borrowVerdict(input)).toBe("Asynchronous entry writes an unproved binding");
+  });
+
+  it("should not treat the address of a scalar parameter as a forwarded record", () => {
+    const input = effectFixture(SCALAR_ADDRESS, "size", false, "original");
+    expect(borrowVerdict(input)).toBe("Address transport has no complete named aggregate backing");
   });
 
   it("should refuse when a forwarded-to routine's storage overlaps the record", () => {

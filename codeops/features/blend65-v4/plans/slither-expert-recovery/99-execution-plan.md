@@ -358,6 +358,31 @@ untaken register unchanged).
 - `nested-constant.impl.test.ts` "reuse restricted to byte arrays" counted `INY` as its proxy for
   accumulator reuse; the test now counts `LDA #0` directly: 1 for byte arrays, 8 for Booleans.
 
+### Post-commit review of the forwarding rule (`26b423a5`)
+
+The forwarding admission and the two later oracle edits were committed before review. Correctness
+cleared both oracle edits and found RV-1001 (MAJOR): the forwarding predicate did not require a
+record or array type, so `outer(v: word) { inner(&v); }` was accepted as forwarding a caller's
+record and skipped the backing proof. Fixed test-first (the scalar case returned `complete`; it now
+refuses with the ordinary backing reason). SFA review: SF-1001 is the same hole (closed by
+the same guard); nested frames, helpers, escapes and interrupt separation otherwise verified. Its
+suggested witnesses were added: const forwarding and a three-routine chain with a helper are accepted,
+a leaf overlap fault is refused, and an interrupt handler forwarding a record keeps today's refusal
+("Asynchronous entry writes an unproved binding"; issue #258 has the path to admit it). Checks: compiler
+`services` 68 files / 1,364 tests; ST-5 integration; `borrowed-field-offset` VICE 5/5.
+
+## 1.6 measurements (2026-12-16, scratch `rcwt` on `26b423a5`)
+
+Size candidates already narrow (`storage/selection.ts` `valueScopedTemporaries(coveredBindingRequests(…))`);
+only the proof reference keeps declared lifetimes. Narrowing the reference too (scratch flag) fails
+125 compiler tests in 21 files (295 pass with the flag off). Added refusals: "Original reference field
+or private write disagrees" 86 (`size-observer-complement-fields.ts` `writes`, which treats any write
+to the watched parameter home as foreign); "The selected program changes the executed C64 startup"
+31 (`sameFullEntry`: the startup entry differs from instruction ~111, `TYA` versus `LDA zp`, ±2
+instructions, so the two builds' startup code is no longer identical); "Complement reference capture
+or selected delivery disagrees" 6; "Typed indexed pointer arithmetic is unproved" 2. Eight files fail
+in setup on the startup refusal, hiding 112 tests. Binding drops request identity (`machine/bind.ts`).
+
 ## 1.5b result (2026-12-16)
 
 `services/size-observer-borrowed-field.ts` proves Y at each block's entry itself (`blockEntryY`): known
