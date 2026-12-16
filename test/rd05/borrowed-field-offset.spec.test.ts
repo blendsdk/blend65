@@ -58,7 +58,11 @@ ${INPUTS.map(
   sumResult = sum(object);
   wordResult = readWord(object);
   write(object, ${value});
-  acrossResult = across(object, other);`,
+  acrossResult = across(object, other);
+  sumResult = sum(other);
+  wordResult = readWord(other);
+  write(other, ${value});
+  acrossResult = across(other, object);`,
 ).join("\n")}
   asm_cli();
 }`;
@@ -267,7 +271,24 @@ it.each(MODES)(
         for (const input of INPUTS) {
           const object = [166, input.a, input.b, input.w & 255, input.w >>> 8, input.tail, 89];
           const other = [60, 77, 88, 0xe4, 0xd3, 99, 195];
-          for (const name of ["sum", "readWord", "write", "across"]) {
+          /** The second call group swaps the records; both arrays track writes in source order. */
+          const calls = [
+            {
+              record: object,
+              neighbour: other,
+              pointer: [0xfe, 0xc0],
+              neighbourPointer: [0x10, 0xc1],
+            },
+            {
+              record: other,
+              neighbour: object,
+              pointer: [0x10, 0xc1],
+              neighbourPointer: [0xfe, 0xc0],
+            },
+          ].flatMap((call) =>
+            ["sum", "readWord", "write", "across"].map((name) => ({ ...call, name })),
+          );
+          for (const { name, record, neighbour, pointer, neighbourPointer } of calls) {
             await stopAt(libraryEntry(artifacts, qualified(name)));
             const declarations =
               name === "across"
@@ -276,7 +297,7 @@ it.each(MODES)(
             const homes = declarations.map((declaration) => parameterHome(artifacts, declaration));
             for (const [index, home] of homes.entries())
               expect([...(await monitor.readMemory(home, home + 1))]).toEqual(
-                index === 0 ? [0xfe, 0xc0] : [0x10, 0xc1],
+                index === 0 ? pointer : neighbourPointer,
               );
             const returned = await returnAddress(monitor);
             const traces: number[] = [];
@@ -288,16 +309,17 @@ it.each(MODES)(
               expect(monitor.takeCheckpointHits().filter((id) => traces.includes(id))).toEqual([]);
               for (const [index, home] of homes.entries())
                 expect([...(await monitor.readMemory(home, home + 1))]).toEqual(
-                  index === 0 ? [0xfe, 0xc0] : [0x10, 0xc1],
+                  index === 0 ? pointer : neighbourPointer,
                 );
               const registers = await monitor.readCpuRegisters();
-              if (name === "sum") expect(registers.a).toBe((input.a + input.b + input.tail) & 255);
+              if (name === "sum")
+                expect(registers.a).toBe((record[1]! + record[2]! + record[5]!) & 255);
               if (name === "readWord")
-                expect([registers.a, registers.x]).toEqual([input.w & 255, input.w >>> 8]);
-              if (name === "write") for (const lane of [1, 2, 5]) object[lane] = input.value;
+                expect([registers.a, registers.x]).toEqual([record[3], record[4]]);
+              if (name === "write") for (const lane of [1, 2, 5]) record[lane] = input.value;
               if (name === "across") {
-                expect(registers.a).toBe((input.value * 2) & 255);
-                for (const lane of [1, 2, 5]) other[lane] = 19;
+                expect(registers.a).toBe((record[1]! + record[5]!) & 255);
+                for (const lane of [1, 2, 5]) neighbour[lane] = 19;
               }
               expect([...(await monitor.readMemory(0xc0fd, 0xc103))]).toEqual(object);
               expect([...(await monitor.readMemory(0xc10f, 0xc115))]).toEqual(other);

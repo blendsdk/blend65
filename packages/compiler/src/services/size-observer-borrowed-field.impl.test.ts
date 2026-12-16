@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import { effectFixture } from "../../test-support/size-observer-effects-fixture.js";
 import { machineInstruction } from "../machine/lower-control.js";
 import type { MachineFunction, MachineInstruction } from "../machine/machine-types.js";
@@ -369,5 +370,181 @@ describe("borrowed field stage recognition", () => {
       closed((physical) => [indexX, zeroPageIndexed(), lowRead(physical)]),
       "STA $00,X then a retained low-byte read",
     ).toBe(false);
+  });
+});
+
+/** A borrowed record read again in a later block: once in an arm, once after the join. */
+const INHERITED = `module Game;
+struct Rec { a: byte; b: byte; c: byte; }
+place(at: $C100) let one: Rec;
+place(at: $C110) let two: Rec;
+function f(r: const Rec): void {
+  poke($C200, r.b);
+  if (peek($C300) == 0) { poke($C201, r.b); } else { poke($C203, 0); }
+  poke($C202, r.b);
+}
+function main(): void { one.b = peek($C301); two.b = peek($C302); f(one); f(two); }`;
+
+/**
+ * Bind `f` from the reference build after editing one block's instructions in
+ * both its symbolic and placed copies, so the binding stays consistent.
+ */
+function edited(
+  changes: Readonly<
+    Record<string, (instructions: readonly MachineInstruction[]) => MachineInstruction[]>
+  >,
+  jumps: Readonly<Record<string, string>> = {},
+) {
+  const input = effectFixture(INHERITED, "size", false, "low-byte");
+  const packet = [
+    ...input.candidate.lowered.program.storageSelection!.sourceFacts.functions.values(),
+  ].find((value) => value.function.name === "Game.f")!;
+  const counts = new Map<string, number>();
+  const edit = (functions: readonly MachineFunction[]) =>
+    functions.map((fn) =>
+      fn.sourceFunction !== packet.function.id
+        ? fn
+        : {
+            ...fn,
+            blocks: fn.blocks.map((block) => {
+              const from = Object.keys(jumps).find((key) => block.label.endsWith(key));
+              const target =
+                from === undefined
+                  ? undefined
+                  : fn.blocks.find((other) => other.label.endsWith(jumps[from]!))!.label;
+              const retargeted =
+                target === undefined
+                  ? block
+                  : {
+                      ...block,
+                      terminator: {
+                        kind: "jump" as const,
+                        opcode: "jmp" as const,
+                        target,
+                        cost: { bytes: 3, minCycles: 3, maxCycles: 3 },
+                      },
+                    };
+              const suffix = Object.keys(changes).find((key) => block.label.endsWith(key));
+              if (suffix === undefined) return retargeted;
+              counts.set(suffix, (counts.get(suffix) ?? 0) + 1);
+              return { ...retargeted, instructions: changes[suffix]!(block.instructions) };
+            }),
+          },
+    );
+  const shared = {
+    ...input.reference.shared,
+    layout: {
+      ...input.reference.shared.layout,
+      program: {
+        ...input.reference.shared.layout.program,
+        functions: edit(input.reference.shared.layout.program.functions),
+      },
+    },
+  };
+  const pair = body(
+    side(shared, edit(input.reference.checked.lowered.program.functions)),
+    packet.function.id,
+    packet.function,
+  );
+  for (const suffix of Object.keys(changes))
+    expect(counts.get(suffix), `${suffix} exists in both copies`).toBe(2);
+  if (pair === null) throw new Error("Expected the bound reader");
+  const parameter = bindingIdentityKey(packet.function.parameters[0]!.id);
+  const formal = [...pair.view.requests.values()].find(
+    (value) =>
+      value.owner === packet.function.id &&
+      value.binding !== null &&
+      bindingIdentityKey(value.binding) === parameter,
+  )!;
+  const readIn = (suffix: string) =>
+    pair.items.find(
+      (item) =>
+        item.block.label.endsWith(suffix) &&
+        item.source.opcode === "lda" &&
+        item.source.operand?.kind === "indirect-y",
+    )!;
+  return { pair, formal, readIn, cpu: input.checked.profile.cpu };
+}
+
+/** Drop the block's own `LDY #k`, leaving Y to come from its predecessors. */
+const withoutLdy = (instructions: readonly MachineInstruction[]) =>
+  instructions.filter((i) => !(i.opcode === "ldy" && i.mode === "immediate"));
+
+describe("borrowed field Y selected before the read's block", () => {
+  it("should accept the arm's read while it still selects its own Y", () => {
+    const { pair, formal, readIn, cpu } = edited({});
+    const read = readIn(":if-true");
+    expect(borrowedFieldAccess(cpu, pair, read, formal.id, fieldOffset(read))).not.toBeNull();
+  });
+
+  it("should accept a Y every predecessor selected for the same field", () => {
+    const { pair, formal, readIn, cpu } = edited({ ":if-true": withoutLdy });
+    const read = readIn(":if-true");
+    const access = borrowedFieldAccess(cpu, pair, read, formal.id, fieldOffset(read));
+    expect(access).not.toBeNull();
+    expect(access!.y).toBe(fieldOffset(read));
+    // Nothing in the arm selects Y, so removing the read removes no Y writer.
+    expect(access!.select).toEqual([]);
+  });
+
+  it("should reject a Y the paths into the block disagree on", () => {
+    const cpu = effectFixture(INHERITED, "size", false, "low-byte").checked.profile.cpu;
+    const ldy2 = machineInstruction(cpu, "ldy", "immediate", { kind: "immediate", value: 2 });
+    // The join keeps no selection of its own; one arm leaves Y=1, the other Y=2.
+    const { pair, formal, readIn } = edited({
+      ":if-false": (instructions) => [...instructions, ldy2],
+      ":if-end": withoutLdy,
+    });
+    const join = readIn(":if-end");
+    expect(borrowedFieldAccess(cpu, pair, join, formal.id, fieldOffset(join))).toBeNull();
+  });
+
+  it("should reject a Y at the routine's entry even when a path inside agrees on it", () => {
+    const { cpu } = edited({});
+    const ldy1 = machineInstruction(cpu, "ldy", "immediate", { kind: "immediate", value: 1 });
+    // The last block loops back into the first with Y=1, so only the rule that
+    // callers enter the first block with any Y rejects the inherited value.
+    const { pair, formal, readIn } = edited(
+      { ":entry": withoutLdy, ":if-end": (instructions) => [...instructions, ldy1] },
+      { ":if-end": ":entry" },
+    );
+    const read = readIn(":entry");
+    expect(borrowedFieldAccess(cpu, pair, read, formal.id, fieldOffset(read))).toBeNull();
+  });
+
+  it("should reject an inherited Y when an operand elsewhere resolves to the block", () => {
+    const plain = edited({});
+    const target = plain.readIn(":if-true").block.origin!;
+    const naming = (value: number) => (instructions: readonly MachineInstruction[]) => [
+      machineInstruction(plain.cpu, "lda", "absolute", { kind: "absolute", value }),
+      ...instructions,
+    ];
+    const access = (made: ReturnType<typeof edited>) => {
+      const read = made.readIn(":if-true");
+      return borrowedFieldAccess(made.cpu, made.pair, read, made.formal.id, fieldOffset(read));
+    };
+    expect(access(edited({ ":if-true": withoutLdy, ":if-false": naming(target) }))).toBeNull();
+    // The same block named as the routine's label plus an offset, as a call into it would be.
+    const routine = plain.pair.actual;
+    const start = plain.pair.view.labels.get(routine.id)!;
+    const intoBlock = (instructions: readonly MachineInstruction[]) => [
+      machineInstruction(plain.cpu, "jsr", "absolute", {
+        kind: "label",
+        label: routine.id,
+        offset: target - start,
+      }),
+      ...instructions,
+    ];
+    expect(access(edited({ ":if-true": withoutLdy, ":if-false": intoBlock }))).toBeNull();
+    // An address that starts no block of the routine changes nothing.
+    expect(
+      access(edited({ ":if-true": withoutLdy, ":if-false": naming(target + 0x100) })),
+    ).not.toBeNull();
+  });
+
+  it("should reject a Y at the routine's own entry", () => {
+    const { pair, formal, readIn, cpu } = edited({ ":entry": withoutLdy });
+    const read = readIn(":entry");
+    expect(borrowedFieldAccess(cpu, pair, read, formal.id, fieldOffset(read))).toBeNull();
   });
 });

@@ -27,6 +27,14 @@ export interface OptimizationFacts {
   /** Try X retention only for the separately validated canonical fallback candidate. */
   readonly retainFixedHighAddress?: true;
   /**
+   * Reuse a known Y index instead of reloading it, only in a separately
+   * validated sibling of an already selected build. The proof reference and
+   * ordinary candidates never see this rewrite: size checks compare them window
+   * by window, and a Y value carried from one window into the next would make
+   * proved windows look unsafe.
+   */
+  readonly knownYIndex?: true;
+  /**
    * Private temporary homes that the canonical reference never reads after its
    * own forwarding rules run. Every admitted representation uses this same set,
    * so a removed store can never appear in one layout and survive in another.

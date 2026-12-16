@@ -33,6 +33,7 @@ import type {
   SemanticOperation,
 } from "../semantic/operations.js";
 import { counterByteWrites } from "../semantic/ordered-raw-writes.js";
+import { hasReachableCycle } from "../semantic/value-lifetimes.js";
 import {
   admittedRawRam,
   byteRanges,
@@ -1526,6 +1527,12 @@ export function validateResidualEffects(input: FinalObserverInput): ResidualEffe
    * borrow proof above, and their own raw operations join `sites` below. Other
    * platform capabilities, indirect calls and unbounded raw control flow stay
    * rejected.
+   *
+   * A raw-owning body without a control-flow cycle, such as an `if`/`else`
+   * that pokes different registers in each arm, needs no loop proof: each of
+   * its blocks runs at most once per call, and every raw access still passes
+   * the address, overlap and block-by-block order proofs below in both builds.
+   * Only a body that can repeat a block needs one of the loop proofs above.
    */
   const vectorCapabilities = new Set([
     "c64.system.restoreIRQ",
@@ -1561,7 +1568,7 @@ export function validateResidualEffects(input: FinalObserverInput): ResidualEffe
               (operation) => operation.kind === "memory-read" || operation.kind === "memory-write",
             ),
           ) &&
-          (body.blocks.length !== 1 || body.blocks[0]?.terminator.kind !== "return")) ||
+          (body.entry === null || hasReachableCycle(body.entry, body.blocks))) ||
         body.blocks.some((block) =>
           block.operations.some(
             (operation) =>

@@ -239,11 +239,110 @@ const unindexed = (stage: readonly Item[]) =>
       ["absolute", "zero-page"].includes(item.instruction.mode),
   );
 
+/** The Y value after one source instruction, or null once it is not a known byte. */
+function stepY(item: Item, before: number | null): number | null {
+  const { source } = item;
+  if (
+    source.opcode === "ldy" &&
+    source.mode === "immediate" &&
+    source.operand?.kind === "immediate"
+  )
+    return source.operand.value & 255;
+  if (source.opcode === "iny" && source.mode === "implied")
+    return before === null ? null : (before + 1) & 255;
+  if (source.opcode === "dey" && source.mode === "implied")
+    return before === null ? null : (before - 1) & 255;
+  return source.opcode === "jsr" || source.defines.registers.includes("y") ? null : before;
+}
+
+const entryYs = new WeakMap<Body, ReadonlyMap<string, number | null>>();
+
+/**
+ * The Y value on entry to each block of the bound function, proved here rather
+ * than taken from any optimizer: known only when every predecessor in the
+ * function leaves the same byte. The function's first block, a block with no
+ * predecessor, and a block that any routine can reach other than through this
+ * function's own branches (a jump from elsewhere, or any operand that resolves to
+ * its address) can be entered with any Y.
+ */
+function blockEntryY(pair: Body): ReadonlyMap<string, number | null> {
+  const known = entryYs.get(pair);
+  if (known !== undefined) return known;
+  const blocks = pair.actual.blocks;
+  const labels = new Set(blocks.map(({ label }) => label));
+  const program = pair.view.shared.layout.program;
+  // Every block that starts at an address something else can name or reach.
+  // Operands are resolved to final addresses, so `f+offset`, a numeric address
+  // and every alias of the same address are all seen, not just a block's label.
+  const atAddress = new Map<number, string[]>();
+  for (const block of blocks)
+    if (block.origin !== undefined)
+      atAddress.set(block.origin, [...(atAddress.get(block.origin) ?? []), block.label]);
+  const reachedFromOutside = new Set<string>();
+  const mark = (address: number | undefined) => {
+    for (const label of address === undefined ? [] : (atAddress.get(address) ?? []))
+      reachedFromOutside.add(label);
+  };
+  for (const fn of [program.startup, ...program.functions]) {
+    for (const block of fn.blocks) {
+      if (fn.id !== pair.actual.id)
+        for (const target of machineSuccessors(block)) mark(pair.view.labels.get(target));
+      for (const { operand } of block.instructions) {
+        if (operand?.kind === "label") {
+          const base = pair.view.labels.get(operand.label);
+          mark(base === undefined ? undefined : base + (operand.offset ?? 0));
+        } else if (operand?.kind === "absolute") mark(operand.value);
+      }
+    }
+  }
+  const predecessors = new Map<string, string[]>();
+  for (const block of blocks)
+    for (const target of machineSuccessors(block))
+      if (labels.has(target))
+        predecessors.set(target, [...(predecessors.get(target) ?? []), block.label]);
+  const itemsOf = new Map(
+    blocks.map(
+      (block) => [block.label, pair.items.filter((item) => item.block === block)] as const,
+    ),
+  );
+  const entry = new Map<string, number | null>();
+  const exit = new Map<string, number | null>();
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const [index, block] of blocks.entries()) {
+      const incoming = predecessors.get(block.label) ?? [];
+      let value: number | null | undefined;
+      if (index === 0 || incoming.length === 0 || reachedFromOutside.has(block.label)) value = null;
+      else
+        for (const label of incoming) {
+          if (!exit.has(label)) continue;
+          const from = exit.get(label)!;
+          value = value === undefined ? from : value === from ? value : null;
+        }
+      // An entry only ever moves from a known byte to unknown, so this settles.
+      if (value === undefined || entry.get(block.label) === null) continue;
+      if (entry.has(block.label) && entry.get(block.label) === value) continue;
+      entry.set(block.label, value);
+      exit.set(
+        block.label,
+        itemsOf.get(block.label)!.reduce((y, item) => stepY(item, y), value),
+      );
+      changed = true;
+    }
+  }
+  entryYs.set(pair, entry);
+  return entry;
+}
+
 /**
  * Resolve the Y value reaching `at` from an `LDY #k` followed only by `INY`/`DEY`
- * in the same block. Any other Y definition, a call or the block start leaves Y unproved.
+ * in the same block, or, when the block selects nothing before the read, from
+ * the Y proved on entry to the block. Any other Y definition or a call before
+ * the read leaves Y unproved. Only the block's own writers are reported.
  */
 function selectedY(
+  pair: Body,
   items: readonly Item[],
   at: number,
 ): { readonly value: number; readonly writers: readonly Item[] } | null {
@@ -267,7 +366,9 @@ function selectedY(
       return { value: (operand.value + delta) & 255, writers };
     }
   }
-  return null;
+  const label = items[0]?.block.label;
+  const entry = label === undefined ? null : (blockEntryY(pair).get(label) ?? null);
+  return entry === null ? null : { value: (entry + delta) & 255, writers };
 }
 
 /**
@@ -275,7 +376,8 @@ function selectedY(
  * held in `base`, and report what removing it would also have to account for.
  *
  * Exactly one stage, with no call after it, must define both pointer bytes on
- * every path to the read; Y must be selected in the read's own block. `reads`
+ * every path to the read; Y must be selected in the read's own block or proved on
+ * entry to it. `reads`
  * lists every consumer either staged byte may reach, including through a call,
  * so a caller removing the stage can require all of them to be replaced.
  * @param cpu Selected processor, used to decode possible pointer aliases.
@@ -314,7 +416,7 @@ export function borrowedFieldAccess(
   if (staged === null || staged.stage[1]!.key !== low[0]) return null;
   const items = pair.items.filter((item) => item.block === read.block);
   const position = items.indexOf(read);
-  const y = selectedY(items, position);
+  const y = selectedY(pair, items, position);
   if (y === null || staged.pages * 256 + y.value !== offset) return null;
   const defines = [staged.stage[1]!.key, end.key] as const;
   const reads: Item[] = [];
@@ -323,7 +425,9 @@ export function borrowedFieldAccess(
       uses.some((byte) => state[byte].has(defines[byte]) || state[byte].has(defines[byte] + CALLED))
     )
       reads.push(item);
-  const window = items.slice(items.indexOf(y.writers[0]!) + 1, position);
+  // With Y inherited from the block's entry, everything before the read is in the window.
+  const first = y.writers[0];
+  const window = items.slice(first === undefined ? 0 : items.indexOf(first) + 1, position);
   const selected = BYTE_WINDOW_CHANGED.y | BYTE_WINDOW_CHANGED.n | BYTE_WINDOW_CHANGED.z;
   if (
     window.some(

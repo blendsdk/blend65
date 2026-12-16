@@ -50,6 +50,9 @@ interface Site {
   readonly operation: SemanticOperation;
 }
 
+/** One source operation that forms an object's address. */
+type PlaceAddress = Extract<SemanticOperation, { kind: "place-address" }>;
+
 /** A source argument occurrence; repeated arguments remain separate obligations. */
 interface BorrowCall {
   /** Caller and exact source call position. */
@@ -552,12 +555,100 @@ export function validateNamedBorrows(input: FinalObserverInput): BorrowValidatio
     }
     return root;
   };
+  /**
+   * Whether `&parameter` only passes on the pointer its routine received. A
+   * routine without fixed-object storage keeps an ordinary pointer parameter,
+   * so taking that parameter's address creates no new object: it is the
+   * caller's record. Every call into the routine is checked where the caller
+   * forms that record's address, against the storage of every routine the
+   * call can reach, so this forwarding needs no backing proof of its own.
+   */
+  const forwardsPointerParameter = (fn: SemanticFunction, operation: PlaceAddress): boolean =>
+    operation.place.path.length === 0 &&
+    operation.place.asset === undefined &&
+    packets.get(fn)?.storage === undefined &&
+    fn.parameters.some(
+      (parameter) =>
+        bindingIdentityKey(parameter.id) === bindingIdentityKey(operation.place.root) &&
+        semanticTypesEqual(parameter.type, operation.type),
+    );
+  /**
+   * A forwarded pointer may only reach further routines that also keep their
+   * pointer parameter. A copy, store, return or a routine whose parameter was
+   * replaced by one fixed record would need an object proof this path lacks.
+   */
+  const forwardedPointerFailure = (
+    fn: SemanticFunction,
+    operation: PlaceAddress,
+  ): ResidualFailure | null => {
+    const uses = usesByFunction.get(fn)!;
+    const pending = [operation.result];
+    const visited = new Set<string>();
+    let sinks = 0;
+    for (let cursor = 0; cursor < pending.length; cursor += 1) {
+      const value = pending[cursor]!;
+      if (visited.has(value))
+        return failure(
+          "rejected",
+          "Aggregate transport contains an unresolved value cycle",
+          operation.span,
+        );
+      visited.add(value);
+      for (const use of uses.get(value) ?? []) {
+        if (!("operation" in use))
+          return failure(
+            "rejected",
+            "A forwarded pointer parameter reaches a return or branch",
+            operation.span,
+          );
+        const consumer = use.operation;
+        if (
+          consumer.kind === "convert" &&
+          consumer.conversion === "identity" &&
+          semanticTypesEqual(consumer.type, operation.type)
+        ) {
+          pending.push(consumer.result);
+          continue;
+        }
+        const callee =
+          consumer.kind === "call"
+            ? byFunction.get(bindingIdentityKey(consumer.callee))
+            : undefined;
+        if (consumer.kind !== "call" || callee === undefined || packets.get(callee)?.storage)
+          return failure(
+            "rejected",
+            "A forwarded pointer parameter reaches a consumer without an ordinary pointer parameter",
+            consumer.span,
+          );
+        for (const [index, argument] of consumer.arguments.entries()) {
+          if (argument !== value) continue;
+          const parameter = callee.parameters[index];
+          if (parameter === undefined || !semanticTypesEqual(parameter.type, operation.type))
+            return failure(
+              "rejected",
+              "Borrow argument does not match its pointer parameter's type",
+              consumer.span,
+            );
+          sinks += 1;
+        }
+      }
+    }
+    return sinks === 0
+      ? failure("rejected", "Aggregate address has no bounded transport consumer", operation.span)
+      : null;
+  };
   for (const constructor of constructors) {
     const operation = constructor.operation;
     if (operation.kind !== "place-address") continue;
     if (operation.captureValue === true) continue;
     const returned = returnedRoot(constructor);
     const root = returned ?? resolve(constructor.fn, operation.place, operation.type);
+    if (root === null && forwardsPointerParameter(constructor.fn, operation)) {
+      const forwarded = forwardedPointerFailure(constructor.fn, operation);
+      if (forwarded !== null) return forwarded;
+      operations.add(operation);
+      continue;
+    }
     if (root === null) {
       return failure(
         "rejected",
@@ -615,6 +706,29 @@ export function validateNamedBorrows(input: FinalObserverInput): BorrowValidatio
           const callee = byFunction.get(bindingIdentityKey(consumer.callee));
           const selected = callee === undefined ? undefined : packets.get(callee)?.storage;
           const recorded = allCalls.get(consumer);
+          /**
+           * A routine called on several records keeps its ordinary pointer
+           * parameter in every build, so no whole-object replacement exists to
+           * match. The call still passes this record's actual address in each
+           * layout, and the shared checks below prove the record stays alive
+           * and untouched by the callee's own storage and by interrupts for
+           * the whole call, exactly as for a replaced parameter.
+           */
+          if (callee !== undefined && selected === undefined) {
+            for (const [index, argument] of consumer.arguments.entries()) {
+              if (argument !== value) continue;
+              const parameter = callee.parameters[index];
+              if (parameter === undefined || !semanticTypesEqual(parameter.type, root.type))
+                return failure(
+                  "rejected",
+                  "Borrow argument does not match its pointer parameter's type",
+                  consumer.span,
+                );
+              calls.push({ site: use, call: consumer, callee, parameter: null, root });
+              sinks += 1;
+            }
+            continue;
+          }
           if (
             callee === undefined ||
             selected === undefined ||

@@ -47,6 +47,7 @@ import {
   trySharedRasterPalette,
 } from "./shared-storage.js";
 import { tryRetainedAddressFallback } from "./size-fallback-address.js";
+import { tryKnownYCandidate } from "./size-known-y.js";
 import { tryActorPublicationCandidates } from "./size-actor-publication.js";
 import { tryByteUnitUpdateCandidates } from "./size-byte-unit-updates.js";
 import { tryFrameDeliveryCandidates } from "./size-frame-delivery.js";
@@ -752,6 +753,17 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
       screenFills.length > 0;
     let fullTrial: ClosedSizeCandidate | undefined;
     let fullFallback: SizeCandidateInput["plan"] | undefined;
+    /**
+     * The exact construction behind each candidate that `closeSizeCandidate`
+     * alone produced. Only these can be rebuilt with known-Y reuse after
+     * selection; candidates with extra post-checks keep their own result.
+     */
+    const closedInputs = new WeakMap<ClosedSizeCandidate, SizeCandidateInput>();
+    const closeRebuildable = (input: SizeCandidateInput): SizeCandidateResult => {
+      const result = closeSizeCandidate(input);
+      if (result.kind === "complete") closedInputs.set(result.value, input);
+      return result;
+    };
     /** Retain one closed cost or refusal under the exact recipe reported by its owner. */
     const recordCandidate = (candidate: Exclude<SizeCandidateResult, { kind: "failure" }>) => {
       if (candidate.kind === "complete") {
@@ -829,7 +841,7 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
         plan,
         optimizationFacts: sizeFacts,
       };
-      const candidate = closeSizeCandidate(input);
+      const candidate = closeRebuildable(input);
       if (candidate.kind === "failure") return { kind: "failure", failure: candidate.failure };
       recordCandidate(candidate);
       if (candidate.kind !== "complete") continue;
@@ -880,7 +892,7 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
       const base = fullTrial?.plan ?? fullFallback;
       if (!eligible || base === undefined || reference.kind !== "feasible") continue;
       if (isCancelled(options.signal)) return { kind: "failure", failure: cancelled() };
-      const projected = closeSizeCandidate({
+      const projected = closeRebuildable({
         checked: source.value,
         reference,
         optimizationFacts: sizeFacts,
@@ -897,7 +909,7 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
     let fillBase = rowBase;
     if (rowLoops.length > 0 && rowBase !== undefined && reference.kind === "feasible") {
       if (isCancelled(options.signal)) return { kind: "failure", failure: cancelled() };
-      const rows = closeSizeCandidate({
+      const rows = closeRebuildable({
         checked: source.value,
         reference,
         optimizationFacts: sizeFacts,
@@ -926,7 +938,7 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
           }),
         }),
       };
-      const fill = closeSizeCandidate(fillInput);
+      const fill = closeRebuildable(fillInput);
       if (fill.kind === "failure") return { kind: "failure", failure: fill.failure };
       recordCandidate(fill);
       const suffix =
@@ -959,7 +971,7 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
               }),
             }),
           };
-          const pointers = closeSizeCandidate(pointersInput);
+          const pointers = closeRebuildable(pointersInput);
           if (pointers.kind === "failure") return { kind: "failure", failure: pointers.failure };
           recordCandidate(pointers);
           if (pointers.kind === "complete") {
@@ -1421,10 +1433,41 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
     }
     const selectedEntry =
       selection.kind === "selected" ? feasible.get(selection.candidateId) : undefined;
-    const chosen =
+    const selectedOrBaseline =
       selection.kind === "selected" && selectedEntry !== undefined
         ? ([selection.candidateId, selectedEntry] as const)
         : ([selectionBaselineId, baselineEntry] as const);
+    // One rebuild of the winner may reuse known Y indexes. It replaces the
+    // winner only when it closes every observer and is strictly cheaper under
+    // this mode's ordering; a refusal or an equal cost keeps the winner.
+    let chosen: readonly [string, (typeof selectedOrBaseline)[1]] = selectedOrBaseline;
+    const winnerInput =
+      selectedOrBaseline[1].candidate === undefined
+        ? undefined
+        : closedInputs.get(selectedOrBaseline[1].candidate);
+    const sibling = winnerInput === undefined ? null : tryKnownYCandidate(winnerInput);
+    if (sibling?.kind === "failure") return { kind: "failure", failure: sibling.failure };
+    if (sibling?.kind === "rejected") recordCandidate(sibling);
+    if (
+      sibling?.kind === "complete" &&
+      compareOptimizationCosts(mode, sibling.value.cost, selectedOrBaseline[1].cost).kind ===
+        "less" &&
+      !(
+        mode === "speed" &&
+        hasReturningStartupLoops(startupBaseline, source.value.profile) &&
+        !sameWrappingClearStartup(
+          startupBaseline,
+          sibling.value.shared.layout,
+          source.value.profile,
+        )
+      )
+    ) {
+      recordCandidate(sibling);
+      const entry = feasible.get(sibling.value.plan.id);
+      if (entry === undefined)
+        return { kind: "failure", failure: incompleteStage("known-Y selection") };
+      chosen = [sibling.value.plan.id, entry];
+    }
     const incomparableComponents =
       selection.kind === "selected" ? [] : selection.incomparableComponents;
     const tiedIds =

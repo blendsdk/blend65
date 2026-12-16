@@ -469,18 +469,36 @@ describe("final byte-window observers", () => {
     expectInvalid(modified, "Boolean suffix needs a stronger machine-state proof");
   });
 
-  it.each(["asm_php();asm_plp();", "poke($C100,value);", "poke($D020,value);"])(
-    "should retain source observation barrier %s",
-    (prefix) => {
-      const source = BYTE_SOURCE.replace(
-        "function predicate():boolean{",
-        `function predicate():boolean{${prefix}`,
-      );
-      const input = effectFixture(source, "size", true, "original");
-      expect(validateSizeObservers(input).kind).toBe("rejected");
-      expect(validateSizeObservers(effectFixture(source, "none", true)).kind).toBe("complete");
-    },
-  );
+  it("should retain source observation barrier asm_php();asm_plp();", () => {
+    const source = BYTE_SOURCE.replace(
+      "function predicate():boolean{",
+      "function predicate():boolean{asm_php();asm_plp();",
+    );
+    const input = effectFixture(source, "size", true, "original");
+    expect(validateSizeObservers(input).kind).toBe("rejected");
+    expect(validateSizeObservers(effectFixture(source, "none", true)).kind).toBe("complete");
+  });
+
+  // A raw write ahead of the test is proved by the raw-access checks; the
+  // predicate's own suffix may still be shortened after it.
+  it.each([
+    ["poke($C100,value);", 0xc100],
+    ["poke($D020,value);", 0xd020],
+  ])("should keep the raw write %s ahead of the shortened test", (prefix, address) => {
+    const source = BYTE_SOURCE.replace(
+      "function predicate():boolean{",
+      `function predicate():boolean{${prefix}`,
+    );
+    const input = effectFixture(source, "size", true, "original");
+    expect(validateSizeObservers(input).kind).toBe("complete");
+    const predicate = input.candidate.shared.layout.program.functions.find(
+      ({ sourceName }) => sourceName === "Game.predicate",
+    );
+    const [load, store] = predicate?.blocks[0]?.instructions ?? [];
+    expect(load?.opcode).toBe("lda");
+    expect(store?.opcode).toBe("sta");
+    expect(store?.operand).toEqual({ kind: "absolute", value: address });
+  });
 
   it("should retain the asynchronous source boundary", () => {
     const source = BYTE_SOURCE.replace(

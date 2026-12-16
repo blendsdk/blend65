@@ -2,7 +2,7 @@
 
 > **CodeOps Artifact Schema**: 1
 > **Feature**: blend65-v4 · **Created**: 2026-12-15 01:19
-> **Progress**: 4/32 tasks (12%)
+> **Progress**: 8/36 tasks (22%)
 > **Reasoning**: high — selection, storage and proof changes touch every optimized program.
 
 ## Overview
@@ -28,7 +28,13 @@ Seven phases in the AR-2 order. Each task cites its design (`03-xx`) and its ST-
 - [x] 1.2 Burn down whole-program refusals: unknown-address reads with the protected-state proof, constant element addresses of globals, then Slither's next refusals (03-01 §Implementation Details, AR-8, AR-17, AR-18). ✅ (completed: 2026-12-15 14:57)
 - [x] 1.3 Group search with recorded timings and memory (03-01 §3, AR-7, AR-15), built only if 1.2 ends on a correct refusal that still discards unrelated functions; it then gets its own failing witness. Otherwise close it with that evidence; either way it adds ST-2 as an implementation test with an injected fault. ✅ (completed: 2026-12-15 15:10)
 - [x] 1.4 Region cycle cover for non-returning programs (03-01 §4, AR-9), with a pure witness (ST-4a); fixed-address reads of placed objects through the protected-write comparison (AR-22); Boing Ball's whole-program refusal in `main` (see 1.3 result). ST-4 itself goes GREEN with 4.3. ✅ (completed: 2026-12-16 06:40)
-- [ ] 1.5 Known-register propagation; MC-001 (03-01 §5).
+- [x] 1.5 Known-register propagation; MC-001 (03-01 §5). ✅ (completed: 2026-12-16 12:40)
+- [x] 1.5b The borrowed-field observer accepts a Y proved on entry to the read's block (03-01 §5, MC-702):
+  a failing observer-level witness first (a borrowed read in a non-entry block whose predecessor
+  selects Y; a disagreeing-join negative), then the block-entry proof over every predecessor, external
+  entry, call and clobber. ✅ (completed: 2026-12-16 12:40)
+- [x] 1.5c Raw writes under loop-free branches no longer force the fallback (`branch-raw-write-selection` + VICE). ✅ (completed: 2026-12-16 12:40)
+- [x] 1.5d A routine shared by several records keeps its pointer parameter under the named-borrow proof (two-record ST-5). ✅ (completed: 2026-12-16 12:40)
 - [ ] 1.6 Time-shared homes in size observers (03-01 §6, AR-10); ST-6 as an implementation pair (legal reuse accepted, overlapping-live owner rejected).
 - [ ] 1.7 Reviews (correctness, machine-code, SFA, target-platform), full gate, Slither + Boing Ball, commit.
 
@@ -54,6 +60,7 @@ Seven phases in the AR-2 order. Each task cites its design (`03-xx`) and its ST-
 - [ ] 4.2 Direct construction (03-04 §1, AR-12).
 - [ ] 4.3 Induction eligibility matrix (03-04 §2, AR-13), including programs with raw accesses; closes ST-4.
 - [ ] 4.4 Per-loop borrowed fill (03-04 §3).
+- [ ] 4.4b Whole-record copy or return of a shared routine's pointer parameter (`let copy: Rec = r`, `keep = r`, `return r`) no longer forces the fallback; spec witness first.
 - [ ] 4.5 Reviews, affected gate, Slither + Ledge Room, commit.
 
 ## Phase 5: Arithmetic
@@ -246,3 +253,132 @@ source span.
   `balanced` gap is large-loop walker precision. Pointer formation in `none` (20 B / 28 cycles)
   versus `STA object+k,Y` (8 B / 11 cycles) belongs to the induction work (4.3).
 
+
+## 1.5 known-Y index (2026-12-16)
+
+- Rule `cleanup.known-y-index` (`machine/known-y-index.ts`), run last: drops `LDY #k` when Y already
+  holds k and the next instruction overwrites N/Z; turns it into `INY`/`DEY` for k±1. Y is known at a
+  block's entry only when every in-function predecessor agrees; the routine's first block, any block
+  another routine transfers to, and any block an operand names (its own label, or `function+offset`)
+  start unknown (mutation-checked, 12 tests).
+- RV-701 (correctness): rewriting an `LDY` that a raw access records by position broke final
+  validation. Such loads are never rewritten; their value is still tracked.
+
+### Regression and decision
+
+Run on the proof reference and every candidate, the rule broke 30 frozen tests in 8 input-library
+files: `input-caller.blend` fell from 881 B (`closed:mixed:compact-looped:wrapping-result-clear`) to
+`canonical` (2,130 B). It created Y dependencies between windows that window-by-window checks cannot
+see ("Composed field counter prefix is unresolved" 72×; "Original retained address exposes changed
+state" 36×). Decision (independent `design-challenger`, adopted): the rule is an opt-in optimization
+fact (`knownYIndex`), off for the proof reference and every ordinary candidate. After selection, the
+winner's exact construction is rebuilt once with the rule on (`services/size-known-y.ts`), checked by
+every observer against the unchanged reference, and kept only when strictly cheaper under the mode's
+ordering (`speed` also re-checks returning startup loops). A refusal is recorded and keeps the winner;
+an internal failure stays terminal. Only candidates produced by `closeSizeCandidate` alone are
+rebuilt; post-checked or post-processed derivatives keep their winner.
+
+Measurements: rebuilding canonical cannot pass the observers at all ("Borrow facts belong to another
+checked source" with the rule off too), so a canonical winner gets no sibling. Slither's
+`closed:original:full` rebuilt with the rule closes every observer at 2,746 B.
+
+### ST-5 was a flawed witness; two general gaps found behind it
+
+ST-5 passed one placed record to the routines. With one known record an expert reads fields at fixed
+addresses and uses no pointer or Y, which beats ST-5's demand for `LDA (zp),Y`; ST-5 had only been
+"green" through the canonical fallback. The user approved the exact edit (2026-12-16): a second record
+`other` at `$C110` uses the same routines, so the pointer form is genuinely needed (host and VICE
+files; no assertion changed). The spec author added `branch-raw-write-selection` (+`-vice`) for the
+one-record shape. Two refusals blocked both programs:
+
+- **1.5c** — every raw-owning body with more than one block needed a loop proof, so a returning routine
+  that pokes constant RAM inside an `if` forced `canonical` (one-record ST-5: 1,035 B canonical →
+  820 B closed). Now a body with no reachable control-flow cycle is admitted
+  (`semantic/value-lifetimes.ts` `hasReachableCycle`); every raw access still passes the address,
+  overlap and block-by-block order proofs. Tests `size-observer-branch-raw-writes.impl.test.ts` (10:
+  both arms, nested arms, an arm with a call, bounds-checked, moved/dropped/repeated store refused by
+  the raw template proof, loop / run-time address / placed-object writes still refused) and
+  `semantic/block-cycles.impl.test.ts` (6). Mutation: cycle detection disabled admits the loop.
+- **1.5d** — the named-borrow proof only knew whole-object replacement, so any routine called on two
+  records ("Borrow consumer has no active recorded fixed-object call") forced `canonical`. A callee
+  with no fixed-object storage keeps its pointer parameter; the call is now admitted as a
+  non-replacing borrow and gets the same occupancy, live-call-storage and interrupt-write checks.
+  A shared routine may also pass its pointer on (`outer(r)` calls `inner(r)`): `&r` of a pointer
+  parameter is admitted only as a pass-through to routines that also keep their pointer parameter;
+  the outer call site already checks the record against every routine it reaches. Copying the record
+  (`let copy: Rec = r`, `keep = r`) or returning it still refuses (task 4.4b).
+  Tests `size-observer-shared-borrows.impl.test.ts` (14: const and mutable placed records, local
+  records, forwarding, helper scratch, interrupt writes to the record refused and to other data
+  accepted; overlap, missing interference, missing backing and forwarded-callee overlap refused;
+  copy/global copy/return refused). Mutations: admission removed (acceptance fails); shared checks
+  skipped (overlap and interference faults accepted); transport check removed (copies accepted).
+
+Results with the fix: Slither 2,746 B (`…:known-y`); input-caller 881 B unchanged; two-record ST-5
+1,094 B (`closed:original:full:known-y`); a mutable shared routine 755 B. ST-5 and
+`branch-raw-write-selection` host files GREEN in `size` and `balanced`.
+
+### Reviews (redesign, 1.5c, 1.5d)
+
+| Review | Result |
+|---|---|
+| Correctness | No defects. RV-901 (stale comment on numeric entries) fixed. Oracle provenance cleared: implementation-blind author, pre-fix RED for both host files, ST-5 edit inside the approved boundary. |
+| SFA/ABI | No findings. Record backing is checked over the whole call; the winning sibling publishes its own certificate; every handler kind preserves Y. Suggested witnesses: record forwarded through two routines, helper scratch, interrupt reachability. |
+| Machine code | No wrong-code finding. MC-901 (raw writes clear the staged record pointer: 8–10 B / 12–14 cycles per rebuild) → issue #257. MC-902 (`LDA $C300; STA tmp; LDA tmp; STA object`, 4–6 B / 6–8 cycles each) → task 3.3, witness: two-record ST-5 `main`. MC-903 → #256. |
+| Target platform | No defect. TP-901: the D1 VICE file cannot see reversed store order (one shared checkpoint). Device-register branches (CIA/VIC acknowledge, consuming reads) and interrupt/raster timing stay unclaimed: `VICE-verified / hardware-unverified`, RAM outputs only. |
+
+Checkpoint (first run): build and typecheck pass; the compiler package failed 3 implementation tests that pinned the old blanket refusal (`size-observer-byte-windows` ×2: a `poke` ahead of a boolean predicate; `size-observer-original-composition`: a callee with a conditional `peek`). Reference and candidate code were compared: the raw access stays first / on the taken arm only. The tests now assert acceptance plus that placement; the `asm_php` barrier still refuses.
+
+Host root tier (second run, before the forwarding rule): 401/403 files, 7,154/7,160 tests. The 6
+failures are the owned value oracles (`rd04/temporary-storage-values` ×4, `rd05/borrowed-field-values`
+×2); no timeouts. ST-4 (`nonreturning-loop-selection`) is now GREEN as well: 1.5c removes the
+refusal that kept its program on `canonical`, ahead of 4.3.
+
+Final-tree checkpoint (with the forwarding rule, 2026-12-16): build and typecheck pass; compiler
+package 334/334 files, 5,259 tests (2 skipped); CLI 70, language server 21, VS Code 18; host root tier
+401/403 files, 7,154/7,160 tests, the same 6 owned value-oracle failures and nothing else.
+
+Frozen `test/rd05/borrowed-field-offset.spec.test.ts` (VICE batch, `size` ×3) assumed the canonical
+build: it passed only `object` to `sum`, `readWord` and `across`, so the optimized build that 1.5d now
+admits reads those fields at fixed addresses (`LDA object+k`, no pointer, no Y; 1,087 B, every
+optimized mode) and the oracle's pointer-home lookup found none. `write`, reached with two records,
+kept the staged pointer. Same flaw class as ST-5. The user approved the exact diff (2026-12-16): each
+routine is also called with the records swapped, and the VICE walk checks eight calls per input with
+the passed record's pointer and tracked bytes; no assertion weakened.
+
+Serial VICE (2026-12-16, final tree): 212 files, 2,736 tests pass, 4 skipped; the only failures were
+the three `borrowed-field-offset` `size` cases above, which pass 5/5 after the approved edit. ST-4,
+ST-5 and `branch-raw-write-selection` VICE files pass (2, 3 and 8 tests). ST-4 is GREEN on host and
+VICE ahead of 4.3 and is committed with 1.5; 4.3 keeps its register-induction work.
+
+TP-901 fixed by the spec author under a user-approved exact diff (2026-12-16): separate store
+tracepoints per output, executed optimized routine decoded (no `LDA (zp),Y`, absolute field loads),
+`speed` added, and a VIC-register variant (`$D020`/`$D021` in the arms, ordered with the RAM stores,
+untaken register unchanged).
+
+- `nested-constant.impl.test.ts` "reuse restricted to byte arrays" counted `INY` as its proxy for
+  accumulator reuse; the test now counts `LDA #0` directly: 1 for byte arrays, 8 for Booleans.
+
+## 1.5b result (2026-12-16)
+
+`services/size-observer-borrowed-field.ts` proves Y at each block's entry itself (`blockEntryY`): known
+only when every in-function predecessor leaves the same byte; unknown for the routine's first block, a
+block with no predecessor, and any block whose start address another routine's transfer or any operand
+resolves to (label + offset, absolute value, every alias at that address). `selectedY` uses that value
+when the read's block selects nothing before the read; only the block's own writers are offered for
+removal.
+
+- Witness: an arm read with its own `LDY` removed was RED (`null`), now accepted with `y` = field
+  offset; unedited control accepted; disagreeing join, routine entry, back edge into the entry, an
+  absolute operand and `JSR routine+offset` naming the block all rejected; unrelated-address control
+  accepted. 16/16.
+- Mutations killed: disagreeing join trusted; entry proof unused; absolute operands ignored; label
+  offsets ignored. **Surviving:** removing the first-block rule. The address scan already resolves
+  `JSR f` to the first block, so every called routine's first block is unknown anyway; the rule
+  remains for entries no instruction names (data-table vectors, the program entry). Reviewed and
+  accepted as a recorded limitation.
+- Reviews: correctness RV-801 (label names instead of resolved addresses) and RV-802 closed; SFA SF-801
+  closed. Boundary: known address references to block starts, aliases included; not a proof for
+  computed entries into a block's interior, and no interrupt-route qualification.
+
+- MC-703/MC-704 (uncovered store/reload pair; position-recorded loads kept), minor parity debt:
+  issue #256.

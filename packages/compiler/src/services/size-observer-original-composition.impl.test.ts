@@ -519,11 +519,26 @@ describe("Original induction composition", () => {
     },
   );
 
-  it.each([
-    [
-      "conditional raw callee",
+  // A loop-free callee whose raw read sits in one arm is proved by the
+  // raw-access checks; the read must stay on that arm only.
+  it("should admit a conditional raw callee and keep its read on the taken arm", () => {
+    const input = effectFixture(
       "module Game;let data:byte[8]=[;0];let seed:byte=1;let answer:byte=0;function read(value:byte):byte{if(value!=0){return peek($C100);}return 0;}function main():void{for(let i:word=0;i<8;i+=1){data[i]=peek($C110+i);}answer=read(seed);}",
-    ],
+      "size",
+      false,
+      "original",
+    );
+    expect(validateSizeObservers(input).kind).toBe("complete");
+    const read = input.candidate.shared.layout.program.functions.find(
+      ({ sourceName }) => sourceName === "Game.read",
+    );
+    const readers = (read?.blocks ?? []).filter(({ instructions }) =>
+      instructions.some(({ operand }) => operand?.kind === "absolute" && operand.value === 0xc100),
+    );
+    expect(readers.map(({ label }) => label.split(":").at(-1))).toEqual(["if-true"]);
+  });
+
+  it.each([
     [
       "conditional status callee",
       "module Game;let data:byte[8]=[;0];let seed:byte=1;function mark(value:byte):void{if(value!=0){asm_php();asm_plp();}}function main():void{for(let i:word=0;i<8;i+=1){data[i]=peek($C110+i);}mark(seed);}",

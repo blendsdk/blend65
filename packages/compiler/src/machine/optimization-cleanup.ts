@@ -3,6 +3,7 @@ import type { SourceSpan } from "../project/types.js";
 import type { SemanticFunction } from "../semantic/operations.js";
 import type { StorageInventory } from "../storage/storage-types.js";
 import { callRegisterRetention } from "./call-register-retention.js";
+import { knownYIndex } from "./known-y-index.js";
 import { calleeRewritesFlags, directCallSites } from "./call-site-facts.js";
 import { machineInstruction } from "./lower-control.js";
 import type { MachineFunction, MachineInstruction, MachineProgram } from "./machine-types.js";
@@ -1110,7 +1111,19 @@ export function applyFoundationCleanup(
     mainline,
     semanticFor,
   );
-  const selected = new Map(retained.functions.map((fn) => [fn.id, fn] as const));
+  const kept = new Map(retained.functions.map((fn) => [fn.id, fn] as const));
+  // Known Y values are tracked last, on the bodies exactly as they will be
+  // emitted, so no later rule can add an entry the tracking did not see.
+  const indexed =
+    facts.knownYIndex === true
+      ? knownYIndex(
+          facts.profile.cpu,
+          [program.startup, ...program.functions.map((fn) => kept.get(fn.id) ?? fn)],
+          retained.functions,
+          semanticFor,
+        )
+      : { functions: retained.functions, applied: [] };
+  const selected = new Map(indexed.functions.map((fn) => [fn.id, fn] as const));
   return Object.freeze({
     functions: Object.freeze(program.functions.map((fn) => selected.get(fn.id) ?? fn)),
     ...(delivery.reliedOnSeparation ? { reliedOnSeparation: true as const } : {}),
@@ -1129,6 +1142,7 @@ export function applyFoundationCleanup(
       ...continued.applied,
       ...tails.applied,
       ...retained.applied,
+      ...indexed.applied,
     ]),
   });
 }

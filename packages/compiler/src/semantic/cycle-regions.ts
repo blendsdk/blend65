@@ -2,6 +2,7 @@ import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import { deriveFixedLoopFacts, type FixedLoopFacts } from "./fixed-loop-facts.js";
 import type { SourceSpan } from "../project/types.js";
 import type { SemanticBlock, SemanticFunction } from "./operations.js";
+import { blockSuccessors } from "./value-lifetimes.js";
 import type { WholeProgram } from "./whole-program.js";
 
 /**
@@ -40,14 +41,6 @@ export interface CycleRegionCatalogue {
 
 const catalogues = new WeakMap<WholeProgram, CycleRegionCatalogue | null>();
 
-/** Successor blocks of one source block. */
-function successors(block: SemanticBlock): readonly string[] {
-  const end = block.terminator;
-  if (end.kind === "jump") return [end.target];
-  if (end.kind === "branch") return [end.whenTrue, end.whenFalse];
-  return [];
-}
-
 /** Every block reachable from the function's entry, treating every call as returning. */
 function reachableBlocks(fn: SemanticFunction): ReadonlyMap<string, SemanticBlock> {
   const byId = new Map(fn.blocks.map((block) => [block.id, block] as const));
@@ -58,7 +51,7 @@ function reachableBlocks(fn: SemanticFunction): ReadonlyMap<string, SemanticBloc
     const block = byId.get(id);
     if (block === undefined || reached.has(id)) continue;
     reached.set(id, block);
-    pending.push(...successors(block));
+    pending.push(...blockSuccessors(block));
   }
   return reached;
 }

@@ -83,6 +83,7 @@ export const FOUNDATION_RULE_IDS: readonly string[] = Object.freeze([
   "cleanup.sole-continuation",
   "cleanup.tail-transfer",
   "cleanup.call-register-retention",
+  "cleanup.known-y-index",
 ]);
 
 /** List machine source owners when the lowered program carries no sealed source facts. */

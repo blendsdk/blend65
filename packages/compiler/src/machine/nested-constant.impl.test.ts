@@ -174,11 +174,13 @@ describe("constant construction machine internals", () => {
   });
 
   it.each([
-    { type: "byte", value: "0", increments: 7 },
-    { type: "boolean", value: "false", increments: 0 },
+    // Byte arrays load the shared value once and reuse A for every store;
+    // other element types reload it before each store.
+    { type: "byte", value: "0", loads: 1 },
+    { type: "boolean", value: "false", loads: 8 },
   ])(
     "should restrict fixed-result construction reuse to byte arrays ($type)",
-    ({ type, value, increments }) => {
+    ({ type, value, loads }) => {
       const literal = Array.from({ length: 8 }, () => value).join(",");
       const { checked, reference } = effectFixture(
         `module Game;
@@ -210,7 +212,12 @@ function main():void { saved=sample(); poke($C100,saved.tag); }`,
           ({ opcode, mode }) => opcode === "sta" && mode === "indirect-indexed-y",
         ),
       ).toHaveLength(8);
-      expect(instructions.filter(({ opcode }) => opcode === "iny")).toHaveLength(increments);
+      expect(
+        instructions.filter(
+          ({ opcode, operand }) =>
+            opcode === "lda" && operand?.kind === "immediate" && operand.value === 0,
+        ),
+      ).toHaveLength(loads);
     },
   );
 });

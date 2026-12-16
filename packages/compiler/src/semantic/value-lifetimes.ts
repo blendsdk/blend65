@@ -8,6 +8,47 @@ import type {
 } from "./operations.js";
 import type { SemanticPosition, ValueLifetime } from "./whole-program.js";
 
+/**
+ * Return the blocks one block's terminator can transfer control to.
+ * @param block Source block whose terminator is read.
+ * @returns Jump target, both branch targets, or nothing for a return or unreachable end.
+ * @example const next = blockSuccessors(block); // ["b1", "b2"] for a branch
+ */
+export function blockSuccessors(block: SemanticBlock): readonly BlockId[] {
+  const end = block.terminator;
+  if (end.kind === "jump") return [end.target];
+  if (end.kind === "branch") return [end.whenTrue, end.whenFalse];
+  return [];
+}
+
+/**
+ * Whether control can reach some block twice in one activation. Without such
+ * a cycle every reachable block runs at most once per call, so its operations
+ * happen at most once and in source order.
+ * @param entry Block where the function starts.
+ * @param blocks Every block of that function.
+ * @returns True when a reachable block can be re-entered by its own successors.
+ * @example hasReachableCycle(fn.entry, fn.blocks); // false for if/else that rejoins
+ */
+export function hasReachableCycle(entry: BlockId, blocks: readonly SemanticBlock[]): boolean {
+  const byId = new Map(blocks.map((block) => [block.id, block] as const));
+  // Depth-first search: a successor still on the active path closes a cycle.
+  const active = new Set<BlockId>();
+  const finished = new Set<BlockId>();
+  const visit = (id: BlockId): boolean => {
+    if (active.has(id)) return true;
+    if (finished.has(id)) return false;
+    const block = byId.get(id);
+    if (block === undefined) throw new Error(`Semantic CFG references missing block '${id}'`);
+    active.add(id);
+    const cyclic = blockSuccessors(block).some(visit);
+    active.delete(id);
+    finished.add(id);
+    return cyclic;
+  };
+  return visit(entry);
+}
+
 /** Return blocks reachable through explicit semantic terminators. */
 export function reachableBlocks(
   entry: BlockId,
@@ -22,10 +63,7 @@ export function reachableBlocks(
     const block = byId.get(id);
     if (block === undefined) throw new Error(`Semantic CFG references missing block '${id}'`);
     reached.add(id);
-    if (block.terminator.kind === "jump") pending.push(block.terminator.target);
-    else if (block.terminator.kind === "branch") {
-      pending.push(block.terminator.whenTrue, block.terminator.whenFalse);
-    }
+    pending.push(...blockSuccessors(block));
   }
   return Object.freeze(blocks.filter(({ id }) => reached.has(id)));
 }

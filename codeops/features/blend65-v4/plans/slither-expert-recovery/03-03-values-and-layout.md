@@ -22,7 +22,9 @@ Loop bodies follow the tail and are entered by `bcs; jmp`.
 2. **Allocation-aware cleanup (AR-11).** One step after binding and before final layout removes
    self-copies and dead store/reload pairs, with explicit A/X/Y/N/Z/C/V liveness, volatile and
    interrupt preconditions. It only removes instructions; layout, branch costs and proofs are
-   recomputed once after it.
+   recomputed once after it. Witness (machine-code audit MC-902): the two-record known-Y program's
+   `main` emits `LDA $C300; STA tmp; LDA tmp; STA object` for each field initialiser; expected
+   `LDA $C300; STA object` (saves 6 B / 8 cycles with an absolute `tmp`, 4 B / 6 cycles in zero page).
 3. **Loop layout.** Place the loop test at the bottom with the body on the fall-through path
    (rotated loop), using the existing block-layout and branch-repair passes; keep the guard for
    zero-trip loops.
