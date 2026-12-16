@@ -448,7 +448,20 @@ ST-4b frozen RED after independent review (RV-001..005 closed): `test/rd08/word-
 modes; frontier cycles unknown); VICE 4 failed / 10 passed. The clock is calibrated against an
 independently hand-counted 853,544-clock routine (exact match); measured none/balanced 723,605,
 size/speed 723,593 clocks. Design for 1.4b.2: bounded loop-control evaluator (independent challenge,
-option B). ST-4c/ST-4d authored by a second independent author.
+option B).
+
+ST-4c/ST-4d frozen RED after independent review (RV-001..003 closed), compiler pin `6ccbd153`
+(public `dist` built from it): `decimal-region-cycles.spec.test.ts` (`aa10c19550d21191…`),
+`decimal-region-cycles-vice.spec.test.ts` (`70f86d7ee4434657…`),
+`called-steady-state.spec.test.ts` (`ef9b9a73179ce27a…`),
+`called-steady-state-vice.spec.test.ts` (`3414f097f2c1358e…`), shared clock
+`test/rd08/calibrated-clock.ts` (`565f8d6b82116434…`, mechanical extraction by the parent,
+reviewed behaviour-preserving). Host: decimal 4 RED (timing unknown), called-loop 6 RED / 4 GREEN
+(one path instead of two regions; no frontier winner while regions are unknown). VICE (serial,
+`yarn -s vitest run <file>`): decimal 4 RED / 1 GREEN, called-loop 6 RED / 9 GREEN; calibration
+329,217 clocks exact. Measured: decimal 1,689 clocks in every mode; called loop startup 460/453,
+iteration 715/579, bytes 730/708 (`none`/`size`). If known regions reveal no R8.7 winner, revisit the
+fixture, never the selection rule.
 
 ## 1.7 phase exit (2026-12-16, in progress)
 
