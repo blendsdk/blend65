@@ -18,7 +18,9 @@ lifetimes because observers assumed one owner per home. Narrowing the reference 
 
 ### Proposed Changes
 
-1. After Phase 1 item 6, set `narrowLifetimes` for the optimized proof reference and every candidate.
+1. Repair the storage gaps 2.1's witnesses demonstrate, candidate-first against the unchanged proof
+   reference. Narrow the reference only for a named witness that needs it (measured 2026-12-16: narrowing
+   it alone or with candidates gains nothing on Slither and regresses an input-library program).
 2. Keep every T-339 proof obligation: value-scoped occupancy with derived values, calls at every
    occupied position, no address-forming access, accesses executing in their attributed source
    block (`storage/lifetime-narrowing.ts`).

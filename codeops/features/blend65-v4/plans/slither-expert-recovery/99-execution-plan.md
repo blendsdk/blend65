@@ -2,7 +2,7 @@
 
 > **CodeOps Artifact Schema**: 1
 > **Feature**: blend65-v4 · **Created**: 2026-12-15 01:19
-> **Progress**: 8/36 tasks (22%)
+> **Progress**: 9/36 tasks (25%)
 > **Reasoning**: high — selection, storage and proof changes touch every optimized program.
 
 ## Overview
@@ -35,13 +35,13 @@ Seven phases in the AR-2 order. Each task cites its design (`03-xx`) and its ST-
   entry, call and clobber. ✅ (completed: 2026-12-16 12:40)
 - [x] 1.5c Raw writes under loop-free branches no longer force the fallback (`branch-raw-write-selection` + VICE). ✅ (completed: 2026-12-16 12:40)
 - [x] 1.5d A routine shared by several records keeps its pointer parameter under the named-borrow proof (two-record ST-5). ✅ (completed: 2026-12-16 12:40)
-- [ ] 1.6 Time-shared homes in size observers (03-01 §6, AR-10); ST-6 as an implementation pair (legal reuse accepted, overlapping-live owner rejected).
+- [x] 1.6 Qualify existing time-shared candidate homes (AR-10; ST-6). Keep the optimized proof reference unchanged. Implementation pair on independently lowered and closed constructions: distinct requests access shared bytes with disjoint proved occupancy and the observers accept them; an access where the other request lives is refused by the ownership proof. Repair only a demonstrated current-path defect; general reference narrowing needs a measured consumer and belongs to 2.2. Record the exact supported boundary, not blanket AR-10 completion (re-scoped 2026-12-16, design-challenger) ✅ (completed: 2026-12-16 16:30)
 - [ ] 1.7 Reviews (correctness, machine-code, SFA, target-platform), full gate, Slither + Boing Ball, commit.
 
 ## Phase 2: Storage sharing
 
 - [ ] 2.1 Spec author: ST-7 (extend lifetime oracle to `speed`/`balanced`), ST-8; record RED.
-- [ ] 2.2 Narrow the proof reference and candidates (03-02 §1–2).
+- [ ] 2.2 Close the storage gaps demonstrated by 2.1. Attribute each failing witness to candidate lifetime coverage, observer rejection, fallback/selection or value lowering. Repair candidate-storage and observer gaps first against the unchanged proof reference, preserving feasible constructions and each mode's selection rules. Narrow the proof reference only if a named witness needs a benefit candidate-only repair cannot deliver; that change must also qualify startup capture/restoration and every affected observer. Record GREEN behaviour and storage/cost evidence in `size`, `speed` and `balanced` with no output regression. If the probe matrix (ST-7 shapes at 2 and 8 repetitions, ST-8 against `none`, Direct and Closed constructions, canonical fallback, all optimized modes) exposes no storage gap, close with bounded evidence. The two-intermediate value bound stays ST-9 (Phase 3). 2.3 keeps the empty-frontier rebuild unless independently proved redundant (03-02 §1–3).
 - [ ] 2.3 Remove the empty-frontier rebuild when redundant (03-02 §3).
 - [ ] 2.4 Spec author: ST-23; record RED. Then narrow address-formed locals whose formed address is used up before the local's last use (03-02 §4).
 - [ ] 2.5 Reviews, full gate, Slither + Ledge Room, commit.
@@ -371,7 +371,7 @@ a leaf overlap fault is refused, and an interrupt handler forwarding a record ke
 ("Asynchronous entry writes an unproved binding"; issue #258 has the path to admit it). Checks: compiler
 `services` 68 files / 1,364 tests; ST-5 integration; `borrowed-field-offset` VICE 5/5.
 
-## 1.6 measurements (2026-12-16, scratch `rcwt` on `26b423a5`)
+## 1.6 measurements (2026-12-16, scratch `rcwt` on `26b423a5`; `7c731c1f` adds only the scalar forwarding guard)
 
 Size candidates already narrow (`storage/selection.ts` `valueScopedTemporaries(coveredBindingRequests(…))`);
 only the proof reference keeps declared lifetimes. Narrowing the reference too (scratch flag) fails
@@ -381,7 +381,53 @@ to the watched parameter home as foreign); "The selected program changes the exe
 31 (`sameFullEntry`: the startup entry differs from instruction ~111, `TYA` versus `LDA zp`, ±2
 instructions, so the two builds' startup code is no longer identical); "Complement reference capture
 or selected delivery disagrees" 6; "Typed indexed pointer arithmetic is unproved" 2. Eight files fail
-in setup on the startup refusal, hiding 112 tests. Binding drops request identity (`machine/bind.ts`).
+in setup on the startup refusal, hiding 112 tests.
+
+Follow-up measurements (advisor-directed):
+
+- Request identity is already available where group A refuses: every bound item carries its
+  pre-binding instruction (`source`, with the storage `requestId`), and `bound()` proves the pair
+  (`size-observer-complement-field-layout.ts:137–158, 322–329`). Binding itself drops the identity,
+  but this observer does not need a binding change.
+- Startup refusal: the narrowed reference saves one zero-page byte fewer at startup (`$07–$0A`
+  versus `$07–$0B`), so the entries differ by one capture pair. Bypassing it surfaces no new reason.
+- Arms, with the default restored and switches only at `closeBuildReference` (R) and the candidate
+  path in `storage/selection.ts` (C: also `coveredLocalRequests`):
+
+| Arm | Slither `size` | `sfa` / ZP bytes | input-caller | `temporary-storage-values` |
+|---|---|---|---|---|
+| today | 2,746 B | 45 / 12 | 881 B | 6 > 4 (RED) |
+| R | 2,746 B | 45 / 12 | 2,143 B canonical | RED |
+| C | 2,746 B | 45 / 12 | 1,185 B | 6 > 4 (RED) |
+| R+C | 2,746 B | 45 / 12 | 2,143 B canonical | 6 > 4 (RED) |
+
+  Slither `none` uses 66 `sfa` and 16 ZP bytes, so the carried finding "optimized builds keep larger
+  homes" no longer holds there. The `temporary-storage-values` failure is ST-9's two-intermediate
+  bound (not ST-7's growth check); value lowering is the credible attribution, still to be
+  established from request identities and value flow in Phase 3. R's acquisition regression comes from "Typed indexed
+  pointer arithmetic is unproved at 9201" (`closed:mixed`, the old winner) and group A.
+
+## 1.6 result (2026-12-16)
+
+Decision (independent `design-challenger`, expert 2.0.4, adopted): keep the proof reference unchanged.
+Narrowing it showed a costly representation incompatibility (startup capture, one-owner observers)
+but no output gain in any arm, and candidates already time-share homes. 1.6 qualifies that sharing;
+2.2 repairs only gaps 2.1's witnesses demonstrate.
+
+ST-6 is `storage/time-shared-homes.impl.test.ts` (3 tests), the first direct tests of the narrowing
+ownership proofs. On an independently lowered `size` candidate of two word locals with disjoint
+lifetimes, three pairs share final homes (`$0B22`, `$0B24` temporaries; `$0B26` locals): each pair has
+disjoint proved occupancy, every request has real accesses and a narrower occupancy than its
+declaration, and the observers accept the candidate. Giving one request an access where the other
+lives makes `valueScopedTemporaries` (temporaries) and `coveredBindingRequests` (locals) keep its
+declared lifetime, and allocation then separates the two homes. Mutations: ignoring occupancy for
+temporaries or for locals each fails its negative; never narrowing fails the positive.
+
+Supported boundary: main-domain temporaries and closed-candidate locals whose every access is
+attributed to an occupied source position executing in its block. Not covered: reference narrowing,
+address-formed locals (ST-23, 2.4), non-`closed` candidates' bindings and interrupt-domain requests
+(both keep declared lifetimes), and the complement-field observer's one-owner assumption, which only
+matters if 2.2 narrows the reference. No current-path defect was demonstrated.
 
 ## 1.5b result (2026-12-16)
 

@@ -58,7 +58,7 @@ The frozen measurement counts only a routine's own code and exact-owner homes; A
 
 ## Dependencies
 
-- Internal: Phase 2 needs Phase 1's observer time-sharing (AR-10); Phase 3's allocation-aware
+- Internal: Phase 2 builds on Phase 1's qualified candidate time-sharing (AR-10, ST-6); Phase 3's allocation-aware
   cleanup needs Phase 2's homes; Phase 7 needs all others.
 - External: ACME 0.97, VICE 3.10 `x64sc` (serial).
 

@@ -39,7 +39,8 @@ observers prove time-shared homes. Decisions: AR-7, AR-8, AR-9, AR-10, AR-15; MC
    clobbers, calls and joins with disagreeing values; drop a redundant `LDY #k`, use `INY`/`DEY`
    for `k±1`, and keep N/Z liveness separate. The borrowed-field stage recogniser accepts a Y proved
    on entry to the read's block.
-6. **Time-shared homes in observers (AR-10).** Carry request identity through binding; an observer
+6. **Time-shared homes in observers (AR-10).** _Re-scoped 2026-12-16: qualify the candidates' existing
+   sharing (ST-6); the reference stays unnarrowed; see 99 §1.6 result._ Carry request identity through binding; an observer
    accepts an access to a home when the accessing request is the one live at that position, using the
    existing lifetime-aware checks (`size-observer-low-byte-read-inputs.ts:129–156`,
    `size-observer-borrows.ts:730–770`). The overlap check is never disabled.
