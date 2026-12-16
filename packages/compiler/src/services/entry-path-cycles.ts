@@ -7,6 +7,7 @@ import type {
 } from "../machine/machine-types.js";
 import type { OptimizationCycleMeasurement } from "../machine/optimization-cost.js";
 import type { FixedLoopFacts } from "../semantic/fixed-loop-facts.js";
+import type { CycleRegionCatalogue } from "../semantic/cycle-regions.js";
 
 const UNKNOWN_STATE_LIMIT = 200_000;
 const MAX_WALK_DEPTH = 192;
@@ -180,6 +181,69 @@ function disjointWrite(
   return true;
 }
 
+/** A zero-page pointer formed in one block as a data object's address plus the counter. */
+interface CounterPointer {
+  readonly zeroPage: number;
+  readonly label: string;
+  readonly offset: number;
+  /** Index of the instruction that completes the pointer. */
+  readonly formedAt: number;
+}
+
+/**
+ * Recognise `lda counter; clc; adc #<object; sta zp; lda #>object; adc #0; sta zp+1`
+ * starting at `index`: the pointer then holds the object's address plus the
+ * counter's low byte, with the carry into the high byte.
+ */
+function counterPointer(
+  instructions: readonly MachineInstruction[],
+  index: number,
+  low: number,
+): CounterPointer | undefined {
+  const [load, clear, addLow, storeLow, loadHigh, addHigh, storeHigh] = instructions.slice(
+    index,
+    index + 7,
+  );
+  const lowByte = addLow?.operand;
+  const highByte = loadHigh?.operand;
+  const zeroPage = home(storeLow, "sta");
+  if (
+    home(load, "lda") !== low ||
+    clear?.opcode !== "clc" ||
+    addLow?.opcode !== "adc" ||
+    addLow.mode !== "immediate" ||
+    lowByte?.kind !== "label" ||
+    lowByte.addressByte !== "low" ||
+    lowByte.transform !== undefined ||
+    zeroPage === undefined ||
+    zeroPage > 0xfe ||
+    storeLow?.mode !== "zero-page" ||
+    loadHigh?.opcode !== "lda" ||
+    loadHigh.mode !== "immediate" ||
+    highByte?.kind !== "label" ||
+    highByte.addressByte !== "high" ||
+    highByte.transform !== undefined ||
+    highByte.label !== lowByte.label ||
+    (highByte.offset ?? 0) !== (lowByte.offset ?? 0) ||
+    !isImmediate(addHigh, "adc", 0) ||
+    home(storeHigh, "sta") !== zeroPage + 1
+  )
+    return undefined;
+  return { zeroPage, label: lowByte.label, offset: lowByte.offset ?? 0, formedAt: index + 6 };
+}
+
+/** Whether an instruction may change either byte of a zero-page pointer. */
+function writesZeroPage(i: MachineInstruction, zeroPage: number): boolean {
+  if (
+    i.mode === "accumulator" ||
+    !["sta", "stx", "sty", "inc", "dec", "asl", "lsr", "rol", "ror"].includes(i.opcode)
+  )
+    return false;
+  if (i.operand?.kind !== "absolute") return true;
+  if (i.mode !== "absolute" && i.mode !== "zero-page") return true;
+  return i.operand.value === zeroPage || i.operand.value === zeroPage + 1;
+}
+
 /**
  * Check the selected byte increment or the original word carry chain.
  * Any other possible write to the counter invalidates the trip count.
@@ -217,9 +281,45 @@ function memoryMatches(
     // The verified comparison gives an exclusive upper bound on the index.
     // Track it only from a local load of the unchanged counter, never across joins.
     let yLimit: number | undefined;
+    let yConstant: number | undefined;
+    let pointer: CounterPointer | undefined;
     for (const [index, i] of block.instructions.entries()) {
       if (i.opcode === "jsr" || i.opcode === "sed") return false;
-      if (!disjointWrite(i, low, byte ? 1 : 2, yLimit, program)) return false;
+      const formed = counterPointer(block.instructions, index, low);
+      if (formed) pointer = formed;
+      const throughPointer =
+        pointer !== undefined &&
+        index > pointer.formedAt &&
+        yConstant !== undefined &&
+        i.opcode === "sta" &&
+        i.mode === "indirect-indexed-y" &&
+        i.operand?.kind === "absolute" &&
+        i.operand.value === pointer.zeroPage;
+      if (throughPointer) {
+        // The counter is below its bound inside the body and the bound is at
+        // most 256, so the pointer is the object's address plus that byte. Both
+        // ends of the written range must lie inside the object.
+        const data = program.data.find((d) => d.id === pointer!.label);
+        if (
+          !data ||
+          pointer!.offset < 0 ||
+          pointer!.offset + yConstant! + fact.bound > data.bytes.length
+        )
+          return false;
+      } else if (!disjointWrite(i, low, byte ? 1 : 2, yLimit, program)) return false;
+      // Stores through the pointer land in its object, never in the pointer itself.
+      if (
+        pointer &&
+        !throughPointer &&
+        index > pointer.formedAt &&
+        writesZeroPage(i, pointer.zeroPage)
+      )
+        pointer = undefined;
+      if (i.defines.registers.includes("y"))
+        yConstant =
+          i.opcode === "ldy" && i.operand?.kind === "immediate"
+            ? Number(i.operand.value)
+            : undefined;
       if (i.defines.registers.includes("y")) {
         const fromCounter =
           home(i, "ldy") === low ||
@@ -411,14 +511,22 @@ class EntryPathAnalysis {
   private states = 0;
   private invalid = false;
 
-  constructor(private readonly program: MachineProgram) {
+  constructor(
+    private readonly program: MachineProgram,
+    fallbackLoops: readonly FixedLoopFacts[] = [],
+  ) {
     const functions = [program.startup, ...program.functions];
     let binary = true;
-    const sourceLoops = new Map(
-      [...(program.storageSelection?.sourceFacts?.functions.values() ?? [])].map((packet) => [
-        packet.function.id,
-        packet.loops,
-      ]),
+    const packets = [...(program.storageSelection?.sourceFacts?.functions.values() ?? [])];
+    // A build without its own loop facts is priced from the source's counted
+    // loops; each one still has to match the emitted code before it counts.
+    const sourceLoops = new Map<FixedLoopFacts["function"]["id"], readonly FixedLoopFacts[]>(
+      packets.length > 0
+        ? packets.map((packet) => [packet.function.id, packet.loops])
+        : [...new Set(fallbackLoops.map((loop) => loop.function))].map((fn) => [
+            fn.id,
+            fallbackLoops.filter((loop) => loop.function === fn),
+          ]),
     );
     for (const fn of functions) {
       for (const block of fn.blocks) {
@@ -491,6 +599,58 @@ class EntryPathAnalysis {
     return cost.minimum === cost.maximum
       ? Object.freeze({ kind: "exact", value: cost.minimum })
       : Object.freeze({ kind: "range", minimum: cost.minimum, maximum: cost.maximum });
+  }
+
+  /**
+   * Price the two steady-state regions: program entry to the first arrival at
+   * the anchor, and one iteration from the anchor back to it. Both walks treat
+   * the anchor as the only boundary, so any return, exit or unpriced transfer
+   * makes the region unknown. Distinct routes that cost differently are not
+   * merged into one range: such a region stays unknown.
+   */
+  measureSteady(
+    anchor: string,
+  ): readonly [OptimizationCycleMeasurement, OptimizationCycleMeasurement] {
+    const unknown = Object.freeze({ kind: "unknown" as const });
+    const entry = this.program.startup.blocks[0];
+    const block = this.blocks.get(anchor);
+    if (
+      this.invalid ||
+      !entry ||
+      !block ||
+      block.label !== anchor ||
+      this.roots.has(anchor) ||
+      this.loops.has(anchor)
+    )
+      return [unknown, unknown];
+    // Function entries are also reached through their function id.
+    const labels = new Set([
+      ...this.blocks.keys(),
+      ...[...this.blocks.values()].map(({ label }) => label),
+    ]);
+    labels.delete(anchor);
+    const steady: Loop = {
+      seed: "",
+      header: anchor,
+      body: anchor,
+      exit: "",
+      update: new Set([...labels, anchor]),
+      members: labels,
+      breaks: new Set(),
+      returns: new Set(),
+      bottom: false,
+      trips: 0,
+    };
+    const region = (paths: Paths | null): OptimizationCycleMeasurement => {
+      // The anchor is the only boundary, so a priced walk can only repeat.
+      const cost = paths?.repeat;
+      if (!cost) return unknown;
+      if (!Number.isSafeInteger(cost.maximum) || cost.minimum !== cost.maximum) return unknown;
+      return Object.freeze({ kind: "exact", value: cost.minimum });
+    };
+    const startup = region(this.walk(entry.label, steady, 0));
+    const iteration = region(this.walkBlock(block, steady, 0));
+    return [startup, iteration];
   }
 
   /** Only the actual preheader can start a counted execution. */
@@ -723,4 +883,36 @@ class EntryPathAnalysis {
  */
 export function deriveEntryPathCycles(program: MachineProgram): OptimizationCycleMeasurement {
   return new EntryPathAnalysis(program).measure();
+}
+
+/**
+ * Derive the cycle paths a final program is compared on. A program whose source
+ * never returns is measured on its source-derived steady-state regions instead
+ * of the entry-to-return path it does not have.
+ * @param program Final machine program after rule, loop and storage closure.
+ * @returns Named cycle paths in a fixed order shared by every build of one source.
+ * @example const paths = deriveProgramPathCycles(layout.program);
+ */
+export function deriveProgramPathCycles(
+  program: MachineProgram,
+): readonly { readonly pathId: string; readonly cycles: OptimizationCycleMeasurement }[] {
+  const regions: CycleRegionCatalogue | undefined = program.cycleRegions;
+  if (regions === undefined)
+    return Object.freeze([
+      Object.freeze({ pathId: "program.entry-to-return", cycles: deriveEntryPathCycles(program) }),
+    ]);
+  const [startup, iteration] = new EntryPathAnalysis(program, regions.loops).measureSteady(
+    regions.anchor,
+  );
+  // Published worst first, as every cycle vector is; unmeasured regions last.
+  const worst = (cycles: OptimizationCycleMeasurement) =>
+    cycles.kind === "exact" ? cycles.value : cycles.kind === "range" ? cycles.maximum : -1;
+  const paths = [
+    { pathId: regions.startupPathId, cycles: startup },
+    { pathId: regions.iterationPathId, cycles: iteration },
+  ].sort(
+    (left, right) =>
+      worst(right.cycles) - worst(left.cycles) || left.pathId.localeCompare(right.pathId),
+  );
+  return Object.freeze(paths.map((path) => Object.freeze(path)));
 }

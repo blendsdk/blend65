@@ -2,7 +2,7 @@
 
 > **CodeOps Artifact Schema**: 1
 > **Feature**: blend65-v4 · **Created**: 2026-12-15 01:19
-> **Progress**: 3/32 tasks (9%)
+> **Progress**: 4/32 tasks (12%)
 > **Reasoning**: high — selection, storage and proof changes touch every optimized program.
 
 ## Overview
@@ -27,7 +27,7 @@ Seven phases in the AR-2 order. Each task cites its design (`03-xx`) and its ST-
 - [x] 1.1 Spec author: ST-1..ST-6 witnesses; record RED. ✅ (completed: 2026-12-15 15:05)
 - [x] 1.2 Burn down whole-program refusals: unknown-address reads with the protected-state proof, constant element addresses of globals, then Slither's next refusals (03-01 §Implementation Details, AR-8, AR-17, AR-18). ✅ (completed: 2026-12-15 14:57)
 - [x] 1.3 Group search with recorded timings and memory (03-01 §3, AR-7, AR-15), built only if 1.2 ends on a correct refusal that still discards unrelated functions; it then gets its own failing witness. Otherwise close it with that evidence; either way it adds ST-2 as an implementation test with an injected fault. ✅ (completed: 2026-12-15 15:10)
-- [ ] 1.4 Region cycle cover for non-returning programs (03-01 §4, AR-9), with a pure witness (ST-4a); fixed-address reads of placed objects through the protected-write comparison (AR-22); Boing Ball's whole-program refusal in `main` (see 1.3 result). ST-4 itself goes GREEN with 4.3.
+- [x] 1.4 Region cycle cover for non-returning programs (03-01 §4, AR-9), with a pure witness (ST-4a); fixed-address reads of placed objects through the protected-write comparison (AR-22); Boing Ball's whole-program refusal in `main` (see 1.3 result). ST-4 itself goes GREEN with 4.3. ✅ (completed: 2026-12-16 06:40)
 - [ ] 1.5 Known-register propagation; MC-001 (03-01 §5).
 - [ ] 1.6 Time-shared homes in size observers (03-01 §6, AR-10); ST-6 as an implementation pair (legal reuse accepted, overlapping-live owner rejected).
 - [ ] 1.7 Reviews (correctness, machine-code, SFA, target-platform), full gate, Slither + Boing Ball, commit.
@@ -210,5 +210,39 @@ object, an unplaced object or free memory beside the object stay refused. ST-4's
   when the pointer is built in the same block from the counter's low byte and the object's
   link-time address. With that, `none` 715/448 cycles (iteration/startup) versus optimized
   579/441; `balanced` selects `closed:original:full`; ST-4a and its VICE variant pass.
-- `speed` decision (compiler's call, on expert expectation): for a never-returning program the
-  steady-state iteration decides before the one-time startup.
+- `speed` ordering: the prototype ranked the steady-state iteration before startup. Review (RV-602,
+  MC-601) showed that contradicts RD-08 R8.8 (frequency-free minimax; hot-path weighting forbidden),
+  so it was removed. `speed` stays worst-first; any unknown path makes cycles incomparable.
+
+## 1.4 result (2026-12-16)
+
+`semantic/cycle-regions.ts` derives, once per checked program, the regions of a program whose
+`main` provably never returns: entry to the first arrival at the one `while (true)` body, and one
+iteration back to it. Programs with a reachable `return`, interrupt routes, callable or interrupt
+roots, or any formed function address keep `program.entry-to-return`. The cycle walker prices both
+regions on the final machine code with the anchor as the only boundary; anything it cannot price is
+unknown, and routes with different costs stay unknown. A machine-level recogniser proves a
+`none`-shaped pointer store (`lda counter; clc; adc #<obj; sta zp; lda #>obj; adc #0; sta zp+1;
+ldy #k; sta (zp),y`) stays inside its object, both ends checked. Regions are nominal foreground
+clocks; they exclude VIC-II DMA and all interrupt time. Each region's cost entry carries `main`'s
+source span.
+
+- ST-4a GREEN: `balanced` selects `closed:original:full`; iteration 715 → 579, startup 448 → 441
+  cycles; VICE `none`/`balanced` pass.
+- Frozen edit approved by the user: `test/rd06/qp15.spec.test.ts:121` `cycles[0]` =
+  `{ kind: "unknown" }` → the two named regions (iteration exact 9, startup unknown);
+  `renderCycles = "Unknown"` unchanged.
+- Tests: `services/steady-state-cycles.impl.test.ts` (15), mutation-checked with size-preserving
+  corruptions; AR-22 straddling-read test added.
+- Reviews: correctness (RV-601–603), SFA/ABI (SF-601–603), machine-code (MC-601–602) all closed;
+  target-platform no findings.
+- Serial VICE, all 211 files: 2,727 passed, 4 skipped, 0 failed.
+- Host tier on the final tree (full output kept): 395/402 files, 7,146/7,158 tests. The 12 failures are
+  the owned RED oracles (`rd04` temporary-storage values 4, `rd05` borrowed-field values 2, ST-5 2) and
+  four `rd06` Ledge Room `size` tests at their 60 s limit, each passing alone in 34–35 s, as before
+  1.4. That limit is fragile under load (35 s builds); it is test-tier debt, not a 1.4 regression.
+- Limits recorded: bounds-checked builds stay unknown (the bounds-stop trap is a second endless loop);
+  multi-route iterations stay unknown; Slither's harness returns, so it is unaffected and its
+  `balanced` gap is large-loop walker precision. Pointer formation in `none` (20 B / 28 cycles)
+  versus `STA object+k,Y` (8 B / 11 cycles) belongs to the induction work (4.3).
+

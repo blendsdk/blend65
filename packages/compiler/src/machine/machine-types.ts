@@ -862,6 +862,8 @@ export interface MachineProgram {
   readonly c64Startup?: Omit<C64StartupInput, "profile">;
   /** Complete finite storage demand discovered by lowering/binding. */
   readonly requiredStorage: readonly StorageRequest[];
+  /** Source-derived steady-state regions when the program provably never returns. */
+  readonly cycleRegions?: import("../semantic/cycle-regions.js").CycleRegionCatalogue;
   /** Complete request set covered by the expected final certificate. */
   readonly certifiedStorage?: readonly StorageRequest[];
   /** Expected final inventory certificate identity for compiler-produced programs. */

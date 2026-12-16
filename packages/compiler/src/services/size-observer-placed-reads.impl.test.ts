@@ -86,6 +86,19 @@ function main(): void {
       expect(result.reason).toBe("Raw observation overlaps an actual original or selected object");
   });
 
+  it("should refuse a fixed-address read that runs past its placed object into free memory", () => {
+    // $C102 belongs to no object, so the word read is not wholly inside `rows`.
+    const result = validateSizeObservers(
+      fixture(`module Game;
+place(at: $C100) let rows: byte[2];
+function main(): void {
+  rows[1] = peek($C300);
+  poke($C200, byte(peekw($C101)));
+}`),
+    );
+    expect(result.kind).toBe("rejected");
+  });
+
   it("should refuse a candidate that moves the read before the store into its object", () => {
     // One straight-line block, so the move changes nothing but the order of
     // the read against the store into the object it reads.

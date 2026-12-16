@@ -1,4 +1,5 @@
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
+import { cycleRegionCatalogue } from "../semantic/cycle-regions.js";
 import type { ProjectDiagnostic } from "../project/types.js";
 import {
   interruptDepthAt,
@@ -990,6 +991,8 @@ function lowerMachineProgramBody(input: MachineLoweringInput): MachineLoweringRe
       instructionSites,
       discover: () => Object.freeze([...requests]),
     });
+    // Every build of one source shares these regions; see cycleRegionCatalogue.
+    const cycleRegions = cycleRegionCatalogue(input.program);
     return Object.freeze({
       kind: "complete",
       inventory: storage.inventory,
@@ -1012,6 +1015,7 @@ function lowerMachineProgramBody(input: MachineLoweringInput): MachineLoweringRe
         startup: startup.startup,
         c64Startup,
         requiredStorage: Object.freeze([...requests]),
+        ...(cycleRegions === null ? {} : { cycleRegions }),
         certifiedStorage,
         storageInventoryHash: inventoryHash,
         storageProfileId: input.profile.id,

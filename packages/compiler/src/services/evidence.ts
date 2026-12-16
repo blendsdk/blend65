@@ -23,7 +23,7 @@ import type { TargetProfile } from "../target/profile.js";
 import type { PublishedFileExpectation } from "../publication/publication.js";
 import type { ServiceMeasurements } from "./types.js";
 import type { OptimizationCycleMeasurement } from "../machine/optimization-cost.js";
-import { deriveEntryPathCycles } from "./entry-path-cycles.js";
+import { deriveProgramPathCycles } from "./entry-path-cycles.js";
 import { assetSymbolName, deriveDebugRecords } from "./evidence-records.js";
 import { deriveMemoryIntervals, sfaClosureHash } from "./memory-evidence-records.js";
 import type { LoadDestinationEvidence } from "./memory-evidence-records.js";
@@ -529,12 +529,7 @@ export function sizeCostVector(
     programBytes: intervals
       .filter(({ bytes }) => bytes !== null)
       .reduce((total, interval) => total + size(interval), 0),
-    pathCycles: Object.freeze([
-      Object.freeze({
-        pathId: "program.entry-to-return",
-        cycles: deriveEntryPathCycles(layout.program),
-      }),
-    ]),
+    pathCycles: deriveProgramPathCycles(layout.program),
     resources: Object.freeze([
       Object.freeze({ kind: "standard" as const, id: "zeroPage" as const, value: zeroPage }),
       Object.freeze({ kind: "standard" as const, id: "residentRam" as const, value: residentRam }),
@@ -1157,27 +1152,45 @@ export async function prepareEvidence(
       return Buffer.compare(Buffer.from(leftKey), Buffer.from(rightKey));
     },
   );
-  const completePathId = "program.entry-to-return";
   const unknownMeasurement = Object.freeze({ kind: "unknown" as const });
   const finalPathCycles = sizeCostVector(input.layout, input.certificate).pathCycles;
-  const cycleEntry = Object.freeze({
-    kind: "cycles",
-    id: `cycles:${completePathId}`,
-    owner: Object.freeze({ kind: "compiler", id: "pipeline" }),
-    pathId: completePathId,
-    cycles: finalPathCycles[0]?.cycles ?? unknownMeasurement,
-    traffic: Object.freeze([
+  // Steady-state regions belong to `main`; the entry-to-return path has no single site.
+  const regionSite = input.layout.program.cycleRegions?.site;
+  const regionSites = Object.freeze(
+    regionSite === undefined
+      ? []
+      : [
+          Object.freeze({
+            path: regionSite.sourceId,
+            startByte: regionSite.start,
+            endByte: regionSite.end,
+          }),
+        ],
+  );
+  // One entry per compared path. Entries are listed in canonical id order,
+  // while the cost vector itself stays worst first.
+  const cycleEntries = [...finalPathCycles]
+    .sort((left, right) => Buffer.compare(Buffer.from(left.pathId), Buffer.from(right.pathId)))
+    .map(({ pathId, cycles }) =>
       Object.freeze({
-        kind: "read",
-        target: "c64.joystick2",
-        count: unknownMeasurement,
+        kind: "cycles",
+        id: `cycles:${pathId}`,
+        owner: Object.freeze({ kind: "compiler", id: "pipeline" }),
+        pathId,
+        cycles,
+        traffic: Object.freeze([
+          Object.freeze({
+            kind: "read",
+            target: "c64.joystick2",
+            count: unknownMeasurement,
+          }),
+          Object.freeze({ kind: "read", target: "c64.vic", count: unknownMeasurement }),
+          Object.freeze({ kind: "write", target: "c64.vic", count: unknownMeasurement }),
+        ]),
+        sourceSites: pathId === "program.entry-to-return" ? Object.freeze([]) : regionSites,
+        dependencyIds: Object.freeze([]),
       }),
-      Object.freeze({ kind: "read", target: "c64.vic", count: unknownMeasurement }),
-      Object.freeze({ kind: "write", target: "c64.vic", count: unknownMeasurement }),
-    ]),
-    sourceSites: Object.freeze([]),
-    dependencyIds: Object.freeze([]),
-  });
+    );
   // Final resources reconcile with the CPU program image. Hardware
   // reservations live in their own address space and never inflate program RAM.
   const residentRam = intervals
@@ -1245,7 +1258,7 @@ export async function prepareEvidence(
       pathCycles: finalVector.pathCycles,
       resources: finalVector.resources,
     }),
-    entries: Object.freeze([...costEntries, cycleEntry]),
+    entries: Object.freeze([...costEntries, ...cycleEntries]),
     decisions,
   });
   const portableTools = Object.freeze([

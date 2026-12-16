@@ -118,7 +118,11 @@ describe("Q-P15 compile-time integrator workload", () => {
       string,
       unknown
     >[];
-    expect(cycles[0]?.cycles).toEqual({ kind: "unknown" });
+    const anchor = "function:src/game.blend:2290:2370:b2:while-body";
+    expect(cycles).toEqual([
+      { pathId: `steady-state.iteration:${anchor}`, cycles: { kind: "exact", value: 9 } },
+      { pathId: `steady-state.entry:${anchor}`, cycles: { kind: "unknown" } },
+    ]);
     expect(String(expected.renderCycles)).toBe("Unknown");
     await copy.cleanup();
   }, 60_000);

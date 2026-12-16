@@ -138,6 +138,13 @@ function compareCycles(
     const ids = [...new Set([...leftPaths.keys(), ...rightPaths.keys()])].sort();
     return { kind: "incomparable", components: ids.map((pathId) => `T:${pathId}`) };
   }
+  // A known difference on one path cannot decide while another path is
+  // unmeasured: the unmeasured one may have become slower.
+  const unmeasured = [...leftPaths.keys()]
+    .filter((id) => leftPaths.get(id)!.kind === "unknown" || rightPaths.get(id)!.kind === "unknown")
+    .sort();
+  if (unmeasured.length > 0)
+    return { kind: "incomparable", components: unmeasured.map((pathId) => `T:${pathId}`) };
   // The cycle vector is worst-to-best, independent of declaration order.
   const ordered = (paths: Map<string, OptimizationCycleMeasurement>) =>
     [...paths.entries()].sort(([leftId, leftCycles], [rightId, rightCycles]) => {
