@@ -1,10 +1,14 @@
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import { deriveLocalStorageLifetimes } from "../semantic/local-storage-lifetimes.js";
-import { semanticBlockOwner } from "../machine/semantic-block-owner.js";
 import { potentialValueInputs } from "../semantic/value-lifetimes.js";
 import type { SemanticFunction } from "../semantic/operations.js";
 import type { SemanticPosition, ValueLifetime, WholeProgram } from "../semantic/whole-program.js";
-import { narrowBindingRequests, positionKey, sourceAccessPositions } from "./interference.js";
+import {
+  executesAt,
+  narrowBindingRequests,
+  positionKey,
+  sourceAccessPositions,
+} from "./interference.js";
 import type { MachineStorageAccess } from "./interference.js";
 import type { StorageRequest } from "./storage-types.js";
 
@@ -18,35 +22,6 @@ const VALUE_CLASSES = new Set<StorageRequest["storageClass"]>(["temporary", "poi
  */
 const formsAddress = ({ operand }: MachineStorageAccess["instruction"], id: string) =>
   operand?.kind === "storage" && operand.requestId === id && operand.addressByte !== undefined;
-
-/** The machine block holding each instruction, per emitted body. */
-const instructionBlocks = new WeakMap<
-  MachineStorageAccess["function"],
-  ReadonlyMap<MachineStorageAccess["instruction"], string>
->();
-
-/**
- * Whether an access executes in the source block it is attributed to.
- *
- * An instruction keeps the source span of the operation it serves, but lowering
- * may place it elsewhere: a loop-invariant value, for example, is computed once
- * in the loop's preheader under the span of its first use inside the loop. Its
- * span then names a position the instruction does not execute at, so only an
- * access whose machine block belongs to the attributed source block counts.
- */
-function executesAt(access: MachineStorageAccess, fn: SemanticFunction, block: string): boolean {
-  let blocks = instructionBlocks.get(access.function);
-  if (blocks === undefined) {
-    const owned = new Map<MachineStorageAccess["instruction"], string>();
-    for (const machineBlock of access.function.blocks)
-      for (const instruction of machineBlock.instructions)
-        owned.set(instruction, machineBlock.label);
-    blocks = owned;
-    instructionBlocks.set(access.function, blocks);
-  }
-  const label = blocks.get(access.instruction);
-  return label !== undefined && semanticBlockOwner(label, fn.blocks)?.id === block;
-}
 
 /** Key one source span the same way the access index does. */
 const spanKey = (span: {
@@ -274,7 +249,9 @@ export function coveredLocalRequests(
     if (request === requests[index] || request.binding === null) return request;
     const facts = owners.get(bindingIdentityKey(request.owner));
     if (facts === undefined) return requests[index]!;
-    // The covered-access proof places each access by its source span alone.
+    // The covered-access proof also accepts a parameter's incoming stores in its
+    // callers. Occupancy is extended below only through this body, so every access
+    // must be one this body executes; anything else keeps the declared lifetime.
     const sites = sourceAccessPositions(facts.fn);
     const misplaced = (accesses.get(request.id) ?? []).some((access) => {
       const source = access.instruction.source;

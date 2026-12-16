@@ -149,15 +149,6 @@ function terminatorUses(block: SemanticBlock): readonly ValueId[] {
   return [];
 }
 
-/** Return the successors selected by one terminator. */
-function successors(block: SemanticBlock): readonly BlockId[] {
-  if (block.terminator.kind === "jump") return [block.terminator.target];
-  if (block.terminator.kind === "branch") {
-    return [block.terminator.whenTrue, block.terminator.whenFalse];
-  }
-  return [];
-}
-
 /** Compare two value sets without depending on insertion order. */
 function sameValues(left: ReadonlySet<ValueId>, right: ReadonlySet<ValueId>): boolean {
   return left.size === right.size && [...left].every((value) => right.has(value));
@@ -206,7 +197,7 @@ export function valueLifetimes(
     changed = false;
     for (const block of [...blocks].reverse()) {
       const nextOut = new Set<ValueId>();
-      for (const successor of successors(block)) {
+      for (const successor of blockSuccessors(block)) {
         const successorLive = liveIn.get(successor);
         if (successorLive === undefined) {
           throw new Error(`Semantic CFG references missing block '${successor}'`);

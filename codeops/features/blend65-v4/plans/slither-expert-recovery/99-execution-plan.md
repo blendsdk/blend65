@@ -2,7 +2,7 @@
 
 > **CodeOps Artifact Schema**: 1
 > **Feature**: blend65-v4 · **Created**: 2026-12-15 01:19
-> **Progress**: 9/36 tasks (25%)
+> **Progress**: 9/37 tasks (24%)
 > **Reasoning**: high — selection, storage and proof changes touch every optimized program.
 
 ## Overview
@@ -36,6 +36,7 @@ Seven phases in the AR-2 order. Each task cites its design (`03-xx`) and its ST-
 - [x] 1.5c Raw writes under loop-free branches no longer force the fallback (`branch-raw-write-selection` + VICE). ✅ (completed: 2026-12-16 12:40)
 - [x] 1.5d A routine shared by several records keeps its pointer parameter under the named-borrow proof (two-record ST-5). ✅ (completed: 2026-12-16 12:40)
 - [x] 1.6 Qualify existing time-shared candidate homes (AR-10; ST-6). Keep the optimized proof reference unchanged. Implementation pair on independently lowered and closed constructions: distinct requests access shared bytes with disjoint proved occupancy and the observers accept them; an access where the other request lives is refused by the ownership proof. Repair only a demonstrated current-path defect; general reference narrowing needs a measured consumer and belongs to 2.2. Record the exact supported boundary, not blanket AR-10 completion (re-scoped 2026-12-16, design-challenger) ✅ (completed: 2026-12-16 16:30)
+- [ ] 1.4b The cycle walker prices finite counted word loops with bounds above 256 and registers `resetBoard`'s loop, so a returning program such as Slither's harness gets known `balanced`/`speed` cycles (MC-1701). Spec witness first (a returning program whose only unknown is a >256-trip word loop); unknown stays unknown for anything the walker cannot bound.
 - [ ] 1.7 Reviews (correctness, machine-code, SFA, target-platform), full gate, Slither + Boing Ball, commit.
 
 ## Phase 2: Storage sharing
@@ -414,7 +415,7 @@ Narrowing it showed a costly representation incompatibility (startup capture, on
 but no output gain in any arm, and candidates already time-share homes. 1.6 qualifies that sharing;
 2.2 repairs only gaps 2.1's witnesses demonstrate.
 
-ST-6 is `storage/time-shared-homes.impl.test.ts` (3 tests), the first direct tests of the narrowing
+ST-6 is `storage/time-shared-homes.impl.test.ts` (4 tests), the first direct tests of the narrowing
 ownership proofs. On an independently lowered `size` candidate of two word locals with disjoint
 lifetimes, three pairs share final homes (`$0B22`, `$0B24` temporaries; `$0B26` locals): each pair has
 disjoint proved occupancy, every request has real accesses and a narrower occupancy than its
@@ -424,10 +425,37 @@ declared lifetime, and allocation then separates the two homes. Mutations: ignor
 temporaries or for locals each fails its negative; never narrowing fails the positive.
 
 Supported boundary: main-domain temporaries and closed-candidate locals whose every access is
-attributed to an occupied source position executing in its block. Not covered: reference narrowing,
+attributed to an occupied source position and executes in that source block. (Phase review SF-1701:
+the closed-candidate binding path checked only the attributed position, not the executing block;
+a fourth test moving an access into the other local's block was RED, and `narrowBindingRequests`
+now applies the same block check as the temporary and canonical paths.) The complement observer's
+one-owner watch also covers the candidate's own inverse home, so candidate-side compatibility is in
+2.1/2.2's probe scope, with or without reference narrowing. Not covered: reference narrowing,
 address-formed locals (ST-23, 2.4), non-`closed` candidates' bindings and interrupt-domain requests
-(both keep declared lifetimes), and the complement-field observer's one-owner assumption, which only
-matters if 2.2 narrows the reference. No current-path defect was demonstrated.
+(both keep declared lifetimes). The one current-path defect found (the block check above) was a
+missing guard shown by a relocated access, not a naturally produced miscompile.
+
+## 1.7 phase exit (2026-12-16, in progress)
+
+Complete gate on `d97caa3e`: install, build, typecheck pass; compiler 335 files / 5,267 tests (2
+skipped); CLI 70, language server 21, VS Code 18; host root 7,154/7,160 (the 6 owned value-oracle
+failures). `test:full` stops after that host failure, so the VICE tier runs separately on the final
+tree.
+
+Fix tree (RV-1701/1702, SF-1701, RV-1801): typecheck passes; compiler 336 files / 5,272 tests (2
+skipped); host root unchanged at 7,154/7,160 (same 6 owned failures). Serial VICE: 211/212 files pass.
+`test/rd04/word-bitmap-stride.spec.test.ts` failed once (`$03ff scale`: SP 244, expected 241), then
+passed 5/5 alone. Its `none` PRG is byte-identical on `d97caa3e` and the fix tree (2,292 B, SHA-256
+`0b222990…c646`), so the fixes cannot cause it. Likely cause: the oracle reads the caller's SP at a
+store stop that can land after an interrupt frame (exactly 3 bytes). A frozen-oracle hardening goes
+to the user; not edited. Probe programs unchanged (Slither `size` 2,746 B / 45 SFA / 12 ZP).
+
+| Review | Result |
+|---|---|
+| Correctness | RV-1701 (MAJOR): the known-Y rebuild also ran when selection was unresolved and was compared only with the fallback, so it could publish past an unknown competitor. Fixed: a rebuild is tried only for a selected winner, must be strictly cheaper, and must win the ordinary selection over every competitor (`knownYSelection`; the evidence uses that selection). RED with the old rule on the reviewer's counterexample. RV-1702 (MINOR): duplicate successor helper removed. |
+| Machine code | No wrong code or worse selection. MC-1701: finite word loops above 256 trips keep unknown cycles, so Slither `balanced` stays `none`; owned by new task 1.4b. |
+| SFA/ABI | SF-1701 (MINOR): fixed as above. |
+| Target platform | No findings. Consuming device reads, acknowledgement, interrupts during Y reuse, end-to-end restoration for the new combinations and raster timing remain Unknown, not claimed. |
 
 ## 1.5b result (2026-12-16)
 

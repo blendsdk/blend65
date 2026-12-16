@@ -47,7 +47,7 @@ import {
   trySharedRasterPalette,
 } from "./shared-storage.js";
 import { tryRetainedAddressFallback } from "./size-fallback-address.js";
-import { tryKnownYCandidate } from "./size-known-y.js";
+import { knownYSelection, tryKnownYCandidate } from "./size-known-y.js";
 import { tryActorPublicationCandidates } from "./size-actor-publication.js";
 import { tryByteUnitUpdateCandidates } from "./size-byte-unit-updates.js";
 import { tryFrameDeliveryCandidates } from "./size-frame-delivery.js";
@@ -1437,21 +1437,19 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
       selection.kind === "selected" && selectedEntry !== undefined
         ? ([selection.candidateId, selectedEntry] as const)
         : ([selectionBaselineId, baselineEntry] as const);
-    // One rebuild of the winner may reuse known Y indexes. It replaces the
-    // winner only when it closes every observer and is strictly cheaper under
-    // this mode's ordering; a refusal or an equal cost keeps the winner.
+    // One rebuild of a selected winner may reuse known Y indexes. It is
+    // published only when it is strictly cheaper and the mode's own selection
+    // over every competitor picks it; an unresolved choice is never decided here.
     let chosen: readonly [string, (typeof selectedOrBaseline)[1]] = selectedOrBaseline;
     const winnerInput =
-      selectedOrBaseline[1].candidate === undefined
+      selection.kind !== "selected" || selectedOrBaseline[1].candidate === undefined
         ? undefined
         : closedInputs.get(selectedOrBaseline[1].candidate);
     const sibling = winnerInput === undefined ? null : tryKnownYCandidate(winnerInput);
     if (sibling?.kind === "failure") return { kind: "failure", failure: sibling.failure };
     if (sibling?.kind === "rejected") recordCandidate(sibling);
-    if (
+    const admissible =
       sibling?.kind === "complete" &&
-      compareOptimizationCosts(mode, sibling.value.cost, selectedOrBaseline[1].cost).kind ===
-        "less" &&
       !(
         mode === "speed" &&
         hasReturningStartupLoops(startupBaseline, source.value.profile) &&
@@ -1461,7 +1459,18 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
           source.value.profile,
         )
       )
-    ) {
+        ? sibling.value
+        : null;
+    const published = knownYSelection(
+      mode,
+      { id: selectionBaselineId, cost: baselineEntry.cost },
+      [...feasible.entries()]
+        .filter(([id]) => id !== selectionBaselineId)
+        .map(([id, value]) => ({ id, cost: value.cost })),
+      selection,
+      admissible === null ? null : { id: admissible.plan.id, cost: admissible.cost },
+    );
+    if (published !== selection && sibling?.kind === "complete") {
       recordCandidate(sibling);
       const entry = feasible.get(sibling.value.plan.id);
       if (entry === undefined)
@@ -1469,9 +1478,9 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
       chosen = [sibling.value.plan.id, entry];
     }
     const incomparableComponents =
-      selection.kind === "selected" ? [] : selection.incomparableComponents;
+      published.kind === "selected" ? [] : published.incomparableComponents;
     const tiedIds =
-      selection.kind === "selected" && selection.tieBreak === "stableId"
+      published.kind === "selected" && published.tieBreak === "stableId"
         ? [...feasible.entries()]
             .filter(
               ([, value]) =>

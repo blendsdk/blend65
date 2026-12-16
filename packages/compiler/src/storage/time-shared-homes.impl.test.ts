@@ -20,6 +20,39 @@ const SOURCE = `module Game;function main(): void { let first: word = peekw($C30
 
 type Accesses = ReadonlyMap<string, readonly MachineStorageAccess[]>;
 
+/** Two byte locals, each read in both arms of its own branch, with disjoint lifetimes. */
+const BRANCHING = `module Game;function main(): void { let first: byte = peek($C300) + 1; if (first == 7) { poke($C200, first); } else { poke($C201, first); } let second: byte = peek($C302) + 2; if (second == 9) { poke($C202, second); } else { poke($C203, second); } }`;
+
+/**
+ * Move one of `request`'s accesses into the last block that accesses `other`,
+ * keeping its source attribution: it still names a position the request
+ * occupies, but now executes where only the other request lives.
+ */
+function withRelocatedAccess(accesses: Accesses, request: string, other: string): Accesses {
+  const moved = accesses.get(request)?.[0];
+  const destination = accesses.get(other)?.at(-1);
+  if (moved === undefined || destination === undefined) throw new Error("Expected accesses");
+  const fn = moved.function;
+  const target = fn.blocks.find((block) => block.instructions.includes(destination.instruction));
+  if (target === undefined) throw new Error("Expected the other request's block");
+  const relocated = {
+    ...fn,
+    blocks: fn.blocks.map((block) => ({
+      ...block,
+      instructions: [
+        ...block.instructions.filter((instruction) => instruction !== moved.instruction),
+        ...(block === target ? [moved.instruction] : []),
+      ],
+    })),
+  };
+  return new Map(
+    [...accesses].map(([id, list]) => [
+      id,
+      list.map((access) => (access.function === fn ? { ...access, function: relocated } : access)),
+    ]),
+  );
+}
+
 /** An independently lowered and closed size candidate beside its proof reference. */
 function candidate(): FinalObserverInput {
   const input = effectFixture(SOURCE, "size", false, "original");
@@ -82,6 +115,30 @@ function homesOverlap(
 }
 
 describe("time-shared homes in size candidates", () => {
+  it("should keep a local's whole lifetime when an access runs outside its attributed block", () => {
+    const input = effectFixture(BRANCHING, "size", false, "original");
+    const facts = input.candidate.lowered.program.storageSelection?.sourceFacts;
+    if (facts === undefined) throw new Error("Expected size-candidate source facts");
+    const accesses = machineStorageAccesses(input.candidate.lowered.program.functions);
+    const [left, right] = sharingPairs(input, "local")[0]!;
+    const requests = input.candidate.shared.certificate.inventory.requests.map((request) =>
+      request.id === left.id || request.id === right.id ? declared(input, request.id) : request,
+    );
+    expect(
+      homesOverlap(input, coveredBindingRequests(facts, requests, accesses), left.id, right.id),
+    ).toBe(true);
+
+    const relocated = coveredBindingRequests(
+      facts,
+      requests,
+      withRelocatedAccess(accesses, left.id, right.id),
+    );
+    expect(relocated.find(({ id }) => id === left.id)!.lifetime).toBe(
+      declared(input, left.id).lifetime,
+    );
+    expect(homesOverlap(input, relocated, left.id, right.id)).toBe(false);
+  });
+
   it("should share bytes only between requests whose proved occupancy is disjoint", () => {
     const input = candidate();
     expect(input.candidate.lowered).not.toBe(

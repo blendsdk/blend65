@@ -23,6 +23,7 @@ import type {
   MachineInstruction,
   MachineSourceFacts,
 } from "../machine/machine-types.js";
+import { semanticBlockOwner } from "../machine/semantic-block-owner.js";
 import { hasHandlerSideIrqInstall } from "./inventory.js";
 import type {
   HelperCallDemand,
@@ -135,6 +136,44 @@ export function coveredBindingRequests(
   );
 }
 
+/** The machine block holding each instruction, per emitted body. */
+const instructionBlocks = new WeakMap<
+  MachineStorageAccess["function"],
+  ReadonlyMap<MachineStorageAccess["instruction"], string>
+>();
+
+/**
+ * Whether an access executes in the source block it is attributed to.
+ *
+ * An instruction keeps the source span of the operation it serves, but lowering
+ * may place it elsewhere: a loop-invariant value, for example, is computed once
+ * in the loop's preheader under the span of its first use inside the loop. Its
+ * span then names a position the instruction does not execute at, so only an
+ * access whose machine block belongs to the attributed source block counts.
+ * @param access One actual access and the emitted body that owns it.
+ * @param fn The source function the access is attributed to.
+ * @param block The source block named by the access's attributed position.
+ * @returns True when the access's machine block belongs to that source block.
+ * @example if (!executesAt(access, fn, site.position.block)) return request;
+ */
+export function executesAt(
+  access: MachineStorageAccess,
+  fn: SemanticFunction,
+  block: string,
+): boolean {
+  let blocks = instructionBlocks.get(access.function);
+  if (blocks === undefined) {
+    const owned = new Map<MachineStorageAccess["instruction"], string>();
+    for (const machineBlock of access.function.blocks)
+      for (const instruction of machineBlock.instructions)
+        owned.set(instruction, machineBlock.label);
+    blocks = owned;
+    instructionBlocks.set(access.function, blocks);
+  }
+  const label = blocks.get(access.instruction);
+  return label !== undefined && semanticBlockOwner(label, fn.blocks)?.id === block;
+}
+
 /** Source function and sealed binding occupancy available for one owner. */
 export interface BindingOccupancy {
   /** Checked source function owning the bindings. */
@@ -210,7 +249,11 @@ export function narrowBindingRequests(
       if (matches?.length !== 1) return request;
       const site = matches[0]!;
       if (callerKey === owner) {
-        if (!occupied.has(positionKey(site.position))) return request;
+        if (
+          !occupied.has(positionKey(site.position)) ||
+          !executesAt(access, packet.function, site.position.block)
+        )
+          return request;
         continue;
       }
       // Only actual direct-call stores into this callee parameter are incoming

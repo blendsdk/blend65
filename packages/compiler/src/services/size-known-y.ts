@@ -1,3 +1,8 @@
+import {
+  compareOptimizationCosts,
+  selectOptimizationCandidate,
+} from "../machine/optimization-cost.js";
+import type { OptimizationCandidate, OptimizationSelection } from "../machine/optimization-cost.js";
 import { closeSizeCandidate } from "./size-selection.js";
 import type { SizeCandidateInput, SizeCandidateResult } from "./size-selection.js";
 
@@ -27,4 +32,39 @@ export function tryKnownYCandidate(input: SizeCandidateInput): SizeCandidateResu
     plan: Object.freeze({ ...input.plan, id: `${input.plan.id}:${KNOWN_Y_SUFFIX}` }),
     optimizationFacts: Object.freeze({ ...facts, knownYIndex: true as const }),
   });
+}
+
+/**
+ * Decide whether a known-Y rebuild replaces the selected winner.
+ *
+ * A rebuild is only an improvement of a winner the mode actually chose: when
+ * selection left a real tradeoff or an unknown cost unresolved, publishing a
+ * rebuild of the fallback would quietly decide that tradeoff. The rebuild must
+ * also be strictly cheaper than the winner and then win an ordinary selection
+ * against every competitor, so the published choice is always one the mode's
+ * own rules make over the whole frontier.
+ * @param mode Optimization mode whose ordering decides.
+ * @param baseline Selection baseline used for the original decision.
+ * @param competitors Every other feasible candidate of that decision.
+ * @param initial The original selection.
+ * @param sibling The rebuilt winner's identity and cost, or null when none closed.
+ * @returns The selection to publish: the rebuild's when it wins, otherwise `initial`.
+ * @example const published = knownYSelection(mode, baseline, others, selection, rebuilt);
+ */
+export function knownYSelection(
+  mode: "size" | "balanced" | "speed",
+  baseline: OptimizationCandidate,
+  competitors: readonly OptimizationCandidate[],
+  initial: OptimizationSelection,
+  sibling: OptimizationCandidate | null,
+): OptimizationSelection {
+  if (sibling === null || initial.kind !== "selected") return initial;
+  const winner = [baseline, ...competitors].find(({ id }) => id === initial.candidateId);
+  if (
+    winner === undefined ||
+    compareOptimizationCosts(mode, sibling.cost, winner.cost).kind !== "less"
+  )
+    return initial;
+  const again = selectOptimizationCandidate(mode, baseline, [...competitors, sibling]);
+  return again.kind === "selected" && again.candidateId === sibling.id ? again : initial;
 }
