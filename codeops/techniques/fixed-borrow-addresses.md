@@ -25,6 +25,11 @@ direction branches, called once from `main` with locals `start` and `next`.
 Each branch reloads the parameter home into `$02/$03`, reads fields with `LDY #k; LDA ($02),Y`, and
 writes the result with `LDY #k; STA ($04),Y` through the destination pointer.
 
+A narrow form already exists: optimized candidates use a placed global array's label for a borrowed
+array parameter (for example `LDA #<bitmap`). It does not cover records in a caller's static frame or
+result destinations, and the existing form adds a counter copy through two temporaries per loop trip
+(a measured `size` regression against `none` in one routine: 434 B against 359 B).
+
 ## Comparative evidence
 
 | Compiler | Where | How | Preconditions / limits |

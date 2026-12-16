@@ -2,7 +2,7 @@
 
 > **CodeOps Artifact Schema**: 1
 > **Feature**: blend65-v4 · **Created**: 2026-12-15 01:19
-> **Progress**: 9/42 tasks (21%)
+> **Progress**: 9/48 tasks (19%)
 > **Reasoning**: high — selection, storage and proof changes touch every optimized program.
 
 ## Overview
@@ -58,12 +58,16 @@ Seven phases in the AR-2 order. Each task cites its design (`03-xx`) and its ST-
 - [ ] 3.2 Direct operands and argument delivery (03-03 §1).
 - [ ] 3.3 Allocation-aware cleanup (03-03 §2, AR-11).
 - [ ] 3.4 Rotated loop layout (03-03 §3).
+- [ ] 3.4b Skip stores of a value memory provably already holds (for example zero high bytes into a buffer the program cleared), with MMIO, interrupt-visible and aliasing exclusions. Technique card first (`compiler-technique-study`), then spec witness (08-gap-attribution).
+- [ ] 3.4c Hoist and sink code shared by every branch arm into the branch block or one shared exit (card `codeops/techniques/branch-common-code.md`); spec witness first.
 - [ ] 3.5 Reviews, affected gate with serial VICE, Slither + Boing Ball, commit (commits the two value oracles).
 
 ## Phase 4: Structs and loops
 
 - [ ] 4.1 Spec author: ST-13..ST-16; record RED.
 - [ ] 4.2 Direct construction (03-04 §1, AR-12).
+- [ ] 4.2b Fixed addresses for borrowed record parameters and result destinations when every call site passes the same statically placed object, including the existing array form's per-trip counter copies (card `fixed-borrow-addresses.md`); spec witness first.
+- [ ] 4.2c Field-wise record results without temporaries for copied fields, and in-place update when the result replaces its source (card `record-field-results.md`); spec witness first, including swapped-field and partial-overlap counterexamples.
 - [ ] 4.3 Induction eligibility matrix (03-04 §2, AR-13), including programs with raw accesses; closes ST-4.
 - [ ] 4.4 Per-loop borrowed fill (03-04 §3).
 - [ ] 4.4b Whole-record copy or return of a shared routine's pointer parameter (`let copy: Rec = r`, `keep = r`, `return r`) no longer forces the fallback; spec witness first.
@@ -74,11 +78,13 @@ Seven phases in the AR-2 order. Each task cites its design (`03-xx`) and its ST-
 - [ ] 5.1 Spec author: ST-17..ST-20; record RED.
 - [ ] 5.2 General constant multiply; delete special cases (03-05 §1).
 - [ ] 5.3 Bounded shift, boolean bytes, INC/DEC (03-05 §2–4).
+- [ ] 5.3b Table-based address arithmetic where a small constant table beats computed multiply/shift (technique card first), and elision of `!= 0` normalisation when every consumer only tests zero; spec witnesses first.
 - [ ] 5.4 Reviews, affected gate, Slither + Boing Ball, commit.
 
 ## Phase 6: Size transforms
 
-- [ ] 6.1 Per-routine attribution of the remaining Slither gap (03-06 §1).
+- [ ] 6.1 Per-routine attribution of the remaining Slither gap (03-06 §1). Early pass done: `08-gap-attribution.md`.
+- [ ] 6.1b Outlining of repeated instruction sequences into one shared routine (fill loops first); technique card first, spec witness, byte/cycle frontier decides per site.
 - [ ] 6.2 Fix each attributable class spec-first; file any met-not-beaten gap as an issue.
 
 ## Phase 7: Requalification
