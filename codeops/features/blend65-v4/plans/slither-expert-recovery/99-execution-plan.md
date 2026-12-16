@@ -2,7 +2,7 @@
 
 > **CodeOps Artifact Schema**: 1
 > **Feature**: blend65-v4 · **Created**: 2026-12-15 01:19
-> **Progress**: 9/37 tasks (24%)
+> **Progress**: 9/42 tasks (21%)
 > **Reasoning**: high — selection, storage and proof changes touch every optimized program.
 
 ## Overview
@@ -36,7 +36,12 @@ Seven phases in the AR-2 order. Each task cites its design (`03-xx`) and its ST-
 - [x] 1.5c Raw writes under loop-free branches no longer force the fallback (`branch-raw-write-selection` + VICE). ✅ (completed: 2026-12-16 12:40)
 - [x] 1.5d A routine shared by several records keeps its pointer parameter under the named-borrow proof (two-record ST-5). ✅ (completed: 2026-12-16 12:40)
 - [x] 1.6 Qualify existing time-shared candidate homes (AR-10; ST-6). Keep the optimized proof reference unchanged. Implementation pair on independently lowered and closed constructions: distinct requests access shared bytes with disjoint proved occupancy and the observers accept them; an access where the other request lives is refused by the ownership proof. Repair only a demonstrated current-path defect; general reference narrowing needs a measured consumer and belongs to 2.2. Record the exact supported boundary, not blanket AR-10 completion (re-scoped 2026-12-16, design-challenger) ✅ (completed: 2026-12-16 16:30)
-- [ ] 1.4b The cycle walker prices finite counted word loops with bounds above 256 and registers `resetBoard`'s loop, so a returning program such as Slither's harness gets known `balanced`/`speed` cycles (MC-1701). Spec witness first (a returning program whose only unknown is a >256-trip word loop); unknown stays unknown for anything the walker cannot bound.
+- [ ] 1.4b Known cycles for real counted loops, so `balanced`/`speed` can price programs such as Slither's harness (MC-1701). Diagnosis (2026-12-16, instrumented walker on Slither): five independent blockers, each a general defect with its own non-Slither witness, spec first; unknown stays unknown wherever a step is unproved.
+  - [ ] 1.4b.1 Full-range loop facts for cycle accounting: `byte` and `word` counters, constant start and bound, constant step `k`, trips `ceil((bound - start) / k)`, no counter wrap (`start + trips * k <= max`); a separate query so existing fact consumers are unchanged; attached to every build including `none` (witness ST-4b).
+  - [ ] 1.4b.2 Exact pricing of the emitted test and update shapes, including the `INC lo; BNE; INC hi` carry (design: independent challenge, then ST-4b).
+  - [ ] 1.4b.3 A `SED` closed by `CLD` before any branch, call or loop disables only what it can reach, not every loop in the program (witness: a BCD counter beside a priced loop).
+  - [ ] 1.4b.4 A program whose `main` ends in a call to a routine that provably never returns is measured on steady-state regions, like a `while (true)` in `main` (witness: game loop inside a called routine).
+  - [ ] 1.4b.5 Stores through a pointer formed from a parameter or placed object inside a counted loop are proved disjoint from the counter by an existing object proof (witness: borrowed-buffer fill).
 - [ ] 1.7 Reviews (correctness, machine-code, SFA, target-platform), full gate, Slither + Boing Ball, commit.
 
 ## Phase 2: Storage sharing
@@ -434,6 +439,16 @@ one-owner watch also covers the candidate's own inverse home, so candidate-side 
 address-formed locals (ST-23, 2.4), non-`closed` candidates' bindings and interrupt-domain requests
 (both keep declared lifetimes). The one current-path defect found (the block check above) was a
 missing guard shown by a relocated access, not a naturally produced miscompile.
+
+## 1.4b witnesses (2026-12-16)
+
+ST-4b frozen RED after independent review (RV-001..005 closed): `test/rd08/word-loop-cycles.spec.test.ts`
+(SHA-256 `d07456f0fce548bb…`) and `test/rd08/word-loop-cycles-vice.spec.test.ts`
+(`a785be888b5fc253…`). Host 10 failed / 4 passed (bounds unknown in all
+modes; frontier cycles unknown); VICE 4 failed / 10 passed. The clock is calibrated against an
+independently hand-counted 853,544-clock routine (exact match); measured none/balanced 723,605,
+size/speed 723,593 clocks. Design for 1.4b.2: bounded loop-control evaluator (independent challenge,
+option B). ST-4c/ST-4d authored by a second independent author.
 
 ## 1.7 phase exit (2026-12-16, in progress)
 
