@@ -44,7 +44,8 @@ export function bindFixedLoopContext(
     fn.fixedLoopProofs === undefined &&
     fn.fixedCounterProofs === undefined &&
     fn.nativeStoreProofs === undefined &&
-    fn.observerBlocks === undefined
+    fn.observerBlocks === undefined &&
+    fn.cycleBlocks === undefined
   )
     return fn;
   if (!fn.id.startsWith(sourceId))
@@ -121,8 +122,22 @@ export function bindFixedLoopContext(
       ),
     });
   });
+  const cycleBlocks = fn.cycleBlocks?.map(([source, blocks]) =>
+    Object.freeze([
+      source,
+      Object.freeze(
+        blocks.map((label) => {
+          const selected = `${label}${suffix}`;
+          // Some metadata-only contexts keep their physical labels unchanged.
+          // Missing costing aliases remain missing evidence, not a lowering error.
+          return labels.has(selected) || !labels.has(label) ? selected : label;
+        }),
+      ),
+    ] as const),
+  );
   return Object.freeze({
     ...fn,
+    ...(cycleBlocks === undefined ? {} : { cycleBlocks: Object.freeze(cycleBlocks) }),
     ...(fn.observerBlocks === undefined
       ? {}
       : {

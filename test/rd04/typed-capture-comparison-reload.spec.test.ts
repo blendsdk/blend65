@@ -122,18 +122,68 @@ describe("typed capture comparison reload", () => {
     },
   );
 
-  // Unknown timing or extra zero-page storage prevents an all-resource win.
+  // Reuse at the unchecked guard is legal without removing the later live reload.
+  // The other witnesses still require their direct no-regression construction.
   for (const [name, source, boundsCheck] of [
     ["guarded shift", GUARDED_SHIFT, undefined],
     ["checked guarded shift", GUARDED_SHIFT, true],
     ["handler-free control", guardWithHandler(false), undefined],
   ] as const) {
-    forEachProfile(`should retain the direct ${name} reload in balanced mode`, async (profile) => {
+    forEachProfile(`should use the ${name} guard in balanced mode`, async (profile) => {
       const balanced = await build(source, profile, "balanced", boundsCheck);
       const reference = await build(source, profile, "none", boundsCheck);
 
-      expect(beforeGuardComparison(balanced), balanced.join(" ")).toBe("lda");
-      expect(balanced).toEqual(reference);
+      expect(beforeGuardComparison(reference), reference.join(" ")).toBe("lda");
+      if (source === GUARDED_SHIFT && boundsCheck === undefined) {
+        expect(beforeGuardComparison(balanced), balanced.join(" ")).toBe("sta");
+        expect(occurrences(balanced, "lsr"), balanced.join(" ")).toBe(3);
+        const shiftAt = balanced.indexOf("lsr");
+        expect(shiftAt, "expected the guarded shift").toBeGreaterThan(0);
+        expect(balanced[shiftAt - 1], balanced.join(" ")).toBe("lda");
+        expect(balanced).toEqual([
+          "lda",
+          "sta",
+          "lda",
+          "sta",
+          "lda",
+          "cmp",
+          "lda",
+          "sbc",
+          "bcc",
+          "lda",
+          "sta",
+          "cmp",
+          "bcs",
+          "lda",
+          "lsr",
+          "lsr",
+          "lsr",
+          "sta",
+          "tay",
+          "lda",
+          "sta",
+          "jmp",
+          "lda",
+          "tay",
+          "sta",
+          "lda",
+          "clc",
+          "adc",
+          "sta",
+          "lda",
+          "adc",
+          "sta",
+          "lda",
+          "sta",
+          "lda",
+          "sta",
+          "jmp",
+          "jmp",
+        ]);
+      } else {
+        expect(beforeGuardComparison(balanced), balanced.join(" ")).toBe("lda");
+        expect(balanced).toEqual(reference);
+      }
     });
   }
 

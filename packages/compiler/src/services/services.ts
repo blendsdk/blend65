@@ -11,6 +11,7 @@ import { inputGuardShape } from "../machine/input-guard-shape.js";
 import { deriveOptimizationFacts } from "../machine/optimization-facts.js";
 import {
   compareOptimizationCosts,
+  selectFeasibleBalancedCandidate,
   selectOptimizationCandidate,
 } from "../machine/optimization-cost.js";
 import { analyzeProjectWithAssets } from "../frontend/service.js";
@@ -1410,13 +1411,16 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
         : mode === "size" && reference.kind === "resource-rejected"
           ? "reference"
           : selectionBaselineId;
-    const selection = selectOptimizationCandidate(
-      mode,
-      { id: selectionBaselineId, cost: baselineEntry.cost },
-      [...feasible.entries()]
-        .filter(([id]) => id !== selectionBaselineId)
-        .map(([id, value]) => ({ id, cost: value.cost })),
-    );
+    const selectionBaseline = { id: selectionBaselineId, cost: baselineEntry.cost };
+    const competitors = [...feasible.entries()]
+      .filter(([id]) => id !== selectionBaselineId)
+      .map(([id, value]) => ({ id, cost: value.cost }));
+    // A rejected direct build supplies no comparison vector. Its feasible
+    // surrogate is an ordinary entrant, not a new admission threshold.
+    const selection =
+      mode === "balanced" && directEntry === undefined
+        ? selectFeasibleBalancedCandidate([selectionBaseline, ...competitors])
+        : selectOptimizationCandidate(mode, selectionBaseline, competitors);
     if (selection.kind === "none" && direct?.kind === "resource-rejected") {
       const components = selection.incomparableComponents.map(tradeoffComponent).join(", ");
       return {
@@ -1469,6 +1473,7 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
         .map(([id, value]) => ({ id, cost: value.cost })),
       selection,
       admissible === null ? null : { id: admissible.plan.id, cost: admissible.cost },
+      directEntry !== undefined,
     );
     if (published !== selection && sibling?.kind === "complete") {
       recordCandidate(sibling);

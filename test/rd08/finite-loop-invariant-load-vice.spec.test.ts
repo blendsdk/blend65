@@ -4,7 +4,6 @@ import { describe, expect, it } from "vitest";
 import { readProfileArtifacts, withProfileProject } from "../rd05/profile-fixture.js";
 import { startVice, stopVice } from "../m1/vice-runtime.js";
 import { labelAddresses } from "./emitted-routine-support.js";
-import { isIndirectYStore, namedRoutine } from "./word-update-support.js";
 
 /** The one selected target this behavior oracle runs on. */
 const target = "c64-pal-prg-kernal-6581";
@@ -21,9 +20,9 @@ const region = 0x33ff;
  * last part is what makes an early capture visible — the global is declared 170
  * and the loop has to store 85.
  *
- * The emitted shape is checked separately for each mode: size hoists the read,
- * while balanced retains the canonical direct loop when its timing is unknown.
- * Both forms must store the same runtime value and preserve the guards.
+ * Both optimized modes hoist the invariant read before the repeated stores.
+ * The runtime check still requires the value assigned by main, not the
+ * declaration's initial value, and preserves both guards.
  */
 const source = `module Game;
 place(at: $33ff) let guardBefore: byte = 1;
@@ -55,45 +54,21 @@ describe.sequential("an invariant fill writes exactly the elements it was given"
     "leaves every element holding the byte the loop was told to store in %s mode",
     async (mode) => {
       await withProfileProject(source, target, async (project) => {
-        let canonical: string[] | undefined;
-        if (mode === "balanced") {
-          const direct = await buildProject({ project, optimization: "none" });
-          expect(direct.kind, JSON.stringify(direct.diagnostics)).toBe("success");
-          if (direct.kind !== "success") throw new Error("Expected a complete direct fill build");
-          const view = namedRoutine(await readProfileArtifacts(direct), "work");
-          expect(
-            view.decoded.filter(({ instruction }) => isIndirectYStore(instruction)),
-            "the direct fill really uses an indirect element store",
-          ).toHaveLength(1);
-          canonical = view.decoded.map(({ instruction }) => instruction.text);
-        }
         const built = await buildProject({ project, optimization: mode });
         expect(built.kind, JSON.stringify(built.diagnostics)).toBe("success");
         if (built.kind !== "success") throw new Error("Expected a complete fill build");
         const artifacts = await readProfileArtifacts(built);
 
-        if (mode === "size") {
-          // Hoisting changes the loop entry, not the instruction order. The
-          // closing branch must target the store rather than the stored-byte load.
-          const fill = artifacts.assembly.slice(
-            artifacts.assembly.indexOf('; routine "Game.work"'),
-          );
-          const branch = /^\s+bcc\s+(\S+)\s*$/mu.exec(fill);
-          expect(branch?.[1], `emitted fill:\n${fill.slice(0, 700)}`).toBeDefined();
-          const entry = fill.slice(fill.indexOf(`${branch?.[1] ?? "?"}:`));
-          const body = entry.slice(entry.indexOf("\n"));
-          expect(
-            /^\s{2}([a-z]{3})[+\s-]/mu.exec(body)?.[1],
-            `first instruction of the repeated block:\n${body.slice(0, 200)}`,
-          ).toBe("sta");
-        } else {
-          const view = namedRoutine(artifacts, "work");
-          expect(
-            view.decoded.filter(({ instruction }) => isIndirectYStore(instruction)),
-            "balanced retains the direct loop's indirect store",
-          ).toHaveLength(1);
-          expect(view.decoded.map(({ instruction }) => instruction.text)).toEqual(canonical);
-        }
+        // The closing branch targets the store, not the invariant value load.
+        const fill = artifacts.assembly.slice(artifacts.assembly.indexOf('; routine "Game.work"'));
+        const branch = /^\s+bcc\s+(\S+)\s*$/mu.exec(fill);
+        expect(branch?.[1], `emitted fill:\n${fill.slice(0, 700)}`).toBeDefined();
+        const entry = fill.slice(fill.indexOf(`${branch?.[1] ?? "?"}:`));
+        const body = entry.slice(entry.indexOf("\n"));
+        expect(
+          /^\s{2}([a-z]{3})[+\s-]/mu.exec(body)?.[1],
+          `first instruction of the repeated block:\n${body.slice(0, 200)}`,
+        ).toBe("sta");
 
         const returnAddress = programReturnAddress(artifacts.labels);
         const started = await startVice(

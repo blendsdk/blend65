@@ -87,10 +87,27 @@ function checkVector(
   );
 }
 
+/** Require finite comparable endpoints; unavailable timing cannot prove dominance. */
+function clockBounds(cycles: Record<string, unknown>): readonly [number, number] {
+  expect(["exact", "range"]).toContain(cycles.kind);
+  const minimum = cycles.kind === "exact" ? cycles.value : cycles.minimum;
+  const maximum = cycles.kind === "exact" ? cycles.value : cycles.maximum;
+  if (
+    typeof minimum !== "number" ||
+    typeof maximum !== "number" ||
+    !Number.isFinite(minimum) ||
+    !Number.isFinite(maximum) ||
+    minimum < 0 ||
+    maximum < minimum
+  )
+    throw new Error("Expected finite comparable cycle bounds");
+  return [minimum, maximum];
+}
+
 it.each(["none", "size", "balanced", "speed"] as const)(
   "publishes the cost of the linked counted program in %s",
   async (mode) => {
-    const original = mode === "none" || mode === "balanced";
+    const original = mode === "none";
     const { prg, costs } = await buildProfileSource(SOURCE, PROFILE, mode);
     expect(prg.length).toBe(original ? 200 : 121);
     expect(prg.toString("hex")).toBe(original ? ORIGINAL : OPTIMIZED);
@@ -105,7 +122,6 @@ it.each(["none", "size", "balanced", "speed"] as const)(
     const entry = profileRecord(entries[0]);
     expect(entry).toMatchObject({ kind: "cycles", pathId: PATH });
     const cycles = profileRecord(entry.cycles);
-    if (mode === "balanced") expect(cycles.kind).toBe("unknown");
     checkClocks(cycles, original);
     checkVector(profileRecord(costs.totals), cycles, original);
 
@@ -128,25 +144,56 @@ it.each(["none", "size", "balanced", "speed"] as const)(
     expect(selected).toHaveLength(1);
     const feasibility = profileRecord(profileRecord(selected[0]).feasibility);
     expect(feasibility.kind).toBe("feasible");
-    checkVector(profileRecord(feasibility.vector), cycles, original);
+    const selectedVector = profileRecord(feasibility.vector);
+    checkVector(selectedVector, cycles, original);
     if (mode === "balanced") {
-      expect(decision.baselineCandidateId).toBe(decision.selectedCandidateId);
-      expect(decision.tieBreak).toEqual({ kind: "none" });
-      expect(decision.incomparableComponents).toContain(`T:${PATH}`);
+      expect(decision.selectedCandidateId).not.toBe(decision.baselineCandidateId);
+      expect(decision.incomparableComponents).toEqual([]);
+      const baseline = profileRecords(decision.candidates).find(
+        (candidate) => candidate.id === decision.baselineCandidateId,
+      );
+      expect(baseline, "the direct baseline remains published").toBeDefined();
+      const before = profileRecord(baseline?.feasibility);
+      expect(before.kind).toBe("feasible");
+      const baselineVector = profileRecord(before.vector);
+      const baselinePaths = profileRecords(baselineVector.pathCycles);
+      expect(baselinePaths).toHaveLength(1);
+      expect(baselinePaths[0]?.pathId).toBe(PATH);
+      const baselineCycles = profileRecord(baselinePaths[0]?.cycles);
+      checkClocks(baselineCycles, true);
+      checkVector(baselineVector, baselineCycles, true);
 
-      // Unknown timing cannot win or tie, even when a smaller competitor has a bound.
-      const competitor = profileRecords(decision.candidates).find((candidate) => {
-        const feasible = profileRecord(candidate.feasibility);
-        return feasible.kind === "feasible" && profileRecord(feasible.vector).programBytes === 119;
-      });
-      expect(competitor, "the feasible optimized competitor remains published").toBeDefined();
-      const competitorVector = profileRecord(profileRecord(competitor?.feasibility).vector);
-      const competitorPaths = profileRecords(competitorVector.pathCycles);
-      expect(competitorPaths).toHaveLength(1);
-      const competitorCycles = profileRecord(competitorPaths[0]?.cycles);
-      expect(competitorCycles).toEqual({ kind: "range", minimum: 246, maximum: 248 });
-      checkClocks(competitorCycles, false);
-      checkVector(competitorVector, competitorCycles, false);
+      const [minimum, maximum] = clockBounds(cycles);
+      const [beforeMinimum, beforeMaximum] = clockBounds(baselineCycles);
+      expect(minimum).toBeLessThanOrEqual(beforeMinimum);
+      expect(maximum).toBeLessThanOrEqual(beforeMaximum);
+      const beforeBytes = baselineVector.programBytes;
+      if (typeof beforeBytes !== "number") throw new Error("Missing baseline byte cost");
+      expect(selectedVector.programBytes).toBeLessThan(beforeBytes);
+      const beforeResources = profileRecords(baselineVector.resources);
+      for (const resource of profileRecords(selectedVector.resources)) {
+        const beforeValue = beforeResources.find(
+          (entry) => entry.kind === resource.kind && entry.id === resource.id,
+        )?.value;
+        if (typeof beforeValue !== "number") throw new Error("Missing baseline resource cost");
+        expect(resource.value).toBeLessThanOrEqual(beforeValue);
+      }
+
+      // Exact complete-vector ties use identity, never an unproved cycle comparison.
+      const tiedIds = profileRecords(decision.candidates)
+        .filter((candidate) => {
+          const feasible = profileRecord(candidate.feasibility);
+          return (
+            feasible.kind === "feasible" &&
+            JSON.stringify(feasible.vector) === JSON.stringify(selectedVector)
+          );
+        })
+        .map((candidate) => candidate.id)
+        .sort();
+      expect(decision.selectedCandidateId).toBe(tiedIds[0]);
+      expect(decision.tieBreak).toEqual(
+        tiedIds.length > 1 ? { kind: "stableId", candidateIds: tiedIds } : { kind: "none" },
+      );
     }
   },
   30_000,

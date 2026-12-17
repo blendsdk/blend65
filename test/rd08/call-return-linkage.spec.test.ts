@@ -288,7 +288,7 @@ function main(): void {
 }
 
 describe("a call in tail position becomes a transfer into its callee", () => {
-  it.each(["size"] as const)(
+  it.each(optimizing)(
     "leaves a void wrapper through its child in %s mode",
     async (mode) => {
       const artifacts = await build(earlyWrapperSource, mode);
@@ -313,7 +313,7 @@ describe("a call in tail position becomes a transfer into its callee", () => {
     180_000,
   );
 
-  it.each(["size"] as const)(
+  it.each(optimizing)(
     "leaves no call-then-return in the authored wrapper program in %s mode",
     async (mode) => {
       const reference = await build(wrapperSource, "none");
@@ -382,7 +382,7 @@ describe("a call in tail position becomes a transfer into its callee", () => {
     [
       { type: "byte", argument: "4" },
       { type: "word", argument: "$1234" },
-    ].map((witness) => ({ ...witness, mode: "size" as const })),
+    ].flatMap((witness) => optimizing.map((mode) => ({ ...witness, mode }))),
   )(
     "forwards a $type result through its callee in $mode mode",
     async ({ type, argument, mode }) => {
@@ -399,7 +399,7 @@ describe("a call in tail position becomes a transfer into its callee", () => {
     180_000,
   );
 
-  it.each(tailShapeChanges.map((witness) => ({ ...witness, mode: "size" as const })))(
+  it.each(tailShapeChanges.flatMap((witness) => optimizing.map((mode) => ({ ...witness, mode }))))(
     "leaves through the callee when $label in $mode mode",
     async ({ source, mode }) => {
       const artifacts = await build(source, mode);
@@ -416,23 +416,12 @@ describe("a call in tail position becomes a transfer into its callee", () => {
   );
 });
 
-describe("balanced tail-position calls without a proved timing win", () => {
-  it.each([
-    { label: "a void wrapper followed by other work", source: earlyWrapperSource },
-    { label: "a void wrapper in the last position", source: wrapperSource },
-    { label: "a multiply helper", source: helperSource },
-    { label: "a forwarded byte result", source: forwardingSource("byte", "4") },
-    { label: "a forwarded word result", source: forwardingSource("word", "$1234") },
-    ...tailShapeChanges,
-  ])(
-    "retains direct call and return for $label",
-    async ({ source }) => {
-      const direct = await build(source, "none");
-      const balanced = await build(source, "balanced");
-      expect(balanced.prg).toEqual(direct.prg);
-    },
-    180_000,
-  );
+describe("balanced helper linkage without a proved no-regression win", () => {
+  it("retains the direct multiply-helper call and return", async () => {
+    const direct = await build(helperSource, "none");
+    const balanced = await build(helperSource, "balanced");
+    expect(balanced.prg).toEqual(direct.prg);
+  }, 180_000);
 });
 
 describe("calls outside tail position keep their call", () => {
@@ -516,13 +505,7 @@ describe("calls outside tail position keep their call", () => {
 });
 
 describe("a word result reaches A and X without a dead store", () => {
-  it("retains the direct word-return program in balanced mode without a proved timing win", async () => {
-    const artifacts = await build(wordReturnSource, "balanced");
-    const reference = await build(wordReturnSource, "none");
-    expect(artifacts.prg).toEqual(reference.prg);
-  }, 180_000);
-
-  it.each(["size"] as const)(
+  it.each(optimizing)(
     "stores no byte it never reads back in %s mode",
     async (mode) => {
       const view = namedRoutine(await build(wordReturnSource, mode), "next");

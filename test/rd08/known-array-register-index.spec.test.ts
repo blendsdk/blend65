@@ -60,12 +60,6 @@ describe.each(optimizing)("known-object register indexing in %s mode", (mode) =>
       "lda b65_Game_rows_,y",
       "rts",
     ];
-    if (mode === "balanced") {
-      const reference = await buildProfileSource(borrowed, target, "none");
-      expect(body, shown).toEqual(routineBody(reference.assembly, "row"));
-      expect(body, shown).not.toEqual(compactRead);
-      return;
-    }
 
     expect(body, shown).toEqual(compactRead);
     const row = linkedRoutine(artifacts, "row");

@@ -752,6 +752,8 @@ export interface MachineFunction {
   }[];
   /** Original source blocks and their actual emitted blocks, including conditional Original loops. */
   readonly observerBlocks?: readonly (readonly [SemanticBlock, readonly string[]])[];
+  /** Source-to-physical block mapping for costing, including direct lowering. */
+  readonly cycleBlocks?: readonly (readonly [SemanticBlock, readonly string[]])[];
   /** All body-construction associations retained by physical sharing, not an invocation proof. */
   readonly observerBodies?: readonly MachineBodyOrigin[];
   /**
@@ -864,6 +866,10 @@ export interface MachineProgram {
   readonly requiredStorage: readonly StorageRequest[];
   /** Source-derived steady-state regions when the program provably never returns. */
   readonly cycleRegions?: import("../semantic/cycle-regions.js").CycleRegionCatalogue;
+  /** Costing-only induction facts; these never authorize a lowering transformation. */
+  readonly cycleLoops?: readonly FixedLoopFacts[];
+  /** Final data-label addresses retained solely for physical cycle-proof envelopes. */
+  readonly cycleData?: readonly (readonly [string, number])[];
   /** Complete request set covered by the expected final certificate. */
   readonly certifiedStorage?: readonly StorageRequest[];
   /** Expected final inventory certificate identity for compiler-produced programs. */

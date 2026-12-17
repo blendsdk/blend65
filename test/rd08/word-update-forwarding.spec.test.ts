@@ -1,6 +1,6 @@
 /**
- * Size-mode private word increments commit directly without scratch copies.
- * Balanced retains canonical staging when the direct loop's timing is unknown.
+ * Optimized global word increments commit directly without scratch copies.
+ * Balanced retains private staging when the direct loop's timing is unknown.
  * Both preserve full-width guards and reachable carry. Global word increments
  * preserve ordered ordinary stores rather than NMOS read-modify-write bus effects.
  */
@@ -246,7 +246,7 @@ function main(): void { work(250); }
     }
   }, 180_000);
 
-  it.each(["size"] as const)(
+  it.each(["balanced", "size"] as const)(
     "updates the global with an eighteen-byte ordinary-store chain in %s mode",
     async (mode) => {
       const artifacts = await buildProfileSource(totalSource(), target, mode);
@@ -272,17 +272,6 @@ function main(): void { work(250); }
     },
     180_000,
   );
-
-  it("keeps the staged global word update when balanced cannot prove a win", async () => {
-    const source = totalSource();
-    const direct = await buildProfileSource(source, target, "none");
-    const balanced = await buildProfileSource(source, target, "balanced");
-    expect(balanced.prg).toEqual(direct.prg);
-    const view = namedRoutine(balanced, "touch");
-    const step = wordStep(view);
-    expect(step.low).toBe(globalAddress(view.labels, "total"));
-    expectStagedStep(view, step);
-  }, 180_000);
 
   it("keeps ordered full-width global stores while a sharing NMI is installed", async () => {
     const artifacts = await buildProfileSource(totalSource(true), target, "balanced");

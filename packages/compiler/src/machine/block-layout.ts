@@ -445,6 +445,14 @@ function orderBlocks(fn: MachineFunction, order: "oldest" | "newest"): MachineFu
     ([source, labels]) =>
       [source, labels.filter((label, index) => index === 0 || !retired!.has(label))] as const,
   );
+  // Costing keeps even zero-byte aliases: they can still be incoming control
+  // edges whose source ownership is needed to authenticate a loop boundary.
+  const cycleGroups = fn.cycleBlocks?.map(
+    ([source, labels]): readonly [SemanticBlock, string[]] => [source, [...labels]],
+  );
+  const cycleOwners = new Map(
+    cycleGroups?.flatMap(([, labels], index) => labels.map((label) => [label, index] as const)),
+  );
   const aliases = new Map<string, MachineBlock[]>();
   const byLabel = new Map<string, MachineBlock>();
   for (const block of declared.values()) {
@@ -601,6 +609,12 @@ function orderBlocks(fn: MachineFunction, order: "oldest" | "newest"): MachineFu
           if (rank < 0) return null;
           labels.splice(rank + 1, 0, bridgeLabel);
         }
+        const cycleOwner = cycleOwners.get(original.label);
+        if (cycleGroups !== undefined && cycleOwner !== undefined) {
+          const labels = cycleGroups[cycleOwner]![1];
+          labels.splice(labels.indexOf(original.label) + 1, 0, bridgeLabel);
+          cycleOwners.set(bridgeLabel, cycleOwner);
+        }
         block = Object.freeze({
           ...original,
           terminator: Object.freeze({ ...original.terminator, fallthrough: bridgeLabel }),
@@ -668,6 +682,15 @@ function orderBlocks(fn: MachineFunction, order: "oldest" | "newest"): MachineFu
   return Object.freeze({
     ...fn,
     blocks: Object.freeze(ordered),
+    ...(cycleGroups === undefined
+      ? {}
+      : {
+          cycleBlocks: Object.freeze(
+            cycleGroups.map(([source, labels]) =>
+              Object.freeze([source, Object.freeze(labels)] as const),
+            ),
+          ),
+        }),
     ...(sourceGroups === undefined
       ? {}
       : {

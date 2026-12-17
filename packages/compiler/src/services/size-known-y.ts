@@ -41,13 +41,21 @@ export function tryKnownYCandidate(input: SizeCandidateInput): SizeCandidateResu
  * selection left a real tradeoff or an unknown cost unresolved, publishing a
  * rebuild of the fallback would quietly decide that tradeoff. The rebuild must
  * also be strictly cheaper than the winner and then win an ordinary selection
- * against every competitor, so the published choice is always one the mode's
- * own rules make over the whole frontier.
+ * over the same feasible inventory. Balanced applies baseline admission again;
+ * excluded alternatives do not gain a vote during the rebuild. A selected direct
+ * balanced baseline is evidence of keeping the existing program, not permission
+ * to start another candidate search, so it cannot acquire a rebuild here.
+ *
+ * If the direct baseline was infeasible, the initial unfiltered balanced winner
+ * already dominated every feasible entry. Strictly improving that winner also
+ * improves the feasible surrogate, so this rerun cannot add a new preference.
  * @param mode Optimization mode whose ordering decides.
  * @param baseline Selection baseline used for the original decision.
  * @param competitors Every other feasible candidate of that decision.
  * @param initial The original selection.
  * @param sibling The rebuilt winner's identity and cost, or null when none closed.
+ * @param hasFeasibleDirectBaseline Whether balanced has a genuine direct baseline;
+ *   defaults to true. False preserves rebuild admission for a selected feasible surrogate.
  * @returns The selection to publish: the rebuild's when it wins, otherwise `initial`.
  * @example const published = knownYSelection(mode, baseline, others, selection, rebuilt);
  */
@@ -57,8 +65,14 @@ export function knownYSelection(
   competitors: readonly OptimizationCandidate[],
   initial: OptimizationSelection,
   sibling: OptimizationCandidate | null,
+  hasFeasibleDirectBaseline = true,
 ): OptimizationSelection {
-  if (sibling === null || initial.kind !== "selected") return initial;
+  if (
+    sibling === null ||
+    initial.kind !== "selected" ||
+    (mode === "balanced" && hasFeasibleDirectBaseline && initial.candidateId === baseline.id)
+  )
+    return initial;
   const winner = [baseline, ...competitors].find(({ id }) => id === initial.candidateId);
   if (
     winner === undefined ||

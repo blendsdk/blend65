@@ -1,6 +1,6 @@
 /**
- * Size mode can move a caller's byte index into an untouched register before
- * a direct call. Balanced mode keeps the canonical reload for these callers.
+ * Optimized modes can move a caller's byte index into an untouched register
+ * before a direct call, with no index reload afterwards.
  * A direct or transitive clobber, or a function-value call, requires
  * re-establishing the index after the call. Local debugger homes are allowed.
  */
@@ -119,23 +119,11 @@ describe.each(optimizing)("call-surviving index registers in %s mode", (mode) =>
       if (mode === "balanced") {
         const reference = await buildProfileSource(source(kind), target, "none");
         const canonical = delivery(reference);
-        const window = instructions.slice(call + 1, store + 1);
         const canonicalWindow = canonical.instructions.slice(
           canonical.call + 1,
           canonical.store + 1,
         );
         expect(reloadsIndex(canonicalWindow, canonical.register), canonical.shown).toBe(true);
-        expect(reloadsIndex(window, register), shown).toBe(true);
-        // Compare the reload and store forms without depending on their linked addresses.
-        const forms = (instructions: readonly Instruction[]) =>
-          instructions.map(({ mnemonic, mode, index, immediate }) => ({
-            mnemonic,
-            mode,
-            index,
-            immediate,
-          }));
-        expect(forms(window), shown).toEqual(forms(canonicalWindow));
-        return;
       }
 
       let transfer = call - 1;

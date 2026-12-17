@@ -413,30 +413,45 @@ function main(): void { setNMI(&handler); work(); restoreNMI(); }
       label: "a displaced constant fill",
       source: sheetSource("byte", 4, "7"),
       literal: 7,
+      bound: 4,
+      home: "sheet",
+      displacement: 1,
     },
     {
       label: "an eight-element global fill",
       source: sheetSource("byte[255]", 8, "value", valueGlobal(255)),
       literal: undefined,
+      bound: 8,
+      home: "sheet",
+      displacement: 255,
     },
     {
       label: "a four-element global fill",
       source: sheetSource("byte[127]", 4, "value", valueGlobal(128)),
       literal: undefined,
+      bound: 4,
+      home: "sheet",
+      displacement: 127,
     },
     {
       label: "an undisplaced constant fill",
       source: arraySource(4, "rows[i] = 7;"),
       literal: 7,
+      bound: 4,
+      home: "rows",
+      displacement: 0,
     },
     {
       label: "a single-trip constant fill",
       source: arraySource(1, "rows[i] = 7;"),
       literal: 7,
+      bound: 1,
+      home: "rows",
+      displacement: 0,
     },
   ])(
-    "retains the canonical direct loop for $label in balanced mode",
-    async ({ source, literal }) => {
+    "selects the invariant fill for $label in balanced mode",
+    async ({ source, literal, bound, home, displacement }) => {
       const direct = await buildProfileSource(source, target, "none");
       const balanced = await buildProfileSource(source, target, "balanced");
       expect(balanced.costs.mode).toBe("balanced");
@@ -446,16 +461,36 @@ function main(): void { setNMI(&handler); work(); restoreNMI(); }
         expected.decoded.filter(({ instruction }) => isIndirectYStore(instruction)),
         "the direct loop really uses an indirect element store",
       ).toHaveLength(1);
-      expect(actual.decoded.map(({ instruction }) => instruction.text)).toEqual(
-        expected.decoded.map(({ instruction }) => instruction.text),
-      );
-      expectReadKeptInLoop(
-        actual.lines,
-        actual.decoded,
-        innermostLoop(actual.lines, actual.decoded),
+      const value: StoredValue =
         literal === undefined
           ? { kind: "global", address: globalAddress(actual.labels, "value") }
-          : { kind: "immediate", literal },
+          : { kind: "immediate", literal };
+      const firstElement = globalAddress(actual.labels, home) + displacement;
+      if (bound === 1) {
+        // A single trip has no repeated read to hoist.
+        const reads = actual.decoded.filter((entry) => readsStoredValue(entry.instruction, value));
+        const stores = actual.decoded.filter(({ instruction }) => instruction.mnemonic === "sta");
+        expect(reads).toHaveLength(1);
+        expect(stores).toHaveLength(1);
+        expect(stores[0]?.instruction.address).toBe(firstElement);
+        const loop = findInnermostLoop(actual.lines, actual.decoded);
+        if (loop !== undefined) {
+          expectHoistedFill(actual.lines, actual.decoded, loop, { bound, firstElement, value });
+        } else {
+          expect(actual.decoded.map(({ instruction }) => instruction.mnemonic)).toEqual([
+            "lda",
+            "sta",
+            "rts",
+          ]);
+          expect(stores[0]?.instruction.mode).toBe("absolute");
+        }
+        return;
+      }
+      const loop = innermostLoop(actual.lines, actual.decoded);
+      expectHoistedFill(actual.lines, actual.decoded, loop, { bound, firstElement, value });
+      expect(routineBytes(actual.decoded), "routine bytes").toBe(literal === undefined ? 14 : 13);
+      expect(routineCycles(actual.decoded, loop, bound), "routine cycles").toBe(
+        literal === undefined ? (bound === 8 ? 107 : 59) : 57,
       );
     },
     180_000,

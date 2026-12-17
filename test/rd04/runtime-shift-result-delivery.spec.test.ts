@@ -161,11 +161,26 @@ describe.each(sourceLibraryProfiles)("runtime-count shift result delivery on %s"
     { label: "shift under a handler", source: installedHandler, options: {} },
     { label: "called shift", source: calledFunction, options: { routine: "apply" } },
   ])(
-    "should retain direct $label staging in balanced mode when optimization trades resources",
+    "should use the selected $label delivery in balanced mode",
     async ({ source, options }) => {
       const body = await build(source, profile, "balanced", options);
       const reference = await build(source, profile, "none", options);
       const delivered = delivery(body);
+      if (source === unboundedShift) {
+        expect(delivered).toBe("sta b65_Game_answer_");
+        expect(stagedPairs(body)).toEqual([]);
+        const staged = delivery(reference);
+        expect(staged).toMatch(/^sta \$[0-9a-f]+$/u);
+        expect(stagedPairs(reference)).toEqual([staged.slice(4)]);
+        const shiftAt = reference.findIndex((line) => line === "asl");
+        expect(shiftAt).toBeGreaterThanOrEqual(0);
+        expect(reference.slice(shiftAt + 3, shiftAt + 5)).toEqual([
+          staged,
+          `lda ${staged.slice(4)}`,
+        ]);
+        expect(body).toEqual([...reference.slice(0, shiftAt + 3), ...reference.slice(shiftAt + 5)]);
+        return;
+      }
       expect(delivered).toMatch(/^sta \$[0-9a-f]+$/u);
       expect(stagedPairs(body)).toEqual([delivered.slice(4)]);
       expect(body).toEqual(reference);

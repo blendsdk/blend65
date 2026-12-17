@@ -28,7 +28,7 @@ it.each(["none", "size", "balanced", "speed"] as const)(
       if (built.kind !== "success")
         throw new Error(`Counted program did not build in ${optimization}`);
       const artifacts = await readProfileArtifacts(built);
-      const original = optimization === "none" || optimization === "balanced";
+      const original = optimization === "none";
       expect(artifacts.prg.length).toBe(original ? 200 : 121);
       expect(createHash("sha256").update(artifacts.prg).digest("hex")).toBe(
         original

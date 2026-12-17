@@ -2,7 +2,7 @@
 
 > **CodeOps Artifact Schema**: 1
 > **Feature**: blend65-v4 · **Created**: 2026-12-15 01:19
-> **Progress**: 9/48 tasks (19%)
+> **Progress**: 13/49 tasks (27%)
 > **Reasoning**: high — selection, storage and proof changes touch every optimized program.
 
 ## Overview
@@ -37,11 +37,12 @@ Seven phases in the AR-2 order. Each task cites its design (`03-xx`) and its ST-
 - [x] 1.5d A routine shared by several records keeps its pointer parameter under the named-borrow proof (two-record ST-5). ✅ (completed: 2026-12-16 12:40)
 - [x] 1.6 Qualify existing time-shared candidate homes (AR-10; ST-6). Keep the optimized proof reference unchanged. Implementation pair on independently lowered and closed constructions: distinct requests access shared bytes with disjoint proved occupancy and the observers accept them; an access where the other request lives is refused by the ownership proof. Repair only a demonstrated current-path defect; general reference narrowing needs a measured consumer and belongs to 2.2. Record the exact supported boundary, not blanket AR-10 completion (re-scoped 2026-12-16, design-challenger) ✅ (completed: 2026-12-16 16:30)
 - [ ] 1.4b Known cycles for real counted loops, so `balanced`/`speed` can price programs such as Slither's harness (MC-1701). Diagnosis (2026-12-16, instrumented walker on Slither): five independent blockers, each a general defect with its own non-Slither witness, spec first; unknown stays unknown wherever a step is unproved.
-  - [ ] 1.4b.1 Full-range loop facts for cycle accounting: `byte` and `word` counters, constant start and bound, constant step `k`, trips `ceil((bound - start) / k)`, no counter wrap (`start + trips * k <= max`); a separate query so existing fact consumers are unchanged; attached to every build including `none` (witness ST-4b).
-  - [ ] 1.4b.2 Exact pricing of the emitted test and update shapes, including the `INC lo; BNE; INC hi` carry (design: independent challenge, then ST-4b).
-  - [ ] 1.4b.3 A `SED` closed by `CLD` before any branch, call or loop disables only what it can reach, not every loop in the program (witness: a BCD counter beside a priced loop).
+  - [x] 1.4b.1 Full-range loop facts for cycle accounting: `byte` and `word` counters, constant start and bound, constant step `k`, trips `ceil((bound - start) / k)`, no counter wrap (`start + trips * k <= max`); a separate query so existing fact consumers are unchanged; attached to every build including `none` (witness ST-4b).
+  - [x] 1.4b.2 Exact pricing of the emitted test and update shapes, including the `INC lo; BNE; INC hi` carry (design: independent challenge, then ST-4b).
+  - [x] 1.4b.3 A `SED` closed by `CLD` before any branch, call or loop disables only what it can reach, not every loop in the program (witness: a BCD counter beside a priced loop).
   - [ ] 1.4b.4 A program whose `main` ends in a call to a routine that provably never returns is measured on steady-state regions, like a `while (true)` in `main` (witness: game loop inside a called routine).
-  - [ ] 1.4b.5 Stores through a pointer formed from a parameter or placed object inside a counted loop are proved disjoint from the counter by an existing object proof (witness: borrowed-buffer fill).
+  - [ ] 1.4b.5 (placed-object word pointers done with 1.4b.2; parameter/borrowed pointers remain) Stores through a pointer formed from a parameter or placed object inside a counted loop are proved disjoint from the counter by an existing object proof (witness: borrowed-buffer fill).
+- [x] 1.4c Apply the amended `balanced` rule (AR-23, RD-08 R8.7): only candidates with no regression against `none` compete. Spec witness first (a program whose no-regression winner loses one resource to a candidate that regresses against `none`); list every frozen oracle that encodes the old competitor set with exact old/new values for user approval before changing it.
 - [ ] 1.7 Reviews (correctness, machine-code, SFA, target-platform), full gate, Slither + Boing Ball, commit.
 
 ## Phase 2: Storage sharing
@@ -468,6 +469,31 @@ reviewed behaviour-preserving). Host: decimal 4 RED (timing unknown), called-loo
 329,217 clocks exact. Measured: decimal 1,689 clocks in every mode; called loop startup 460/453,
 iteration 715/579, bytes 730/708 (`none`/`size`). If known regions reveal no R8.7 winner, revisit the
 fixture, never the selection rule.
+
+## 1.4b.1–1.4b.3 and 1.4c result (2026-12-17)
+
+Counted loops are priced exactly: a separate full-range loop-fact query (byte and word counters,
+constant step, no wrap) attached to every build including `none`; a bounded evaluator runs each loop's
+placed test and update on the known counter values (exact carries, page and long-branch costs); a
+`SED` closed by `CLD` no longer disables pricing; placed-object word pointers are proved inside their
+object. Design by independent challenge (option B). Reviews: correctness RV-1901..1903, 2001;
+platform TP-1901, 1902, 2001; machine code MC-1901, 1902, 2001 — all closed. Follow-ups #259 (calls in
+counted bodies), #260 (exact indexed reads), #261 (Ledge Room build time), #262, #263.
+
+`balanced` follows amended R8.7 (AR-23): only candidates with no regression against `none` compete;
+a proved-best baseline is reported as selected. User-approved frozen edits:
+`test/rd08/entry-path-cycles.spec.test.ts:108` deleted; `d14c/frozen-amendments.patch` (SHA-256
+`e6b62be1…`, 11 hunks, 6 files); `test/rd08/entry-path-cycles-vice.spec.test.ts:31`;
+`d14c/frozen-amendments-2.patch` (`224f341c…`, 24 hunks, 12 files, two hunks strengthened by review);
+Prettier reflow of `register-backed-column.spec.test.ts` (no token change).
+
+Verification on the final tree: typecheck; compiler 350 files / 5,485 passed (2 skipped); ST-4b host
+14 and VICE 14, ST-4c 4 and 5, ST-4e host 3 and VICE 5 (its VICE half first ran after implementation:
+the emulator was busy before), all GREEN; full serial VICE 216 files GREEN except the expected ST-4d
+file; root host GREEN except the expected RED oracles (value oracles, ST-4d) and seven build-heavy
+tests that time out only under tier load and pass alone (14/14; #261). Some newly selected `balanced`
+programs have no dedicated emulator witness yet (their VICE twins exercise `size`). Slither stays
+unknown until 1.4b.4/1.4b.5.
 
 ## 1.7 phase exit (2026-12-16, in progress)
 

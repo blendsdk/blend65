@@ -39,7 +39,7 @@ function candidate(
   return { id, cost: { programBytes, pathCycles, resources } };
 }
 
-/** Check both discovery orders so a provisional tie cannot hide missing proof. */
+/** An unproved peer cannot block a proved byte improvement, in either discovery order. */
 function expectUnprovedPath(baselinePath: PathCost, competingPath: PathCost): void {
   const baseline = candidate("baseline", 20, [baselinePath]);
   const first = candidate("a", 10, [baselinePath]);
@@ -50,8 +50,10 @@ function expectUnprovedPath(baselinePath: PathCost, competingPath: PathCost): vo
     [second, first],
   ]) {
     expect(selectOptimizationCandidate("balanced", baseline, candidates)).toEqual({
-      kind: "none",
-      incomparableComponents: ["T:main"],
+      kind: "selected",
+      candidateId: "a",
+      tieBreak: "none",
+      incomparableComponents: [],
     });
   }
 }

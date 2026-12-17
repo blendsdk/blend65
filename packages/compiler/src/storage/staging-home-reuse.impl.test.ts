@@ -89,7 +89,17 @@ function main(): void { poke($C000, helper() + helper()); }`);
         request.id.includes(`:retained-value:${planned.value}`),
       ),
     ).toBe(false);
-    expect(JSON.stringify(lowered.program)).toContain(planned.id);
+    expect(
+      lowered.program.functions.some((fn) =>
+        fn.blocks.some((block) =>
+          block.instructions.some(
+            (instruction) =>
+              instruction.operand?.kind === "storage" &&
+              instruction.operand.requestId === planned.id,
+          ),
+        ),
+      ),
+    ).toBe(true);
   });
 
   it("reuses the planned argument-stage home across a nested call", () => {

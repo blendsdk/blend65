@@ -201,22 +201,51 @@ describe.each(sourceLibraryProfiles)("a fixed element read twice on %s", (profil
   }, 120_000);
 
   it.each([
-    ["two stores", twoBareStores, 2, {}],
-    ["a masked second read", maskedSecondRead, 2, {}],
-    ["three readers", threeReads, 3, {}],
-    ["element zero", elementZero, 2, {}],
-    ["bounds checks enabled", twoBareStores, 2, { boundsCheck: true }],
+    [
+      "two stores",
+      twoBareStores,
+      2,
+      {},
+      [ELEMENT_TWO, "sta b65_Game_first_", "sta b65_Game_second_"],
+    ],
+    [
+      "a masked second read",
+      maskedSecondRead,
+      2,
+      {},
+      [ELEMENT_TWO, "sta b65_Game_value_", "and #$07", "sta b65_Game_masked_"],
+    ],
+    [
+      "three readers",
+      threeReads,
+      3,
+      {},
+      [ELEMENT_TWO, "sta b65_Game_first_", "sta b65_Game_second_", "sta b65_Game_third_"],
+    ],
+    [
+      "element zero",
+      elementZero,
+      2,
+      {},
+      ["lda b65_Game_data_", "sta b65_Game_first_", "sta b65_Game_second_"],
+    ],
+    [
+      "bounds checks enabled",
+      twoBareStores,
+      2,
+      { boundsCheck: true },
+      [ELEMENT_TWO, "sta b65_Game_first_", "sta b65_Game_second_"],
+    ],
   ] as const)(
-    "should keep the canonical element read sequence in balanced mode for %s",
-    async (_case, source, readCount, options) => {
+    "should reuse the element once in balanced mode for %s",
+    async (_case, source, readCount, options, prefix) => {
       const [canonical, balanced] = await Promise.all([
         build(source, profile, "none", options),
         build(source, profile, "balanced", options),
       ]);
       expect(elementReads(canonical)).toBe(readCount);
-      expect(elementReads(balanced)).toBe(readCount);
-      const end = canonical.findLastIndex((line) => ELEMENT_LOAD.test(line)) + 1;
-      expect(balanced.slice(0, end)).toEqual(canonical.slice(0, end));
+      expect(elementReads(balanced)).toBe(1);
+      expect(balanced.slice(0, prefix.length)).toEqual(prefix);
     },
     120_000,
   );

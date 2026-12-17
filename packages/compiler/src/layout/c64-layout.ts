@@ -1041,7 +1041,14 @@ export function layoutC64Program(input: C64LayoutInput): C64LayoutResult {
       start: finalLoaded[0]!.start,
       end: finalLoaded.at(-1)!.end,
     }),
-    program: compacted,
+    program: Object.freeze({
+      ...compacted,
+      cycleData: Object.freeze(
+        finalIntervals
+          .filter((interval) => compacted.data.some((data) => data.id === interval.id))
+          .map(({ id, start }) => Object.freeze([id, start] as const)),
+      ),
+    }),
     ...(bss.order === undefined ? {} : { bssOrder: bss.order }),
   });
 }

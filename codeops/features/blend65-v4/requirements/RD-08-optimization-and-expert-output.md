@@ -87,10 +87,13 @@ equivalent 6502 program was searched. (AR-008, AR-023, AR-026, AR-038, AR-045, A
   success/failure, branch, loop-bound, interrupt, page, bank, loader, and timing-observable cases.
   Costs may be exact values, bounded ranges, or formulas over the same declared domain. An unknown
   or non-comparable term cannot be treated as zero or as a win. (AR-023, AR-026, AR-045)
-- [ ] **R8.7 — Apply the exact `balanced` rule.** From the feasible set, select a candidate only
-  when it is weakly no worse than the `none` baseline and every other feasible competitor in every
-  `B`, `T`, and `R` component, and strictly better in at least one. Otherwise retain the feasible
-  baseline for that conflict while still applying independent dominance wins. If the baseline is
+- [ ] **R8.7 — Apply the exact `balanced` rule.** The competitors are the feasible candidates that
+  are weakly no worse than the `none` baseline in every `B`, `T`, and `R` component. Select a
+  competitor only when it is weakly no worse than every other competitor in every component and
+  strictly better than the baseline in at least one. A candidate that regresses any component
+  against the baseline neither wins nor blocks a winner (Slither recovery AR-23, 2026-12-16).
+  Otherwise retain the feasible baseline for that conflict while still applying independent
+  dominance wins. If the baseline is
   infeasible and no feasible candidate dominates every remaining competitor, fail with a
   diagnostic that identifies the tradeoff and recommends explicit `speed` or `size`; never choose
   by a hidden preference. (AR-023, AR-045)

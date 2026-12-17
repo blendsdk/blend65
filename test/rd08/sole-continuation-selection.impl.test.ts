@@ -11,9 +11,20 @@
  * loop in the entry function before its last call.
  */
 import { describe, expect, it } from "vitest";
-import { buildProfileSource } from "../rd05/profile-fixture.js";
+import { buildProject } from "@blend65/compiler";
+import { readProfileArtifacts, withProfileProject } from "../rd05/profile-fixture.js";
 
 const target = "c64-pal-prg-kernal-6581";
+
+/** Build the current public implementation directly rather than reusing a cached generation. */
+async function build(source: string, optimization: "balanced" | "size") {
+  return withProfileProject(source, target, async (project) => {
+    const built = await buildProject({ project, optimization });
+    expect(built.kind, JSON.stringify(built.diagnostics)).toBe("success");
+    if (built.kind !== "success") throw new Error("Expected a complete continuation build");
+    return readProfileArtifacts(built);
+  });
+}
 
 /** The loop lives in the body the entry continues into. */
 const loopInCallee = `module Game;
@@ -49,13 +60,7 @@ describe("the entry's continuation keeps the selected construction", () => {
   it.each(["balanced", "size"] as const)(
     "for a loop in the continued callee in %s mode",
     async (mode) => {
-      const artifacts = await buildProfileSource(loopInCallee, target, mode);
-      if (mode === "balanced") {
-        const direct = await buildProfileSource(loopInCallee, target, "none");
-        expect(selected(artifacts.costs)).toEqual(["none"]);
-        expect(artifacts.prg).toEqual(direct.prg);
-        return;
-      }
+      const artifacts = await build(loopInCallee, mode);
       expect(selected(artifacts.costs)).toEqual(["closed:flat-eight-x-first:compact-looped"]);
       expect(artifacts.prg.length).toBe(126);
     },
@@ -65,13 +70,7 @@ describe("the entry's continuation keeps the selected construction", () => {
   it.each(["balanced", "size"] as const)(
     "for a loop in the entry before its last call in %s mode",
     async (mode) => {
-      const artifacts = await buildProfileSource(loopInEntry, target, mode);
-      if (mode === "balanced") {
-        const direct = await buildProfileSource(loopInEntry, target, "none");
-        expect(selected(artifacts.costs)).toEqual(["none"]);
-        expect(artifacts.prg).toEqual(direct.prg);
-        return;
-      }
+      const artifacts = await build(loopInEntry, mode);
       expect(selected(artifacts.costs)).toEqual(["closed:original:compact-looped"]);
       // The eight-byte cooperative handoff preserves the caller's IRQ mask.
       expect(artifacts.prg.length).toBe(199);

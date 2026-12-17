@@ -66,20 +66,24 @@ describe("authenticated canonical fallback", () => {
     30_000,
   );
 
-  it("compares authenticated canonical reuse against the feasible direct baseline in balanced", async () => {
+  it("should keep the direct baseline when authenticated canonical reuse only ties it", async () => {
     const selected = await decision(indirectStore, "balanced");
     expect(selected.baselineCandidateId).toMatch(/:none$/u);
-    expect(selected.selectedCandidateId).toMatch(/:canonical$/u);
+    expect(selected.selectedCandidateId).toBe(selected.baselineCandidateId);
     const candidates = selected.candidates;
     if (!Array.isArray(candidates)) throw new Error("Expected candidate evidence");
     const feasible = candidates
       .map(record)
       .filter((candidate) => record(candidate.feasibility).kind === "feasible");
-    expect(feasible.map(({ id }) => id)).toEqual([
-      selected.selectedCandidateId,
-      selected.baselineCandidateId,
-    ]);
-    for (const candidate of feasible) expect(record(candidate.feasibility).vector).toBeDefined();
+    const canonical = feasible.find(({ id }) => String(id).endsWith(":canonical"));
+    const baseline = feasible.find(({ id }) => id === selected.baselineCandidateId);
+    if (!canonical || !baseline) throw new Error("Expected both authenticated feasible entries");
+    expect(feasible.map(({ id }) => id)).toEqual([canonical.id, baseline.id]);
+    const baselineVector = record(baseline.feasibility).vector;
+    expect(baselineVector).toBeDefined();
+    expect(record(canonical.feasibility).vector).toEqual(baselineVector);
+    expect(selected.incomparableComponents).toEqual([]);
+    expect(selected.tieBreak).toEqual({ kind: "none" });
   });
 
   it("should not admit a canonical fallback when a transformed recipe is feasible", async () => {

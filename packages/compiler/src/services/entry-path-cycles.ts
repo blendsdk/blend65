@@ -8,9 +8,24 @@ import type {
 import type { OptimizationCycleMeasurement } from "../machine/optimization-cost.js";
 import type { FixedLoopFacts } from "../semantic/fixed-loop-facts.js";
 import type { CycleRegionCatalogue } from "../semantic/cycle-regions.js";
+import { placedEdges } from "./entry-cycle-edges.js";
+import { closedDecimal, loopBodyDisjoint } from "./entry-loop-memory.js";
+import { evaluateLoopControl } from "./entry-loop-cycles.js";
+import type { LoopControlCycles, LoopEvaluationBudget } from "./entry-loop-cycles.js";
 
 const UNKNOWN_STATE_LIMIT = 200_000;
 const MAX_WALK_DEPTH = 192;
+
+/** Final placed programs are immutable; repeated candidate comparisons reuse their proof. */
+const entryCycles = new WeakMap<MachineProgram, OptimizationCycleMeasurement>();
+/** Stable named measurements for both returning and steady-state programs. */
+const programCycles = new WeakMap<
+  MachineProgram,
+  readonly {
+    readonly pathId: string;
+    readonly cycles: OptimizationCycleMeasurement;
+  }[]
+>();
 
 /** Inclusive nominal CPU clocks, or counts when multiplying a repeated path. */
 interface Range {
@@ -29,20 +44,18 @@ interface Paths {
 interface Loop {
   readonly seed: string;
   readonly header: string;
+  readonly headers: ReadonlySet<string>;
   readonly body: string;
   readonly exit: string;
   readonly update: ReadonlySet<string>;
   readonly members: ReadonlySet<string>;
   readonly breaks: ReadonlySet<string>;
   readonly returns: ReadonlySet<string>;
+  /** Outgoing tail-return destinations bypassed by placed branch threading. */
+  readonly returnTargets?: ReadonlySet<string>;
   readonly bottom: boolean;
   readonly trips: number;
-}
-
-/** Clock cost belongs to this destination, not to the branch as a whole. */
-interface Edge {
-  readonly target: string;
-  readonly clocks: number;
+  readonly control?: LoopControlCycles;
 }
 
 const exact = (value: number): Range => ({ minimum: value, maximum: value });
@@ -82,48 +95,6 @@ function append(result: Paths, prefix: Range, rest: Paths): void {
   }
 }
 
-/** The inverse branch skips a three-byte JMP. Only a taken relative edge can cross a page. */
-function placedEdges(
-  block: MachineBlock,
-  blocks: ReadonlyMap<string, MachineBlock>,
-): Edge[] | null {
-  const end = block.terminator;
-  if (block.origin === undefined || !Number.isInteger(block.origin) || block.origin < 0)
-    return null;
-  const pc = block.instructions.reduce(
-    (at, i) => (i.cost.bytes > 0 ? at + i.cost.bytes : NaN),
-    block.origin,
-  );
-  if (pc > 0xffff || !Number.isInteger(pc)) return null;
-  if (end.kind === "return") return end.opcode === "rts" ? [] : null;
-  if (end.kind === "unreachable") return null;
-  if (end.kind === "jump")
-    return pc <= 0xfffd && blocks.has(end.target) ? [{ target: end.target, clocks: 3 }] : null;
-  if (end.kind === "fallthrough")
-    return blocks.get(end.target)?.origin === pc ? [{ target: end.target, clocks: 0 }] : null;
-  const after = pc + 2;
-  const long = end.kind === "long-branch";
-  const taken = long ? end.fallthrough : end.target;
-  const other = long ? end.jump.target : end.fallthrough;
-  const destination = blocks.get(taken)?.origin;
-  if (
-    destination === undefined ||
-    !blocks.has(other) ||
-    after + (long ? 3 : 0) > 0xffff ||
-    destination < 0 ||
-    destination > 0xffff ||
-    !Number.isInteger(destination) ||
-    blocks.get(end.fallthrough)?.origin !== after + (long ? 3 : 0) ||
-    destination - after < -128 ||
-    destination - after > 127
-  )
-    return null;
-  return [
-    { target: taken, clocks: after >> 8 === destination >> 8 ? 3 : 4 },
-    { target: other, clocks: long ? 5 : 2 },
-  ];
-}
-
 /** Match a concrete load or comparison without relying on block names. */
 function isImmediate(
   instruction: MachineInstruction | undefined,
@@ -148,104 +119,8 @@ function home(i: MachineInstruction | undefined, opcode: string): number | undef
   return i.operand.value;
 }
 
-/** An indexed store can wrap into a counter even when its base is distinct. */
-function disjointWrite(
-  i: MachineInstruction,
-  low: number,
-  bytes: number,
-  yLimit: number | undefined,
-  program: MachineProgram,
-): boolean {
-  if (
-    i.mode === "accumulator" ||
-    !["sta", "stx", "sty", "inc", "dec", "asl", "lsr", "rol", "ror"].includes(i.opcode)
-  )
-    return true;
-  const operand = i.operand;
-  if (operand?.kind === "label") {
-    // Closed data objects and live function storage are disjoint. Check the
-    // entire access stays inside the object before relying on that separation.
-    const data = program.data.find((d) => d.id === operand.label);
-    const offset = operand.offset ?? 0;
-    if (!data || offset < 0) return false;
-    if (i.mode === "absolute") return offset < data.bytes.length;
-    return i.mode === "absolute-y" && yLimit !== undefined && offset + yLimit <= data.bytes.length;
-  }
-  if (operand?.kind !== "absolute") return false;
-  const base = operand.value;
-  if (i.mode === "absolute" || i.mode === "zero-page") return base < low || base >= low + bytes;
-  if (i.mode === "zero-page-x" || i.mode === "zero-page-y") return low >= 256;
-  if (i.mode !== "absolute-x" && i.mode !== "absolute-y") return false;
-  for (let address = low; address < low + bytes; address++)
-    if (((address - base) & 0xffff) <= 255) return false;
-  return true;
-}
-
-/** A zero-page pointer formed in one block as a data object's address plus the counter. */
-interface CounterPointer {
-  readonly zeroPage: number;
-  readonly label: string;
-  readonly offset: number;
-  /** Index of the instruction that completes the pointer. */
-  readonly formedAt: number;
-}
-
 /**
- * Recognise `lda counter; clc; adc #<object; sta zp; lda #>object; adc #0; sta zp+1`
- * starting at `index`: the pointer then holds the object's address plus the
- * counter's low byte, with the carry into the high byte.
- */
-function counterPointer(
-  instructions: readonly MachineInstruction[],
-  index: number,
-  low: number,
-): CounterPointer | undefined {
-  const [load, clear, addLow, storeLow, loadHigh, addHigh, storeHigh] = instructions.slice(
-    index,
-    index + 7,
-  );
-  const lowByte = addLow?.operand;
-  const highByte = loadHigh?.operand;
-  const zeroPage = home(storeLow, "sta");
-  if (
-    home(load, "lda") !== low ||
-    clear?.opcode !== "clc" ||
-    addLow?.opcode !== "adc" ||
-    addLow.mode !== "immediate" ||
-    lowByte?.kind !== "label" ||
-    lowByte.addressByte !== "low" ||
-    lowByte.transform !== undefined ||
-    zeroPage === undefined ||
-    zeroPage > 0xfe ||
-    storeLow?.mode !== "zero-page" ||
-    loadHigh?.opcode !== "lda" ||
-    loadHigh.mode !== "immediate" ||
-    highByte?.kind !== "label" ||
-    highByte.addressByte !== "high" ||
-    highByte.transform !== undefined ||
-    highByte.label !== lowByte.label ||
-    (highByte.offset ?? 0) !== (lowByte.offset ?? 0) ||
-    !isImmediate(addHigh, "adc", 0) ||
-    home(storeHigh, "sta") !== zeroPage + 1
-  )
-    return undefined;
-  return { zeroPage, label: lowByte.label, offset: lowByte.offset ?? 0, formedAt: index + 6 };
-}
-
-/** Whether an instruction may change either byte of a zero-page pointer. */
-function writesZeroPage(i: MachineInstruction, zeroPage: number): boolean {
-  if (
-    i.mode === "accumulator" ||
-    !["sta", "stx", "sty", "inc", "dec", "asl", "lsr", "rol", "ror"].includes(i.opcode)
-  )
-    return false;
-  if (i.operand?.kind !== "absolute") return true;
-  if (i.mode !== "absolute" && i.mode !== "zero-page") return true;
-  return i.operand.value === zeroPage || i.operand.value === zeroPage + 1;
-}
-
-/**
- * Check the selected byte increment or the original word carry chain.
+ * Check the selected byte increment.
  * Any other possible write to the counter invalidates the trip count.
  */
 function memoryMatches(
@@ -253,7 +128,6 @@ function memoryMatches(
   fact: FixedLoopFacts,
   blocks: ReadonlyMap<string, MachineBlock>,
   program: MachineProgram,
-  byte: boolean,
 ): boolean {
   if (fact.initial.kind !== "constant") return false;
   const seed = blocks.get(loop.seed)?.instructions;
@@ -268,98 +142,22 @@ function memoryMatches(
   const low = home(test[0], "lda");
   if (low === undefined || !isImmediate(test[1], "cmp", fact.bound & 255)) return false;
   const start = fact.initial.value;
-  if (
-    !isImmediate(seed.at(byte ? -2 : -4), "lda", start & 255) ||
-    home(seed.at(byte ? -1 : -3), "sta") !== low
-  )
+  if (!isImmediate(seed.at(-2), "lda", start & 255) || home(seed.at(-1), "sta") !== low)
     return false;
-  const high = low + 1;
-  for (const label of loop.members) {
-    if (loop.update.has(label)) continue;
-    const block = blocks.get(label);
-    if (!block) return false;
-    // The verified comparison gives an exclusive upper bound on the index.
-    // Track it only from a local load of the unchanged counter, never across joins.
-    let yLimit: number | undefined;
-    let yConstant: number | undefined;
-    let pointer: CounterPointer | undefined;
-    for (const [index, i] of block.instructions.entries()) {
-      if (i.opcode === "jsr" || i.opcode === "sed") return false;
-      const formed = counterPointer(block.instructions, index, low);
-      if (formed) pointer = formed;
-      const throughPointer =
-        pointer !== undefined &&
-        index > pointer.formedAt &&
-        yConstant !== undefined &&
-        i.opcode === "sta" &&
-        i.mode === "indirect-indexed-y" &&
-        i.operand?.kind === "absolute" &&
-        i.operand.value === pointer.zeroPage;
-      if (throughPointer) {
-        // The counter is below its bound inside the body and the bound is at
-        // most 256, so the pointer is the object's address plus that byte. Both
-        // ends of the written range must lie inside the object.
-        const data = program.data.find((d) => d.id === pointer!.label);
-        if (
-          !data ||
-          pointer!.offset < 0 ||
-          pointer!.offset + yConstant! + fact.bound > data.bytes.length
-        )
-          return false;
-      } else if (!disjointWrite(i, low, byte ? 1 : 2, yLimit, program)) return false;
-      // Stores through the pointer land in its object, never in the pointer itself.
-      if (
-        pointer &&
-        !throughPointer &&
-        index > pointer.formedAt &&
-        writesZeroPage(i, pointer.zeroPage)
-      )
-        pointer = undefined;
-      if (i.defines.registers.includes("y"))
-        yConstant =
-          i.opcode === "ldy" && i.operand?.kind === "immediate"
-            ? Number(i.operand.value)
-            : undefined;
-      if (i.defines.registers.includes("y")) {
-        const fromCounter =
-          home(i, "ldy") === low ||
-          (i.opcode === "tay" && home(block.instructions[index - 1], "lda") === low);
-        yLimit = fromCounter ? fact.bound : undefined;
-      }
-    }
-  }
-  if (byte)
-    return (
-      start < 256 &&
-      fact.bound < 256 &&
-      test.length === 2 &&
-      update.length === 1 &&
-      home(update[0], "inc") === low
-    );
-  if (
-    test.length !== 4 ||
-    home(test[2], "lda") !== high ||
-    !isImmediate(test[3], "sbc", fact.bound >> 8) ||
-    !isImmediate(seed.at(-2), "lda", start >> 8) ||
-    home(seed.at(-1), "sta") !== high
-  )
-    return false;
-  // The original word form stages both sum bytes before committing either.
-  const temp = home(update[3], "sta");
   return (
-    update.length === 11 &&
-    temp !== undefined &&
-    Math.abs(temp - low) > 1 &&
-    home(update[0], "lda") === low &&
-    update[1].opcode === "clc" &&
-    isImmediate(update[2], "adc", 1) &&
-    home(update[4], "lda") === high &&
-    isImmediate(update[5], "adc", 0) &&
-    home(update[6], "sta") === temp + 1 &&
-    home(update[7], "lda") === temp &&
-    home(update[8], "sta") === low &&
-    home(update[9], "lda") === temp + 1 &&
-    home(update[10], "sta") === high
+    loopBodyDisjoint(
+      new Set([...loop.members].filter((label) => !loop.update.has(label))),
+      blocks,
+      program,
+      low,
+      1,
+      fact.bound,
+    ) &&
+    start < 256 &&
+    fact.bound < 256 &&
+    test.length === 2 &&
+    update.length === 1 &&
+    home(update[0], "inc") === low
   );
 }
 
@@ -411,14 +209,41 @@ function sourceLoop(
   proof: FixedCounterProof | undefined,
   blocks: ReadonlyMap<string, MachineBlock>,
   program: MachineProgram,
+  binary: boolean,
+  budget: LoopEvaluationBudget,
 ): Loop | null {
-  const mapped = new Map(fn.observerBlocks?.map(([source, labels]) => [source.id, labels]));
-  if (mapped.size !== (fn.observerBlocks?.length ?? 0)) return null;
+  const mapping = proof === undefined ? (fn.cycleBlocks ?? fn.observerBlocks) : fn.observerBlocks;
+  const mapped = new Map(mapping?.map(([source, labels]) => [source.id, labels]));
+  if (mapped.size !== (mapping?.length ?? 0)) return null;
   const labels = (id: string) => mapped.get(id) ?? [id];
   const seed = labels(fact.preheader.id).at(-1);
   const header = labels(fact.header.id)[0];
-  const body = labels(fact.body.id)[0];
-  const exit = labels(fact.exit.id)[0];
+  const headers = new Set(labels(fact.header.id));
+  // Layout can bypass empty fallthrough aliases. Resolve endpoints by their
+  // actual zero-clock edges, never by similar label names or address alone.
+  const endpoint = (start: string | undefined) => {
+    let label = start;
+    const visited = new Set<string>();
+    while (label !== undefined && !visited.has(label)) {
+      visited.add(label);
+      const b = blocks.get(label);
+      if (
+        !b ||
+        b.instructions.length ||
+        b.terminator.kind !== "fallthrough" ||
+        !placedEdges(b, blocks)
+      )
+        break;
+      label = b.terminator.target;
+    }
+    return label;
+  };
+  // Narrowed loops look up the actual branch edge, then walk its tail after
+  // counting. Keep that physical label even when its zero-byte alias continues
+  // into restoration; only the evaluated control fragments use resolved exits.
+  const rawExit = labels(fact.exit.id)[0];
+  const exit = proof === undefined ? endpoint(rawExit) : rawExit;
+  const body = proof === undefined ? endpoint(labels(fact.body.id)[0]) : labels(fact.body.id)[0];
   const update = new Set(labels(fact.update.id));
   const members = new Set([...fact.members].flatMap(labels));
   const bottom = proof?.firstTestElided === true;
@@ -427,7 +252,8 @@ function sourceLoop(
   // completion must execute the body. Derive normal counts separately.
   // A parent-relative start also needs physical evidence of the parent
   // value at this entry; its lexical range alone does not establish that.
-  const trips = Math.max(0, fact.bound - initial.minimum);
+  const step = fact.step ?? 1;
+  const trips = Math.max(0, Math.ceil((fact.bound - initial.minimum) / step));
   if (
     !seed ||
     !header ||
@@ -436,7 +262,7 @@ function sourceLoop(
     !members.has(body) ||
     members.has(header) ||
     members.has(exit) ||
-    update.size !== 1 ||
+    update.size === 0 ||
     [...update].some((label) => !members.has(label)) ||
     fact.initial.kind !== "constant" ||
     fact.initial.value !== initial.minimum ||
@@ -445,7 +271,10 @@ function sourceLoop(
     initial.minimum > 0xffff ||
     !Number.isInteger(fact.bound) ||
     fact.bound < 0 ||
-    fact.bound > 256 ||
+    fact.bound > 65535 ||
+    !Number.isInteger(step) ||
+    step <= 0 ||
+    (proof !== undefined && (step !== 1 || fact.bound > 256 || update.size !== 1)) ||
     initial.minimum < 0 ||
     (bottom && !trips) ||
     fact.tripDomain.maximum !== trips ||
@@ -454,28 +283,55 @@ function sourceLoop(
     (fact.exactIterations !== null && fact.exactIterations !== trips)
   )
     return null;
-  const abrupt = (kind: "break" | "return") =>
-    new Set(fact.exits.filter((e) => e.kind === kind).flatMap((e) => labels(e.from.id)));
+  const abrupt = (kind: "break" | "return") => {
+    const result = new Set(
+      fact.exits.filter((e) => e.kind === kind).flatMap((e) => labels(e.from.id)),
+    );
+    if (kind === "break" && result.size)
+      for (const label of members) {
+        const block = blocks.get(label);
+        if (block && placedEdges(block, blocks)?.some((e) => e.target === exit)) result.add(label);
+      }
+    return result;
+  };
   const loop = {
     seed,
     header,
+    headers,
     body,
     exit,
     update,
     members,
     breaks: abrupt("break"),
     returns: abrupt("return"),
+    returnTargets: new Set(
+      fact.exits
+        .filter((e) => e.kind === "return")
+        .flatMap((e) =>
+          labels(e.from.id).flatMap((label) => {
+            const block = blocks.get(label);
+            if (!block || block.instructions.length !== 0) return [];
+            return (placedEdges(block, blocks) ?? [])
+              .filter((edge) => !members.has(edge.target) && edge.target !== header)
+              .map((edge) => edge.target);
+          }),
+        ),
+    ),
     bottom,
     trips,
   };
   const register = proof?.representation;
+  if (proof === undefined) {
+    const control = evaluateLoopControl(loop, fact, blocks, program, binary, budget);
+    return control ? { ...loop, control } : null;
+  }
   const transfer = blocks.get([...update][0])?.terminator;
   if ((transfer?.kind !== "jump" && transfer?.kind !== "fallthrough") || transfer.target !== header)
     return null;
   const proved =
     register === "x" || register === "y"
       ? registerMatches(register, loop, fact, blocks)
-      : memoryMatches(loop, fact, blocks, program, register === "low-byte");
+      : register === "low-byte" && memoryMatches(loop, fact, blocks, program);
   if (!proved) return null;
   return loop;
 }
@@ -510,33 +366,44 @@ class EntryPathAnalysis {
   private readonly occupied = new Set<number>();
   private states = 0;
   private invalid = false;
+  private binary = false;
+  private readonly controlBudget: LoopEvaluationBudget = { remaining: 2_000_000, used: 0 };
 
   constructor(
     private readonly program: MachineProgram,
     fallbackLoops: readonly FixedLoopFacts[] = [],
   ) {
     const functions = [program.startup, ...program.functions];
-    let binary = true;
+    // Reset history does not prove D clear on NMOS. The actual startup must
+    // establish it before any call or outgoing edge can reach a loop.
+    const startupPrefix = program.startup.blocks[0]?.instructions ?? [];
+    const clear = startupPrefix.findIndex((i) => i.opcode === "cld");
+    let binary =
+      clear >= 0 &&
+      !startupPrefix
+        .slice(0, clear)
+        .some((i) => ["jsr", "plp", "rti", "brk", "sed"].includes(i.opcode));
     const packets = [...(program.storageSelection?.sourceFacts?.functions.values() ?? [])];
     // A build without its own loop facts is priced from the source's counted
     // loops; each one still has to match the emitted code before it counts.
+    const facts =
+      program.cycleLoops ?? (packets.length ? packets.flatMap((p) => p.loops) : fallbackLoops);
     const sourceLoops = new Map<FixedLoopFacts["function"]["id"], readonly FixedLoopFacts[]>(
-      packets.length > 0
-        ? packets.map((packet) => [packet.function.id, packet.loops])
-        : [...new Set(fallbackLoops.map((loop) => loop.function))].map((fn) => [
-            fn.id,
-            fallbackLoops.filter((loop) => loop.function === fn),
-          ]),
+      [...new Set(facts.map((loop) => loop.function))].map((fn) => [
+        fn.id,
+        facts.filter((loop) => loop.function === fn),
+      ]),
     );
     for (const fn of functions) {
       for (const block of fn.blocks) {
         if (this.blocks.has(block.label) || !this.uniquePlacement(block)) this.invalid = true;
-        // The normal ABI is binary. A decimal override or an unguarded
+        // The normal ABI is binary. A decimal region left open or an unguarded
         // status restore can invalidate the original word ADC/SBC chain.
         const returning = fn === program.startup && block.terminator.kind === "return";
         if (
           block.instructions.some((i, index, instructions) => {
-            if (i.opcode !== "plp") return i.opcode === "sed";
+            if (i.opcode === "sed") return !closedDecimal(instructions, index);
+            if (i.opcode !== "plp") return false;
             const next = instructions[index + 1];
             return next ? next.opcode !== "cld" : !returning;
           })
@@ -552,6 +419,7 @@ class EntryPathAnalysis {
         this.blocks.set(fn.id, entry);
       }
     }
+    this.binary = binary;
     // Index incoming labels without pricing the instructions or descending into
     // unused functions. A later function can also jump into an earlier one.
     for (const fn of functions) {
@@ -632,6 +500,7 @@ class EntryPathAnalysis {
     const steady: Loop = {
       seed: "",
       header: anchor,
+      headers: new Set([anchor]),
       body: anchor,
       exit: "",
       update: new Set([...labels, anchor]),
@@ -655,7 +524,15 @@ class EntryPathAnalysis {
 
   /** Only the actual preheader can start a counted execution. */
   private register(fn: MachineFunction, fact: FixedLoopFacts, proof?: FixedCounterProof): void {
-    const loop = sourceLoop(fn, fact, proof, this.blocks, this.program);
+    const loop = sourceLoop(
+      fn,
+      fact,
+      proof,
+      this.blocks,
+      this.program,
+      this.binary,
+      this.controlBudget,
+    );
     if (!loop) return;
     const start = loop.bottom ? loop.body : loop.header;
     const seed = loop.seed;
@@ -744,6 +621,11 @@ class EntryPathAnalysis {
     depth: number,
   ): Paths | null {
     if (loop) {
+      if (loop.control && target === [...loop.update][0]) return { repeat: zero };
+      if (loop.control && loop.returnTargets?.has(target)) {
+        const returned = this.walk(target, undefined, depth + 1)?.returned;
+        return returned ? { returned } : null;
+      }
       if (target === loop.header) return loop.update.has(from) ? { repeat: zero } : null;
       if (target === loop.exit) return loop.breaks.has(from) ? { leave: zero } : null;
       if (!loop.members.has(target)) return null;
@@ -792,6 +674,31 @@ class EntryPathAnalysis {
       (loop.bottom && (++this.states > UNKNOWN_STATE_LIMIT || depth + 1 > MAX_WALK_DEPTH))
     )
       return null;
+    if (loop.control) {
+      const body = !loop.trips
+        ? {}
+        : loop.body === [...loop.update][0]
+          ? { repeat: zero }
+          : this.walk(loop.body, loop, depth + 1);
+      if (!body || (loop.trips && !body.repeat)) return null;
+      const paths: Paths = {
+        leave: add(exact(loop.control.normal), times(body.repeat ?? zero, loop.trips, loop.trips)),
+      };
+      if (loop.trips) {
+        const prefix = add(
+          checked(loop.control.first, loop.control.last),
+          times(body.repeat!, 0, loop.trips - 1),
+        );
+        if (body.leave) append(paths, prefix, { leave: body.leave });
+        if (body.returned) append(paths, prefix, { returned: body.returned });
+      }
+      const rest = this.follow(loop.header, loop.exit, parent, depth);
+      if (!rest) return null;
+      const result: Paths = {};
+      if (paths.returned) result.returned = paths.returned;
+      append(result, paths.leave!, rest);
+      return result;
+    }
     const edges = placedEdges(header, this.blocks);
     const enter = edges?.find((e) => e.target === loop.body);
     const exit = edges?.find((e) => e.target === loop.exit);
@@ -882,7 +789,11 @@ class EntryPathAnalysis {
  * @example const cycles = deriveEntryPathCycles(layout.program);
  */
 export function deriveEntryPathCycles(program: MachineProgram): OptimizationCycleMeasurement {
-  return new EntryPathAnalysis(program).measure();
+  const cached = entryCycles.get(program);
+  if (cached) return cached;
+  const result = new EntryPathAnalysis(program).measure();
+  entryCycles.set(program, result);
+  return result;
 }
 
 /**
@@ -896,11 +807,16 @@ export function deriveEntryPathCycles(program: MachineProgram): OptimizationCycl
 export function deriveProgramPathCycles(
   program: MachineProgram,
 ): readonly { readonly pathId: string; readonly cycles: OptimizationCycleMeasurement }[] {
+  const cached = programCycles.get(program);
+  if (cached) return cached;
   const regions: CycleRegionCatalogue | undefined = program.cycleRegions;
-  if (regions === undefined)
-    return Object.freeze([
+  if (regions === undefined) {
+    const result = Object.freeze([
       Object.freeze({ pathId: "program.entry-to-return", cycles: deriveEntryPathCycles(program) }),
     ]);
+    programCycles.set(program, result);
+    return result;
+  }
   const [startup, iteration] = new EntryPathAnalysis(program, regions.loops).measureSteady(
     regions.anchor,
   );
@@ -914,5 +830,7 @@ export function deriveProgramPathCycles(
     (left, right) =>
       worst(right.cycles) - worst(left.cycles) || left.pathId.localeCompare(right.pathId),
   );
-  return Object.freeze(paths.map((path) => Object.freeze(path)));
+  const result = Object.freeze(paths.map((path) => Object.freeze(path)));
+  programCycles.set(program, result);
+  return result;
 }

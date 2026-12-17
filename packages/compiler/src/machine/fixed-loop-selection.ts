@@ -756,6 +756,14 @@ export function finishFixedLoops(
   runtime: FixedLoopRuntime,
   profile: MachineLoweringInput["profile"],
 ): MachineFunction {
+  fn = Object.freeze({
+    ...fn,
+    cycleBlocks: Object.freeze(
+      [...runtime.sourceBlocks].map(([source, labels]) =>
+        Object.freeze([source, Object.freeze([...labels])] as const),
+      ),
+    ),
+  });
   if (runtime.observerEvidence) {
     /**
      * Scheduling may copy a source block while redirecting or expanding a loop.

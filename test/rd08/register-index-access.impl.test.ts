@@ -39,11 +39,13 @@ describe("an index computed into A reaching a known array", () => {
     async (mode) => {
       const source = "result = row(rows, word(seed));";
       const body = await routine(source, mode, "row");
-      if (mode === "balanced") {
-        expect(body).toEqual(await routine(source, "none", "row"));
-        return;
-      }
-      expect(body.slice(1)).toEqual(["and #$07", "tay", "lda b65_Game_rows_,y", "rts"]);
+      expect(body).toEqual([
+        expect.stringMatching(/^lda (?:\$[0-9a-f]+|[A-Za-z_][\w]*)$/u),
+        "and #$07",
+        "tay",
+        "lda b65_Game_rows_,y",
+        "rts",
+      ]);
     },
     180_000,
   );
@@ -53,10 +55,6 @@ describe("an index computed into A reaching a known array", () => {
     async (mode) => {
       const source = "result = data[seed & 7];";
       const body = await routine(source, mode);
-      if (mode === "balanced") {
-        expect(body).toEqual(await routine(source, "none"));
-        return;
-      }
       expect(body.slice(0, 4)).toEqual([
         "lda b65_Game_seed_",
         "and #$07",
@@ -72,10 +70,6 @@ describe("an index computed into A reaching a known array", () => {
     async (mode) => {
       const source = "data[seed & 7] = other;";
       const body = await routine(source, mode);
-      if (mode === "balanced") {
-        expect(body).toEqual(await routine(source, "none"));
-        return;
-      }
       expect(body.slice(0, 5)).toEqual([
         "lda b65_Game_seed_",
         "and #$07",
@@ -92,10 +86,6 @@ describe("an index computed into A reaching a known array", () => {
     async (mode) => {
       const source = "data[seed & 7] = data[other & 7];";
       const body = await routine(source, mode);
-      if (mode === "balanced") {
-        expect(body).toEqual(await routine(source, "none"));
-        return;
-      }
       const store = body.findIndex((line) => line === "sta b65_Game_data_,y");
       expect(store).toBeGreaterThan(0);
       expect(body[store - 2]).toMatch(/^ldy /u);

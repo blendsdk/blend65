@@ -279,11 +279,20 @@ function compareBalanced(
 }
 
 /**
- * Keep exactly those alternatives no peer strictly improves on. A tied pair
- * may beat the baseline yet still trade off with a third, smaller recipe.
- * Only the surviving alternatives contribute to the conflict explanation.
+ * Select among all feasible entries when the direct baseline is infeasible.
+ *
+ * No arbitrary feasible surrogate may exclude a competitor. Keep exactly those
+ * entries no peer strictly improves on, then report conflicts among survivors.
+ * Complete ties use stable identity, without requiring an improvement over an
+ * unavailable baseline.
+ * @param all Every feasible candidate, with no privileged surrogate.
+ * @returns A complete-vector winner, or the surviving conflict components.
+ * @example const result = selectFeasibleBalancedCandidate(feasible);
  */
-function selectBalanced(all: readonly OptimizationCandidate[]): OptimizationSelection {
+export function selectFeasibleBalancedCandidate(
+  all: readonly OptimizationCandidate[],
+): OptimizationSelection {
+  if (all.length === 0) return { kind: "none", incomparableComponents: [] };
   const frontier: OptimizationCandidate[] = [];
   const unknown: OptimizationCandidate[] = [];
   // Strict dominance is transitive, so discarded recipes need no further
@@ -322,14 +331,75 @@ function selectBalanced(all: readonly OptimizationCandidate[]): OptimizationSele
   };
 }
 
-/** Select one candidate without inventing a preference for a real tradeoff. */
+/**
+ * Admit only alternatives proved weakly no worse than the direct baseline in
+ * every byte, named-path cycle and resource component. Unknown or crossing
+ * measurements cannot establish admission.
+ *
+ * A selected competitor must also strictly improve the baseline. Complete ties
+ * among improving winners use stable identity. Baseline-equivalent alternatives
+ * cannot win and every strict improvement dominates them, so they need no
+ * frontier slot. If the baseline is proved no worse than every feasible
+ * alternative, select the baseline itself with no tie break, including when
+ * identical alternatives exist or the inventory contains only the baseline.
+ *
+ * Otherwise return `kind: "none"`. Only admitted competitors contribute to the
+ * surviving frontier's conflicts. If no strict improvements were admitted,
+ * report the sorted baseline-admission blockers instead. These identify both
+ * sides of a proved tradeoff, or just the components with missing proof; an equal
+ * candidate cannot erase missing proof against another feasible alternative.
+ * @param baseline The feasible direct build whose complete vector is preserved.
+ * @param candidates Every other feasible entry, including ones refused admission.
+ * @returns A strict improvement, a proved baseline winner, or unresolved components.
+ */
+function selectBalanced(
+  baseline: OptimizationCandidate,
+  candidates: readonly OptimizationCandidate[],
+): OptimizationSelection {
+  const improving: OptimizationCandidate[] = [];
+  const blockers = new Set<string>();
+  let baselineProvedBest = true;
+  for (const candidate of candidates) {
+    const comparison = compareBalanced(candidate.cost, baseline.cost);
+    if (comparison.kind !== "equal" && comparison.kind !== "greater") baselineProvedBest = false;
+    if (comparison.kind === "less") improving.push(candidate);
+    else if (comparison.kind === "incomparable")
+      for (const component of comparison.components) blockers.add(component);
+  }
+  if (baselineProvedBest)
+    return {
+      kind: "selected",
+      candidateId: baseline.id,
+      tieBreak: "none",
+      incomparableComponents: [],
+    };
+  if (improving.length === 0) return { kind: "none", incomparableComponents: [...blockers].sort() };
+  return selectFeasibleBalancedCandidate(improving);
+}
+
+/**
+ * Select one candidate without inventing a preference for a real tradeoff.
+ *
+ * Balanced first excludes alternatives not proved no worse than the feasible
+ * direct baseline, then requires a complete-vector winner strictly better than
+ * that baseline. When no competitor wins and the baseline is proved no worse
+ * than every feasible alternative, select the baseline with no tie break.
+ * Otherwise `kind: "none"` reports surviving admitted-competitor conflicts or
+ * baseline-admission blockers. Unknown and crossing comparisons never prove
+ * that the baseline is best.
+ * @param mode Preference applied after feasibility has been proved.
+ * @param baseline Feasible reference; balanced requires the direct none build, not a surrogate.
+ * @param candidates Other feasible alternatives with stable identities.
+ * @returns The selected winner or the components preventing selection.
+ * @example const choice = selectOptimizationCandidate("balanced", direct, alternatives);
+ */
 export function selectOptimizationCandidate(
   mode: Mode,
   baseline: OptimizationCandidate,
   candidates: readonly OptimizationCandidate[],
 ): OptimizationSelection {
   const all = [baseline, ...candidates];
-  if (mode === "balanced") return selectBalanced(all);
+  if (mode === "balanced") return selectBalanced(baseline, candidates);
   const proved = all.map(() => true);
   const conflicts = new Set<string>();
   // An incumbent scan can discard the first range that exposes a conflict

@@ -99,14 +99,19 @@ describe("complete balanced candidate selection", () => {
     expectConflict(baseline, [smaller], ["B", "T:main"]);
   });
 
-  it("keeps a competitor that is incomparable with the baseline in the complete comparison", () => {
+  it("excludes a baseline-regressing competitor from otherwise identical winners", () => {
     const baseline = candidate("baseline", 20, [exact("main", 15)]);
     const first = candidate("a", 10, [exact("main", 10)]);
     const second = candidate("b", 10, [exact("main", 10)]);
     const conflicting = candidate("c", 8, [exact("main", 20)]);
 
     for (const candidates of permutations(first, second, conflicting)) {
-      expectConflict(baseline, candidates, ["B", "T:main"]);
+      expect(selectOptimizationCandidate("balanced", baseline, candidates)).toEqual({
+        kind: "selected",
+        candidateId: "a",
+        tieBreak: "stableId",
+        incomparableComponents: [],
+      });
     }
   });
 
@@ -121,7 +126,7 @@ describe("complete balanced candidate selection", () => {
     }
   });
 
-  it("uses the smallest stable ID for identical winners, including a tied baseline", () => {
+  it("keeps the baseline when every feasible alternative is equal or worse", () => {
     const baseline = candidate("z-baseline", 100, [exact("main", 10)]);
     const first = candidate("a", 100, [exact("main", 10)]);
     const second = candidate("b", 100, [exact("main", 10)]);
@@ -130,21 +135,26 @@ describe("complete balanced candidate selection", () => {
     for (const candidates of permutations(first, second, dominated)) {
       expect(selectOptimizationCandidate("balanced", baseline, candidates)).toEqual({
         kind: "selected",
-        candidateId: "a",
-        tieBreak: "stableId",
+        candidateId: baseline.id,
+        tieBreak: "none",
         incomparableComponents: [],
       });
     }
   });
 
-  it("does not treat an unknown path cost as a tie with otherwise identical winners", () => {
+  it("does not let unknown timing block otherwise identical proved winners", () => {
     const baseline = candidate("baseline", 200, [exact("main", 20)]);
     const first = candidate("a", 100, [exact("main", 10)]);
     const second = candidate("b", 100, [exact("main", 10)]);
     const unknown = candidate("c", 100, [{ pathId: "main", cycles: { kind: "unknown" } }]);
 
     for (const candidates of permutations(first, second, unknown)) {
-      expectConflict(baseline, candidates, ["T:main"]);
+      expect(selectOptimizationCandidate("balanced", baseline, candidates)).toEqual({
+        kind: "selected",
+        candidateId: "a",
+        tieBreak: "stableId",
+        incomparableComponents: [],
+      });
     }
   });
 

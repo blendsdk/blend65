@@ -544,7 +544,7 @@ function candidate(
   };
 }
 
-/** Swap the baseline as well as the competitor so order cannot decide an otherwise incomparable pair. */
+/** Swap baselines too; complete balanced ties retain the current baseline rather than another ID. */
 function bothOrders(
   mode: "size" | "speed" | "balanced",
   a: OptimizationCandidate,
@@ -556,6 +556,15 @@ function bothOrders(
     [a, b],
     [b, a],
   ] as const) {
+    if (mode === "balanced" && stable) {
+      expect(selectOptimizationCandidate(mode, baseline, [other])).toEqual({
+        kind: "selected",
+        candidateId: baseline.id,
+        tieBreak: "none",
+        incomparableComponents: [],
+      });
+      continue;
+    }
     expect(selectOptimizationCandidate(mode, baseline, [other])).toMatchObject(
       winner
         ? { kind: "selected", candidateId: winner, tieBreak: stable ? "stableId" : "none" }

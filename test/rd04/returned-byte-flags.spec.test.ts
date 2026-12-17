@@ -160,7 +160,7 @@ describe.each(sourceLibraryProfiles)("a returned byte tested by its caller on %s
     ["two exits that settle the flags", twoExitsAgree, {}],
     ["bounds checks enabled", maskedReturned, { boundsCheck: true }],
   ] as const)(
-    "should keep canonical returned-byte staging in balanced mode for %s",
+    "should branch on the callee's settled flags in balanced mode for %s",
     async (_case, source, options) => {
       const [canonical, balanced] = await Promise.all([
         build(source, profile, "none", options),
@@ -171,7 +171,7 @@ describe.each(sourceLibraryProfiles)("a returned byte tested by its caller on %s
         expect.stringMatching(/^sta \$[0-9a-f]+$/u),
         expect.stringMatching(/^lda \$[0-9a-f]+$/u),
       ]);
-      expect(afterTheCall(balanced)).toEqual(staged);
+      expect(afterTheCall(balanced)).toEqual([]);
     },
     120_000,
   );

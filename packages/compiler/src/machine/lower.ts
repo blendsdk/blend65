@@ -1,5 +1,6 @@
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import { cycleRegionCatalogue } from "../semantic/cycle-regions.js";
+import { deriveFixedLoopFacts } from "../semantic/fixed-loop-facts.js";
 import type { ProjectDiagnostic } from "../project/types.js";
 import {
   interruptDepthAt,
@@ -1015,6 +1016,7 @@ function lowerMachineProgramBody(input: MachineLoweringInput): MachineLoweringRe
         startup: startup.startup,
         c64Startup,
         requiredStorage: Object.freeze([...requests]),
+        cycleLoops: deriveFixedLoopFacts(input.program, undefined, "cycle-accounting"),
         ...(cycleRegions === null ? {} : { cycleRegions }),
         certifiedStorage,
         storageInventoryHash: inventoryHash,

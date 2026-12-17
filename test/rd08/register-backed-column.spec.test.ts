@@ -12,8 +12,7 @@ import { cost, globalAddress } from "./emitted-routine-support.js";
 const TARGET = "c64-pal-prg-kernal-6581";
 const MAIN = "src/game.blend::Game.main";
 const DECLARATION = "let column: byte = ordinal >> 3;";
-const NONE_SHA256 =
-  "c507a0fd40582f63ec29e71c4145380156556d81f1bd5226da9f2b5bf5c72d71";
+const NONE_SHA256 = "c507a0fd40582f63ec29e71c4145380156556d81f1bd5226da9f2b5bf5c72d71";
 
 const SOURCE = `module Game;
 let data: byte[8] = [;0];
@@ -40,8 +39,7 @@ type PcRange = { start: number; end: number };
 async function buildWitness(optimization: Optimization, boundsChecks: boolean) {
   return withProfileProject(SOURCE, TARGET, async (project) => {
     const built = await buildProject({ project, optimization, boundsChecks });
-    if (built.kind !== "success")
-      throw new Error(JSON.stringify(built.diagnostics));
+    if (built.kind !== "success") throw new Error(JSON.stringify(built.diagnostics));
     return readProfileArtifacts(built);
   });
 }
@@ -99,17 +97,12 @@ function expectRegisterWindow(artifacts: Artifacts, ranges: readonly Row[]) {
     rows(artifacts.debug.functions).filter((row) => row.qualifiedName === MAIN),
     "debug function for main",
   );
-  const entry = only(
-    rows(mainFunction.entryVariants),
-    "entry variant for main",
-  );
+  const entry = only(rows(mainFunction.entryVariants), "entry variant for main");
   const codeRanges = references(entry.rangeIndexes, ranges).map(machineRange);
   expect(codeRanges, "serialized ranges for main").not.toHaveLength(0);
   const start = Math.min(...codeRanges.map((range) => range.start));
   const end = Math.max(...codeRanges.map((range) => range.end));
-  expect(start, "debug start agrees with the resolved main label").toBe(
-    main.entry,
-  );
+  expect(start, "debug start agrees with the resolved main label").toBe(main.entry);
 
   const loadAddress = artifacts.prg.readUInt16LE(0);
   const payload = artifacts.prg.subarray(2);
@@ -128,59 +121,47 @@ function expectRegisterWindow(artifacts: Artifacts, ranges: readonly Row[]) {
     data >> 8, // STA data,Y
   ]);
   const offset = mainBytes.indexOf(window);
-  expect(
-    offset,
-    "TAY; JSR touch; LDA #42; STA data,Y in main",
-  ).toBeGreaterThanOrEqual(0);
-  expect(
-    mainBytes.indexOf(window, offset + 1),
-    "no second copy of the window",
-  ).toBe(-1);
+  expect(offset, "TAY; JSR touch; LDA #42; STA data,Y in main").toBeGreaterThanOrEqual(0);
+  expect(mainBytes.indexOf(window, offset + 1), "no second copy of the window").toBe(-1);
 
-  const transferAndCall = main.decoded.flatMap(
-    ({ instruction: transfer }, index) => {
-      const call = main.decoded[index + 1]?.instruction;
-      const load = main.decoded[index + 2]?.instruction;
-      const store = main.decoded[index + 3]?.instruction;
-      if (
-        transfer.mnemonic !== "tay" ||
-        transfer.mode !== "implied" ||
-        call?.mnemonic !== "jsr" ||
-        call.mode !== "absolute" ||
-        call.address !== touch ||
-        load?.mnemonic !== "lda" ||
-        load.mode !== "immediate" ||
-        load.immediate !== 42 ||
-        store?.mnemonic !== "sta" ||
-        store.mode !== "absoluteIndexed" ||
-        store.index !== "y" ||
-        store.address !== data
-      )
-        return [];
-      const previous = main.decoded[index - 1]?.instruction;
-      const hasDirectStore =
-        previous?.mnemonic === "sta" &&
-        (previous.mode === "zeroPage" || previous.mode === "absolute");
-      expect
-        .soft(
-          hasDirectStore,
-          "the final LSR leaves column in A; no direct STA is needed before TAY",
-        )
-        .toBe(false);
-      const transferCost = cost(transfer);
-      const callCost = cost(call);
-      return [
-        {
-          bytes: transferCost.bytes + callCost.bytes,
-          cycles: transferCost.cycles + callCost.cycles,
-        },
-      ];
-    },
-  );
-  expect(
-    transferAndCall,
-    "transfer and JSR only, without time spent in touch",
-  ).toEqual([{ bytes: 4, cycles: 8 }]);
+  const transferAndCall = main.decoded.flatMap(({ instruction: transfer }, index) => {
+    const call = main.decoded[index + 1]?.instruction;
+    const load = main.decoded[index + 2]?.instruction;
+    const store = main.decoded[index + 3]?.instruction;
+    if (
+      transfer.mnemonic !== "tay" ||
+      transfer.mode !== "implied" ||
+      call?.mnemonic !== "jsr" ||
+      call.mode !== "absolute" ||
+      call.address !== touch ||
+      load?.mnemonic !== "lda" ||
+      load.mode !== "immediate" ||
+      load.immediate !== 42 ||
+      store?.mnemonic !== "sta" ||
+      store.mode !== "absoluteIndexed" ||
+      store.index !== "y" ||
+      store.address !== data
+    )
+      return [];
+    const previous = main.decoded[index - 1]?.instruction;
+    const hasDirectStore =
+      previous?.mnemonic === "sta" &&
+      (previous.mode === "zeroPage" || previous.mode === "absolute");
+    expect
+      .soft(hasDirectStore, "the final LSR leaves column in A; no direct STA is needed before TAY")
+      .toBe(false);
+    const transferCost = cost(transfer);
+    const callCost = cost(call);
+    return [
+      {
+        bytes: transferCost.bytes + callCost.bytes,
+        cycles: transferCost.cycles + callCost.cycles,
+      },
+    ];
+  });
+  expect(transferAndCall, "transfer and JSR only, without time spent in touch").toEqual([
+    { bytes: 4, cycles: 8 },
+  ]);
 
   const tay = start + offset;
   return {
@@ -198,8 +179,7 @@ function expectColumnDebug(
 ) {
   const column = only(
     rows(artifacts.debug.symbols).filter((row) => {
-      if (row.kind !== "local" || row.type !== "byte" || row.scope !== MAIN)
-        return false;
+      if (row.kind !== "local" || row.type !== "byte" || row.scope !== MAIN) return false;
       const origin = profileRecord(row.origin);
       if (origin.kind !== "source") return false;
       const { startByte, endByte } = profileRecord(origin.span);
@@ -217,41 +197,24 @@ function expectColumnDebug(
     "source symbol for column",
   );
   const yRanges: PcRange[] = [];
-  const locations = references(
-    column.locationIndexes,
-    rows(artifacts.debug.locations),
-  );
+  const locations = references(column.locationIndexes, rows(artifacts.debug.locations));
   for (const location of locations) {
     const availability = profileRecord(location.availability);
     const unavailable = availability.kind === "unavailable";
     if (!unavailable) {
-      expect(
-        availability,
-        "column has one register piece and no memory piece",
-      ).toMatchObject({
+      expect(availability, "column has one register piece and no memory piece").toMatchObject({
         kind: "available",
-        pieces: [
-          { kind: "register", register: "Y", valueOffset: 0, byteLength: 1 },
-        ],
+        pieces: [{ kind: "register", register: "Y", valueOffset: 0, byteLength: 1 }],
       });
     }
     for (const row of references(location.liveRangeIndexes, ranges)) {
       const range = machineRange(row);
       if (unavailable) {
-        expect(range.end <= window.start || range.start >= window.end).toBe(
-          true,
-        );
+        expect(range.end <= window.start || range.start >= window.end).toBe(true);
       } else {
-        expect(
-          range.start,
-          "Y is not live until TAY has run",
-        ).toBeGreaterThanOrEqual(window.start);
-        expect(
-          range.end,
-          "Y does not extend past the indexed STA",
-        ).toBeLessThanOrEqual(window.end);
-        if ("contextIndex" in row)
-          expect(location.contextIndex).toBe(row.contextIndex);
+        expect(range.start, "Y is not live until TAY has run").toBeGreaterThanOrEqual(window.start);
+        expect(range.end, "Y does not extend past the indexed STA").toBeLessThanOrEqual(window.end);
+        if ("contextIndex" in row) expect(location.contextIndex).toBe(row.contextIndex);
         yRanges.push(range);
       }
     }
@@ -266,21 +229,17 @@ function expectColumnDebug(
   const prefix = `${MAIN}::`;
   const qualifiedName = column.qualifiedName;
   if (typeof qualifiedName !== "string" || !qualifiedName.startsWith(prefix))
-    throw new Error(
-      "Column's qualified name does not identify its storage request",
-    );
+    throw new Error("Column's qualified name does not identify its storage request");
   const requestId = qualifiedName.slice(prefix.length);
   expect(requestId).not.toBe("");
   expect(
-    rows(artifacts.memory.intervals).map(
-      (interval) => profileRecord(interval.origin).identity,
-    ),
+    rows(artifacts.memory.intervals).map((interval) => profileRecord(interval.origin).identity),
     "no allocated memory interval for column's source storage request",
   ).not.toContain(requestId);
 }
 
 for (const boundsChecks of [false, true]) {
-  for (const optimization of ["size", "speed"] as const) {
+  for (const optimization of ["balanced", "size", "speed"] as const) {
     test(`${optimization}, bounds checks ${boundsChecks}: column stays in Y across touch`, async () => {
       const artifacts = await buildWitness(optimization, boundsChecks);
       const ranges = rows(artifacts.debug.ranges);
@@ -288,13 +247,6 @@ for (const boundsChecks of [false, true]) {
       expectColumnDebug(artifacts, ranges, window);
     });
   }
-
-  test(`balanced, bounds checks ${boundsChecks}: retains direct column storage without a proved timing win`, async () => {
-    const artifacts = await buildWitness("balanced", boundsChecks);
-    const reference = await buildWitness("none", boundsChecks);
-    expect(artifacts.prg).toEqual(reference.prg);
-    expect(createHash("sha256").update(artifacts.prg).digest("hex")).toBe(NONE_SHA256);
-  });
 
   test(`none, bounds checks ${boundsChecks}: preserves the canonical PRG`, async () => {
     const { prg } = await buildWitness("none", boundsChecks);

@@ -179,16 +179,26 @@ describe.each(sourceLibraryProfiles)("repeated source read on %s", (profile) => 
     ["a shared operand and shift count", shiftedOperand, {}],
     ["bounds checks enabled", twoPlainReads, { boundsCheck: true }],
   ] as const)(
-    "should keep the canonical source read sequence in balanced mode for %s",
+    "should select a no-regression source read sequence in balanced mode for %s",
     async (_case, source, options) => {
       const [canonical, balanced] = await Promise.all([
         build(source, profile, "none", options),
         build(source, profile, "balanced", options),
       ]);
       expect(reads(canonical, SEED)).toBe(2);
-      expect(reads(balanced, SEED)).toBe(2);
-      const end = canonical.lastIndexOf(`lda ${SEED}`) + 1;
-      expect(balanced.slice(0, end)).toEqual(canonical.slice(0, end));
+      if (source === shiftedOperand) {
+        // This shift's register/storage tradeoff still requires the direct form.
+        expect(reads(balanced, SEED)).toBe(2);
+        const end = canonical.lastIndexOf(`lda ${SEED}`) + 1;
+        expect(balanced.slice(0, end)).toEqual(canonical.slice(0, end));
+        return;
+      }
+      expect(reads(balanced, SEED)).toBe(1);
+      const prefix =
+        source === maskedSecondRead
+          ? [`lda ${SEED}`, "sta b65_Game_value_", "and #$07", "sta b65_Game_masked_"]
+          : [`lda ${SEED}`, "sta b65_Game_first_", "sta b65_Game_second_"];
+      expect(balanced.slice(0, prefix.length)).toEqual(prefix);
     },
     120_000,
   );

@@ -1,17 +1,16 @@
 /**
- * Size mode can continue from the entry function into its sole void leaf.
+ * Optimized modes can continue from the entry function into its sole void leaf.
  *
  * The program entry has no caller to return to: its continuation is the
  * startup restoration. When the entry function ends by calling a void function
- * that nothing else calls, size mode may drop both the call and the
+ * that nothing else calls, an optimized mode may drop both the call and the
  * entry function's own jump to the restoration. Control then continues into the
  * function and leaves it into the restoration. Every exit of that function must
  * reach the restoration, never a return that would skip it.
  *
  * A function called more than once must return after each call, so its calls
- * stay ordinary. The leaf's stores are unchanged either way. Balanced mode
- * and the unoptimized reference keep the ordinary call followed by the jump
- * to the restoration.
+ * stay ordinary. The leaf's stores are unchanged either way. The unoptimized
+ * reference keeps the ordinary call followed by the jump to the restoration.
  *
  * These checks read the published assembly and labels. That the restoration
  * actually runs, and leaves the stack balanced, is left to emulator execution.
@@ -74,22 +73,6 @@ describe("the entry function continues into its sole void leaf", () => {
       const main = linkedRoutine(artifacts, "main");
       const work = linkedRoutine(artifacts, "work");
       const restoration = labelAddress(main, restore);
-
-      if (mode === "balanced") {
-        const canonicalMain = linkedRoutine(reference, "main");
-        const canonicalWork = linkedRoutine(reference, "work");
-        expect(calls(main, work.entry), shown(main)).toHaveLength(1);
-        expect(
-          main.decoded.map(({ instruction }) => instruction.mnemonic),
-          shown(main),
-        ).toEqual(canonicalMain.decoded.map(({ instruction }) => instruction.mnemonic));
-        expect(
-          exits(work).map((exit) => exit.kind),
-          shown(work),
-        ).toEqual(exits(canonicalWork).map((exit) => exit.kind));
-        expectContinuation(main, restoration, []);
-        return;
-      }
 
       expect(
         calls(main, work.entry).map(({ instruction }) => instruction.text),
