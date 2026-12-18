@@ -6,6 +6,7 @@ import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildProject } from "@blend65/compiler";
 import type { BuildOptions, BuildResult, BuildSuccess } from "@blend65/compiler";
+import { observeCompilerCall } from "./m1/vice-gate-compiler-capture.js";
 
 /** Bump when the cache layout or the helper's invalidation inputs change. */
 const CACHE_VERSION = "v2";
@@ -140,6 +141,11 @@ async function storeGeneration(
  * compiler change invalidates them. Only successful builds are cached.
  */
 export async function cachedBuildProject(options: BuildOptions): Promise<BuildResult> {
+  return observeCompilerCall("helper:cachedBuildProject", () => cachedBuildProjectImpl(options));
+}
+
+/** Reuse the exact completed generation; the public wrapper also observes cache hits. */
+async function cachedBuildProjectImpl(options: BuildOptions): Promise<BuildResult> {
   if (options.project === undefined) return buildProject(options);
   const project = options.project;
   const key = createHash("sha256")

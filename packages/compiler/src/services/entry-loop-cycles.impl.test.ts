@@ -22,7 +22,7 @@ describe("bounded final loop-control evaluation", () => {
   );
 
   it.each(["absolute-x", "absolute-y", "indirect-indexed-y"] as const)(
-    "should reject a preheader %s write whose footprint may change code",
+    "should reject a bounded or unclassified preheader %s write",
     (mode) => {
       const f = fixture(254, 257);
       const header = f.program.functions
@@ -397,29 +397,32 @@ describe("bounded final loop-control evaluation", () => {
   it.each([
     ["high-byte alias", "sta", "absolute", 1],
     ["indexed wrap", "sta", "absolute-x", -254],
-    ["indirect alias", "sta", "indirect-indexed-y", -1],
+    ["unclassified indirect store", "sta", "indirect-indexed-y", -1],
     ["read-modify-write alias", "inc", "absolute", 1],
     ["processor-port write", "sta", "absolute", -2],
-  ] as const)("should reject %s but admit a disjoint direct store", (_, opcode, mode, delta) => {
-    const f = fixture(254, 257);
-    const header = f.program.functions
-      .flatMap((fn) => fn.blocks)
-      .find((b) => b.label === f.region.header)!;
-    const operand = header.instructions[0]!.operand;
-    if (operand?.kind !== "absolute") throw new Error("Expected a direct counter");
-    const body = (value: number, selectedMode: string = mode, selectedOpcode: string = opcode) =>
-      changeBlock(f.program, f.region.body, (b) => ({
-        ...b,
-        instructions: [
-          machineInstruction(f.cpu, selectedOpcode, selectedMode, { kind: "absolute", value }),
-        ],
-      }));
-    expect(
-      f.evaluate(body(delta === -1 ? 0x20 : delta === -2 ? 1 : (operand.value + delta) & 65535))
-        .result,
-    ).toBeNull();
-    expect(f.evaluate(body(0xc100, "absolute", "sta")).result).not.toBeNull();
-  });
+  ] as const)(
+    "should apply %s interference and admit a disjoint direct store",
+    (_, opcode, mode, delta) => {
+      const f = fixture(254, 257);
+      const header = f.program.functions
+        .flatMap((fn) => fn.blocks)
+        .find((b) => b.label === f.region.header)!;
+      const operand = header.instructions[0]!.operand;
+      if (operand?.kind !== "absolute") throw new Error("Expected a direct counter");
+      const body = (value: number, selectedMode: string = mode, selectedOpcode: string = opcode) =>
+        changeBlock(f.program, f.region.body, (b) => ({
+          ...b,
+          instructions: [
+            machineInstruction(f.cpu, selectedOpcode, selectedMode, { kind: "absolute", value }),
+          ],
+        }));
+      const result = f.evaluate(
+        body(delta === -1 ? 0x20 : delta === -2 ? 1 : (operand.value + delta) & 65535),
+      ).result;
+      expect(result).toBeNull();
+      expect(f.evaluate(body(0xc100, "absolute", "sta")).result).not.toBeNull();
+    },
+  );
 
   it.each(["header", "body"] as const)(
     "should reject a body store into a %s code operand",

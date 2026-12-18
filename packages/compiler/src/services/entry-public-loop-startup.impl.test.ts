@@ -53,7 +53,9 @@ it.each(["none", "size"] as const)(
     const guarded = guardedLoopWrites(program, blocks, charge);
     expect(guarded?.writes.size).toBe(2);
     expect(loopMemoryMapping(program, new Set(), charge, guarded?.writes)).toBe(6);
-    expect(closedLoopInterrupts(input.checked.program, program, charge)).toBe(true);
+    expect(closedLoopInterrupts(input.checked.program, program, charge, guarded?.writes)).toBe(
+      true,
+    );
     expect(program.startup.blocks.length).toBeGreaterThan(0);
     expect(deriveEntryPathCycles(program).kind).toBe("exact");
     expect(remaining).toBeGreaterThan(0);

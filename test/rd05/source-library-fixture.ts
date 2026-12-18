@@ -6,6 +6,8 @@ import { cachedBuildProject } from "../build-cache.js";
 import { expect } from "vitest";
 import type { ViceMonitor } from "../m1/vice-monitor.js";
 import { startVice, stopVice } from "../m1/vice-runtime.js";
+import { reportLibraryJourney } from "../m1/vice-fingerprint-journey.js";
+import { observeCompilerCall } from "../m1/vice-gate-compiler-capture.js";
 import {
   profileRecord,
   profileRecords,
@@ -33,20 +35,22 @@ export async function withLibraryBuild<T>(
   inspect: (artifacts: LibraryArtifacts, built: BuildSuccess) => Promise<T>,
   extraSources: Readonly<Record<string, string>> = {},
 ): Promise<T> {
-  return withProfileProject(source, profile, async (project, root) => {
-    await writeFile(join(root, "src/library.blend"), library);
-    for (const [filename, content] of Object.entries(extraSources))
-      await writeFile(join(root, "src", filename), content);
-    const checked = await checkProject({ project });
-    expect(checked.kind, JSON.stringify(checked.diagnostics)).toBe("success");
-    if (checked.kind !== "success") throw new Error("Expected legal source-library input");
-    const built = await cachedBuildProject({ project, optimization: "none" });
-    expect(built.kind, JSON.stringify(built.diagnostics)).toBe("success");
-    if (built.kind !== "success") throw new Error("Expected a complete source-library build");
-    const artifacts = await readProfileArtifacts(built);
-    expect(artifacts.memory).toMatchObject({ profileId: profile, acmeReconciled: true });
-    return inspect(artifacts, built);
-  });
+  return observeCompilerCall("helper:withLibraryBuild", () =>
+    withProfileProject(source, profile, async (project, root) => {
+      await writeFile(join(root, "src/library.blend"), library);
+      for (const [filename, content] of Object.entries(extraSources))
+        await writeFile(join(root, "src", filename), content);
+      const checked = await checkProject({ project });
+      expect(checked.kind, JSON.stringify(checked.diagnostics)).toBe("success");
+      if (checked.kind !== "success") throw new Error("Expected legal source-library input");
+      const built = await cachedBuildProject({ project, optimization: "none" });
+      expect(built.kind, JSON.stringify(built.diagnostics)).toBe("success");
+      if (built.kind !== "success") throw new Error("Expected a complete source-library build");
+      const artifacts = await readProfileArtifacts(built);
+      expect(artifacts.memory).toMatchObject({ profileId: profile, acmeReconciled: true });
+      return inspect(artifacts, built);
+    }),
+  );
 }
 
 /** Resolve an emitted function through public debug variants and assembled labels. */
@@ -117,31 +121,39 @@ export async function withLibraryVice(
   inspect: (monitor: ViceMonitor, stopAt: (address: number) => Promise<void>) => Promise<void>,
   joysticks: readonly [boolean, boolean] = [false, false],
 ): Promise<void> {
-  const runtime = await startVice(
+  return reportLibraryJourney(
     join(built.generation.directory, built.generation.primaryArtifact),
-    100_000_000,
+    artifacts,
     profile,
-    joysticks[0],
-    joysticks[1],
+    joysticks,
+    async (observe) => {
+      const runtime = await startVice(
+        join(built.generation.directory, built.generation.primaryArtifact),
+        100_000_000,
+        profile,
+        joysticks[0],
+        joysticks[1],
+      );
+      if ("kind" in runtime) throw new Error(`VICE observation is Unknown: ${runtime.reason}`);
+      const monitor = observe(runtime);
+      const stopAt = async (address: number) => {
+        const checkpoint = await monitor.setExecuteCheckpoint(address);
+        try {
+          const stopped = monitor.waitForStop(20_000);
+          await monitor.resume();
+          expect(await stopped).toBe(address);
+        } finally {
+          await monitor.deleteCheckpoint(checkpoint);
+        }
+      };
+      try {
+        await stopAt(libraryStartup(artifacts, "startup.entry"));
+        await inspect(monitor, stopAt);
+      } finally {
+        await stopVice(runtime);
+      }
+    },
   );
-  if ("kind" in runtime) throw new Error(`VICE observation is Unknown: ${runtime.reason}`);
-  const monitor = runtime.monitor;
-  const stopAt = async (address: number) => {
-    const checkpoint = await monitor.setExecuteCheckpoint(address);
-    try {
-      const stopped = monitor.waitForStop(20_000);
-      await monitor.resume();
-      expect(await stopped).toBe(address);
-    } finally {
-      await monitor.deleteCheckpoint(checkpoint);
-    }
-  };
-  try {
-    await stopAt(libraryStartup(artifacts, "startup.entry"));
-    await inspect(monitor, stopAt);
-  } finally {
-    await stopVice(runtime);
-  }
 }
 
 /** Locate module storage through source provenance and its complete published symbol identity. */

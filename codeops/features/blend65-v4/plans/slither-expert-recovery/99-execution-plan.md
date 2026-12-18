@@ -2,7 +2,7 @@
 
 > **CodeOps Artifact Schema**: 1
 > **Feature**: blend65-v4 · **Created**: 2026-12-15 01:19
-> **Progress**: 13/49 tasks (27%)
+> **Progress**: 13/52 tasks (25%)
 > **Reasoning**: high — selection, storage and proof changes touch every optimized program.
 
 ## Overview
@@ -40,9 +40,13 @@ Seven phases in the AR-2 order. Each task cites its design (`03-xx`) and its ST-
   - [x] 1.4b.1 Full-range loop facts for cycle accounting: `byte` and `word` counters, constant start and bound, constant step `k`, trips `ceil((bound - start) / k)`, no counter wrap (`start + trips * k <= max`); a separate query so existing fact consumers are unchanged; attached to every build including `none` (witness ST-4b).
   - [x] 1.4b.2 Exact pricing of the emitted test and update shapes, including the `INC lo; BNE; INC hi` carry (design: independent challenge, then ST-4b).
   - [x] 1.4b.3 A `SED` closed by `CLD` before any branch, call or loop disables only what it can reach, not every loop in the program (witness: a BCD counter beside a priced loop).
-  - [ ] 1.4b.4 A program whose `main` ends in a call to a routine that provably never returns is measured on steady-state regions, like a `while (true)` in `main` (witness: game loop inside a called routine).
-  - [ ] 1.4b.5 (placed-object word pointers done with 1.4b.2; parameter/borrowed pointers remain) Stores through a pointer formed from a parameter or placed object inside a counted loop are proved disjoint from the counter by an existing object proof (witness: borrowed-buffer fill).
+  - [x] 1.4b.4 A program whose `main` ends in a call to a routine that provably never returns is measured on steady-state regions, like a `while (true)` in `main` (witness: game loop inside a called routine).
+  - [x] 1.4b.5 (placed-object word pointers done with 1.4b.2; parameter/borrowed pointers remain) Stores through a pointer formed from a parameter or placed object inside a counted loop are proved disjoint from the counter by an existing object proof (witness: borrowed-buffer fill).
 - [x] 1.4c Apply the amended `balanced` rule (AR-23, RD-08 R8.7): only candidates with no regression against `none` compete. Spec witness first (a program whose no-regression winner loses one resource to a candidate that regresses against `none`); list every frozen oracle that encodes the old competitor set with exact old/new values for user approval before changing it.
+- [x] 1.4d Emulator result reuse, step 1 (user, 2026-12-17, after design challenge): a report-only fingerprint of each emulator journey's inputs (artifacts and sidecars the test reads, test and helper code, external data, emulator/ROM/profile configuration, permitted environment), recorded without skipping anything; measure over the next full run how many journeys had identical inputs and how much emulator time that represents. Real reuse is a separate later decision (it would need a policy exception for development gates; the release gate always runs live). Batching rule: one full gate per group of related units, directed and affected checks in between.
+- [x] 1.4e Changed-files-only emulator gate for development commits (user, 2026-12-18): a build-only pass fingerprints every VICE journey without starting the emulator; a file runs unless every journey of its last recorded full pass is rebuilt identical; the report separates freshly executed from relied-on passes. Releases (`test:full`) always run every file. Gates also fail fast (emulator only after a clean host tier) and executors run the whole package suite before every handoff. Record the policy exception in `AGENTS.md` after review.
+- [ ] 1.4f Fast emulator tier without skipping tests (user, 2026-12-18). Measured on the last full run: 53 of 91 minutes were spent inside the emulator at real-time speed, because the harness passes `+warp` (fast-forward off), and most of the rest was serial compilation. Pilot `-warp` for automated runs (emulated cycles unchanged; check display capture and wall-clock timeouts), then parallel file workers with a cross-process one-emulator lock. Adopt only with identical pass results and measured before/after times on the same files. Releases still run every file.
+- [ ] 1.4g Compiler build speed (#261): profile the slowest builds (Ledge Room ~34 s; selection tests 100–240 s per file in the host tier) and remove the dominant cost without changing any selected output. Byte-identical artifacts across the corpus are the oracle.
 - [ ] 1.7 Reviews (correctness, machine-code, SFA, target-platform), full gate, Slither + Boing Ball, commit.
 
 ## Phase 2: Storage sharing
@@ -61,6 +65,7 @@ Seven phases in the AR-2 order. Each task cites its design (`03-xx`) and its ST-
 - [ ] 3.4 Rotated loop layout (03-03 §3).
 - [ ] 3.4b Skip stores of a value memory provably already holds (for example zero high bytes into a buffer the program cleared), with MMIO, interrupt-visible and aliasing exclusions. Card `codeops/techniques/stores-of-held-values.md`; spec witness first.
 - [ ] 3.4c Hoist and sink code shared by every branch arm into the branch block or one shared exit (card `codeops/techniques/branch-common-code.md`); spec witness first.
+- [ ] 3.4d Fold constant branch conditions (`do…while (false)` emits `LDA #0; BNE`, issue #264): no test or branch for a compile-time-constant condition, keeping side-effecting and MMIO operand reads; spec witness first.
 - [ ] 3.5 Reviews, affected gate with serial VICE, Slither + Boing Ball, commit (commits the two value oracles).
 
 ## Phase 4: Structs and loops
@@ -494,6 +499,17 @@ file; root host GREEN except the expected RED oracles (value oracles, ST-4d) and
 tests that time out only under tier load and pass alone (14/14; #261). Some newly selected `balanced`
 programs have no dedicated emulator witness yet (their VICE twins exercise `size`). Slither stays
 unknown until 1.4b.4/1.4b.5.
+
+## 1.4b.4 / 1.4b.5 witnesses (2026-12-17)
+
+ST-4d (called steady state) frozen RED earlier (see 1.4b witnesses). ST-4f authored by an
+implementation-blind spec author from row ST-4f only, independently reviewed (RV-001 closed: any known
+bound accepted, both endpoints equal to the measurement in VICE) and frozen:
+`test/rd08/borrowed-fill-cycles.spec.test.ts` (`5e1c58840c18de8c…`) and
+`test/rd08/borrowed-fill-cycles-vice.spec.test.ts` (`04736e3ac57f6cd8…`).
+Pre-implementation RED on `99cad7b5` plus the uncommitted 1.4b.4 work: host 4 RED (bound unknown in
+all modes) / 4 GREEN controls; serial VICE 4 RED / 9 GREEN (calibration 329,217 exact; arrays, guards,
+stack, controls); measured none/balanced 241,143, size 237,155, speed 237,183 clocks.
 
 ## 1.7 phase exit (2026-12-16, in progress)
 

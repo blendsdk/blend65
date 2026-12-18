@@ -49,3 +49,33 @@ export function placedEdges(
     { target: other, clocks: long ? 5 : 2 },
   ];
 }
+
+/**
+ * Follow only physically proved, instruction-empty, zero-clock aliases.
+ *
+ * Layout may redirect incoming edges past these labels. Their destination is
+ * the same cycle boundary, but an instruction, a JMP or an unproved fallthrough
+ * is not free. Missing targets and cyclic alias chains have no proved endpoint.
+ *
+ * @param start Source-mapped label, possibly absent from an incomplete mapping.
+ * @param blocks Actual placed blocks, including retained empty aliases.
+ * @returns The first non-alias label, or undefined when resolution is unproved.
+ * @example const boundary = zeroClockEndpoint(sourceAnchor, blocks);
+ */
+export function zeroClockEndpoint(
+  start: string | undefined,
+  blocks: ReadonlyMap<string, MachineBlock>,
+): string | undefined {
+  const visited = new Set<string>();
+  let label = start;
+  while (label !== undefined && !visited.has(label)) {
+    visited.add(label);
+    const block = blocks.get(label);
+    if (!block) return undefined;
+    if (block.instructions.length !== 0 || block.terminator.kind !== "fallthrough") return label;
+    const edges = placedEdges(block, blocks);
+    if (edges?.length !== 1 || edges[0]!.clocks !== 0) return undefined;
+    label = edges[0]!.target;
+  }
+  return undefined;
+}

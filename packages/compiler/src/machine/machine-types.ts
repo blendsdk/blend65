@@ -9,6 +9,7 @@ import type {
   StorageProfile,
   StorageRequest,
   StorageInventory,
+  StorageClosureCertificate,
 } from "../storage/storage-types.js";
 import type { TargetProfile } from "../target/profile.js";
 import type { CpuFlag, CpuRegister, CpuFacts } from "../target/nmos6510.js";
@@ -866,10 +867,14 @@ export interface MachineProgram {
   readonly requiredStorage: readonly StorageRequest[];
   /** Source-derived steady-state regions when the program provably never returns. */
   readonly cycleRegions?: import("../semantic/cycle-regions.js").CycleRegionCatalogue;
+  /** Checked roots and effects retained for cycle-proof interrupt closure, including branch-only builds. */
+  readonly cycleSource?: WholeProgram;
   /** Costing-only induction facts; these never authorize a lowering transformation. */
   readonly cycleLoops?: readonly FixedLoopFacts[];
   /** Final data-label addresses retained solely for physical cycle-proof envelopes. */
   readonly cycleData?: readonly (readonly [string, number])[];
+  /** Final layout's actual storage certificate, retained only for physical cycle proofs. */
+  readonly cycleStorage?: StorageClosureCertificate;
   /** Complete request set covered by the expected final certificate. */
   readonly certifiedStorage?: readonly StorageRequest[];
   /** Expected final inventory certificate identity for compiler-produced programs. */

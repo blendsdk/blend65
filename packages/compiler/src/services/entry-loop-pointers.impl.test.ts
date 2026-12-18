@@ -134,11 +134,11 @@ describe("placed-object full-word pointer noninterference", () => {
       ),
     ).toBe(false);
   });
-  it("should keep a parameter-array pointer unknown", () => {
+  it.each([8000, 1])("should price a parameter extent %i only with a proved envelope", (length) => {
     const f = effectFixture(
       `module Game;
-      place(at:$4000) let a:byte[8000];
-      function fill(buffer:byte[8000]):void {
+      place(at:$4000) let a:byte[${length}];
+      function fill(buffer:byte[${length}]):void {
         for(let i:word=0;i<8000;i+=1){buffer[i]=0;}
       }
       function main():void{fill(a);}
@@ -146,6 +146,8 @@ describe("placed-object full-word pointer noninterference", () => {
       "none",
       false,
     );
-    expect(deriveEntryPathCycles(f.reference.shared.layout.program)).toEqual({ kind: "unknown" });
+    const cycles = deriveEntryPathCycles(f.reference.shared.layout.program);
+    if (length === 8000) expect(cycles.kind).toBe("exact");
+    else expect(cycles).toEqual({ kind: "unknown" });
   });
 });

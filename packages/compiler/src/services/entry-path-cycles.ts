@@ -8,7 +8,10 @@ import type {
 import type { OptimizationCycleMeasurement } from "../machine/optimization-cost.js";
 import type { FixedLoopFacts } from "../semantic/fixed-loop-facts.js";
 import type { CycleRegionCatalogue } from "../semantic/cycle-regions.js";
-import { placedEdges } from "./entry-cycle-edges.js";
+import { placedEdges, zeroClockEndpoint } from "./entry-cycle-edges.js";
+import { constantBranchEdges } from "./entry-constant-branch.js";
+import { steadyCallTransfer } from "./entry-steady-call.js";
+import { closedExecutionContext } from "./entry-execution-context.js";
 import { closedDecimal, loopBodyDisjoint } from "./entry-loop-memory.js";
 import { evaluateLoopControl } from "./entry-loop-cycles.js";
 import type { LoopControlCycles, LoopEvaluationBudget } from "./entry-loop-cycles.js";
@@ -221,23 +224,7 @@ function sourceLoop(
   const headers = new Set(labels(fact.header.id));
   // Layout can bypass empty fallthrough aliases. Resolve endpoints by their
   // actual zero-clock edges, never by similar label names or address alone.
-  const endpoint = (start: string | undefined) => {
-    let label = start;
-    const visited = new Set<string>();
-    while (label !== undefined && !visited.has(label)) {
-      visited.add(label);
-      const b = blocks.get(label);
-      if (
-        !b ||
-        b.instructions.length ||
-        b.terminator.kind !== "fallthrough" ||
-        !placedEdges(b, blocks)
-      )
-        break;
-      label = b.terminator.target;
-    }
-    return label;
-  };
+  const endpoint = (start: string | undefined) => zeroClockEndpoint(start, blocks);
   // Narrowed loops look up the actual branch edge, then walk its tail after
   // counting. Keep that physical label even when its zero-byte alias continues
   // into restoration; only the evaluated control fragments use resolved exits.
@@ -481,14 +468,17 @@ class EntryPathAnalysis {
   ): readonly [OptimizationCycleMeasurement, OptimizationCycleMeasurement] {
     const unknown = Object.freeze({ kind: "unknown" as const });
     const entry = this.program.startup.blocks[0];
-    const block = this.blocks.get(anchor);
+    const boundary = zeroClockEndpoint(anchor, this.blocks);
+    const block = boundary === undefined ? undefined : this.blocks.get(boundary);
     if (
       this.invalid ||
       !entry ||
       !block ||
-      block.label !== anchor ||
+      block.label !== boundary ||
       this.roots.has(anchor) ||
-      this.loops.has(anchor)
+      this.roots.has(block.label) ||
+      this.loops.has(anchor) ||
+      this.loops.has(block.label)
     )
       return [unknown, unknown];
     // Function entries are also reached through their function id.
@@ -497,13 +487,14 @@ class EntryPathAnalysis {
       ...[...this.blocks.values()].map(({ label }) => label),
     ]);
     labels.delete(anchor);
+    labels.delete(block.label);
     const steady: Loop = {
       seed: "",
       header: anchor,
-      headers: new Set([anchor]),
-      body: anchor,
+      headers: new Set([anchor, block.label]),
+      body: block.label,
       exit: "",
-      update: new Set([...labels, anchor]),
+      update: new Set([...labels, anchor, block.label]),
       members: labels,
       breaks: new Set(),
       returns: new Set(),
@@ -603,6 +594,7 @@ class EntryPathAnalysis {
       if (["brk", "rti", "jmp", "rts"].includes(i.opcode)) return null;
       total = add(total, checked(i.cost.minCycles, i.cost.maxCycles));
       if (i.opcode === "jsr") {
+        if (!closedExecutionContext(this.program)?.stackSafe) return null;
         if (i.operand?.kind !== "label" || i.operand.offset || !this.entries.has(i.operand.label))
           return null;
         const cost = this.walk(i.operand.label, undefined, depth + 1)?.returned;
@@ -626,7 +618,11 @@ class EntryPathAnalysis {
         const returned = this.walk(target, undefined, depth + 1)?.returned;
         return returned ? { returned } : null;
       }
-      if (target === loop.header) return loop.update.has(from) ? { repeat: zero } : null;
+      if (
+        target === loop.header ||
+        (loop.header === this.program.cycleRegions?.anchor && loop.headers.has(target))
+      )
+        return loop.update.has(from) ? { repeat: zero } : null;
       if (target === loop.exit) return loop.breaks.has(from) ? { leave: zero } : null;
       if (!loop.members.has(target)) return null;
     }
@@ -635,11 +631,17 @@ class EntryPathAnalysis {
 
   /** Add each transfer to its own continuation before joining alternatives. */
   private walkBlock(block: MachineBlock, loop: Loop | undefined, depth: number): Paths | null {
-    const edges = placedEdges(block, this.blocks);
-    if (!edges) return null;
-    const cost = this.instructions(block, depth);
+    const call =
+      loop && loop.header === this.program.cycleRegions?.anchor
+        ? steadyCallTransfer(block, this.entries)
+        : null;
+    const placed = call ? [call.edge] : placedEdges(block, this.blocks);
+    if (!placed) return null;
+    const edges = constantBranchEdges(block, placed, this.program);
+    const cost = this.instructions(call?.prefix ?? block, depth);
     if (!cost) return null;
     if (!edges.length) {
+      if (!closedExecutionContext(this.program)?.stackSafe) return null;
       if (loop && !loop.returns.has(block.label)) return null;
       return { returned: add(cost, exact(6)) };
     }

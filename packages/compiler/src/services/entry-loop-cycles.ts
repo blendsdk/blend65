@@ -2,12 +2,7 @@ import type { MachineBlock, MachineInstruction, MachineProgram } from "../machin
 import type { FixedLoopFacts } from "../semantic/fixed-loop-facts.js";
 import { placedEdges } from "./entry-cycle-edges.js";
 import { loopBodyDisjoint, placedWriteDisjoint } from "./entry-loop-memory.js";
-import {
-  closedLoopInterrupts,
-  loopMemoryMapping,
-  loopCodeVisible,
-  LOOP_INTERRUPT_VECTORS,
-} from "./entry-loop-environment.js";
+import { loopCodeVisible, LOOP_INTERRUPT_VECTORS } from "./entry-loop-environment.js";
 import {
   controlBranch,
   directByte,
@@ -17,8 +12,9 @@ import {
   preheaderState,
 } from "./entry-loop-state.js";
 import type { LoopMachineState } from "./entry-loop-state.js";
-import { guardedLoopWrites } from "./entry-loop-write-proofs.js";
+import { closedExecutionContext } from "./entry-execution-context.js";
 import type { LoopWriteRange } from "./entry-loop-memory.js";
+import { cycleWritePreservesByte } from "./entry-write-address.js";
 
 /** Physical fragments of one source test and update, distinct from its omitted body. */
 export interface LoopControlRegion {
@@ -221,7 +217,19 @@ function loopCode(
       return null;
     const length =
       block.instructions.reduce((n, i) => n + i.cost.bytes, 0) +
-      ("cost" in block.terminator ? block.terminator.cost.bytes : 0);
+      (block.terminator.kind === "return"
+        ? 1
+        : "cost" in block.terminator
+          ? block.terminator.cost.bytes
+          : 0);
+    if (
+      !Number.isSafeInteger(block.origin) ||
+      block.origin < 0 ||
+      !Number.isSafeInteger(length) ||
+      length < 0 ||
+      block.origin + length > 65536
+    )
+      return null;
     code.push({ start: block.origin, length });
   }
   return code;
@@ -230,7 +238,7 @@ function loopCode(
 /**
  * Authenticate seed bytes, then evaluate the final test and update at every
  * source counter value. This is intentionally not an emulator: unsupported
- * operations, borrowed pointers, unknown consumed state and exhausted work all
+ * operations, unproved pointers, unknown consumed state and exhausted work all
  * yield no proof. After an omitted body only counter bytes and the proved
  * binary-mode contract survive; temporary bytes and A/X/Y/C/Z/N/V do not.
  *
@@ -245,29 +253,31 @@ export function evaluateLoopControl(
   binary: boolean,
   budget: LoopEvaluationBudget,
 ): LoopControlCycles | null {
-  if (
-    !binary ||
-    fact.initial.kind !== "constant" ||
-    !closedLoopInterrupts(fact.program, program, (amount) => spend(budget, amount))
-  )
-    return null;
-  const guarded = guardedLoopWrites(program, blocks, (amount) => spend(budget, amount));
+  if (!binary || fact.initial.kind !== "constant") return null;
+  const context = closedExecutionContext(program, (amount) => spend(budget, amount), fact.program);
+  if (!context?.interruptsClosed) return null;
+  const guarded = context.guarded;
   const localCode = loopCode([...region.headers, ...region.members], blocks, budget);
   const initializerCode = loopCode([region.seed], blocks, budget);
-  if (!guarded || !localCode || !initializerCode) return null;
+  const encodedCode = context.code;
+  if (!guarded || !localCode || !initializerCode || !encodedCode) return null;
   // Calls may enter the initializer, but neither an earlier instruction nor a
   // body store may change the initializer or its transfer into the loop.
   const forbiddenEntries = [...localCode, ...guarded.code];
-  const code = [...forbiddenEntries, ...initializerCode];
-  if (!closedEntries(region, blocks, program, budget, code, forbiddenEntries, guarded.writes))
+  const code = [...forbiddenEntries, ...initializerCode, ...guarded.setupCode];
+  // A writer outside the loop can itself be patched into a loop-code writer.
+  // Close over all encoded bytes, while keeping entry and fetch-visibility
+  // requirements limited to the actual loop and its setup dependencies.
+  const immutableCode = [...code, ...encodedCode];
+  if (
+    !closedEntries(region, blocks, program, budget, immutableCode, forbiddenEntries, guarded.writes)
+  )
     return null;
   const body = new Set([...region.members].filter((label) => !region.update.has(label)));
-  const mapping = loopMemoryMapping(
-    program,
-    body,
-    (amount) => spend(budget, amount),
-    guarded.writes,
+  const owner = program.functions.find((fn) =>
+    fn.blocks.some((block) => block.label === region.header),
   );
+  const mapping = context.mapping;
   if (code.some(({ start, length }) => !loopCodeVisible(start, length, mapping))) return null;
   const seed = blocks.get(region.seed);
   if (!seed || [...region.headers, ...region.update].some((label) => !blocks.has(label)))
@@ -293,7 +303,9 @@ export function evaluateLoopControl(
   )
     return null;
   if (!spend(budget, seed.instructions.length)) return null;
-  const seeded = preheaderState(seed.instructions, mapping);
+  const seeded = preheaderState(seed.instructions, mapping, (i, byte) =>
+    cycleWritePreservesByte(program, i, byte),
+  );
   const addresses = new Set<number>();
   for (const label of region.headers)
     for (const i of blocks.get(label)!.instructions) {
@@ -305,7 +317,7 @@ export function evaluateLoopControl(
     }
   const bodyWork =
     [...body].reduce((total, label) => total + (blocks.get(label)?.instructions.length ?? 1), 0) *
-    Math.max(1, code.length + LOOP_INTERRUPT_VECTORS.length);
+    Math.max(1, immutableCode.length + LOOP_INTERRUPT_VECTORS.length);
   for (const low of addresses) {
     if (!spend(budget, bodyWork)) return null;
     if (
@@ -320,9 +332,10 @@ export function evaluateLoopControl(
         low,
         width,
         fact.bound,
-        [...code, ...LOOP_INTERRUPT_VECTORS],
+        [...immutableCode, ...LOOP_INTERRUPT_VECTORS],
         undefined,
         mapping,
+        owner === undefined ? undefined : guarded.borrows.get(owner.id),
       )
     )
       continue;

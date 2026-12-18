@@ -1043,6 +1043,7 @@ export function layoutC64Program(input: C64LayoutInput): C64LayoutResult {
     }),
     program: Object.freeze({
       ...compacted,
+      cycleStorage: input.certificate,
       cycleData: Object.freeze(
         finalIntervals
           .filter((interval) => compacted.data.some((data) => data.id === interval.id))

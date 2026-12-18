@@ -5,6 +5,7 @@ import type { LoopControlRegion } from "../src/services/entry-loop-cycles.js";
 
 /**
  * Lower and place a real loop, without a public build or assembler invocation.
+ * @param body Statements emitted in the loop, including their authentic raw-write associations.
  * @example const result = placedLoopFixture(254, 257).evaluate().result;
  */
 export function placedLoopFixture(
@@ -13,11 +14,12 @@ export function placedLoopFixture(
   step = 1,
   mode: "none" | "size" = "none",
   type: "byte" | "word" = "word",
+  body = "poke($C100, 7);",
 ) {
   const input = effectFixture(
     `module Game;
 function main(): void {
-  for(let i: ${type} = ${start}; i < ${bound}; i += ${step}) { poke($C100, 7); }
+  for(let i: ${type} = ${start}; i < ${bound}; i += ${step}) { ${body} }
 }`,
     mode,
     false,

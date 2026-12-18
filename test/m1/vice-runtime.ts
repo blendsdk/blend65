@@ -5,6 +5,16 @@ import { constants } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type { TypedProgram } from "@blend65/compiler/frontend";
 import { openViceMonitor, type ViceMonitor } from "./vice-monitor.js";
+import {
+  finishDirectVice,
+  journeyEnvironment,
+  observeDirectVice,
+} from "./vice-fingerprint-session.js";
+import type { RuntimeEnvironment } from "./vice-fingerprint-session.js";
+import { boundedReport } from "./vice-fingerprint-persistence.js";
+import { normalizeCapturedPath } from "./vice-fingerprint-path.js";
+import { isVicePreparation } from "./vice-gate-mode.js";
+import { newJourneyRecord, publishJourney } from "./vice-fingerprint-session.js";
 
 /** Reuse the compiler's closed profile identity through its existing public frontend type. */
 type C64KernalProfileId = NonNullable<TypedProgram["profile"]>["id"];
@@ -54,6 +64,8 @@ export interface StartedVice {
   readonly monitor: ViceMonitor;
   /** Exact executable and ROM identity. */
   readonly identity: ViceRuntimeIdentity;
+  /** Digest of the actual inherited launch environment; never raw environment values. */
+  readonly environment: RuntimeEnvironment;
 }
 
 /** Installed M1 device tracepoints keyed by their VICE checkpoint identities. */
@@ -313,6 +325,10 @@ export async function startVice(
   enableJoystick1?: boolean,
   enableJoystick2 = true,
 ): Promise<StartedVice | { readonly kind: "unknown"; readonly reason: string }> {
+  if (isVicePreparation()) {
+    publishJourney(newJourneyRecord("direct startVice launch"));
+    return { kind: "unknown", reason: "prepare-only direct launch is not fingerprinted" };
+  }
   if (!Number.isSafeInteger(maximumCycles) || maximumCycles <= 0) {
     throw new RangeError("VICE cycle bound must be a positive safe integer");
   }
@@ -339,11 +355,14 @@ export async function startVice(
     enableJoystick1,
     enableJoystick2,
   });
+  const capturedPath = await boundedReport(() => normalizeCapturedPath(process.env.PATH));
+  const environment = journeyEnvironment(process.env, undefined, capturedPath);
   const child = spawn(identity.executable, arguments_, {
     detached: true,
     stdio: "ignore",
     shell: false,
   });
+  observeDirectVice(child);
   await new Promise<void>((resolveSpawn, reject) => {
     child.once("spawn", resolveSpawn);
     child.once("error", reject);
@@ -365,7 +384,7 @@ export async function startVice(
         reason: `VICE ${version.join(".")} is not VICE 3.10`,
       });
     }
-    return Object.freeze({ child, monitor, identity });
+    return Object.freeze({ child, monitor, identity, environment });
   } catch (error) {
     try {
       await stopVice({ child, monitor });
@@ -381,6 +400,18 @@ export async function startVice(
 
 /** Close the monitor and terminate only its owned detached VICE process group. */
 export async function stopVice(input: {
+  readonly child: ChildProcess;
+  readonly monitor: ViceMonitor | undefined;
+}): Promise<void> {
+  try {
+    await stopViceProcess(input);
+  } finally {
+    finishDirectVice(input.child);
+  }
+}
+
+/** Keep shutdown behavior independent of best-effort report persistence. */
+async function stopViceProcess(input: {
   readonly child: ChildProcess;
   readonly monitor: ViceMonitor | undefined;
 }): Promise<void> {

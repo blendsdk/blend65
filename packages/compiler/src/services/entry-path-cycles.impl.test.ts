@@ -56,7 +56,13 @@ function placed(blocks: MachineBlock[], origin = 0x1000): MachineBlock[] {
 }
 
 function measure(startup: MachineFunction, functions: MachineFunction[] = []) {
-  return deriveEntryPathCycles({ startup, functions, data: [], requiredStorage: [] });
+  return deriveEntryPathCycles({
+    startup,
+    functions,
+    data: [],
+    requiredStorage: [],
+    cycleSource: fixture.input.program,
+  });
 }
 
 /** Keep real source identities and use one physical continuation per split piece. */
@@ -106,7 +112,7 @@ it("rejects contradictory placement, stale induction facts and an extra update",
   ).toEqual(unknown);
 });
 
-it("requires the actual decrement to supply the branch flag and preserve the counter", () => {
+it("requires decrement proof unless local flags already exclude the back edge", () => {
   const test = (body: MachineInstruction[]) =>
     measure({
       id: "start",
@@ -117,7 +123,13 @@ it("requires the actual decrement to supply the branch flag and preserve the cou
       ]),
     });
   expect(test([implied("dex"), nop])).toEqual({ kind: "exact", value: 21 });
-  expect(test([implied("dex"), immediate("lda", 0)])).toEqual(unknown);
+  const runtimeLoad = machineInstruction(cpu, "lda", "absolute", {
+    kind: "absolute",
+    value: 0xc300,
+  });
+  expect(test([implied("dex"), runtimeLoad])).toEqual(unknown);
+  // A known Z makes BNE impossible, so this path needs no countdown proof.
+  expect(test([implied("dex"), immediate("lda", 0)])).toEqual({ kind: "exact", value: 14 });
   expect(test([implied("dex"), implied("dex")])).toEqual(unknown);
   expect(test([immediate("ldx", 3), implied("dex")])).toEqual(unknown);
 });

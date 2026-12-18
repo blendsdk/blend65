@@ -175,10 +175,12 @@ export function controlBranch(opcode: string, state: LoopMachineState): boolean 
  * Recover constants at the preheader's end. Calls invalidate every carried
  * byte; only later stores can authenticate an initializer. Uninterpreted work
  * kills its outputs instead of inventing a value for an unrelated expression.
+ * @param preserves Optional cost-only private-byte exception; declared object values must still be forgotten.
  */
 export function preheaderState(
   instructions: readonly MachineInstruction[],
   mapping?: number,
+  preserves?: (instruction: MachineInstruction, byte: number) => boolean,
 ): LoopMachineState {
   let state: LoopMachineState = { d: 0, mapping, memory: new Map() };
   for (const i of instructions) {
@@ -197,8 +199,10 @@ export function preheaderState(
       ["sta", "stx", "sty", "inc", "dec", "asl", "lsr", "rol", "ror"].includes(i.opcode)
     ) {
       const address = directByte(i);
-      if (address === undefined) state.memory.clear();
-      else state.memory.delete(address);
+      if (address === undefined) {
+        for (const byte of state.memory.keys())
+          if (!preserves?.(i, byte)) state.memory.delete(byte);
+      } else state.memory.delete(address);
     }
   }
   return state;

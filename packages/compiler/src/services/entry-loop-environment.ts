@@ -1,13 +1,10 @@
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import type { MachineInstruction, MachineProgram } from "../machine/machine-types.js";
 import { asynchronousWritersPossible } from "../machine/fixed-loop-selection.js";
-import {
-  interruptWriteAddresses,
-  interruptWriteTouches,
-} from "../semantic/interrupt-address-facts.js";
 import type { WholeProgram } from "../semantic/whole-program.js";
 import { placedWriteDisjoint } from "./entry-loop-memory.js";
 import type { LoopWriteRange } from "./entry-loop-memory.js";
+import { cycleRawWriteAddress } from "./entry-write-address.js";
 
 /** Firmware and CPU vector bytes whose opaque replacement can introduce a writer. */
 export const LOOP_INTERRUPT_VECTORS = Object.freeze([
@@ -111,12 +108,15 @@ function portInstruction(i: MachineInstruction, state: PortState): void {
  * Omitted loop bodies receive their stronger placed-object/port proof separately.
  * Return restoration is excluded only when unreachable from the startup entry
  * without first leaving startup for the application.
+ * @param portDisjoint Optional instruction-identity proof used during address closure;
+ * the ordinary caller retains complete placed-object checking by default.
  */
 export function loopMemoryMapping(
   program: MachineProgram,
   body: ReadonlySet<string>,
   charge: (amount: number) => boolean,
   objectWrites?: ReadonlyMap<MachineInstruction, LoopWriteRange>,
+  portDisjoint = (i: MachineInstruction) => placedWriteDisjoint(i, 0, 2, program, objectWrites),
 ): number | undefined {
   const first = program.startup.blocks[0];
   if (!first) return undefined;
@@ -132,7 +132,7 @@ export function loopMemoryMapping(
     if (!charge(1)) return undefined;
     if (i.opcode === "jsr" && mapping(initial) === undefined) return undefined;
     if (
-      !placedWriteDisjoint(i, 0, 2, program, objectWrites) &&
+      !portDisjoint(i) &&
       !(
         i.operand?.kind === "absolute" &&
         i.operand.value <= 1 &&
@@ -200,7 +200,7 @@ export function loopMemoryMapping(
       };
       for (const i of block.instructions) {
         if (!charge(1)) return undefined;
-        const disjoint = placedWriteDisjoint(i, 0, 2, program, objectWrites);
+        const disjoint = portDisjoint(i);
         if (
           !disjoint &&
           !(
@@ -232,26 +232,20 @@ export function loopCodeVisible(start: number, length: number, pins: number | un
 
 /**
  * Reuse closed roots, effects and address ownership, rather than equating
- * "no generated route" with "no interrupt writer". Raw vector publication and
+ * "no generated route" with "no interrupt writer". Bounded vector publication and
  * calls with unproved external effects cannot authenticate a carried counter.
  */
 export function closedLoopInterrupts(
   source: WholeProgram,
   machine: MachineProgram,
   charge: (amount: number) => boolean,
+  objectWrites?: ReadonlyMap<MachineInstruction, LoopWriteRange>,
 ): boolean {
   if (asynchronousWritersPossible(source)) return false;
-  const vectors = new Set(
-    LOOP_INTERRUPT_VECTORS.flatMap(({ start, length }) =>
-      Array.from({ length }, (_, offset) => BigInt(start + offset)),
-    ),
-  );
   const semantic = source.semanticBeforeProjection ?? source.semantic;
-  const clobbers = { irq: new Set<string>(), nmi: new Set<string>() };
   const effects = new Map(
     source.effects.map((effect) => [bindingIdentityKey(effect.function), effect] as const),
   );
-  const main = source.roots.find((root) => root.kind === "main");
   const bodies = [
     ...semantic.functions.filter((fn) =>
       source.reachableFunctions.some((id) => bindingIdentityKey(id) === bindingIdentityKey(fn.id)),
@@ -267,28 +261,18 @@ export function closedLoopInterrupts(
       if (effects.get(bindingIdentityKey(fn.id))?.opaque !== false) return false;
       continue;
     }
-    const operations = fn.blocks.reduce((n, block) => n + block.operations.length, 0);
-    if (!fn.blocks.some((block) => block.operations.some((op) => op.kind === "memory-write")))
-      continue;
-    // At a join, each value can only lose its fact and each depth can become
-    // unknown once. Reserve that finite upper bound before the shared dataflow
-    // helper, which has no per-instruction budget interface.
-    if (!charge((1 + fn.blocks.length + operations) * (operations + semantic.globals.length + 3)))
-      return false;
-    const addresses = interruptWriteAddresses(
-      semantic,
-      fn.entry,
-      fn.blocks,
-      main?.kind === "main" && bindingIdentityKey(main.function) === bindingIdentityKey(fn.id),
-      clobbers,
-      machine.storageProfile,
-      source.indirectTargets,
-    );
     for (const block of fn.blocks)
       for (const op of block.operations) {
+        if (op.kind !== "memory-write") continue;
+        const address = cycleRawWriteAddress(machine, op);
+        if (address.kind === "unbounded") continue;
         if (
-          op.kind === "memory-write" &&
-          interruptWriteTouches(op, addresses.get(op), vectors, true)
+          address.kind === "unknown" ||
+          address.ranges.some((range) =>
+            LOOP_INTERRUPT_VECTORS.some(
+              ({ start, length }) => range.start < start + length && range.end >= start,
+            ),
+          )
         )
           return false;
       }
@@ -308,8 +292,7 @@ export function closedLoopInterrupts(
         // the body checker; an indirect write elsewhere cannot pass code closure.
         if (
           LOOP_INTERRUPT_VECTORS.some(
-            ({ start, length }) =>
-              !placedWriteDisjoint(i, start, length, machine) && i.mode !== "indirect-indexed-y",
+            ({ start, length }) => !placedWriteDisjoint(i, start, length, machine, objectWrites),
           )
         )
           return false;

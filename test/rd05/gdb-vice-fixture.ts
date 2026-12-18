@@ -1,4 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { isVicePreparation } from "../m1/vice-gate-mode.js";
+import { newJourneyRecord, publishJourney } from "../m1/vice-fingerprint-session.js";
 import { closeSync, openSync } from "node:fs";
 import { readFile, readlink, realpath, writeFile } from "node:fs/promises";
 import type { TypedProgram } from "@blend65/compiler/frontend";
@@ -226,6 +228,10 @@ export async function startGdbVice(
   enableJoysticks: boolean,
   maximumCycles = 100_000_000,
 ): Promise<StartedGdbVice> {
+  if (isVicePreparation()) {
+    publishJourney(newJourneyRecord("direct debugger launch"));
+    throw new Error("Prepare-only debugger launch is not fingerprinted");
+  }
   const identity = await viceRuntimeIdentity();
   if (identity === null) throw new Error("The pinned VICE 3.10 runtime is unavailable");
   await writeFile(paths.script, gdbCommandFile());

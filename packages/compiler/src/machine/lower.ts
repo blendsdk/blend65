@@ -1016,6 +1016,7 @@ function lowerMachineProgramBody(input: MachineLoweringInput): MachineLoweringRe
         startup: startup.startup,
         c64Startup,
         requiredStorage: Object.freeze([...requests]),
+        cycleSource: input.program,
         cycleLoops: deriveFixedLoopFacts(input.program, undefined, "cycle-accounting"),
         ...(cycleRegions === null ? {} : { cycleRegions }),
         certifiedStorage,

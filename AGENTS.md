@@ -111,6 +111,22 @@ the smallest scope that proves the change. The full suite remains a release gate
   tier as a substitute for a required checkpoint tier.
 - Budget the release gate once for the candidate. A recent full checkpoint took
   about 100 minutes.
+- Development gates (user decision, 2026-12-18): for each unit of compiler work,
+  run the complete host tier (`yarn test`) plus the affected serial VICE files
+  (the unit's own oracles and the emulator files exercising the changed
+  behaviour). Run the complete VICE tier once per phase exit and always for a
+  release (`yarn test:full`, never reduced). After a change to how optimization
+  candidates are selected or costed, also run the emulator files whose programs'
+  selected builds changed. Start the emulator part only after the host tier
+  shows no new failures. Run the host gate once per unit, after its reviews
+  close, never between fix rounds. Implementation agents run their package's
+  whole suite before every handoff.
+- `yarn test:vice:changed` may replace the affected serial VICE files of an
+  ordinary development-unit gate only where it reports every affected file as
+  freshly executed. It never replaces the complete VICE tier required at phase
+  exits or for releases. Files on
+  its reviewed reuse allowlist (`test/m1/vice-reuse-allowlist.json`) may rely on
+  their last pass when every pre-launch input is identical.
 
 ## Project structure
 

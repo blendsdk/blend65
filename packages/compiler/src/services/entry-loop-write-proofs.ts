@@ -1,9 +1,12 @@
 import type { MachineBlock, MachineInstruction, MachineProgram } from "../machine/machine-types.js";
+import { plainEntryLabel } from "../machine/call-site-facts.js";
 import { placedEdges } from "./entry-cycle-edges.js";
 import { directByte, loopRamVisible } from "./entry-loop-state.js";
-import { loopBodyDisjoint } from "./entry-loop-memory.js";
+import { loopBodyDisjoint, placedWriteDisjoint } from "./entry-loop-memory.js";
 import type { LoopWriteRange } from "./entry-loop-memory.js";
 import { LOOP_INTERRUPT_VECTORS } from "./entry-loop-environment.js";
+import { loopBorrows } from "./entry-loop-borrows.js";
+import type { LoopBorrow } from "./entry-loop-borrows.js";
 
 /** Conditional object writers plus the placed code which establishes their range guards. */
 export interface GuardedLoopWrites {
@@ -11,6 +14,10 @@ export interface GuardedLoopWrites {
   readonly writes: ReadonlyMap<MachineInstruction, LoopWriteRange>;
   /** Headers and bodies which every program writer must leave unchanged. */
   readonly code: readonly LoopWriteRange[];
+  /** Caller setup must remain encoded, but its ordinary function entry stays callable. */
+  readonly setupCode: readonly LoopWriteRange[];
+  /** Incoming pointer slots authenticated separately for each emitted body. */
+  readonly borrows: ReadonlyMap<string, ReadonlyMap<number, LoopBorrow>>;
 }
 
 /** Read actual control-flow destinations, including the inverse branch of a long transfer. */
@@ -41,7 +48,18 @@ export function guardedLoopWrites(
 ): GuardedLoopWrites | null {
   const writes = new Map<MachineInstruction, LoopWriteRange>();
   const code: LoopWriteRange[] = [];
+  const setupCode: LoopWriteRange[] = [];
+  const borrows = new Map<string, ReadonlyMap<number, LoopBorrow>>();
+  const protectedBodies = new Set<(typeof program.functions)[number]>();
   for (const fn of program.functions) {
+    const source = program.cycleLoops?.find(
+      (fact) => fact.function.id === fn.sourceFunction,
+    )?.program;
+    const borrowed =
+      source === undefined
+        ? new Map<number, LoopBorrow>()
+        : loopBorrows(program, fn, source, charge);
+    borrows.set(fn.id, borrowed);
     const sourceMapping = fn.cycleBlocks ?? fn.observerBlocks;
     const mapped = new Map(sourceMapping?.map(([source, labels]) => [source.id, labels] as const));
     if (mapped.size !== (sourceMapping?.length ?? 0)) continue;
@@ -156,12 +174,55 @@ export function guardedLoopWrites(
         [...guardedCode, { start: low, length: width }, ...LOOP_INTERRUPT_VECTORS],
         candidate,
         mapping,
+        borrowed,
       );
       if (disjoint && candidate.size) {
         for (const [instruction, range] of candidate) writes.set(instruction, range);
         code.push(...guardedCode);
+        if (borrowed.size) {
+          protectedBodies.add(fn);
+          for (const borrow of borrowed.values()) setupCode.push(...borrow.setupCode);
+        }
       }
     }
   }
-  return { writes, code };
+  // The range/guard proof and immutable incoming slots are one memory invariant.
+  // A helper reached before the loop can rewrite its caller's incoming slots too.
+  if (!charge(program.functions.reduce((count, fn) => count + 1 + fn.blocks.length, 0)))
+    return null;
+  /** Resolve both direct calls and structured transfers without guessing a numeric destination. */
+  const owners = new Map(
+    program.functions.flatMap((fn) =>
+      [fn.id, ...fn.blocks.map((block) => block.label)].map((label) => [label, fn] as const),
+    ),
+  );
+  for (const root of protectedBodies) {
+    const pending = [root];
+    const seen = new Set([root]);
+    for (let at = 0; at < pending.length; at++) {
+      /** Visit each reachable body once, including tail transfers and cyclic malformed graphs. */
+      const enqueue = (label: string | undefined) => {
+        const owner = label === undefined ? undefined : owners.get(label);
+        if (!owner) return false;
+        if (!seen.has(owner)) {
+          seen.add(owner);
+          pending.push(owner);
+        }
+        return true;
+      };
+      for (const block of pending[at]!.blocks) {
+        if (!charge(1 + block.instructions.length)) return null;
+        for (const i of block.instructions) {
+          for (const borrow of borrows.get(root.id)!.values())
+            if (!charge(1) || !placedWriteDisjoint(i, borrow.home, 2, program, writes)) return null;
+          if (i.opcode === "jsr" && !enqueue(plainEntryLabel(i))) return null;
+        }
+        for (const target of targets(block)) if (!enqueue(target)) return null;
+      }
+    }
+  }
+  // Incoming values are only usable after their writers and pointer homes close
+  // together. A skipped guard shape must not leak provisional borrow facts.
+  const closedBorrows = new Map([...protectedBodies].map((fn) => [fn.id, borrows.get(fn.id)!]));
+  return { writes, code, setupCode, borrows: closedBorrows };
 }

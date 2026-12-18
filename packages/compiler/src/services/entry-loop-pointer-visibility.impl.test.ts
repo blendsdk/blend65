@@ -5,6 +5,7 @@ import { loopBodyDisjoint } from "./entry-loop-memory.js";
 import { guardedLoopWrites } from "./entry-loop-write-proofs.js";
 import { deriveEntryPathCycles } from "./entry-path-cycles.js";
 import { changeLoopBlock } from "../../test-support/entry-loop-control-fixture.js";
+import { closedExecutionContext } from "./entry-execution-context.js";
 
 /** Move only the staged addend, keeping code, counter and final object in unbanked RAM. */
 function fixture(temporary: number, port: number) {
@@ -51,7 +52,7 @@ function main():void { poke($01,$36); for(let i:word=0;i<8000;i+=1) { pixels[i]=
       owner.blocks.map((block) => [block.label, block] as const),
     ),
   );
-  return { program, blocks, body: body.label, low: counter.value };
+  return { program, blocks, body: body.label, low: counter.value, cpu: input.checked.profile.cpu };
 }
 
 it.each([0xa000, 0x9fff])(
@@ -95,4 +96,18 @@ it.each([undefined, 7, 6])(
 it("should keep ordinary unbanked pointer formation known with BASIC exposed", () => {
   const f = fixture(0xc200, 0x37);
   expect(deriveEntryPathCycles(f.program).kind).toBe("exact");
+});
+
+it("should not expose provisional envelopes when an omitted body rewrites the CPU port", () => {
+  const f = fixture(0xa000, 0x36);
+  const changed = changeLoopBlock(f.program, f.body, (block) => ({
+    ...block,
+    instructions: [
+      machineInstruction(f.cpu, "lda", "immediate", { kind: "immediate", value: 0x37 }),
+      machineInstruction(f.cpu, "sta", "zero-page", { kind: "absolute", value: 1 }),
+      ...block.instructions,
+    ],
+  }));
+  expect(closedExecutionContext(changed)).toBeNull();
+  expect(deriveEntryPathCycles(changed)).toEqual({ kind: "unknown" });
 });

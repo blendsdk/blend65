@@ -1,5 +1,7 @@
 import type { MachineBlock, MachineInstruction, MachineProgram } from "../machine/machine-types.js";
 import { directByte, loopRamVisible } from "./entry-loop-state.js";
+import type { LoopBorrow } from "./entry-loop-borrows.js";
+import { cycleWriteAddress } from "./entry-write-address.js";
 
 /** A closed physical object envelope for one authenticated indirect store. */
 export interface LoopWriteRange {
@@ -7,6 +9,8 @@ export interface LoopWriteRange {
   readonly start: number;
   /** Complete object size, conservatively including bytes not written on this path. */
   readonly length: number;
+  /** Other complete objects supplied by different callers; gaps between them are not writable. */
+  readonly alternatives?: readonly LoopWriteRange[];
 }
 
 /**
@@ -42,6 +46,14 @@ export function disjointWrite(
   )
     return true;
   const operand = i.operand;
+  if (i.mode === "indirect-indexed-y" || i.mode === "indexed-indirect-x") {
+    const address = cycleWriteAddress(program, i);
+    return (
+      address.kind === "unbounded" ||
+      (address.kind === "bounded" &&
+        address.ranges.every((range) => range.end < low || range.start >= low + bytes))
+    );
+  }
   if (operand?.kind === "label") {
     // Closed data objects are disjoint from code and function storage. The
     // label proves separation only while the entire access stays in its object.
@@ -62,8 +74,9 @@ export function disjointWrite(
 }
 
 /**
- * Check the complete physical write envelope after label placement. An unknown
- * indirect pointer is not its zero-page operand's address: it may target code.
+ * Check the complete physical write envelope after label placement. The shared
+ * address query distinguishes an unbounded raw destination from a missing typed
+ * or bounded proof; the zero-page pointer slot is never the destination itself.
  */
 export function placedWriteDisjoint(
   i: MachineInstruction,
@@ -74,7 +87,10 @@ export function placedWriteDisjoint(
 ): boolean {
   if (bytes === 0) return true;
   const object = objectWrites?.get(i);
-  if (object) return object.start + object.length <= start || object.start >= start + bytes;
+  if (object)
+    return [object, ...(object.alternatives ?? [])].every(
+      (range) => range.start + range.length <= start || range.start >= start + bytes,
+    );
   if (i.operand?.kind !== "label") return disjointWrite(i, start, bytes, undefined, program);
   const operand = i.operand;
   const address = program.cycleData?.find(([id]) => id === operand.label)?.[1];
@@ -95,13 +111,19 @@ export function placedWriteDisjoint(
 }
 
 /** A locally authenticated pointer retains the width of its counter contribution. */
-interface CounterPointer {
+interface CounterPointerBase {
   readonly zeroPage: number;
-  readonly label: string;
   readonly offset: number;
   readonly formedAt: number;
   readonly wide: boolean;
 }
+
+/** Source-independent alternatives for a physically authenticated pointer base. */
+type CounterPointer = CounterPointerBase &
+  (
+    | { readonly kind: "data"; readonly label: string }
+    | { readonly kind: "borrow"; readonly borrow: LoopBorrow }
+  );
 
 /** Match direct bound homes without accepting indexed aliases. */
 function home(i: MachineInstruction | undefined, opcode: string): number | undefined {
@@ -130,7 +152,10 @@ function counterPointer(
   index: number,
   low: number,
   mapping: number | undefined,
+  borrows?: ReadonlyMap<number, LoopBorrow>,
 ): CounterPointer | undefined {
+  const borrowed = borrowedCounterPointer(instructions, index, low, mapping, borrows);
+  if (borrowed) return borrowed;
   const staged = stagedCounterPointer(instructions, index, low, mapping);
   if (staged) return staged;
   const [load, clear, addLow, storeLow, loadHigh, addHigh, storeHigh] = instructions.slice(
@@ -169,7 +194,45 @@ function counterPointer(
     !pointerReadsVisible(instructions.slice(index, index + 7), mapping)
   )
     return undefined;
-  return { zeroPage, label: lowByte.label, offset: lowByte.offset ?? 0, formedAt: index + 6, wide };
+  return {
+    kind: "data",
+    zeroPage,
+    label: lowByte.label,
+    offset: lowByte.offset ?? 0,
+    formedAt: index + 6,
+    wide,
+  };
+}
+
+/** Authenticate the complete low/high carry chain from the actual incoming address slot. */
+function borrowedCounterPointer(
+  instructions: readonly MachineInstruction[],
+  index: number,
+  low: number,
+  mapping: number | undefined,
+  borrows?: ReadonlyMap<number, LoopBorrow>,
+): CounterPointer | undefined {
+  const s = instructions.slice(index, index + 7);
+  const base = home(s[0], "lda");
+  const borrow = base === undefined ? undefined : borrows?.get(base);
+  const zeroPage = home(s[3], "sta");
+  if (
+    !borrow ||
+    zeroPage === undefined ||
+    zeroPage > 254 ||
+    s[1]?.opcode !== "clc" ||
+    home(s[2], "adc") !== low ||
+    s[3]?.mode !== "zero-page" ||
+    home(s[4], "lda") !== borrow.home + 1 ||
+    home(s[5], "adc") !== low + 1 ||
+    home(s[6], "sta") !== zeroPage + 1 ||
+    Math.abs(borrow.home - low) < 2 ||
+    Math.abs(zeroPage - low) < 2 ||
+    Math.abs(zeroPage - borrow.home) < 2 ||
+    !pointerReadsVisible(s, mapping)
+  )
+    return undefined;
+  return { kind: "borrow", borrow, zeroPage, offset: 0, formedAt: index + 6, wide: true };
 }
 
 /** Direct lowering materializes the object pointer and both counter bytes first. */
@@ -220,6 +283,7 @@ function stagedCounterPointer(
   )
     return undefined;
   return {
+    kind: "data",
     zeroPage: zp,
     label: lowByte.label,
     offset: lowByte.offset ?? 0,
@@ -231,8 +295,8 @@ function stagedCounterPointer(
 /**
  * Check every omitted body instruction against the carried counter and control
  * code. Registers, flags and temporaries are not carried across the omitted body.
- * Calls and unknown pointers remain unsupported, rather than borrowing a source
- * trip count as evidence that the final counter survives.
+ * Calls and unsupported typed/bounded pointers still need independent closure.
+ * Unbounded raw stores use the private-state cost contract, not an assumed index.
  * @param mapping Proved stable CPU-port pins; absence permits only unbanked proof reads.
  */
 export function loopBodyDisjoint(
@@ -245,6 +309,7 @@ export function loopBodyDisjoint(
   code: readonly { readonly start: number; readonly length: number }[] = [],
   objectWrites?: Map<MachineInstruction, LoopWriteRange>,
   mapping?: number,
+  borrows?: ReadonlyMap<number, LoopBorrow>,
 ): boolean {
   for (const label of labels) {
     const block = blocks.get(label);
@@ -258,7 +323,7 @@ export function loopBodyDisjoint(
       if (i.opcode === "sed" && !closedDecimal(block.instructions, index)) return false;
       if (i.opcode === "sed") decimal = true;
       if (i.opcode === "cld") decimal = false;
-      const formed = counterPointer(block.instructions, index, low, mapping);
+      const formed = counterPointer(block.instructions, index, low, mapping, borrows);
       if (formed && !decimal && (formed.wide ? bytes === 2 : bound <= 256)) pointer = formed;
       const throughPointer =
         pointer !== undefined &&
@@ -269,22 +334,45 @@ export function loopBodyDisjoint(
         i.operand?.kind === "absolute" &&
         i.operand.value === pointer.zeroPage;
       if (throughPointer && pointer) {
-        const label = pointer.label;
-        const data = program.data.find((d) => d.id === label);
-        if (!data || pointer.offset < 0 || pointer.offset + yConstant! + bound > data.bytes.length)
-          return false;
-        const base = program.cycleData?.find(([id]) => id === label)?.[1];
-        if (
-          base !== undefined &&
-          (!Number.isSafeInteger(base) ||
-            base < 2 ||
-            base + data.bytes.length > 65536 ||
-            code.some(
-              ({ start, length }) => base < start + length && base + data.bytes.length > start,
-            ))
-        )
-          return false;
-        if (base !== undefined) objectWrites?.set(i, { start: base, length: data.bytes.length });
+        if (pointer.kind === "borrow") {
+          const borrowed = pointer.borrow;
+          if (pointer.offset < 0 || pointer.offset + yConstant! + bound > borrowed.length)
+            return false;
+          const ranges = [borrowed.range, ...(borrowed.range.alternatives ?? [])];
+          if (
+            ranges.some(
+              (range) =>
+                (range.start < low + bytes && range.start + range.length > low) ||
+                code.some(
+                  ({ start, length }) =>
+                    range.start < start + length && range.start + range.length > start,
+                ),
+            )
+          )
+            return false;
+          objectWrites?.set(i, borrowed.range);
+        } else {
+          const label = pointer.label;
+          const data = program.data.find((d) => d.id === label);
+          if (
+            !data ||
+            pointer.offset < 0 ||
+            pointer.offset + yConstant! + bound > data.bytes.length
+          )
+            return false;
+          const base = program.cycleData?.find(([id]) => id === label)?.[1];
+          if (
+            base !== undefined &&
+            (!Number.isSafeInteger(base) ||
+              base < 2 ||
+              base + data.bytes.length > 65536 ||
+              code.some(
+                ({ start, length }) => base < start + length && base + data.bytes.length > start,
+              ))
+          )
+            return false;
+          if (base !== undefined) objectWrites?.set(i, { start: base, length: data.bytes.length });
+        }
       } else {
         // Processor-port writes can change the visibility of both control code
         // and counter RAM, even when their numeric destinations are disjoint.
