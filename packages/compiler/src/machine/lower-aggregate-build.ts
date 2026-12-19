@@ -1,4 +1,6 @@
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
+import { typedStoreRange } from "./typed-store-range.js";
+import { labelResultRegion, labelResultStore } from "./result-store-proofs.js";
 import type { SemanticOperation, SemanticPlace } from "../semantic/operations.js";
 import { aggregateDestination, restoreAggregateDestinationPage } from "./lower-aggregate.js";
 import type { PackedHome } from "./lower-aggregate-copy.js";
@@ -30,15 +32,35 @@ function labelConstruction(
   operation: Extract<SemanticOperation, { readonly kind: "aggregate" }>,
   byte: number,
   state: FunctionLoweringState,
+  prefix: readonly MachineInstruction[],
 ): MachineInstruction {
   const place =
     operation.destination?.kind === "caller"
       ? (state.sourceFacts?.storage?.result?.origin.place ?? null)
       : (state.aggregatePlaces.get(operation.result) ?? null);
-  return labelStore(
+  const labelled = labelStore(
     instruction,
     { kind: "aggregate", span: operation.span, place, byte },
     state.input,
+  );
+  const returned =
+    operation.destination?.kind === "caller" ||
+    (place !== null && isReturnedLocalPlace(place, state));
+  if (!returned || instruction.mode !== "indirect-indexed-y") return labelled;
+  const range =
+    operation.destination?.kind === "place"
+      ? typedStoreRange(operation.destination.place, byte, state)
+      : undefined;
+  if (operation.destination?.kind === "place" && range === undefined) return labelled;
+  return labelResultStore(
+    labelled,
+    operation,
+    state,
+    byte,
+    range?.start ?? byte,
+    range?.end ?? byte,
+    prefix,
+    range?.premises,
   );
 }
 
@@ -286,6 +308,7 @@ export function lowerLargeAggregateBuild(
   }
   const targetPlace = operation.destination?.kind === "place" ? operation.destination.place : null;
   const returnedTarget = targetPlace !== null && isReturnedLocalPlace(targetPlace, state);
+  const callerTarget = returnedTarget || operation.destination?.kind === "caller";
   const blocks: MachineBlock[] = [];
   let currentLabel = entryLabel;
   let pending: MachineInstruction[] = [...prefix, ...destination.instructions];
@@ -342,7 +365,26 @@ export function lowerLargeAggregateBuild(
       operation.span,
       knownForward,
     );
-    blocks.push(...moved.blocks);
+    const ordinaryPlace = callerTarget ? undefined : state.aggregatePlaces.get(operation.result);
+    const resultBlocks =
+      (callerTarget || ordinaryPlace !== undefined) &&
+      target.indirect === destination.indirect &&
+      target.value === destination.result &&
+      to.value.kind === "storage"
+        ? labelResultRegion(
+            moved.blocks,
+            moved.continuation,
+            [],
+            pending.length,
+            operation,
+            state,
+            to.value.requestId,
+            targetOffset,
+            bytes,
+            ordinaryPlace,
+          )
+        : moved.blocks;
+    blocks.push(...resultBlocks);
     currentLabel = moved.continuation;
     pending = [];
     copyIndex += 1;
@@ -490,6 +532,8 @@ export function lowerLargeAggregateBuild(
             [],
             operation.span,
           ),
+        );
+        pending.push(
           labelConstruction(
             machineInstruction(
               state.input.profile.cpu,
@@ -506,6 +550,7 @@ export function lowerLargeAggregateBuild(
             operation,
             start + offset,
             state,
+            pending,
           ),
         );
       } else if (targetPointer === null) {
@@ -515,6 +560,7 @@ export function lowerLargeAggregateBuild(
             operation,
             start + offset,
             state,
+            pending,
           ),
         );
       } else {
@@ -530,6 +576,8 @@ export function lowerLargeAggregateBuild(
             [],
             operation.span,
           ),
+        );
+        pending.push(
           labelConstruction(
             machineInstruction(
               state.input.profile.cpu,
@@ -546,6 +594,7 @@ export function lowerLargeAggregateBuild(
             operation,
             start + offset,
             state,
+            pending,
           ),
         );
       }
@@ -651,6 +700,8 @@ export function lowerAggregate(
             [],
             operation.span,
           ),
+        );
+        instructions.push(
           labelConstruction(
             machineInstruction(
               state.input.profile.cpu,
@@ -667,6 +718,7 @@ export function lowerAggregate(
             operation,
             start + offset,
             state,
+            instructions,
           ),
         );
       } else {
@@ -676,6 +728,7 @@ export function lowerAggregate(
             operation,
             start + offset,
             state,
+            instructions,
           ),
         );
       }

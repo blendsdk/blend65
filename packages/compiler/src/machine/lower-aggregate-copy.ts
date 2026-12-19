@@ -2,6 +2,7 @@ import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import type { SourceSpan } from "../project/types.js";
 import type { SemanticOperation, SemanticPlace } from "../semantic/operations.js";
 import { lowerAggregateAddress } from "./lower-aggregate.js";
+import { observeTypedAccess } from "./lower-aggregate-direct.js";
 import { lowerDirectionalCopyLoops } from "./lower-aggregate-direction.js";
 import {
   machineCost,
@@ -275,6 +276,21 @@ export function lowerAggregatePlaceCopy(
       }
       appendRead(instructions, read, offset, state, operation.span);
       appendWrite(instructions, write, offset, state, operation.span);
+      if (write === to && write.indirect) {
+        const index = instructions.length - 1;
+        const store = instructions[index]!;
+        instructions[index] = observeTypedAccess(
+          store,
+          operation,
+          state,
+          offset,
+          null,
+          0,
+          undefined,
+          instructions.slice(0, index),
+          false,
+        );
+      }
     }
   };
   if (middle === null) copy(from, to);

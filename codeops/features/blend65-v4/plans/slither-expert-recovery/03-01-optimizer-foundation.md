@@ -167,7 +167,9 @@ Independent `design-challenger` verdict (expert 2.0.4, content `0e2a6280`), adop
    IRQ/NMI routes must all be covered, or the program keeps the legacy unknown path. The gate runs
    before cycle-based selection in both `balanced` and `speed` (the `speed` comparator can otherwise
    decide on a known path before it sees an unknown one). Distinct source routes stay separate
-   regions, never merged into one range.
+   regions, never merged into one range. (Clarified 2026-12-19: where one range does cover several routes, `balanced` compares it
+   only by separation, the candidate's maximum at most the baseline's minimum; equal or endpoint-dominant ranges are never a
+   tie or a win.)
 6. **Evidence:** one cycle entry per region from the same catalogue, with source sites; equal
    region-id sets across a decision's candidates.
 

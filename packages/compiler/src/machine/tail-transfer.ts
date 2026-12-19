@@ -188,6 +188,7 @@ export function tailTransfer(
       return Object.freeze({
         ...block,
         instructions: Object.freeze(block.instructions.slice(0, -1)),
+        ...(call.resultCalls === undefined ? {} : { resultCalls: call.resultCalls }),
         terminator: Object.freeze({
           kind: "jump" as const,
           opcode: "jmp" as const,

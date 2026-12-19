@@ -13,6 +13,7 @@ import type { FixedLoopFacts } from "../semantic/fixed-loop-facts.js";
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import { evaluateLoopRecurrence } from "./entry-loop-cycles.js";
 import type { LoopControlRegion } from "./entry-loop-cycles.js";
+import { resultBackingWrites } from "./entry-result-backings.js";
 
 /**
  * Tightened stride maxima need the actual initializer and update, not merely a
@@ -93,6 +94,14 @@ function recurrenceMatches(
 
 /** Conditional object writers plus the placed code which establishes their range guards. */
 export interface GuardedLoopWrites {
+  /** Result-delivery calls whose reached writers preserve an authenticated source counter. */
+  readonly calls?: ReadonlyMap<
+    MachineInstruction,
+    readonly {
+      readonly address: number;
+      readonly bytes: number;
+    }[]
+  >;
   /** Actual store instructions, never opcode/operand lookalikes elsewhere in the program. */
   readonly writes: ReadonlyMap<MachineInstruction, LoopWriteRange>;
   /** Headers and bodies which every program writer must leave unchanged. */
@@ -115,6 +124,36 @@ function targets(block: MachineBlock): readonly string[] {
         : [];
 }
 
+/** Reuse the actual placed call/transfer walk for counter and incoming-pointer lifetimes. */
+function reachedInstructionsPreserve(
+  roots: readonly MachineBlock[],
+  entries: ReadonlyMap<string, MachineBlock>,
+  charge: (amount: number) => boolean,
+  preserves: (instruction: MachineInstruction) => boolean,
+): boolean {
+  const pending = [...roots];
+  const seen = new Set(pending);
+  const enqueue = (label: string | undefined) => {
+    const block = label === undefined ? undefined : entries.get(label);
+    if (!block) return false;
+    if (!seen.has(block)) {
+      seen.add(block);
+      pending.push(block);
+    }
+    return true;
+  };
+  for (let at = 0; at < pending.length; at++) {
+    const block = pending[at]!;
+    if (!charge(1 + block.instructions.length)) return false;
+    for (const instruction of block.instructions) {
+      if (!preserves(instruction)) return false;
+      if (instruction.opcode === "jsr" && !enqueue(plainEntryLabel(instruction))) return false;
+    }
+    for (const target of targets(block)) if (!enqueue(target)) return false;
+  }
+  return true;
+}
+
 /**
  * Authenticate object stores in other counted regions without assuming their
  * trip counts. The actual unsigned header bounds every entry to the body, and
@@ -130,14 +169,22 @@ export function guardedLoopWrites(
   mapping?: number,
   retained?: readonly TypedStoreEnvelope[],
 ): GuardedLoopWrites | null {
-  const envelopes = retained === undefined ? [] : [...retained];
+  const results = resultBackingWrites(program, charge, mapping);
+  const envelopes = retained === undefined ? [...results.envelopes] : [...retained];
   const writes = new Map<MachineInstruction, LoopWriteRange>(
     envelopes.map((entry) => [entry.instruction, entry.range]),
   );
   const authenticated: FixedLoopFacts[] = [];
+  const calls = new Map<
+    MachineInstruction,
+    { readonly address: number; readonly bytes: number }[]
+  >();
   const guardedOccurrences = new Map<FixedLoopFacts, ReadonlySet<string>>();
   const code: LoopWriteRange[] = [];
   const setupCode: LoopWriteRange[] = [];
+  const entries = new Map(blocks);
+  for (const fn of [program.startup, ...program.functions])
+    if (fn.blocks[0]) entries.set(fn.id, fn.blocks[0]);
   const borrows = new Map<string, ReadonlyMap<number, LoopBorrow>>();
   const protectedBodies = new Set<(typeof program.functions)[number]>();
   // The consumer map is keyed by instruction identity. A shared object at two
@@ -149,18 +196,32 @@ export function guardedLoopWrites(
       for (const i of block.instructions) occurrences.set(i, (occurrences.get(i) ?? 0) + 1);
     }
   for (const fn of program.functions) {
-    const source = program.cycleLoops?.find(
-      (fact) => fact.function.id === fn.sourceFunction,
-    )?.program;
-    const borrowed =
+    const source =
+      program.cycleSource ??
+      program.cycleLoops?.find((fact) => fact.function.id === fn.sourceFunction)?.program;
+    const borrowed = new Map(
       source === undefined
         ? new Map<number, LoopBorrow>()
-        : loopBorrows(program, fn, source, charge);
+        : loopBorrows(program, fn, source, charge),
+    );
+    const incomingResult = results.bodies.get(fn.id);
+    if (incomingResult) {
+      if (borrowed.has(incomingResult.home)) return null;
+      borrowed.set(incomingResult.home, incomingResult);
+      protectedBodies.add(fn);
+      setupCode.push(...incomingResult.setupCode);
+    }
     borrows.set(fn.id, borrowed);
     if (retained === undefined) {
       const labelled = typedStoreEnvelopes(program, fn, borrowed, charge, mapping);
       envelopes.push(...labelled);
       for (const entry of labelled) writes.set(entry.instruction, entry.range);
+    }
+    // Fixed struct members need the same incoming-pointer lifetime proof as
+    // counted array writes, even when the routine contains no source loop.
+    if (borrowed.size && envelopes.some((entry) => fn.blocks.includes(entry.block))) {
+      protectedBodies.add(fn);
+      for (const borrow of borrowed.values()) setupCode.push(...borrow.setupCode);
     }
     const sourceMapping = fn.cycleBlocks ?? fn.observerBlocks;
     const mapped = new Map(sourceMapping?.map(([source, labels]) => [source.id, labels] as const));
@@ -300,6 +361,7 @@ export function guardedLoopWrites(
       )
         return null;
       const candidate = new Map<MachineInstruction, LoopWriteRange>();
+      const preservedCalls = new Set<MachineInstruction>();
       const disjoint = loopBodyDisjoint(
         body,
         blocks,
@@ -312,6 +374,30 @@ export function guardedLoopWrites(
         mapping,
         borrowed,
         writes,
+        (instruction) => {
+          const entry = entries.get(plainEntryLabel(instruction) ?? "");
+          const protectedRanges = [
+            { start: 0, length: 2 },
+            { start: low, length: width },
+            ...guardedCode,
+            ...LOOP_INTERRUPT_VECTORS,
+          ];
+          const preserved =
+            entry !== undefined &&
+            reachedInstructionsPreserve(
+              [entry],
+              entries,
+              charge,
+              (instruction) =>
+                !["sed", "plp", "rti", "brk"].includes(instruction.opcode) &&
+                protectedRanges.every(
+                  ({ start, length }) =>
+                    charge(1) && placedWriteDisjoint(instruction, start, length, program, writes),
+                ),
+            );
+          if (preserved) preservedCalls.add(instruction);
+          return preserved;
+        },
       );
       if (disjoint) {
         // A source-derived index range belongs to its source counter, not any
@@ -355,6 +441,15 @@ export function guardedLoopWrites(
         ) {
           authenticated.push(fact);
           guardedOccurrences.set(fact, body);
+          for (const instruction of preservedCalls) {
+            // This handoff prices proved result delivery, not arbitrary loop
+            // calls. General call-loop summaries keep their existing boundary.
+            if (!results.bodies.has(plainEntryLabel(instruction) ?? "")) continue;
+            calls.set(instruction, [
+              ...(calls.get(instruction) ?? []),
+              { address: low, bytes: width },
+            ]);
+          }
         }
       }
       if (disjoint && candidate.size) {
@@ -377,7 +472,11 @@ export function guardedLoopWrites(
             fact.program === premise.program &&
             fact.function === premise.function &&
             fact.header === premise.header &&
-            guardedOccurrences.get(fact)?.has(entry.block.label) === true,
+            (entry.premiseSites?.filter(({ premise: site }) => site === premise).length
+              ? entry.premiseSites
+                  .filter(({ premise: site }) => site === premise)
+                  .every(({ block }) => guardedOccurrences.get(fact)?.has(block) === true)
+              : guardedOccurrences.get(fact)?.has(entry.block.label) === true),
         ),
       ),
   );
@@ -389,38 +488,23 @@ export function guardedLoopWrites(
   // A helper reached before the loop can rewrite its caller's incoming slots too.
   if (!charge(program.functions.reduce((count, fn) => count + 1 + fn.blocks.length, 0)))
     return null;
-  /** Resolve both direct calls and structured transfers without guessing a numeric destination. */
-  const entries = new Map<string, MachineBlock>();
-  for (const fn of [program.startup, ...program.functions]) {
-    if (fn.blocks[0]) entries.set(fn.id, fn.blocks[0]);
-    for (const block of fn.blocks) entries.set(block.label, block);
-  }
   for (const root of protectedBodies) {
-    const pending = [...root.blocks];
-    const seen = new Set(pending);
-    for (let at = 0; at < pending.length; at++) {
-      /** Follow actual entries, including a selected return continuation into startup. */
-      const enqueue = (label: string | undefined) => {
-        const block = label === undefined ? undefined : entries.get(label);
-        if (!block) return false;
-        if (!seen.has(block)) {
-          seen.add(block);
-          pending.push(block);
-        }
-        return true;
-      };
-      const block = pending[at]!;
-      if (!charge(1 + block.instructions.length)) return null;
-      for (const i of block.instructions) {
-        for (const borrow of borrows.get(root.id)!.values())
-          if (!charge(1) || !placedWriteDisjoint(i, borrow.home, 2, program, writes)) return null;
-        if (i.opcode === "jsr" && !enqueue(plainEntryLabel(i))) return null;
-      }
-      for (const target of targets(block)) if (!enqueue(target)) return null;
-    }
+    if (
+      !reachedInstructionsPreserve(root.blocks, entries, charge, (instruction) =>
+        [...borrows.get(root.id)!.values()].every((borrow) => {
+          const update = results.updates.get(instruction);
+          return (
+            charge(1) &&
+            ((update?.bodyId === root.id && update.home === borrow.home) ||
+              placedWriteDisjoint(instruction, borrow.home, 2, program, writes))
+          );
+        }),
+      )
+    )
+      return null;
   }
   // Incoming values are only usable after their writers and pointer homes close
   // together. A skipped guard shape must not leak provisional borrow facts.
   const closedBorrows = new Map([...protectedBodies].map((fn) => [fn.id, borrows.get(fn.id)!]));
-  return { writes, code, setupCode, borrows: closedBorrows };
+  return { writes, code, setupCode, borrows: closedBorrows, calls };
 }

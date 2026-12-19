@@ -443,6 +443,12 @@ export function evaluateLoopControl(
         mapping,
         owner === undefined ? undefined : guarded.borrows.get(owner.id),
         guarded.writes,
+        (instruction) =>
+          context.codeStable &&
+          context.stackSafe &&
+          guarded.calls
+            ?.get(instruction)
+            ?.some((counter) => counter.address === low && counter.bytes === width) === true,
       )
     )
       continue;

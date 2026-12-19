@@ -74,10 +74,21 @@ export type PackedLayoutVerdict =
 
 /** Capture plain final certificate/layout facts; source graphs are covered by their original hash. */
 function sharedContent(result: CompleteSharedStorage, profile: TargetProfile): string {
+  // This snapshot also runs while the real owner creates its evidence. Require
+  // the source-aware machine observation to contain this exact certificate,
+  // rather than merely another certificate with the same plain fields.
+  if (
+    result.certificate.certificate.resultBackings !== undefined &&
+    result.layout.program.cycleStorage !== result.certificate.certificate
+  )
+    throw new Error("Result backing proof is not attached to its actual final certificate");
+  // Source-associated call records are observed with their actual final machine
+  // graph. Keep only the separate table hash in this plain layout snapshot.
+  const { resultBackings: _resultBackings, ...plainCertificate } = result.certificate.certificate;
   return JSON.stringify(
     [
       storageInventoryHash(result.certificate.inventory),
-      result.certificate.certificate,
+      plainCertificate,
       result.certificate.placement,
       result.certificate.irqOverlap,
       result.certificate.instructionSites,
@@ -123,6 +134,7 @@ class SharedEvidence {
     binder: StorageBinder,
     profile: TargetProfile,
     storage: StorageProfile,
+    programs?: MachineContentObservation,
   ) {
     if (mint !== SHARED_MINT) throw new Error("Shared evidence belongs to its real producer");
     this.#root = root;
@@ -130,7 +142,8 @@ class SharedEvidence {
     this.#binder = binder;
     this.#profile = profile;
     this.#storage = storage;
-    this.#programs = machineProgramContent(root.machine.program, root.layout.program);
+    this.#programs =
+      programs ?? machineProgramContent(root.machine.program, root.layout.program, symbolic);
     this.#content = sharedContent(root, profile);
     Object.freeze(this);
   }
@@ -150,11 +163,10 @@ class SharedEvidence {
       root.layout.program.storageProfile === this.#storage &&
       sharedContent(root, profile) === this.#content &&
       sharedContent(this.#root, this.#profile) === this.#content &&
-      sameMachineContent(
-        this.#programs,
-        machineProgramContent(root.machine.program, root.layout.program),
-      ) &&
-      validLoweringProvenance(symbolic, binder, root.certificate.inventory, profile)
+      validLoweringProvenance(symbolic, binder, root.certificate.inventory, profile, {
+        programs: [root.machine.program, root.layout.program],
+        matches: (content) => sameMachineContent(this.#programs, content),
+      })
     );
   }
 }
@@ -177,6 +189,11 @@ export function validSharedStorageProvenance(
   profile: TargetProfile,
 ): boolean {
   try {
+    if (
+      result.certificate.certificate.resultBackings !== undefined &&
+      result.layout.program.cycleStorage !== result.certificate.certificate
+    )
+      return false;
     const evidence: unknown = Reflect.get(result, SHARED_EVIDENCE);
     return (
       evidence instanceof SharedEvidence && evidence.matches(result, symbolic, binder, profile)
@@ -655,11 +672,29 @@ function closeSharedLayout(
     machine,
     layout: finalLayout,
   };
+  let programs: MachineContentObservation | undefined;
   if (
     loweringValidAtEntry &&
-    validLoweringProvenance(symbolic, binder, certificate.inventory, profile)
+    validLoweringProvenance(symbolic, binder, certificate.inventory, profile, {
+      programs: [machine.program, finalLayout.program],
+      matches: (content) => {
+        programs = content;
+        return true;
+      },
+    }) &&
+    programs !== undefined
   ) {
-    const evidence = new SharedEvidence(SHARED_MINT, result, symbolic, binder, profile, storage);
+    // This synchronous private hook captures the constructor's exact root
+    // sequence. Nothing can mutate the graph between this check and the mint.
+    const evidence = new SharedEvidence(
+      SHARED_MINT,
+      result,
+      symbolic,
+      binder,
+      profile,
+      storage,
+      programs,
+    );
     Object.defineProperty(result, SHARED_EVIDENCE, { value: evidence });
   }
   return Object.freeze(result);

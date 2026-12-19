@@ -111,6 +111,7 @@ export function directCallSites(
   bodies: readonly MachineFunction[],
   target: string | MachineFunction,
   admitTail?: (caller: MachineFunction, block: MachineBlock) => boolean,
+  admitAddress?: (instruction: MachineInstruction) => boolean,
 ): readonly DirectCallSite[] | null {
   const entries = new Set([typeof target === "string" ? target : target.id]);
   const first = typeof target === "string" ? undefined : target.blocks[0]?.label;
@@ -140,7 +141,11 @@ export function directCallSites(
           (instruction.opcode === "jmp" || (instruction.opcode === "jsr" && label === undefined))
         )
           return null;
-        if (mentionsEntryOtherwise(instruction, labels, entries, label)) return null;
+        if (
+          mentionsEntryOtherwise(instruction, labels, entries, label) &&
+          admitAddress?.(instruction) !== true
+        )
+          return null;
         if (label !== undefined && entries.has(label))
           sites.push(Object.freeze({ caller, block, index }));
       }

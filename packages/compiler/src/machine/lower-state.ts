@@ -121,6 +121,10 @@ export function createAggregateAddressCache(
 
 /** State used only while one semantic execution context is lowered. */
 export interface FunctionLoweringState {
+  /** Current selected body identity for source-associated result call occurrences. */
+  readonly machineBodyId?: string;
+  /** Distinct expansions of an original direct or finite indirect aggregate call. */
+  resultCallOrdinal?: number;
   /** Metadata-only per-use index proof; never consumed by instruction selection. */
   storeRangeBounds?: ReadonlyMap<string, bigint>;
   /** Source guard premises retained with metadata-only typed-store ranges. */
@@ -1128,7 +1132,8 @@ export function labelStore(
   label: MachineStoreLabel,
   input: { readonly observerEvidence?: boolean },
 ): MachineInstruction {
-  if (input.observerEvidence !== true && label.access === undefined) return instruction;
+  if (input.observerEvidence !== true && label.access === undefined && label.result === undefined)
+    return instruction;
   return Object.freeze({ ...instruction, storeLabel: Object.freeze({ ...label }) });
 }
 

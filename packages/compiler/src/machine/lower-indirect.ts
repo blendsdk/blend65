@@ -30,8 +30,19 @@ function directArm(
   operation: IndirectCallOperation,
   callee: BindingId,
   state: FunctionLoweringState,
+  occurrence: string,
 ): readonly MachineInstruction[] {
-  return lowerOperation(Object.freeze({ ...operation, kind: "call" as const, callee }), state);
+  return lowerOperation(
+    Object.freeze({ ...operation, kind: "call" as const, callee }),
+    state,
+    undefined,
+    undefined,
+    false,
+    undefined,
+    undefined,
+    operation,
+    occurrence,
+  );
 }
 
 /** Choose a bounded comparison chain, with the final proved candidate as the default. */
@@ -57,7 +68,7 @@ export function lowerIndirectCall(
     const only = targets[0]!;
     const instructions = Object.freeze([
       ...currentInstructions,
-      ...directArm(operation, only, state),
+      ...directArm(operation, only, state, prefix),
     ]);
     // One proved candidate is called by name, so this is the ordinary call it became and must
     // answer the non-returning shape exactly as that call does. The comparison chain and the
@@ -261,7 +272,7 @@ export function lowerIndirectCall(
     blocks.push(
       Object.freeze({
         label: arm,
-        instructions: directArm(operation, callee, state),
+        instructions: directArm(operation, callee, state, prefix),
         // Keep the ordinary call frame, but do not invent an executable edge
         // after a callee whose existing whole-program summary proves no return.
         // Unknown and returning candidates still join the shared continuation.
@@ -281,7 +292,7 @@ export function lowerIndirectCall(
   blocks.push(
     Object.freeze({
       label,
-      instructions: directArm(operation, targets[targets.length - 1]!, state),
+      instructions: directArm(operation, targets[targets.length - 1]!, state, prefix),
       terminator: calleeNeverReturns(targets[targets.length - 1]!, state)
         ? Object.freeze({ kind: "unreachable" })
         : Object.freeze({ kind: "fallthrough", target: continuation }),

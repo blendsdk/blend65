@@ -984,6 +984,17 @@ function lowerMachineProgramBody(input: MachineLoweringInput): MachineLoweringRe
     // A contradictory proof must reach mandatory closure. A recipe can
     // decline ordinary lowering errors and publish another candidate.
     const binder = Object.freeze({
+      ...(() => {
+        const relations = [...optimizedFunctions, startup.startup].flatMap((fn) =>
+          fn.blocks.flatMap((block) => [
+            ...(block.resultCalls?.map((call) => call.relation) ?? []),
+            ...block.instructions.flatMap(
+              (instruction) => instruction.resultCalls?.map((call) => call.relation) ?? [],
+            ),
+          ]),
+        );
+        return relations.length === 0 ? {} : { resultBackings: Object.freeze(relations) };
+      })(),
       ...(pendingReads === undefined ? {} : { pendingReads }),
       startupStack: startup.stackDemand,
       candidateRequestIds: Object.freeze(requests.map(({ id }) => id)),

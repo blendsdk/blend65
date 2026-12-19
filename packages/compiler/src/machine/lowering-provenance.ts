@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import type { StorageClosureCertificate } from "../storage/storage-types.js";
+import type { WholeProgram } from "../semantic/whole-program.js";
 import { storageInventoryHash } from "../storage/closure.js";
 import type { StorageBinder, StorageInventory } from "../storage/storage-types.js";
 import type { TargetProfile } from "../target/profile.js";
@@ -22,6 +24,14 @@ export interface MachineContentObservation {
   readonly references: readonly object[];
 }
 
+/** An independent machine owner compared after the original lowering receipt passes. */
+export interface RelatedMachineCheck {
+  /** Actual bound and placed roots appended after the lowering receipt's original roots. */
+  readonly programs: readonly [MachineProgram, MachineProgram];
+  /** Compare the joint observation with this owner's original capture; it grants no authority. */
+  readonly matches: (content: MachineContentObservation) => boolean;
+}
+
 /** One direct-lowering implementation with the compiler's existing call signature. */
 type LoweringImplementation = (input: MachineLoweringInput) => MachineLoweringResult;
 
@@ -35,16 +45,24 @@ export interface LoweringProducer {
     binder: StorageBinder,
     inventory: StorageInventory,
     target: TargetProfile,
+    related?: RelatedMachineCheck,
   ) => boolean;
 }
 
 /** Work is iterative because legal source/conversion chains need not fit the host call stack. */
 type ContentWork =
   | { readonly kind: "value"; readonly value: unknown }
-  | { readonly kind: "marker"; readonly value: string };
+  | { readonly kind: "marker"; readonly value: string }
+  | { readonly kind: "checkpoint" };
 
 /** Flush small markers together after this many UTF-16 code units; never split a marker. */
 const CONTENT_HASH_BATCH_UNITS = 64 * 1024;
+
+/** Compare a complete receipt prefix synchronously, before later roots extend its references. */
+interface ContentCheckpoint {
+  readonly rootCount: number;
+  readonly compare: (fingerprint: string, references: readonly object[]) => void;
+}
 
 /**
  * Observe only data supplied by the typed producer boundaries. This is comparison,
@@ -52,13 +70,21 @@ const CONTENT_HASH_BATCH_UNITS = 64 * 1024;
  * object identity are explicit so empty JSON objects cannot hide changed evidence.
  * Private symbol fields are excluded: their owning validators retain authority.
  */
-function observe(values: readonly unknown[]): MachineContentObservation {
+function observe(
+  values: readonly unknown[],
+  checkpoint?: ContentCheckpoint,
+): MachineContentObservation {
   const hash = createHash("sha256");
   const references: object[] = [];
   const seen = new Map<object, number>();
   const work: ContentWork[] = values
     .map((value): ContentWork => ({ kind: "value", value }))
     .reverse();
+  if (checkpoint !== undefined) {
+    if (values.length < checkpoint.rootCount)
+      throw new Error("Incomplete lowering content observation");
+    work.splice(values.length - checkpoint.rootCount, 0, { kind: "checkpoint" });
+  }
   let pending = "";
   const marker = (value: string): void => {
     // An already large marker goes directly to the hash. Appending a
@@ -80,6 +106,16 @@ function observe(values: readonly unknown[]): MachineContentObservation {
   };
   while (work.length > 0) {
     const item = work.pop()!;
+    if (item.kind === "checkpoint") {
+      // Copy the streaming state, not the graph. The original receipt keeps
+      // its exact digest and reference numbering while the joint walk continues.
+      const prefix = hash.copy();
+      if (pending.length > 0) prefix.update(pending);
+      // The private comparison finishes before this array grows again. Its
+      // current length is the exact receipt prefix, so no reference copy escapes.
+      checkpoint?.compare(prefix.digest("hex"), references);
+      continue;
+    }
     if (item.kind === "marker") {
       marker(item.value);
       continue;
@@ -181,13 +217,21 @@ function sameContent(left: MachineContentObservation, right: MachineContentObser
  * No source rule is inferred here; existing source/recipe/lifetime validators still govern it.
  * @param program Actual symbolic, bound or final machine object to observe without mutation.
  * @param secondProgram Optional related root sharing the same reference numbering and membership.
+ * @param loweringProgram Original producer root whose receipt inputs lead a cross-owner observation.
  * @returns A bounded digest and identity membership, not an authority to accept a candidate.
  * @example const content = machineProgramContent(program);
  */
 export function machineProgramContent(
   program: MachineProgram,
   secondProgram?: MachineProgram,
+  loweringProgram?: MachineProgram,
 ): MachineContentObservation {
+  if (loweringProgram !== undefined) {
+    const evidence: unknown = Reflect.get(loweringProgram, LOWERING_EVIDENCE);
+    if (!(evidence instanceof LoweringEvidence) || secondProgram === undefined)
+      throw new Error("Missing lowering evidence for related machine observation");
+    return evidence.observeWithMachines(loweringProgram, program, secondProgram);
+  }
   return observe(secondProgram === undefined ? [program] : [program, secondProgram]);
 }
 
@@ -256,8 +300,24 @@ class LoweringEvidence {
     this.#binder = binder;
     this.#program = program;
     this.#inventoryHash = storageInventoryHash(inventory);
-    this.#content = observe([input, inventory, binder, program]);
+    this.#content = observe(this.#roots());
     Object.freeze(this);
+  }
+
+  /** One canonical root order defines both the original receipt and every later prefix check. */
+  #roots() {
+    return [this.#input, this.#inventory, this.#binder, this.#program] as const;
+  }
+
+  /** Capture comparison data only; the paired checker must still validate its original receipt. */
+  observeWithMachines(
+    symbolic: MachineProgram,
+    bound: MachineProgram,
+    placed: MachineProgram,
+  ): MachineContentObservation {
+    if (symbolic !== this.#program)
+      throw new Error("Related machine observation belongs to another symbolic program");
+    return observe([...this.#roots(), bound, placed]);
   }
 
   /** Only the paired checker has the original authority; copied markers fail root/content checks. */
@@ -267,17 +327,27 @@ class LoweringEvidence {
     binder: StorageBinder,
     inventory: StorageInventory,
     target: TargetProfile,
+    related?: RelatedMachineCheck,
   ): boolean {
-    return (
+    const originalMembersMatch =
       authority === this.#authority &&
       program === this.#program &&
       binder === this.#binder &&
       inventory.program === this.#inventory.program &&
       storageInventoryHash(inventory) === this.#inventoryHash &&
       compatibleProfile(this.#input, target) &&
-      validSourceEvidence(this.#input) &&
-      sameContent(this.#content, observe([this.#input, this.#inventory, binder, program]))
-    );
+      validSourceEvidence(this.#input);
+    if (!originalMembersMatch) return false;
+    const roots = this.#roots();
+    if (related === undefined) return sameContent(this.#content, observe(roots));
+    let originalReceiptMatches = false;
+    const content = observe([...roots, ...related.programs], {
+      rootCount: roots.length,
+      compare: (fingerprint, references) => {
+        originalReceiptMatches = sameContent(this.#content, { fingerprint, references });
+      },
+    });
+    return originalReceiptMatches && related.matches(content);
   }
 }
 
@@ -315,16 +385,32 @@ export function createLoweringProducer(implementation: LoweringImplementation): 
       });
     }
   };
-  const matches: LoweringProducer["matches"] = (program, binder, inventory, target) => {
+  const matches: LoweringProducer["matches"] = (program, binder, inventory, target, related) => {
     try {
       const evidence: unknown = Reflect.get(program, LOWERING_EVIDENCE);
       return (
         evidence instanceof LoweringEvidence &&
-        evidence.matches(authority, program, binder, inventory, target)
+        evidence.matches(authority, program, binder, inventory, target, related)
       );
     } catch {
       return false;
     }
   };
   return Object.freeze({ produce, matches });
+}
+
+/**
+ * Observe a storage certificate together with the original source owning its proof records.
+ * The existing observer covers nested Maps/Sets and exact object membership; this function
+ * supplies comparison data only and cannot create producer authority or certify a relation.
+ * @param certificate Actual provisional or final certificate, without copying its source graph.
+ * @param source Original closed source used to validate the retained call occurrences.
+ * @returns Content and identity observations using the same walker as machine provenance.
+ * @example const content = storageProofContent(certificate, source);
+ */
+export function storageProofContent(
+  certificate: StorageClosureCertificate,
+  source: WholeProgram,
+): MachineContentObservation {
+  return observe([certificate, source]);
 }

@@ -1,5 +1,7 @@
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import type { SemanticFunction, SemanticOperation } from "../semantic/operations.js";
+import type { CallOperation, IndirectCallOperation } from "../semantic/operations.js";
+import { resultCallBacking } from "./result-backing.js";
 import type { BindingId } from "../frontend/semantic-types.js";
 import type { CpuFacts } from "../target/nmos6510.js";
 import { selectedStoragePlace } from "../storage/selection.js";
@@ -251,7 +253,12 @@ function fixedCallResult(
   operation: Extract<SemanticOperation, { readonly kind: "call" }>,
   selection: FunctionStorageSelection | undefined,
   state: FunctionLoweringState,
-): { readonly instructions: readonly MachineInstruction[]; readonly result: LoweredValue } | null {
+): {
+  readonly instructions: readonly MachineInstruction[];
+  readonly result: LoweredValue;
+  readonly backing?: never;
+  readonly pointerRequestId?: never;
+} | null {
   if (
     selection?.result == null ||
     operation.result === null ||
@@ -311,6 +318,8 @@ function genericCallResult(
 export function lowerDirectCall(
   operation: Extract<SemanticOperation, { readonly kind: "call" }>,
   state: FunctionLoweringState,
+  original: CallOperation | IndirectCallOperation = operation,
+  resultOccurrence?: string,
 ): readonly MachineInstruction[] {
   const callee = state.input.program.semantic.functions.find(
     ({ id }) => bindingIdentityKey(id) === bindingIdentityKey(operation.callee),
@@ -383,15 +392,31 @@ export function lowerDirectCall(
       : null;
   if (aggregateResult !== null) instructions.push(...aggregateResult.instructions);
   const label = bindingLabel("fn", operation.callee);
+  const resultCall =
+    aggregateResult !== null &&
+    aggregateResult.backing !== undefined &&
+    (operation.type.kind === "array" || operation.type.kind === "struct")
+      ? resultCallBacking(
+          original,
+          operation.callee,
+          operation.type,
+          aggregateResult,
+          state,
+          resultOccurrence,
+        )
+      : undefined;
   instructions.push(
-    machineInstruction(
-      state.input.profile.cpu,
-      "jsr",
-      "absolute",
-      Object.freeze({ kind: "label", label }),
-      [],
-      operation.span,
-    ),
+    Object.freeze({
+      ...machineInstruction(
+        state.input.profile.cpu,
+        "jsr",
+        "absolute",
+        Object.freeze({ kind: "label", label }),
+        [],
+        operation.span,
+      ),
+      ...(resultCall === undefined ? {} : { resultCalls: Object.freeze([resultCall]) }),
+    }),
   );
   // A callee may freely use X and the stack; the retained slice re-reads SP
   // before its next stack-relative load.

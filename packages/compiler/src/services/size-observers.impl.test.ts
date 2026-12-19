@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { analyzeProject } from "../frontend/service.js";
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import { lowerMachineProgram, validLoweringProvenance } from "../machine/lower.js";
-import { createLoweringProducer } from "../machine/lowering-provenance.js";
+import { createLoweringProducer, machineProgramContent } from "../machine/lowering-provenance.js";
 import { validateMachineProgram } from "../machine/bind.js";
 import {
   createC64InterruptEntry,
@@ -28,7 +28,7 @@ import { selectTargetProfile } from "../target/profile.js";
 import { resourceSourceSpans } from "./resource-diagnostics.js";
 import { closeCanonicalReference, closeCanonicalStorage } from "./size-selection.js";
 import type { CheckedSourceInput } from "./size-selection.js";
-import { closeSharedStorage } from "./shared-storage.js";
+import { closeSharedStorage, validSharedStorageProvenance } from "./shared-storage.js";
 import { reserveZeroPageGlobals } from "./zero-page-globals.js";
 import { validateSizeObservers } from "./size-observers.js";
 
@@ -523,6 +523,50 @@ function main():void{if(predicate()){answer=7;}else{answer=9;}}`);
     expect(
       validLoweringProvenance(fake.program, fake.binder, fake.inventory, fixture.checked.profile),
     ).toBe(false);
+  });
+
+  it("should reject a receipt-only name-map change while both machine observations stay unchanged", () => {
+    const fixture = returnedCandidate();
+    const { lowered, shared } = fixture.candidate;
+    const names = fixture.checked.bindingNames;
+    if (!(names instanceof Map)) throw new Error("Expected actual source name Map");
+    const first = [...names][0];
+    if (first === undefined) throw new Error("Expected a source binding name");
+    const [key, original] = first;
+    const before = machineProgramContent(shared.machine.program, shared.layout.program);
+    expect(before.references).not.toContain(names);
+    expect(Object.isFrozen(names)).toBe(false);
+    expect(
+      validSharedStorageProvenance(
+        lowered.program,
+        lowered.binder,
+        shared,
+        fixture.checked.profile,
+      ),
+    ).toBe(true);
+    try {
+      names.set(key, original + ".changed");
+      expect(names.get(key)).toBe(original + ".changed");
+      expect(machineProgramContent(shared.machine.program, shared.layout.program)).toEqual(before);
+      expect(
+        validSharedStorageProvenance(
+          lowered.program,
+          lowered.binder,
+          shared,
+          fixture.checked.profile,
+        ),
+      ).toBe(false);
+    } finally {
+      names.set(key, original);
+    }
+    expect(
+      validSharedStorageProvenance(
+        lowered.program,
+        lowered.binder,
+        shared,
+        fixture.checked.profile,
+      ),
+    ).toBe(true);
   });
 
   it("should detect same-size site substitutions and restored genuine membership", () => {

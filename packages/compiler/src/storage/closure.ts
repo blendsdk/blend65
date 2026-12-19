@@ -6,6 +6,7 @@ import { deeperStackRoute, hardwareCallRoutes } from "./call-stack.js";
 import { buildInterference } from "./interference.js";
 import { simultaneousIRQStackPeak } from "./irq-stack.js";
 import { hasRepeatedCallableFrameRequest } from "./callable-frame-requests.js";
+import { resultBackingsHash, retainResultBackingCertificate } from "./result-backings.js";
 import type {
   FunctionResultLocation,
   HelperCallDemand,
@@ -520,6 +521,9 @@ export function closeStorage(
     ) {
       return Object.freeze({ kind: "error", reason: "nonconvergent" });
     }
+    const resultBackingHash = resultBackingsHash(inventory, binder.resultBackings);
+    if (resultBackingHash === null)
+      return Object.freeze({ kind: "error", reason: "nonconvergent" });
     const stackPeak = hardwareStackPeak(
       inventory,
       profile,
@@ -577,15 +581,26 @@ export function closeStorage(
       !hasRepeatedCallableFrameRequest(inventory.requests)
         ? {}
         : { instructionSites: Object.freeze([...binder.instructionSites]) }),
-      certificate: certificate(
-        inventory,
-        allocation.placement,
-        interference,
-        profile,
-        stackPeak,
-        helperCalls,
-        nmiEntries,
-        binder.startupStack,
+      certificate: retainResultBackingCertificate(
+        Object.freeze({
+          ...certificate(
+            inventory,
+            allocation.placement,
+            interference,
+            profile,
+            stackPeak,
+            helperCalls,
+            nmiEntries,
+            binder.startupStack,
+          ),
+          ...(resultBackingHash === undefined
+            ? {}
+            : {
+                resultBackings: binder.resultBackings,
+                resultBackingHash,
+              }),
+        }),
+        inventory.program,
       ),
     });
   }

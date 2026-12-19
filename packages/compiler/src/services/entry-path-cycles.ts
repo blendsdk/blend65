@@ -15,11 +15,12 @@ import { closedExecutionContext } from "./entry-execution-context.js";
 import { closedDecimal, loopBodyDisjoint } from "./entry-loop-memory.js";
 import { evaluateLoopControl } from "./entry-loop-cycles.js";
 import type { LoopControlCycles, LoopEvaluationBudget } from "./entry-loop-cycles.js";
+import { validResultBackingCertificate } from "../storage/result-backings.js";
 
 const UNKNOWN_STATE_LIMIT = 200_000;
 const MAX_WALK_DEPTH = 192;
 
-/** Final placed programs are immutable; repeated candidate comparisons reuse their proof. */
+/** Repeated comparisons reuse measurements only while their source-associated result evidence holds. */
 const entryCycles = new WeakMap<MachineProgram, OptimizationCycleMeasurement>();
 /** Stable named measurements for both returning and steady-state programs. */
 const programCycles = new WeakMap<
@@ -783,6 +784,16 @@ class EntryPathAnalysis {
   }
 }
 
+/** Nested source collections can change without replacing the placed program's frozen root. */
+function currentResultEvidence(program: MachineProgram): boolean {
+  const certificate = program.cycleStorage;
+  return (
+    certificate?.resultBackings === undefined ||
+    (program.cycleSource !== undefined &&
+      validResultBackingCertificate(certificate, program.cycleSource))
+  );
+}
+
 /**
  * Derive nominal entry-through-return clocks from the final placed program.
  * Unproved transfers, bounds or exhausted traversal budgets yield unknown.
@@ -791,6 +802,7 @@ class EntryPathAnalysis {
  * @example const cycles = deriveEntryPathCycles(layout.program);
  */
 export function deriveEntryPathCycles(program: MachineProgram): OptimizationCycleMeasurement {
+  if (!currentResultEvidence(program)) return Object.freeze({ kind: "unknown" });
   const cached = entryCycles.get(program);
   if (cached) return cached;
   const result = new EntryPathAnalysis(program).measure();
@@ -809,6 +821,20 @@ export function deriveEntryPathCycles(program: MachineProgram): OptimizationCycl
 export function deriveProgramPathCycles(
   program: MachineProgram,
 ): readonly { readonly pathId: string; readonly cycles: OptimizationCycleMeasurement }[] {
+  if (!currentResultEvidence(program)) {
+    const catalogue = program.cycleRegions;
+    const ids = catalogue
+      ? [catalogue.startupPathId, catalogue.iterationPathId].sort()
+      : ["program.entry-to-return"];
+    return Object.freeze(
+      ids.map((pathId) =>
+        Object.freeze({
+          pathId,
+          cycles: Object.freeze({ kind: "unknown" as const }),
+        }),
+      ),
+    );
+  }
   const cached = programCycles.get(program);
   if (cached) return cached;
   const regions: CycleRegionCatalogue | undefined = program.cycleRegions;

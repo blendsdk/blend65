@@ -1,6 +1,7 @@
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import { scalarWarning } from "../frontend/constants.js";
 import type { SemanticBlock, SemanticOperation } from "../semantic/operations.js";
+import type { CallOperation, IndirectCallOperation } from "../semantic/operations.js";
 import type { InterruptRoute } from "../semantic/whole-program.js";
 import { nmiLocalElisionKey } from "../semantic/nmi-register-locals.js";
 import { lowerConversion } from "./lower-conversion.js";
@@ -126,6 +127,8 @@ export function lowerOperation(
   byteReturnArms = false,
   operationIndex?: number,
   previous?: MachineInstruction,
+  originalCall?: CallOperation | IndirectCallOperation,
+  resultOccurrence?: string,
 ): readonly MachineInstruction[] {
   if (
     operation.kind === "call" ||
@@ -1113,7 +1116,8 @@ export function lowerOperation(
   if (operation.kind === "platform")
     return lowerPlatformOperation(operation, state, selectedInterruptRoute);
   if (operation.kind === "load-unit") return lowerLoadUnit(operation, state);
-  if (operation.kind === "call") return lowerDirectCall(operation, state);
+  if (operation.kind === "call")
+    return lowerDirectCall(operation, state, originalCall, resultOccurrence);
   if (operation.kind === "embedded-address") {
     state.values.set(
       operation.result,

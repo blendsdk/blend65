@@ -10,6 +10,9 @@ import {
 } from "../rd05/profile-fixture.js";
 import { libraryBytes, libraryEntry, libraryStartup } from "../rd05/source-library-fixture.js";
 import type { LibraryArtifacts } from "../rd05/source-library-fixture.js";
+import { decodeLine } from "./emitted-routine-support.js";
+import { evaluate, namedRoutine } from "./word-update-support.js";
+import type { RoutineView } from "./word-update-support.js";
 
 const PROFILE = "c64-pal-prg-kernal-6581";
 const SOURCE = `module Game;
@@ -36,21 +39,94 @@ const RAW_PREFIX = [0xad, 0x02, 0x33, 0x8d, 0x03, 0x33];
 const MAIN = "src/game.blend::Game.main";
 const SAMPLE = "src/game.blend::Game.sample";
 const QUERY = "src/game.blend::Game.query";
+/** The eleven record bytes the source literal constructs, in field order. */
+const CONSTRUCTED = [0x13, 0x27, 0x3b, 0x4f, 0x63, 0x77, 0x8b, 0x9f, 0x42, 0x68, 0xac];
 
-/** Resolve the independently published home of a declaration, not a caller operand. */
-function storageStart(
+/** The zero-page pointer of an indirect-indexed operand, or undefined for any other form. */
+function pointerOperand(view: RoutineView, position: number): number | undefined {
+  const match = /\(([^()]+)\)\s*,\s*y\s*$/iu.exec(view.decoded[position]!.instruction.text);
+  if (match === null) return undefined;
+  const pointer = decodeLine(`lda ${match[1]!}`, view.labels)?.address;
+  if (pointer === undefined || pointer < 0 || pointer > 0xfe)
+    throw new Error("An indirect-indexed pointer must resolve inside zero page");
+  return pointer;
+}
+
+/**
+ * Evaluate the constructor and prove its staging: the eight row bytes are first
+ * written to a contiguous temporary disjoint from the snapshot, then exactly
+ * eight indirect stores copy them from that temporary into snapshot offsets
+ * 0 to 7, and every other store lands in the snapshot. The only exempt stores
+ * are the routine's own copy pointers, which must lie outside both ranges and
+ * finally hold the temporary's and the snapshot's addresses.
+ */
+function expectStagedConstruction(view: RoutineView, snapshot: number): void {
+  const { memory, writes } = evaluate(view, new Map());
+  const loads = new Set<number>();
+  const stores = new Set<number>();
+  view.decoded.forEach((entry, position) => {
+    const pointer = pointerOperand(view, position);
+    if (pointer === undefined) return;
+    (entry.instruction.mnemonic === "sta" ? stores : loads).add(pointer);
+  });
+  expect([...loads], "one copy source pointer").toHaveLength(1);
+  expect([...stores], "one copy destination pointer").toHaveLength(1);
+  const [source] = [...loads] as [number];
+  const [destination] = [...stores] as [number];
+  const pointerHomes = new Set([source, source + 1, destination, destination + 1]);
+  const pointerValue = (pointer: number) =>
+    (memory.get(pointer) ?? -1) + 256 * (memory.get(pointer + 1) ?? -1);
+
+  const data = writes
+    .map((write, order) => ({ ...write, order }))
+    .filter((write) => !pointerHomes.has(write.address));
+  const copies = data.filter((write) => pointerOperand(view, write.position) !== undefined);
+  expect(copies, "exactly eight copied row bytes").toHaveLength(8);
+  const firstCopy = copies[0]!.order;
+  const staged = data
+    .filter((write) => write.order < firstCopy)
+    .sort((left, right) => left.address - right.address);
+  expect(staged, "eight row bytes staged before the copy").toHaveLength(8);
+  const temporary = staged[0]!.address;
+  expect(staged.map(({ address, value }) => ({ address, value }))).toEqual(
+    CONSTRUCTED.slice(0, 8).map((value, index) => ({ address: temporary + index, value })),
+  );
+  const inRange = (address: number, start: number, length: number) =>
+    address >= start && address < start + length;
+  for (let offset = 0; offset < 8; offset += 1)
+    expect(inRange(temporary + offset, snapshot, 11), "temporary is disjoint").toBe(false);
+  for (const home of pointerHomes) {
+    expect(inRange(home, temporary, 8), "pointer outside the temporary").toBe(false);
+    expect(inRange(home, snapshot, 11), "pointer outside the snapshot").toBe(false);
+  }
+  expect(pointerValue(source), "copy reads the temporary").toBe(temporary);
+  expect(pointerValue(destination), "copy writes the snapshot").toBe(snapshot);
+  expect(
+    copies
+      .map(({ address, value }) => ({ address, value }))
+      .sort((left, right) => left.address - right.address),
+  ).toEqual(CONSTRUCTED.slice(0, 8).map((value, index) => ({ address: snapshot + index, value })));
+  const stray = data.filter(
+    ({ address }) => !inRange(address, temporary, 8) && !inRange(address, snapshot, 11),
+  );
+  expect(stray, "no store outside the temporary and the snapshot").toEqual([]);
+  expect(
+    Array.from({ length: CONSTRUCTED.length }, (_, index) => memory.get(snapshot + index)),
+  ).toEqual(CONSTRUCTED);
+}
+
+/** Published debug symbols whose source origin is exactly this declaration. */
+function declarationSymbols(
   artifacts: LibraryArtifacts,
   declaration: string,
   kind: "local" | "parameter",
-  width: number,
-  minimum = 0x100,
-): number {
+) {
   const wanted = profileSpan(SOURCE, declaration);
   const sourceIndex = profileRecords(artifacts.debug.sources).findIndex(
     (source) => source.path === wanted.sourceId,
   );
   expect(sourceIndex).toBeGreaterThanOrEqual(0);
-  const [symbol] = profileRecords(artifacts.debug.symbols).filter((item) => {
+  return profileRecords(artifacts.debug.symbols).filter((item) => {
     if (item.kind !== kind) return false;
     const origin = profileRecord(item.origin);
     if (origin.kind !== "source") return false;
@@ -61,6 +137,30 @@ function storageStart(
       span.endByte === wanted.end
     );
   });
+}
+
+/** Count every published storage location of a declaration; zero means it has no home. */
+function locationCount(
+  artifacts: LibraryArtifacts,
+  declaration: string,
+  kind: "local" | "parameter",
+): number {
+  return declarationSymbols(artifacts, declaration, kind).reduce((total, symbol) => {
+    const indexes = symbol.locationIndexes;
+    if (!Array.isArray(indexes)) throw new Error(`Malformed locations of ${declaration}`);
+    return total + indexes.length;
+  }, 0);
+}
+
+/** Resolve the independently published home of a declaration, not a caller operand. */
+function storageStart(
+  artifacts: LibraryArtifacts,
+  declaration: string,
+  kind: "local" | "parameter",
+  width: number,
+  minimum = 0x100,
+): number {
+  const [symbol] = declarationSymbols(artifacts, declaration, kind);
   const indexes = symbol?.locationIndexes;
   if (!Array.isArray(indexes) || indexes.length !== 1)
     throw new Error(`Expected the location of ${declaration}`);
@@ -133,31 +233,40 @@ it("retains the direct fixed-snapshot caller in balanced mode without a proved t
 });
 
 it.each(["size", "speed"] as const)(
-  "%s retains the same high address in X across the two deliveries",
+  "%s uses the fixed snapshot directly without either ABI address delivery",
   async (mode) => {
     const artifacts = await build(mode);
     const main = libraryEntry(artifacts, MAIN);
     expect(libraryBytes(artifacts, main, RAW_PREFIX.length)).toEqual(RAW_PREFIX);
     const { instructions, bytes, cycles } = callerWindow(artifacts, main + RAW_PREFIX.length);
-    expect.soft({ bytes, cycles }).toEqual({ bytes: 38, cycles: 52 });
-    expect.soft(artifacts.prg.length).toBeLessThanOrEqual(914);
+    expect.soft({ bytes, cycles }).toEqual({ bytes: 22, cycles: 32 });
+    expect.soft(artifacts.prg.length).toBeLessThanOrEqual(799);
     const snapshot = storageStart(artifacts, "let snapshot: Snapshot = sample();", "local", 11);
-    const borrowed = storageStart(artifacts, "snapshot: const Snapshot", "parameter", 2);
-    const low = snapshot & 0xff;
-    const high = snapshot >>> 8;
+    // The record is constructed in its fixed home and the callee reads it by
+    // absolute address, so the borrowed parameter needs no home of its own.
+    expect(locationCount(artifacts, "snapshot: const Snapshot", "parameter")).toBe(0);
     const column = storageStart(artifacts, "column: byte", "parameter", 1, 2);
     expect(column).toBeLessThan(0x100);
+    // LDA column; AND #7; TAY; LDA snapshot,Y; RTS, with the snapshot's own
+    // published base rather than an address inferred from the operand.
+    expect(libraryBytes(artifacts, libraryEntry(artifacts, QUERY), 9)).toEqual([
+      0xa5,
+      column,
+      0x29,
+      0x07,
+      0xa8,
+      0xb9,
+      snapshot & 0xff,
+      snapshot >>> 8,
+      0x60,
+    ]);
+    // Without a delivered pointer, only the construction itself can prove that
+    // the whole record, not a dropped, partial or overlapping copy, lands there.
+    expectStagedConstruction(namedRoutine(artifacts, "sample"), snapshot);
     expect(instructions).toEqual([
-      [0xa9, low],
-      [0x85, 0x06],
-      [0xa2, high],
-      [0x86, 0x07],
       [0x20, libraryEntry(artifacts, SAMPLE)],
       [0xad, snapshot + 10],
       [0x8d, 0x3300],
-      [0xa9, low],
-      [0x8d, borrowed],
-      [0x8e, borrowed + 1],
       [0xa9, 0],
       [0x85, column],
       [0x20, libraryEntry(artifacts, QUERY)],

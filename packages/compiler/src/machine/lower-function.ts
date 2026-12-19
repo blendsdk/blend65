@@ -44,6 +44,8 @@ import { prepareAggregateInduction } from "./lower-induction.js";
 import { byteComplementNoCode } from "./byte-value-availability.js";
 import { prepareByteComplements } from "./lower-unary.js";
 import { lowerOperation } from "./lower-operation.js";
+import { composedTypedStore } from "./lower-aggregate-direct.js";
+import { labelCachedStoreRegions } from "./result-store-proofs.js";
 import { lowerBooleanBranch } from "./lower-boolean-branch.js";
 import { lowerMaskedComparison } from "./lower-mask-branch.js";
 import { appendMergeCopies } from "./lower-merge-copies.js";
@@ -421,7 +423,11 @@ export function lowerFunction(
   const hasIndexedStore = blocks.some((block) =>
     block.operations.some(
       (operation) =>
-        operation.kind === "store" && operation.place.path.some((part) => part.kind === "index"),
+        (operation.kind === "store" &&
+          operation.place.path.some((part) => part.kind === "index")) ||
+        ((operation.kind === "call" || operation.kind === "indirect-call") &&
+          operation.aggregateDestination?.kind === "place" &&
+          operation.aggregateDestination.place.path.some((part) => part.kind === "index")),
     ),
   );
   const storeRangePremises = hasIndexedStore
@@ -508,6 +514,7 @@ export function lowerFunction(
   }
   const state: FunctionLoweringState = {
     owner,
+    machineBodyId: id,
     fixedLoops,
     ...(sourceFacts === undefined ? {} : { sourceFacts }),
     interruptDepth,
@@ -757,8 +764,11 @@ export function lowerFunction(
       if (currentBounds === undefined) delete state.ordinalBounds;
       else state.ordinalBounds = currentBounds;
       if (
-        operation.kind === "store" &&
-        operation.place.path.some((part) => part.kind === "index")
+        (operation.kind === "store" &&
+          operation.place.path.some((part) => part.kind === "index")) ||
+        ((operation.kind === "call" || operation.kind === "indirect-call") &&
+          operation.aggregateDestination?.kind === "place" &&
+          operation.aggregateDestination.place.path.some((part) => part.kind === "index"))
       ) {
         const sourceBlockId = state.currentSemanticBlockId;
         state.storeRangePremises = storeRangePremises.filter(
@@ -1122,6 +1132,7 @@ export function lowerFunction(
         continue;
       }
       if (operation.kind !== "platform" || operation.capability !== "c64.video.waitNextFrame") {
+        const emittedStart = currentInstructions.length;
         const selected =
           lowerFixedCounterOperation(operation, state, operationIndex) ??
           lowerOperation(
@@ -1182,6 +1193,14 @@ export function lowerFunction(
             instructionSites?.add(operation);
             constructionLiteral = null;
           }
+        }
+        for (let index = emittedStart; index < currentInstructions.length; index += 1) {
+          const instruction = currentInstructions[index]!;
+          if (instruction.storeLabel?.access?.operation === operation)
+            currentInstructions[index] = composedTypedStore(
+              instruction,
+              currentInstructions.slice(0, index),
+            );
         }
         // A callee that cannot return never resumes this function, so the block being filled
         // owns no exit of its own and everything after the call is unreachable. Closing it here
@@ -1276,11 +1295,18 @@ export function lowerFunction(
                 currentLabel,
                 currentInstructions,
                 aggregateCopyIndex,
+                block.terminator,
               )
             : null;
         if (loop === null) {
           currentInstructions.push(
-            ...lowerAggregateReturn(block.terminator.value, sourceResult, state, owner.span),
+            ...lowerAggregateReturn(
+              block.terminator.value,
+              sourceResult,
+              state,
+              owner.span,
+              block.terminator,
+            ),
           );
         } else {
           loweredBlocks.push(...loop.blocks);
@@ -1437,45 +1463,47 @@ export function lowerFunction(
       : null;
   if (byteSelection !== null) selectedBlocks = byteSelection.blocks;
   if (stackPlan?.total === 1) selectedBlocks = consumeNmiJoinSlot(selectedBlocks, state);
-  return finishFixedLoops(
-    Object.freeze({
-      id,
-      sourceFunction: owner,
-      ...(state.aggregateCaptures?.length
-        ? { observerCaptures: Object.freeze(state.aggregateCaptures) }
-        : {}),
-      ...(input.sourceFacts?.nonLoopBundle === undefined &&
-      input.sourceFacts?.loopPolicy === undefined &&
-      input.borrowedFill === undefined &&
-      !input.observerEvidence
-        ? {}
-        : { executionContext: Object.freeze({ ...interruptDepth }) }),
-      blocks: selectGuardedShiftCount(
-        !returnsToStartup && sourceResult?.kind === "scalar" && sourceResult.name === "boolean"
-          ? selectZeroReturn(selectedBlocks)
-          : selectedBlocks,
-        state,
-        returnsToStartup,
-        sourceFunction,
-      ),
-      ...(retainedCapture === null ? {} : { retainedByteCapture: retainedCapture.capture }),
-      ...(sourceName === undefined ? {} : { sourceName }),
-      ...(stackPlan !== null
-        ? { stackBytes: stackPlan.total }
-        : state.stackDepth === 0
+  return labelCachedStoreRegions(
+    finishFixedLoops(
+      Object.freeze({
+        id,
+        sourceFunction: owner,
+        ...(state.aggregateCaptures?.length
+          ? { observerCaptures: Object.freeze(state.aggregateCaptures) }
+          : {}),
+        ...(input.sourceFacts?.nonLoopBundle === undefined &&
+        input.sourceFacts?.loopPolicy === undefined &&
+        input.borrowedFill === undefined &&
+        !input.observerEvidence
           ? {}
-          : { stackBytes: state.stackDepth }),
-      ...(byteSelection?.byteAvailabilityProofs === undefined
-        ? {}
-        : { byteAvailabilityProofs: byteSelection.byteAvailabilityProofs }),
-      ...(byteSelection?.nativeStoreProofs === undefined
-        ? {}
-        : { nativeStoreProofs: byteSelection.nativeStoreProofs }),
-      ...(state.byteComplements?.proofs.length
-        ? { byteComplementProofs: state.byteComplements.proofs }
-        : {}),
-    }),
-    fixedLoops,
-    input.profile,
+          : { executionContext: Object.freeze({ ...interruptDepth }) }),
+        blocks: selectGuardedShiftCount(
+          !returnsToStartup && sourceResult?.kind === "scalar" && sourceResult.name === "boolean"
+            ? selectZeroReturn(selectedBlocks)
+            : selectedBlocks,
+          state,
+          returnsToStartup,
+          sourceFunction,
+        ),
+        ...(retainedCapture === null ? {} : { retainedByteCapture: retainedCapture.capture }),
+        ...(sourceName === undefined ? {} : { sourceName }),
+        ...(stackPlan !== null
+          ? { stackBytes: stackPlan.total }
+          : state.stackDepth === 0
+            ? {}
+            : { stackBytes: state.stackDepth }),
+        ...(byteSelection?.byteAvailabilityProofs === undefined
+          ? {}
+          : { byteAvailabilityProofs: byteSelection.byteAvailabilityProofs }),
+        ...(byteSelection?.nativeStoreProofs === undefined
+          ? {}
+          : { nativeStoreProofs: byteSelection.nativeStoreProofs }),
+        ...(state.byteComplements?.proofs.length
+          ? { byteComplementProofs: state.byteComplements.proofs }
+          : {}),
+      }),
+      fixedLoops,
+      input.profile,
+    ),
   );
 }

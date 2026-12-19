@@ -1,4 +1,6 @@
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
+import { remapResultBacking } from "../storage/result-backings.js";
+import { remapResultCall } from "./result-backing.js";
 import type { ExecutionDomain } from "../semantic/interrupt-domains.js";
 import { interruptDepthAt } from "../semantic/interrupt-contexts.js";
 import {
@@ -397,8 +399,52 @@ function domainInstruction(
   rootAware: boolean,
   callContexts: Map<string, InterruptExecutionContext>,
 ): MachineInstruction {
+  const resultCalls = instruction.resultCalls?.flatMap((call) => {
+    const relation = call.relation;
+    const at = calleeContext(instruction, relation.callee.bodyId, context, program, callContexts);
+    const entry = functionEntryContext(
+      bindingIdentityKey(relation.callee.function),
+      at,
+      contexts,
+      rootAware,
+    );
+    const selected = remapResultBacking(
+      relation,
+      Object.freeze({
+        ...relation.caller,
+        bodyId: contextFunctionLabel(relation.caller.bodyId, context, contexts, program, rootAware),
+        context,
+      }),
+      Object.freeze({
+        ...relation.callee,
+        bodyId: contextFunctionLabel(relation.callee.bodyId, at, contexts, program, rootAware),
+        context: entry,
+      }),
+      (id, endpoint) => {
+        const selected = endpoint === "caller" ? context : entry;
+        return domainRequestId(
+          id,
+          selected.domain,
+          program,
+          rootAware ? selected.activationRoot : undefined,
+        );
+      },
+    );
+    if (selected === undefined) return [];
+    const mapped = remapResultCall(
+      call,
+      selected,
+      Object.freeze(
+        call.setup.map((step) =>
+          domainInstruction(step, context, contexts, program, rootAware, callContexts),
+        ),
+      ),
+    );
+    return mapped === undefined ? [] : [mapped];
+  });
   return Object.freeze({
     ...instruction,
+    ...(resultCalls === undefined ? {} : { resultCalls: Object.freeze(resultCalls) }),
     operand: domainOperand(
       instruction.operand,
       instruction,

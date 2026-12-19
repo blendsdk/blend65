@@ -27,17 +27,20 @@ export function validTypedStoreRange(
  * Scale existing per-use ordinal bounds into one root-relative byte envelope.
  * The array's declared length is a check, never the source of an index bound.
  * Guard premises stay attached until final placed-code noninterference closes.
+ * @param bytes Constant width emitted by a scalar store or an authenticated counted-copy region.
  */
 export function typedStoreRange(
   place: SemanticPlace,
   byte: number,
   state: FunctionLoweringState,
+  bytes = 1,
 ): MachineStoreLabel["range"] {
   const rootType = place.rootType;
   if (rootType === undefined) return undefined;
   let type: SemanticType = rootType;
   let start = byte;
-  let end = byte;
+  if (!Number.isSafeInteger(bytes) || bytes < 1) return undefined;
+  let end = byte + bytes - 1;
   let conditional = false;
   for (const part of place.path) {
     if (part.kind === "field") {

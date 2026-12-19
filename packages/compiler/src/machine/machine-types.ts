@@ -1,5 +1,7 @@
 import type { ProjectDiagnostic, SourceSpan } from "../project/types.js";
 import type { BorrowedFillOrder } from "./borrowed-fill-loop.js";
+import type { MachineResultCall } from "../storage/result-backing-types.js";
+import type { ResultStoreProof } from "./result-store-proofs.js";
 import type { MachineProgramDefect } from "./machine-defect.js";
 import type { VicFieldTransform } from "./vic-fields.js";
 import type { VicFetchDemand } from "../target/vic-fetch.js";
@@ -533,6 +535,10 @@ export interface MachineMemoryEffect {
  * wherever the instruction makes it visible.
  */
 export interface MachineStoreLabel {
+  /** Original aggregate constructor for a counted member copy into an ordinary typed place. */
+  readonly construction?: Extract<SemanticOperation, { readonly kind: "aggregate" }>;
+  /** Original logical result interval; the incoming address slot is not the result object. */
+  readonly result?: ResultStoreProof;
   /** Source construct that owns the write: a store, a construction or a constant initializer. */
   readonly kind: "store" | "aggregate" | "initializer";
   /** Source span of that construct; with the byte, the store's identity in every build. */
@@ -560,6 +566,8 @@ export interface MachineStoreLabel {
 
 /** One legal or bindable NMOS instruction with explicit effects and cost. */
 export interface MachineInstruction {
+  /** Original aggregate call arms and their actual result-pointer setup, in every build mode. */
+  readonly resultCalls?: readonly MachineResultCall[];
   /** Opt-in original access associations; optional memory effects are not their bus oracle. */
   readonly observerOrigins?: readonly MachineObserverOrigin[];
   /** Logical destination retained for final equivalence and cycle proofs. */
@@ -707,6 +715,8 @@ export type MachineTerminator =
 
 /** Ordered instruction sequence with one structured terminator. */
 export interface MachineBlock {
+  /** Original aggregate call transport retained when an authenticated call becomes a tail transfer. */
+  readonly resultCalls?: readonly MachineResultCall[];
   /** Construction origins of a shared helper block, not an execution or preemption proof. */
   readonly observerBodies?: readonly MachineBodyOrigin[];
   /**

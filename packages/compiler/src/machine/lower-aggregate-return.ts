@@ -1,10 +1,17 @@
 import type { BindingId, SemanticType } from "../frontend/semantic-types.js";
 import type { SourceSpan } from "../project/types.js";
-import type { AggregateDestination, SemanticPlace } from "../semantic/operations.js";
+import type {
+  AggregateDestination,
+  ReturnTerminator,
+  SemanticPlace,
+} from "../semantic/operations.js";
+import type { ResultBackingDestination } from "../storage/result-backing-types.js";
+import { resultPlaceBacking } from "./result-backing.js";
 import { lowerAggregateAddress } from "./lower-aggregate.js";
 import { lowerPackedCopyLoops, type PackedHome } from "./lower-aggregate-copy.js";
 import { lowerDirectionalCopyLoops } from "./lower-aggregate-direction.js";
 import { machineInstruction, type LoweredValue } from "./lower-control.js";
+import { labelResultRegion, labelResultStore } from "./result-store-proofs.js";
 import type { MachineBlock, MachineInstruction } from "./machine-types.js";
 import {
   appendLoadA,
@@ -158,14 +165,24 @@ export function prepareAggregateCallResult(
   destination: AggregateDestination | undefined,
   state: FunctionLoweringState,
   source: SourceSpan,
-): { readonly instructions: readonly MachineInstruction[]; readonly result: LoweredValue } {
+): {
+  readonly instructions: readonly MachineInstruction[];
+  readonly result: LoweredValue;
+  readonly pointerRequestId: string;
+  readonly backing: ResultBackingDestination;
+} {
   const pointer = resultPointer(callee, state, source);
   const instructions: MachineInstruction[] = [];
   if (destination?.kind === "caller") {
     const ownerPointer = resultPointer(state.owner, state, source);
     copyPointer(instructions, ownerPointer, pointer, state, source);
     state.directCallerResults.add(resultId);
-    return Object.freeze({ instructions: Object.freeze(instructions), result: ownerPointer });
+    return Object.freeze({
+      instructions: Object.freeze(instructions),
+      result: ownerPointer,
+      pointerRequestId: pointer.requestId,
+      backing: Object.freeze({ kind: "caller", callerPointerRequestId: ownerPointer.requestId }),
+    });
   }
   if (destination?.kind === "place") {
     const place = destination.place;
@@ -177,13 +194,23 @@ export function prepareAggregateCallResult(
     ) {
       addressOfDirectHome(instructions, root, pointer, state, source);
       state.aggregatePlaces.set(resultId, place);
-      return Object.freeze({ instructions: Object.freeze(instructions), result: root });
+      return Object.freeze({
+        instructions: Object.freeze(instructions),
+        result: root,
+        pointerRequestId: pointer.requestId,
+        backing: resultPlaceBacking(place, state),
+      });
     }
     const address = lowerAggregateAddress(place, state, source, `call-destination:${resultId}`);
     instructions.push(...address.instructions);
     copyPointer(instructions, address.pointer, pointer, state, source);
     state.aggregatePlaces.set(resultId, place);
-    return Object.freeze({ instructions: Object.freeze(instructions), result: address.pointer });
+    return Object.freeze({
+      instructions: Object.freeze(instructions),
+      result: address.pointer,
+      pointerRequestId: pointer.requestId,
+      backing: resultPlaceBacking(place, state),
+    });
   }
   const request = requestStorage(
     state,
@@ -202,7 +229,12 @@ export function prepareAggregateCallResult(
     signed: false,
   });
   addressOfDirectHome(instructions, result, pointer, state, source);
-  return Object.freeze({ instructions: Object.freeze(instructions), result });
+  return Object.freeze({
+    instructions: Object.freeze(instructions),
+    result,
+    pointerRequestId: pointer.requestId,
+    backing: Object.freeze({ kind: "temporary", requestId: request.id }),
+  });
 }
 
 /** Deliver a complete fixed result into the pointer provided by its caller. */
@@ -211,6 +243,7 @@ export function lowerAggregateReturn(
   type: Extract<SemanticType, { readonly kind: "array" | "struct" }>,
   state: FunctionLoweringState,
   source: SourceSpan,
+  operation: ReturnTerminator,
 ): readonly MachineInstruction[] {
   if (alreadyDelivered(valueId, state)) return Object.freeze([]);
   const destination = resultPointer(state.owner, state, source);
@@ -247,6 +280,16 @@ export function lowerAggregateReturn(
         source,
       ),
     );
+    const index = instructions.length - 1;
+    instructions[index] = labelResultStore(
+      instructions[index]!,
+      operation,
+      state,
+      offset,
+      offset,
+      offset,
+      instructions.slice(0, index),
+    );
   }
   return Object.freeze(instructions);
 }
@@ -260,9 +303,28 @@ export function lowerAggregateReturnLoop(
   entryLabel: string,
   prefix: readonly MachineInstruction[],
   ordinal: number,
+  operation: ReturnTerminator,
 ): { readonly blocks: readonly MachineBlock[]; readonly continuation: string } | null {
   if (alreadyDelivered(valueId, state)) return null;
   const destination = resultPointer(state.owner, state, source);
+  const finish = (output: {
+    readonly blocks: readonly MachineBlock[];
+    readonly continuation: string;
+  }) =>
+    Object.freeze({
+      ...output,
+      blocks: labelResultRegion(
+        output.blocks,
+        output.continuation,
+        [],
+        prefix.length,
+        operation,
+        state,
+        destination.requestId,
+        0,
+        type.size,
+      ),
+    });
   const place = state.aggregatePlaces.get(valueId);
   const retained = state.values.get(valueId);
   const directSource =
@@ -310,15 +372,17 @@ export function lowerAggregateReturnLoop(
         indirect: true,
       });
     }
-    return lowerDirectionalCopyLoops(
-      directionalRead,
-      write,
-      type.size,
-      state,
-      entryLabel,
-      [...prefix, ...directionalRead.instructions],
-      ordinal,
-      source,
+    return finish(
+      lowerDirectionalCopyLoops(
+        directionalRead,
+        write,
+        type.size,
+        state,
+        entryLabel,
+        [...prefix, ...directionalRead.instructions],
+        ordinal,
+        source,
+      ),
     );
   }
   const snapshot = mayOverlap
@@ -350,13 +414,15 @@ export function lowerAggregateReturnLoop(
     middle === null
       ? [[read, write] as const]
       : [[read, middle] as const, [middle, write] as const];
-  return lowerPackedCopyLoops(
-    phases,
-    type.size,
-    state,
-    entryLabel,
-    [...prefix, ...read.instructions],
-    ordinal,
-    source,
+  return finish(
+    lowerPackedCopyLoops(
+      phases,
+      type.size,
+      state,
+      entryLabel,
+      [...prefix, ...read.instructions],
+      ordinal,
+      source,
+    ),
   );
 }

@@ -1,7 +1,10 @@
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import type { StorageClosureCertificate, StorageHome } from "../storage/storage-types.js";
+import type { MachineResultCall } from "../storage/result-backing-types.js";
 import { NMOS_6510, nmosInstructionState } from "../target/nmos6510.js";
 import { machineCost } from "./lower-control.js";
+import { bindResultStoreFormation, bindStoreRegion } from "./result-store-proofs.js";
+import { remapResultCall } from "./result-backing.js";
 import { validateMachineInstruction } from "./validate.js";
 import { findMachineFlagsDefect } from "./validate-flags.js";
 import {
@@ -321,6 +324,27 @@ export function validateMachineProgram(program: MachineProgram): boolean {
   return findMachineProgramDefect(program) === null;
 }
 
+/** Rebind optional call setup against this certificate, without retaining erased storage. */
+function bindResultCalls(
+  calls: readonly MachineResultCall[] | undefined,
+  homes: ReadonlyMap<string, StorageHome>,
+): readonly MachineResultCall[] | undefined {
+  return calls === undefined
+    ? undefined
+    : Object.freeze(
+        calls.flatMap((call) => {
+          const setup: MachineInstruction[] = [];
+          for (const step of call.setup) {
+            const selected = bindInstruction(step, homes);
+            if (typeof selected === "string") return [];
+            setup.push(selected);
+          }
+          const selected = remapResultCall(call, call.relation, Object.freeze(setup), homes);
+          return selected === undefined ? [] : [selected];
+        }),
+      );
+}
+
 /** Bind one instruction without creating any storage request. */
 function bindInstruction(
   instruction: MachineInstruction,
@@ -353,6 +377,7 @@ function bindInstruction(
   } else if (instruction.operand?.kind === "indirect-y") mode = "indirect-indexed-y";
   const cost =
     mode === instruction.mode ? instruction.cost : machineCost(NMOS_6510, instruction.opcode, mode);
+  const resultCalls = bindResultCalls(instruction.resultCalls, homes);
   let storeLabel = instruction.storeLabel;
   if (storeLabel?.formation !== undefined) {
     let formation: MachineInstruction[] | undefined = [];
@@ -371,11 +396,20 @@ function bindInstruction(
       const { formation: _formation, range: _range, ...label } = storeLabel;
       storeLabel = Object.freeze(label);
     } else {
-      storeLabel = Object.freeze({ ...storeLabel, formation: Object.freeze(formation) });
+      const selected = Object.freeze(formation);
+      const bind = (step: MachineInstruction) => {
+        const result = bindInstruction(step, homes);
+        return typeof result === "string" ? null : result;
+      };
+      if (storeLabel.result)
+        bindResultStoreFormation(storeLabel.result, storeLabel.formation, selected, bind, homes);
+      else bindStoreRegion(storeLabel.formation, selected, bind, homes);
+      storeLabel = Object.freeze({ ...storeLabel, formation: selected });
     }
   }
   return Object.freeze({
     ...instruction,
+    ...(resultCalls === undefined ? {} : { resultCalls: Object.freeze(resultCalls) }),
     ...(storeLabel === undefined ? {} : { storeLabel }),
     mode,
     operand: bound.operand,
@@ -424,7 +458,14 @@ function bindFunction(
         return Object.freeze({ fault: bound, label: block.label, instruction });
       instructions.push(bound);
     }
-    blocks.push(Object.freeze({ ...block, instructions: Object.freeze(instructions) }));
+    const resultCalls = bindResultCalls(block.resultCalls, homes);
+    blocks.push(
+      Object.freeze({
+        ...block,
+        instructions: Object.freeze(instructions),
+        ...(resultCalls === undefined ? {} : { resultCalls }),
+      }),
+    );
   }
   return Object.freeze({ ...fn, blocks: Object.freeze(blocks) });
 }
@@ -492,17 +533,34 @@ function mergeObserverBlock(
     }
   }
   let changed = bodies.length > 0;
+  const resultCalls =
+    right.resultCalls === undefined
+      ? left.resultCalls
+      : Object.freeze([...new Set([...(left.resultCalls ?? []), ...right.resultCalls])]);
+  changed ||= resultCalls !== left.resultCalls;
   const instructions = left.instructions.map((instruction, index) => {
     const extra = right.instructions[index]?.observerOrigins;
-    if (extra === undefined) return instruction;
-    const origins = [...new Set([...(instruction.observerOrigins ?? []), ...extra])];
+    const calls = right.instructions[index]?.resultCalls;
+    if (extra === undefined && calls === undefined) return instruction;
+    const origins = [...new Set([...(instruction.observerOrigins ?? []), ...(extra ?? [])])];
     changed = true;
-    return Object.freeze({ ...instruction, observerOrigins: Object.freeze(origins) });
+    return Object.freeze({
+      ...instruction,
+      ...(extra === undefined ? {} : { observerOrigins: Object.freeze(origins) }),
+      ...(calls === undefined
+        ? {}
+        : {
+            resultCalls: Object.freeze([
+              ...new Set([...(instruction.resultCalls ?? []), ...calls]),
+            ]),
+          }),
+    });
   });
   return changed
     ? Object.freeze({
         ...left,
         instructions: Object.freeze(instructions),
+        ...(resultCalls === undefined ? {} : { resultCalls }),
         ...(bodies.length === 0 ? {} : { observerBodies: Object.freeze(bodies) }),
       })
     : left;
@@ -568,6 +626,7 @@ function shareBoundByteMultiplyHelpers(
       const fingerprint = JSON.stringify(body, (key, value: unknown) => {
         if (
           key === "source" ||
+          key === "resultCalls" ||
           key === "observerOrigins" ||
           key === "observerBodies" ||
           key === "storeLabel"
@@ -706,7 +765,10 @@ function shareBoundRootBodies(
       const fingerprint = JSON.stringify(
         [fn.sourceName ?? null, fn.blocks],
         (key, value: unknown) =>
-          key === "observerOrigins" || key === "observerBodies" || key === "storeLabel"
+          key === "observerOrigins" ||
+          key === "observerBodies" ||
+          key === "storeLabel" ||
+          key === "resultCalls"
             ? undefined
             : typeof value === "string" &&
                 (key === "label" || key === "target" || key === "fallthrough")

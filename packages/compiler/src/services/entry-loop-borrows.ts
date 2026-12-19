@@ -15,7 +15,7 @@ import { cycleWritePreservesByte } from "./entry-write-address.js";
 export interface LoopBorrow {
   /** Certified two-byte parameter slot read by the actual pointer-add instructions. */
   readonly home: number;
-  /** Exact declared byte-array extent, independent of any unchecked index. */
+  /** Exact declared packed-object extent in bytes, independent of any unchecked index. */
   readonly length: number;
   /** Separate complete object envelopes; different callers need not lend adjacent objects. */
   readonly range: LoopWriteRange;
@@ -197,10 +197,11 @@ export function loopBorrows(
     const type = parameter.type;
     if (
       parameter.outerUnsized ||
-      type.kind !== "array" ||
-      type.element.kind !== "scalar" ||
-      type.element.name !== "byte" ||
-      type.length <= 0
+      (type.kind !== "struct" &&
+        (type.kind !== "array" ||
+          type.element.kind !== "scalar" ||
+          type.element.name !== "byte")) ||
+      semanticTypeSize(type) <= 0
     )
       continue;
     const slots = own.filter(
@@ -279,7 +280,7 @@ export function loopBorrows(
     if (proved && ranges[0])
       result.set(slot.address, {
         home: slot.address,
-        length: type.length,
+        length: semanticTypeSize(type),
         range: { ...ranges[0], alternatives: ranges.slice(1) },
         setupCode: setup,
       });

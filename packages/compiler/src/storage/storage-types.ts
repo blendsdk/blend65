@@ -5,6 +5,7 @@ import type { ValueLifetime, WholeProgram } from "../semantic/whole-program.js";
 import type { ExecutionDomain } from "../semantic/interrupt-domains.js";
 import type { InterruptExecutionContext } from "../semantic/interrupt-contexts.js";
 import type { MachineProgram } from "../machine/machine-types.js";
+import type { CallResultBacking } from "./result-backing-types.js";
 
 /** Complete selected demand, or an inconsistent source/result representation. */
 export type MachineStorageProjection =
@@ -253,6 +254,8 @@ export interface NmiEntryStackPeak {
 
 /** Finite machine-binding seam used when closure may discover new storage. */
 export interface StorageBinder {
+  /** Surviving caller-owned aggregate result relations, separate from allocation demand. */
+  readonly resultBackings?: readonly CallResultBacking[];
   /**
    * Fixed bytes still to be sampled when each private request is written.
    * Omit for an unconstrained program. A null proof contradicts the selected
@@ -327,6 +330,10 @@ export interface ResourceTotals {
 
 /** Provisional proof that all currently known storage has a home. */
 export interface StorageClosureCertificate {
+  /** Symbolic call destinations validated against this inventory and its existing lifetimes. */
+  readonly resultBackings?: readonly CallResultBacking[];
+  /** Deterministic identity of the separate result-backing table; never an inventory/graph change. */
+  readonly resultBackingHash?: string;
   /** Hash of the final ordered storage inventory. */
   readonly inventoryHash: string;
   /** Hash of the final ordered interference graph. */

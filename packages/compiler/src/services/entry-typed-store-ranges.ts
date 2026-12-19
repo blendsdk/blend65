@@ -11,11 +11,18 @@ import { validFixedLoopFacts } from "../semantic/aggregate-place-proof.js";
 import type { FixedLoopFacts } from "../semantic/fixed-loop-facts.js";
 import type { LoopBorrow } from "./entry-loop-borrows.js";
 import type { LoopWriteRange } from "./entry-loop-memory.js";
-import { loopRamVisible } from "./entry-loop-state.js";
 import { storeFormationMatches } from "./entry-store-formation.js";
+import { requiresStoreRegion, storeRegion } from "../machine/result-store-proofs.js";
+import { resultRegionUpdates } from "./entry-result-regions.js";
+import { proofInputsVisible } from "./entry-proof-inputs.js";
 
 /** A lowering-proved byte envelope whose source guards still require final closure. */
 export interface TypedStoreEnvelope {
+  /** Caller guards attached to the actual captured destination occurrence. */
+  readonly premiseSites?: readonly {
+    readonly premise: FixedLoopFacts;
+    readonly block: string;
+  }[];
   /** Actual containing occurrence; an authentic label cannot be moved past its guard. */
   readonly block: MachineBlock;
   /** Actual store identity in the placed function. */
@@ -57,45 +64,20 @@ export function typedStoreEnvelopes(
   const homes = new Map(certificate.homes.map((home) => [home.requestId, home]));
   if (homes.size !== requests.length || homes.size !== certificate.homes.length) return [];
   const own = requests.filter((request) => request.owner === owner.id);
-  // The range describes loaded source values. RAM written beneath a visible
-  // ROM is not the value a later load reads, even when both homes have one name.
-  if (
-    !charge(own.length + fn.blocks.reduce((n, block) => n + block.instructions.length, 0)) ||
-    own.some((request) => {
-      const home = homes.get(request.id);
-      return (
-        !home ||
-        home.bytes !== request.bytes ||
-        !Number.isSafeInteger(home.address) ||
-        !Number.isSafeInteger(home.bytes) ||
-        home.bytes < 0 ||
-        home.address < 0 ||
-        home.address + home.bytes > 65536 ||
-        !loopRamVisible(home.address, mapping) ||
-        !loopRamVisible(home.address + home.bytes - 1, mapping)
-      );
-    }) ||
-    fn.blocks.some((block) =>
-      block.instructions.some(
-        (i) =>
-          i.operand?.kind === "absolute" &&
-          ["absolute", "zero-page"].includes(i.mode) &&
-          !["sta", "stx", "sty", "jsr", "jmp"].includes(i.opcode) &&
-          !loopRamVisible(i.operand.value, mapping),
-      ),
-    )
-  )
-    return [];
+  if (!proofInputsVisible(fn, requests, homes, charge, mapping)) return [];
   const result: TypedStoreEnvelope[] = [];
   for (const block of fn.blocks)
     for (const [index, i] of block.instructions.entries()) {
       if (!charge(1)) return [];
       const label = i.storeLabel;
       const access = label?.access;
+      const construction = label?.construction;
       const proof = label?.range;
       const place = label?.place;
       const sourceBlock = owner.blocks.find(
-        (block) => access !== undefined && block.operations.includes(access.operation),
+        (block) =>
+          (access !== undefined && block.operations.includes(access.operation)) ||
+          (construction !== undefined && block.operations.includes(construction)),
       );
       const occurrences = (fn.cycleBlocks ?? fn.observerBlocks)?.find(
         ([source]) => source === sourceBlock,
@@ -103,13 +85,14 @@ export function typedStoreEnvelopes(
       if (
         !proof ||
         !place ||
-        !access ||
-        access.kind !== "typed" ||
-        access.operation.kind !== "store" ||
+        (construction === undefined &&
+          (!access || access.kind !== "typed" || access.operation.kind !== "store")) ||
         !validTypedStoreRange(proof, place, label.byte) ||
-        access.operation.span !== label.span ||
-        access.byte !== label.byte ||
-        access.place !== place ||
+        (construction === undefined
+          ? access!.operation.span !== label.span ||
+            access!.byte !== label.byte ||
+            access!.place !== place
+          : construction.span !== label.span) ||
         i.source !== label.span ||
         i.opcode !== "sta" ||
         proof.program !== source ||
@@ -159,19 +142,26 @@ export function typedStoreEnvelopes(
         )
       )
         continue;
-      if (access.recipe === "typed-indirect") {
+      if (construction !== undefined || access?.recipe === "typed-indirect") {
+        const region = storeRegion(label.formation, certificate.homes);
         if (
           i.mode !== "indirect-indexed-y" ||
           i.operand?.kind !== "absolute" ||
           !Number.isInteger(i.operand.value) ||
           i.operand.value < 0 ||
           i.operand.value > 254 ||
-          !storeFormationMatches(block.instructions, index, label.formation, charge)
+          !storeFormationMatches(block.instructions, index, label.formation, charge) ||
+          ((construction !== undefined || requiresStoreRegion(proof)) && !region) ||
+          (region !== undefined &&
+            (!region.blocks.some((entry) => entry.label === block.label) ||
+              resultRegionUpdates(region, program, charge) === null))
         )
           continue;
       } else {
         const indexMode =
-          access.recipe === "typed-indexed" ? `absolute-${access.indexRegister ?? "y"}` : undefined;
+          access?.recipe === "typed-indexed"
+            ? `absolute-${access.indexRegister ?? "y"}`
+            : undefined;
         const operand = i.operand;
         const address =
           operand?.kind === "absolute"
@@ -179,7 +169,7 @@ export function typedStoreEnvelopes(
             : operand?.kind === "label" && operand.label === id && operand.addressByte === undefined
               ? backing.start + (operand.offset ?? 0)
               : undefined;
-        const offset = (access.displacement ?? 0) + (indexMode === undefined ? label.byte : 0);
+        const offset = (access?.displacement ?? 0) + (indexMode === undefined ? label.byte : 0);
         if (
           (indexMode === undefined
             ? !["absolute", "zero-page"].includes(i.mode)

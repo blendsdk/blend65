@@ -3,9 +3,11 @@ import type { SemanticOperation } from "../semantic/operations.js";
 import type { CpuFacts } from "../target/nmos6510.js";
 import { aggregateDestination, restoreAggregateDestinationPage } from "./lower-aggregate.js";
 import { machineCost, machineInstruction, machineState } from "./lower-control.js";
+import { labelResultRegion } from "./result-store-proofs.js";
 import type { MachineBlock, MachineInstruction } from "./machine-types.js";
 import {
   appendLoadA,
+  isReturnedLocalPlace,
   loweringFailure,
   typeBytes,
   type FunctionLoweringState,
@@ -107,6 +109,33 @@ export function lowerAggregateByteFillLoop(
     throw loweringFailure("Counted aggregate fill needs a byte-array fill value", operation.span);
   }
   const { instructions, result, indirect } = aggregateDestination(operation, state);
+  const returned =
+    operation.destination?.kind === "caller" ||
+    (operation.destination?.kind === "place" &&
+      isReturnedLocalPlace(operation.destination.place, state));
+  const resultBytes = operation.type.size;
+  /** Keep exactly the generated recipe, without changing its bytes or allocating another pointer. */
+  const finish = (output: {
+    readonly blocks: readonly MachineBlock[];
+    readonly continuation: string;
+    readonly continuationInstructions: readonly MachineInstruction[];
+  }) =>
+    !returned || result.kind !== "storage"
+      ? output
+      : Object.freeze({
+          ...output,
+          blocks: labelResultRegion(
+            output.blocks,
+            output.continuation,
+            output.continuationInstructions,
+            prefix.length,
+            operation,
+            state,
+            result.requestId,
+            0,
+            resultBytes,
+          ),
+        });
   const fill = state.values.get(operation.fill);
   if (fill === undefined || fill.kind === "condition") {
     throw loweringFailure("Aggregate fill has no complete lowered value", operation.span);
@@ -189,17 +218,19 @@ export function lowerAggregateByteFillLoop(
       }),
     );
     if (partialBytes === 0)
-      return Object.freeze({
-        blocks: Object.freeze(blocks),
-        continuation: partialLabel,
-        continuationInstructions: restoreAggregateDestinationPage(
-          result,
-          indirect,
-          fullPages,
-          operation,
-          state,
-        ),
-      });
+      return finish(
+        Object.freeze({
+          blocks: Object.freeze(blocks),
+          continuation: partialLabel,
+          continuationInstructions: restoreAggregateDestinationPage(
+            result,
+            indirect,
+            fullPages,
+            operation,
+            state,
+          ),
+        }),
+      );
     const partialBody = `${partialLabel}.byte`;
     const complete = `${partialLabel}.done`;
     blocks.push(
@@ -228,17 +259,19 @@ export function lowerAggregateByteFillLoop(
         operation.span,
       ),
     );
-    return Object.freeze({
-      blocks: Object.freeze(blocks),
-      continuation: complete,
-      continuationInstructions: restoreAggregateDestinationPage(
-        result,
-        indirect,
-        fullPages,
-        operation,
-        state,
-      ),
-    });
+    return finish(
+      Object.freeze({
+        blocks: Object.freeze(blocks),
+        continuation: complete,
+        continuationInstructions: restoreAggregateDestinationPage(
+          result,
+          indirect,
+          fullPages,
+          operation,
+          state,
+        ),
+      }),
+    );
   }
   for (let page = 0; page < pages; ) {
     const count = Math.min(256, operation.type.length - page * 256);
@@ -345,15 +378,17 @@ export function lowerAggregateByteFillLoop(
     pending = [];
     page += groupedPages;
   }
-  return Object.freeze({
-    blocks: Object.freeze(blocks),
-    continuation: currentLabel,
-    continuationInstructions: restoreAggregateDestinationPage(
-      result,
-      indirect,
-      pages - 1,
-      operation,
-      state,
-    ),
-  });
+  return finish(
+    Object.freeze({
+      blocks: Object.freeze(blocks),
+      continuation: currentLabel,
+      continuationInstructions: restoreAggregateDestinationPage(
+        result,
+        indirect,
+        pages - 1,
+        operation,
+        state,
+      ),
+    }),
+  );
 }

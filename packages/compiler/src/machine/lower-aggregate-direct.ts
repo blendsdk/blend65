@@ -24,6 +24,7 @@ import {
   labelStore,
 } from "./lower-state.js";
 import { typedStoreRange } from "./typed-store-range.js";
+import { labelResultStore } from "./result-store-proofs.js";
 import { hasNoAsynchronousInterleaving } from "./byte-capture-observers.js";
 import { narrowableCounters } from "./word-assignment-forwarding.js";
 
@@ -84,6 +85,7 @@ export function directIndexMaximum(
  * @param displacement Compile-time byte offset applied by the pointer form.
  * @param indexValueMaximum Proved maximum of the scaled index, when known.
  * @param formation Complete fresh pointer or direct-index formation and byte selection.
+ * @param includeObservers Whether to add equivalence origins as well as the costing label.
  * @returns The instruction carrying its observer origin.
  */
 export function observeTypedAccess(
@@ -95,6 +97,7 @@ export function observeTypedAccess(
   displacement = 0,
   indexValueMaximum?: number,
   formation?: readonly MachineInstruction[],
+  includeObservers = true,
 ): MachineInstruction {
   if (!state.input.observerEvidence && operation.kind !== "store") return instruction;
   const origin: MachineObserverOrigin = {
@@ -142,10 +145,55 @@ export function observeTypedAccess(
       },
       state.input,
     );
+    if (
+      formation !== undefined &&
+      range !== undefined &&
+      isReturnedLocalPlace(operation.place, state)
+    )
+      result = labelResultStore(
+        result,
+        operation,
+        state,
+        byte,
+        range.start,
+        range.end,
+        formation,
+        range.premises,
+      );
   }
-  return state.input.observerEvidence
+  return state.input.observerEvidence && includeObservers
     ? Object.freeze({ ...result, observerOrigins: Object.freeze([Object.freeze(origin)]) })
     : result;
+}
+
+/**
+ * Capture the actual composed prefix after ordinary scalar-load reuse has run.
+ * The lowering supplied a fresh address recipe already;
+ * this only retains what was emitted, not a new inference about a pointer.
+ * Aggregate copies keep their own self-contained recipes rather than depending
+ * on unrelated code earlier in the caller's block.
+ */
+export function composedTypedStore(
+  instruction: MachineInstruction,
+  prefix: readonly MachineInstruction[],
+): MachineInstruction {
+  const label = instruction.storeLabel;
+  if (
+    !label?.formation ||
+    !label.range ||
+    label.result ||
+    label.access?.operation.kind !== "store" ||
+    label.access.operation.type.kind === "struct" ||
+    label.access.operation.type.kind === "array"
+  )
+    return instruction;
+  const formation = Object.freeze(
+    [...prefix, instruction].map((step) => {
+      const { storeLabel: _label, observerOrigins: _origins, resultCalls: _calls, ...plain } = step;
+      return Object.freeze(plain);
+    }),
+  );
+  return Object.freeze({ ...instruction, storeLabel: Object.freeze({ ...label, formation }) });
 }
 
 /**

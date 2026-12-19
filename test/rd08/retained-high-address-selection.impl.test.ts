@@ -8,7 +8,7 @@ import {
 
 const PAL = "c64-pal-prg-kernal-6581";
 
-/** A fixed placed byte defeats closed selection; an unrelated typed access may still observe code. */
+/** Keep fixed input and escaping typed accesses visible to whole-program selection. */
 function source(
   before: string,
   read = "markerOut = peek($3302);",
@@ -43,31 +43,41 @@ it.each([
     case: "unchecked read can escape to code",
     source: source("probeOut = probe[ordinal];"),
     target: PAL,
-    kept: false,
+    closed: false,
   },
   {
     case: "unchecked write can reach another home",
     source: source("probe[ordinal] = 1;"),
     target: PAL,
-    kept: false,
+    closed: false,
   },
-  { case: "bounded typed access", source: source("probeOut = probe[0];"), target: PAL, kept: true },
-  { case: "second raw read", source: source("probeOut = peek($3400);"), target: PAL, kept: false },
+  {
+    case: "bounded typed access",
+    source: source("probeOut = probe[0];"),
+    target: PAL,
+    closed: true,
+  },
+  {
+    case: "second raw read",
+    source: source("probeOut = peek($3400);"),
+    target: PAL,
+    closed: false,
+  },
   {
     case: "initialized raw home",
     source: source("", undefined, "place(at: $3302) let marker: byte = 1;"),
     target: PAL,
-    kept: false,
+    closed: false,
   },
   {
     case: "outside selected profile",
     source: source(""),
     target: "c64-ntsc-prg-kernal-6581",
-    kept: false,
+    closed: false,
   },
 ])(
-  "scopes optimized fallback to $case",
-  async ({ source, target, kept }) => {
+  "should select Closed or exclude the retained fallback for $case",
+  async ({ source, target, closed }) => {
     await withProfileProject(source, target, async (project) => {
       const built = await buildProject({ project, optimization: "size", boundsCheck: false });
       if (built.kind !== "success") throw new Error(JSON.stringify(built.diagnostics));
@@ -75,7 +85,8 @@ it.each([
       const [decision] = profileRecords(artifacts.costs.decisions);
       if (typeof decision?.selectedCandidateId !== "string")
         throw new Error("Expected a published size selection");
-      expect(decision.selectedCandidateId.endsWith(":retained-high-address")).toBe(kept);
+      if (closed) expect(decision.selectedCandidateId.endsWith(":closed:original:full")).toBe(true);
+      else expect(decision.selectedCandidateId.endsWith(":retained-high-address")).toBe(false);
     });
   },
   120_000,

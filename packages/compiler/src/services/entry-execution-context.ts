@@ -6,6 +6,9 @@ import type { LoopWriteRange } from "./entry-loop-memory.js";
 import { guardedLoopWrites } from "./entry-loop-write-proofs.js";
 import type { GuardedLoopWrites } from "./entry-loop-write-proofs.js";
 import { cycleWriteProofWork } from "./entry-write-address.js";
+import { machineProgramContent } from "../machine/lowering-provenance.js";
+import type { MachineContentObservation } from "../machine/lowering-provenance.js";
+import { validResultBackingCertificate } from "../storage/result-backings.js";
 
 /** Separate obligations: a return needs intact stack bytes; flag pruning also needs stable code. */
 export interface ClosedExecutionContext {
@@ -25,6 +28,8 @@ export interface ClosedExecutionContext {
 
 /** Cached work is charged again to each caller's own finite evaluation budget. */
 interface ContextProof {
+  /** Source-associated result proofs require both nested machine content and identity to remain exact. */
+  readonly content?: MachineContentObservation;
   /** Exact source identity used for the cached interrupt proof. */
   readonly source: WholeProgram | undefined;
   /** Structural work spent, including a failed proof. */
@@ -138,7 +143,14 @@ function proveContext(program: MachineProgram, source: WholeProgram | undefined)
     };
   };
   const context = prove();
-  return { source, work, context };
+  return {
+    source,
+    work,
+    context,
+    ...(program.cycleStorage?.resultBackings === undefined
+      ? {}
+      : { content: machineProgramContent(program) }),
+  };
 }
 
 /**
@@ -161,10 +173,24 @@ export function closedExecutionContext(
   charge: (amount: number) => boolean = () => true,
   source = program.cycleSource,
 ): ClosedExecutionContext | null {
+  if (
+    program.cycleStorage?.resultBackings !== undefined &&
+    (!source || !validResultBackingCertificate(program.cycleStorage, source))
+  )
+    return null;
   let proof = contexts.get(program);
   if (proof === undefined || proof.source !== source) {
     proof = proveContext(program, source);
     contexts.set(program, proof);
+  }
+  if (proof.content !== undefined) {
+    const current = machineProgramContent(program);
+    if (
+      proof.content.fingerprint !== current.fingerprint ||
+      proof.content.references.length !== current.references.length ||
+      proof.content.references.some((reference, index) => reference !== current.references[index])
+    )
+      return null;
   }
   return charge(proof.work) ? proof.context : null;
 }

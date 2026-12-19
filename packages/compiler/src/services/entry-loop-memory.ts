@@ -311,6 +311,7 @@ export function loopBodyDisjoint(
   mapping?: number,
   borrows?: ReadonlyMap<number, LoopBorrow>,
   labelledWrites?: ReadonlyMap<MachineInstruction, LoopWriteRange>,
+  callPreserves?: (instruction: MachineInstruction) => boolean,
 ): boolean {
   for (const label of labels) {
     const block = blocks.get(label);
@@ -320,7 +321,16 @@ export function loopBodyDisjoint(
     let pointer: CounterPointer | undefined;
     let decimal = false;
     for (const [index, i] of block.instructions.entries()) {
-      if (i.opcode === "jsr" || ["plp", "rti", "brk"].includes(i.opcode)) return false;
+      if (i.opcode === "jsr") {
+        if (callPreserves?.(i) !== true) return false;
+        // The memory counter survives, but a callee may replace every ordinary
+        // register and arithmetic flag. Never carry a local pointer/Y fact across it.
+        yLimit = undefined;
+        yConstant = undefined;
+        pointer = undefined;
+        continue;
+      }
+      if (["plp", "rti", "brk"].includes(i.opcode)) return false;
       if (i.opcode === "sed" && !closedDecimal(block.instructions, index)) return false;
       if (i.opcode === "sed") decimal = true;
       if (i.opcode === "cld") decimal = false;

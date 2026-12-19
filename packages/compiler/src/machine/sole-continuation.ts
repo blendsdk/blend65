@@ -165,6 +165,7 @@ export function soleContinuation(
                 : Object.freeze({
                     ...item,
                     instructions: Object.freeze(item.instructions.slice(0, -1)),
+                    ...(call.resultCalls === undefined ? {} : { resultCalls: call.resultCalls }),
                     terminator: Object.freeze({
                       kind: "jump" as const,
                       opcode: "jmp" as const,
