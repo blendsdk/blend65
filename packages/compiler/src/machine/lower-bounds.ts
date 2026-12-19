@@ -364,6 +364,7 @@ export function foldFixedLoopOrdinal(
  * @param sourceLoops Source-level loop facts that stay valid in either layout.
  * @param recurrences Also infer stepped counters, bounded sums of two values, facts kept
  * across loop back edges, and in-bounds indexed stores that leave locals unchanged.
+ * @param permittedGuards Restrict metadata bounds to comparison premises the final consumer owns.
  * @returns Per-use maxima for index values and shift counts.
  */
 export function ordinalBoundsForFunction(
@@ -372,6 +373,7 @@ export function ordinalBoundsForFunction(
   selectedLoops: readonly FixedLoopFacts[] = [],
   sourceLoops: readonly FixedLoopFacts[] = [],
   recurrences = false,
+  permittedGuards?: ReadonlySet<string>,
 ): ReadonlyMap<SemanticOperation, ReadonlyMap<string, bigint>> {
   const hasIndexedAccess = blocks.some((block) =>
     block.operations.some((operation) =>
@@ -529,6 +531,7 @@ export function ordinalBoundsForFunction(
         },
         input.observerEvidence === true,
         candidates,
+        permittedGuards,
       );
       const kept = new Map(
         [...candidates].filter(([, counter]) =>
@@ -556,6 +559,7 @@ export function ordinalBoundsForFunction(
     undefined,
     input.observerEvidence === true,
     recurrences ? provedSteppedCounters() : undefined,
+    permittedGuards,
   );
   /**
    * A straight-line block can prove a private local's mask/conversion bound

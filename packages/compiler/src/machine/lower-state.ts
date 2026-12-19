@@ -10,6 +10,7 @@ import {
 } from "../semantic/aggregate-place-proof.js";
 import type { ByteComplementRuntime } from "./byte-value-availability.js";
 import type { FixedLoopRuntime } from "./fixed-loop-selection.js";
+import type { FixedLoopFacts } from "../semantic/fixed-loop-facts.js";
 import type {
   MemoryWriteOperation,
   SemanticBlock,
@@ -120,6 +121,10 @@ export function createAggregateAddressCache(
 
 /** State used only while one semantic execution context is lowered. */
 export interface FunctionLoweringState {
+  /** Metadata-only per-use index proof; never consumed by instruction selection. */
+  storeRangeBounds?: ReadonlyMap<string, bigint>;
+  /** Source guard premises retained with metadata-only typed-store ranges. */
+  storeRangePremises?: readonly FixedLoopFacts[];
   /** Source function whose execution storage is being selected. */
   readonly owner: BindingId;
   /** Exact per-source function facts; every machine context keeps its own mutable state. */
@@ -1110,8 +1115,8 @@ export function appendLoadA(
 
 /**
  * Label a store with the logical byte it writes, so a check of the final code
- * can match it across builds. Canonical lowering records nothing, because
- * nothing observes it.
+ * can match it across builds. Typed addressing evidence is retained even without
+ * equivalence observers because final cycle queries also need it.
  * @param instruction The emitted store.
  * @param label The source construct, object and byte the store writes.
  * @param input Lowering input that says whether observers need evidence.
@@ -1123,7 +1128,7 @@ export function labelStore(
   label: MachineStoreLabel,
   input: { readonly observerEvidence?: boolean },
 ): MachineInstruction {
-  if (input.observerEvidence !== true) return instruction;
+  if (input.observerEvidence !== true && label.access === undefined) return instruction;
   return Object.freeze({ ...instruction, storeLabel: Object.freeze({ ...label }) });
 }
 

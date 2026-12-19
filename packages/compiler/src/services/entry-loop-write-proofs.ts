@@ -2,11 +2,94 @@ import type { MachineBlock, MachineInstruction, MachineProgram } from "../machin
 import { plainEntryLabel } from "../machine/call-site-facts.js";
 import { placedEdges } from "./entry-cycle-edges.js";
 import { directByte, loopRamVisible } from "./entry-loop-state.js";
-import { loopBodyDisjoint, placedWriteDisjoint } from "./entry-loop-memory.js";
+import { closedDecimal, loopBodyDisjoint, placedWriteDisjoint } from "./entry-loop-memory.js";
 import type { LoopWriteRange } from "./entry-loop-memory.js";
 import { LOOP_INTERRUPT_VECTORS } from "./entry-loop-environment.js";
 import { loopBorrows } from "./entry-loop-borrows.js";
 import type { LoopBorrow } from "./entry-loop-borrows.js";
+import { typedStoreEnvelopes } from "./entry-typed-store-ranges.js";
+import type { TypedStoreEnvelope } from "./entry-typed-store-ranges.js";
+import type { FixedLoopFacts } from "../semantic/fixed-loop-facts.js";
+import { bindingIdentityKey } from "../frontend/semantic-types.js";
+import { evaluateLoopRecurrence } from "./entry-loop-cycles.js";
+import type { LoopControlRegion } from "./entry-loop-cycles.js";
+
+/**
+ * Tightened stride maxima need the actual initializer and update, not merely a
+ * matching comparison. Reuse the finite placed-control evaluator while keeping
+ * its numeric checks independent of this joint memory closure.
+ */
+function recurrenceMatches(
+  region: LoopControlRegion,
+  fact: FixedLoopFacts,
+  blocks: ReadonlyMap<string, MachineBlock>,
+  program: MachineProgram,
+  low: number,
+  mapping: number | undefined,
+  charge: (amount: number) => boolean,
+): boolean {
+  const prefix = program.startup.blocks[0]?.instructions ?? [];
+  const clear = prefix.findIndex((i) => i.opcode === "cld");
+  if (
+    clear < 0 ||
+    prefix.slice(0, clear).some((i) => ["jsr", "plp", "rti", "brk", "sed"].includes(i.opcode))
+  )
+    return false;
+  const firstUpdate = [...region.update][0];
+  if (!firstUpdate) return false;
+  for (const fn of [program.startup, ...program.functions]) {
+    if (
+      fn.blocks[0] &&
+      (region.headers.has(fn.blocks[0].label) || region.update.has(fn.blocks[0].label))
+    )
+      return false;
+    for (const block of fn.blocks) {
+      if (!charge(1 + block.instructions.length)) return false;
+      for (const target of targets(block)) {
+        if (
+          region.headers.has(target) &&
+          !region.headers.has(block.label) &&
+          !(
+            target === region.header &&
+            (block.label === region.seed || region.update.has(block.label))
+          )
+        )
+          return false;
+        if (
+          region.update.has(target) &&
+          !region.update.has(block.label) &&
+          !(target === firstUpdate && region.members.has(block.label))
+        )
+          return false;
+      }
+      if (
+        block.indirectTargets?.some(
+          (target) => region.headers.has(target) || region.update.has(target),
+        ) ||
+        block.instructions.some(
+          (i) =>
+            i.operand?.kind === "label" &&
+            (region.headers.has(i.operand.label) || region.update.has(i.operand.label)),
+        )
+      )
+        return false;
+      if (
+        block.instructions.some((i, index) => {
+          if (i.opcode === "sed") return !closedDecimal(block.instructions, index);
+          if (i.opcode !== "plp") return false;
+          const next = block.instructions[index + 1];
+          return next
+            ? next.opcode !== "cld"
+            : fn !== program.startup || block.terminator.kind !== "return";
+        })
+      )
+        return false;
+    }
+  }
+  const budget = { remaining: 2_000_000, used: 0 };
+  const result = evaluateLoopRecurrence(region, fact, blocks, program, low, mapping, budget);
+  return charge(budget.used) && result !== null;
+}
 
 /** Conditional object writers plus the placed code which establishes their range guards. */
 export interface GuardedLoopWrites {
@@ -45,12 +128,26 @@ export function guardedLoopWrites(
   blocks: ReadonlyMap<string, MachineBlock>,
   charge: (amount: number) => boolean,
   mapping?: number,
+  retained?: readonly TypedStoreEnvelope[],
 ): GuardedLoopWrites | null {
-  const writes = new Map<MachineInstruction, LoopWriteRange>();
+  const envelopes = retained === undefined ? [] : [...retained];
+  const writes = new Map<MachineInstruction, LoopWriteRange>(
+    envelopes.map((entry) => [entry.instruction, entry.range]),
+  );
+  const authenticated: FixedLoopFacts[] = [];
+  const guardedOccurrences = new Map<FixedLoopFacts, ReadonlySet<string>>();
   const code: LoopWriteRange[] = [];
   const setupCode: LoopWriteRange[] = [];
   const borrows = new Map<string, ReadonlyMap<number, LoopBorrow>>();
   const protectedBodies = new Set<(typeof program.functions)[number]>();
+  // The consumer map is keyed by instruction identity. A shared object at two
+  // physical sites must not let one guarded occurrence authorize the other.
+  const occurrences = new Map<MachineInstruction, number>();
+  for (const fn of [program.startup, ...program.functions])
+    for (const block of fn.blocks) {
+      if (!charge(1 + block.instructions.length)) return null;
+      for (const i of block.instructions) occurrences.set(i, (occurrences.get(i) ?? 0) + 1);
+    }
   for (const fn of program.functions) {
     const source = program.cycleLoops?.find(
       (fact) => fact.function.id === fn.sourceFunction,
@@ -60,6 +157,11 @@ export function guardedLoopWrites(
         ? new Map<number, LoopBorrow>()
         : loopBorrows(program, fn, source, charge);
     borrows.set(fn.id, borrowed);
+    if (retained === undefined) {
+      const labelled = typedStoreEnvelopes(program, fn, borrowed, charge, mapping);
+      envelopes.push(...labelled);
+      for (const entry of labelled) writes.set(entry.instruction, entry.range);
+    }
     const sourceMapping = fn.cycleBlocks ?? fn.observerBlocks;
     const mapped = new Map(sourceMapping?.map(([source, labels]) => [source.id, labels] as const));
     if (mapped.size !== (sourceMapping?.length ?? 0)) continue;
@@ -72,8 +174,12 @@ export function guardedLoopWrites(
       const header = blocks.get(headers[0]!);
       const end = header?.terminator;
       if (!header || (end?.kind !== "branch" && end?.kind !== "long-branch")) continue;
-      const low = directByte(header.instructions[0]);
-      const width = fact.type.kind === "scalar" && fact.type.name === "byte" ? 1 : 2;
+      // A word comparison with 256 needs only its high byte: high == 0.
+      // This remains a word counter; the loaded byte is not its low home.
+      const highTest = fact.bound === 256 && header.instructions.length === 1;
+      const firstByte = directByte(header.instructions[0]);
+      const low = highTest && firstByte !== undefined ? firstByte - 1 : firstByte;
+      const width = !highTest && header.instructions.length === 2 && fact.bound <= 256 ? 1 : 2;
       const immediate = (i: MachineInstruction | undefined, opcode: string, value: number) =>
         i?.opcode === opcode &&
         i.mode === "immediate" &&
@@ -84,9 +190,10 @@ export function guardedLoopWrites(
         !loopRamVisible(low, mapping) ||
         !loopRamVisible(low + width - 1, mapping) ||
         header.instructions[0]?.opcode !== "lda" ||
-        !immediate(header.instructions[1], "cmp", fact.bound & 255) ||
-        header.instructions.length !== (width === 1 ? 2 : 4) ||
-        (width === 2 &&
+        (!highTest && !immediate(header.instructions[1], "cmp", fact.bound & 255)) ||
+        (!highTest && header.instructions.length !== (width === 1 ? 2 : 4)) ||
+        (!highTest &&
+          width === 2 &&
           (header.instructions[2]?.opcode !== "lda" ||
             directByte(header.instructions[2]) !== low + 1 ||
             !immediate(header.instructions[3], "sbc", fact.bound >> 8)))
@@ -107,10 +214,20 @@ export function guardedLoopWrites(
       const bodyEntry = endpoint(labels(fact.body.id)[0]);
       const exit = endpoint(labels(fact.exit.id)[0]);
       const edges = placedEdges(header, blocks);
+      const successOpcode = highTest ? "beq" : "bcc";
+      const failureOpcode = highTest ? "bne" : "bcs";
       const success =
-        end.opcode === "bcc" ? edges?.[0] : end.opcode === "bcs" ? edges?.[1] : undefined;
+        end.opcode === successOpcode
+          ? edges?.[0]
+          : end.opcode === failureOpcode
+            ? edges?.[1]
+            : undefined;
       const failure =
-        end.opcode === "bcc" ? edges?.[1] : end.opcode === "bcs" ? edges?.[0] : undefined;
+        end.opcode === successOpcode
+          ? edges?.[1]
+          : end.opcode === failureOpcode
+            ? edges?.[0]
+            : undefined;
       if (!bodyEntry || !exit || success?.target !== bodyEntry || failure?.target !== exit)
         continue;
       const update = new Set(labels(fact.update.id));
@@ -130,11 +247,30 @@ export function guardedLoopWrites(
             )
           )
             closed = false;
+          if (
+            block.indirectTargets?.some((target) => body.has(target)) ||
+            block.instructions.some((i) => {
+              const target = plainEntryLabel(i);
+              return (
+                i.opcode === "jmp" ||
+                (i.opcode === "jsr" && target === undefined) ||
+                (i.operand?.kind === "label" && body.has(i.operand.label))
+              );
+            })
+          )
+            closed = false;
         }
       }
       if (!closed) continue;
       const guardedCode: LoopWriteRange[] = [];
-      for (const label of new Set([...headers, ...body])) {
+      const recurrence = (fact.step ?? 1) !== 1;
+      const seed = labels(fact.preheader.id).at(-1);
+      if (recurrence && !seed) continue;
+      for (const label of new Set([
+        ...headers,
+        ...body,
+        ...(recurrence ? [...update, seed!] : []),
+      ])) {
         const block = blocks.get(label);
         if (!block || block.origin === undefined) {
           closed = false;
@@ -175,9 +311,55 @@ export function guardedLoopWrites(
         candidate,
         mapping,
         borrowed,
+        writes,
       );
+      if (disjoint) {
+        // A source-derived index range belongs to its source counter, not any
+        // RAM byte that happens to appear in an otherwise matching header.
+        // The legacy pointer matcher below is separately tied to physical bytes.
+        if (!charge(program.certifiedStorage?.length ?? 0)) return null;
+        const counter = program.certifiedStorage?.find(
+          (request) =>
+            request.owner === fact.function.id &&
+            request.binding !== null &&
+            bindingIdentityKey(request.binding) === bindingIdentityKey(fact.counter) &&
+            (request.domain ?? "main") === (fn.executionContext?.domain ?? "main") &&
+            request.activationRoot === fn.executionContext?.activationRoot,
+        );
+        const home = program.cycleStorage?.homes.find((home) => home.requestId === counter?.id);
+        if (
+          counter &&
+          home?.address === low &&
+          home.bytes === counter.bytes &&
+          home.bytes === width &&
+          (!recurrence ||
+            recurrenceMatches(
+              {
+                seed: seed!,
+                header: header.label,
+                headers: new Set(headers),
+                body: bodyEntry,
+                exit,
+                update,
+                members: new Set([...body, ...update]),
+                bottom: false,
+                trips: fact.tripDomain.maximum,
+              },
+              fact,
+              blocks,
+              program,
+              low,
+              mapping,
+              charge,
+            ))
+        ) {
+          authenticated.push(fact);
+          guardedOccurrences.set(fact, body);
+        }
+      }
       if (disjoint && candidate.size) {
-        for (const [instruction, range] of candidate) writes.set(instruction, range);
+        for (const [instruction, range] of candidate)
+          if (occurrences.get(instruction) === 1) writes.set(instruction, range);
         code.push(...guardedCode);
         if (borrowed.size) {
           protectedBodies.add(fn);
@@ -186,39 +368,55 @@ export function guardedLoopWrites(
       }
     }
   }
+  const closed = envelopes.filter(
+    (entry) =>
+      occurrences.get(entry.instruction) === 1 &&
+      entry.premises.every((premise) =>
+        authenticated.some(
+          (fact) =>
+            fact.program === premise.program &&
+            fact.function === premise.function &&
+            fact.header === premise.header &&
+            guardedOccurrences.get(fact)?.has(entry.block.label) === true,
+        ),
+      ),
+  );
+  // All provisional envelopes form one inductive invariant. If one guard fails,
+  // repeat without its dependent writers; none may rely on a withdrawn range.
+  if (closed.length !== envelopes.length)
+    return guardedLoopWrites(program, blocks, charge, mapping, closed);
   // The range/guard proof and immutable incoming slots are one memory invariant.
   // A helper reached before the loop can rewrite its caller's incoming slots too.
   if (!charge(program.functions.reduce((count, fn) => count + 1 + fn.blocks.length, 0)))
     return null;
   /** Resolve both direct calls and structured transfers without guessing a numeric destination. */
-  const owners = new Map(
-    program.functions.flatMap((fn) =>
-      [fn.id, ...fn.blocks.map((block) => block.label)].map((label) => [label, fn] as const),
-    ),
-  );
+  const entries = new Map<string, MachineBlock>();
+  for (const fn of [program.startup, ...program.functions]) {
+    if (fn.blocks[0]) entries.set(fn.id, fn.blocks[0]);
+    for (const block of fn.blocks) entries.set(block.label, block);
+  }
   for (const root of protectedBodies) {
-    const pending = [root];
-    const seen = new Set([root]);
+    const pending = [...root.blocks];
+    const seen = new Set(pending);
     for (let at = 0; at < pending.length; at++) {
-      /** Visit each reachable body once, including tail transfers and cyclic malformed graphs. */
+      /** Follow actual entries, including a selected return continuation into startup. */
       const enqueue = (label: string | undefined) => {
-        const owner = label === undefined ? undefined : owners.get(label);
-        if (!owner) return false;
-        if (!seen.has(owner)) {
-          seen.add(owner);
-          pending.push(owner);
+        const block = label === undefined ? undefined : entries.get(label);
+        if (!block) return false;
+        if (!seen.has(block)) {
+          seen.add(block);
+          pending.push(block);
         }
         return true;
       };
-      for (const block of pending[at]!.blocks) {
-        if (!charge(1 + block.instructions.length)) return null;
-        for (const i of block.instructions) {
-          for (const borrow of borrows.get(root.id)!.values())
-            if (!charge(1) || !placedWriteDisjoint(i, borrow.home, 2, program, writes)) return null;
-          if (i.opcode === "jsr" && !enqueue(plainEntryLabel(i))) return null;
-        }
-        for (const target of targets(block)) if (!enqueue(target)) return null;
+      const block = pending[at]!;
+      if (!charge(1 + block.instructions.length)) return null;
+      for (const i of block.instructions) {
+        for (const borrow of borrows.get(root.id)!.values())
+          if (!charge(1) || !placedWriteDisjoint(i, borrow.home, 2, program, writes)) return null;
+        if (i.opcode === "jsr" && !enqueue(plainEntryLabel(i))) return null;
       }
+      for (const target of targets(block)) if (!enqueue(target)) return null;
     }
   }
   // Incoming values are only usable after their writers and pointer homes close

@@ -43,6 +43,9 @@ type ContentWork =
   | { readonly kind: "value"; readonly value: unknown }
   | { readonly kind: "marker"; readonly value: string };
 
+/** Flush small markers together after this many UTF-16 code units; never split a marker. */
+const CONTENT_HASH_BATCH_UNITS = 64 * 1024;
+
 /**
  * Observe only data supplied by the typed producer boundaries. This is comparison,
  * not semantic analysis, serialization, or a general sealing API. Maps/Sets and
@@ -56,9 +59,24 @@ function observe(values: readonly unknown[]): MachineContentObservation {
   const work: ContentWork[] = values
     .map((value): ContentWork => ({ kind: "value", value }))
     .reverse();
+  let pending = "";
   const marker = (value: string): void => {
-    hash.update(value);
-    hash.update(";");
+    // An already large marker goes directly to the hash. Appending a
+    // delimiter to a near-limit string must not introduce a string-size error.
+    if (value.length >= CONTENT_HASH_BATCH_UNITS) {
+      if (pending.length > 0) hash.update(pending);
+      hash.update(value);
+      hash.update(";");
+      pending = "";
+      return;
+    }
+    // JSON escapes lone surrogates in strings and keys. Preserve each complete
+    // marker and its ASCII delimiter when combining the original UTF-8 updates.
+    pending += `${value};`;
+    if (pending.length >= CONTENT_HASH_BATCH_UNITS) {
+      hash.update(pending);
+      pending = "";
+    }
   };
   while (work.length > 0) {
     const item = work.pop()!;
@@ -142,7 +160,11 @@ function observe(values: readonly unknown[]): MachineContentObservation {
       work.push({ kind: "marker", value: `key:${JSON.stringify(key)}` });
     }
   }
-  return Object.freeze({ fingerprint: hash.digest("hex"), references: Object.freeze(references) });
+  if (pending.length > 0) hash.update(pending);
+  return Object.freeze({
+    fingerprint: hash.digest("hex"),
+    references: Object.freeze(references),
+  });
 }
 
 /** Compare content and identity; same-size object/Set substitutions must not become a tie. */
@@ -158,11 +180,15 @@ function sameContent(left: MachineContentObservation, right: MachineContentObser
  * Observe the complete selected machine data, including nested operands and proof collections.
  * No source rule is inferred here; existing source/recipe/lifetime validators still govern it.
  * @param program Actual symbolic, bound or final machine object to observe without mutation.
+ * @param secondProgram Optional related root sharing the same reference numbering and membership.
  * @returns A bounded digest and identity membership, not an authority to accept a candidate.
  * @example const content = machineProgramContent(program);
  */
-export function machineProgramContent(program: MachineProgram): MachineContentObservation {
-  return observe([program]);
+export function machineProgramContent(
+  program: MachineProgram,
+  secondProgram?: MachineProgram,
+): MachineContentObservation {
+  return observe(secondProgram === undefined ? [program] : [program, secondProgram]);
 }
 
 /** The allocation profile may reserve source ZP, but must retain all other target facts. */

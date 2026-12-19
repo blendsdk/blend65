@@ -310,6 +310,7 @@ export function loopBodyDisjoint(
   objectWrites?: Map<MachineInstruction, LoopWriteRange>,
   mapping?: number,
   borrows?: ReadonlyMap<number, LoopBorrow>,
+  labelledWrites?: ReadonlyMap<MachineInstruction, LoopWriteRange>,
 ): boolean {
   for (const label of labels) {
     const block = blocks.get(label);
@@ -333,7 +334,17 @@ export function loopBodyDisjoint(
         i.mode === "indirect-indexed-y" &&
         i.operand?.kind === "absolute" &&
         i.operand.value === pointer.zeroPage;
-      if (throughPointer && pointer) {
+      if (labelledWrites?.has(i)) {
+        if (
+          !placedWriteDisjoint(i, 0, 2, program, labelledWrites) ||
+          !placedWriteDisjoint(i, low, bytes, program, labelledWrites) ||
+          code.some(
+            ({ start, length }) => !placedWriteDisjoint(i, start, length, program, labelledWrites),
+          )
+        )
+          return false;
+        objectWrites?.set(i, labelledWrites.get(i)!);
+      } else if (throughPointer && pointer) {
         if (pointer.kind === "borrow") {
           const borrowed = pointer.borrow;
           if (pointer.offset < 0 || pointer.offset + yConstant! + bound > borrowed.length)

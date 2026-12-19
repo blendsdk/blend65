@@ -11,6 +11,7 @@ import {
 } from "./word-assignment-forwarding.js";
 import { lowerWordUnitStep, wordUnitStepHome } from "./lower-word-unit-step.js";
 import { valueDefinitions } from "../semantic/aggregate-place-proof.js";
+import { deriveFixedLoopFacts } from "../semantic/fixed-loop-facts.js";
 import type { BindingId } from "../frontend/semantic-types.js";
 import type { ProjectDiagnostic, SourceSpan } from "../project/types.js";
 import type { InterruptExecutionContext } from "../semantic/interrupt-contexts.js";
@@ -415,6 +416,26 @@ export function lowerFunction(
     fixedLoops.counterFacts,
     loopFacts,
   );
+  // Price every construction with the same semantic query, without feeding
+  // stronger facts back into addressing, forwarding or storage selection.
+  const hasIndexedStore = blocks.some((block) =>
+    block.operations.some(
+      (operation) =>
+        operation.kind === "store" && operation.place.path.some((part) => part.kind === "index"),
+    ),
+  );
+  const storeRangePremises = hasIndexedStore
+    ? deriveFixedLoopFacts(input.program, undefined, "cycle-accounting").filter(
+        (fact) => fact.function === sourceFunction,
+      )
+    : [];
+  // Distinct loop nests own different guards. Reuse the existing numeric query
+  // per guard set so an unrelated earlier loop is neither a premise nor an
+  // accidentally erased condition of this store's bound.
+  const storeRangeQueries = new Map<
+    string,
+    ReadonlyMap<SemanticOperation, ReadonlyMap<string, bigint>>
+  >();
   // The inventory accumulates retained keys across every handler. A machine
   // context must use only the keys whose places occur in its own body; a
   // function-local plan cannot be derived from another handler's keys.
@@ -735,6 +756,35 @@ export function lowerFunction(
       const currentBounds = ordinalBounds.get(operation);
       if (currentBounds === undefined) delete state.ordinalBounds;
       else state.ordinalBounds = currentBounds;
+      if (
+        operation.kind === "store" &&
+        operation.place.path.some((part) => part.kind === "index")
+      ) {
+        const sourceBlockId = state.currentSemanticBlockId;
+        state.storeRangePremises = storeRangePremises.filter(
+          (fact) => sourceBlockId !== undefined && fact.members.has(sourceBlockId),
+        );
+        const headers = state.storeRangePremises.map((fact) => fact.header.id);
+        const key = JSON.stringify(headers);
+        let query = storeRangeQueries.get(key);
+        if (query === undefined) {
+          query = ordinalBoundsForFunction(
+            blocks,
+            { ...input, observerEvidence: true },
+            [],
+            [],
+            true,
+            new Set(headers),
+          );
+          storeRangeQueries.set(key, query);
+        }
+        const bounds = query.get(operation);
+        if (bounds === undefined) delete state.storeRangeBounds;
+        else state.storeRangeBounds = bounds;
+      } else {
+        delete state.storeRangeBounds;
+        delete state.storeRangePremises;
+      }
       const constantConstruction =
         operation.kind === "aggregate" &&
         operation.destination?.kind === "place" &&

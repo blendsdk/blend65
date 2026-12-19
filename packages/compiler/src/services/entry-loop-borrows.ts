@@ -130,6 +130,7 @@ function globalBacking(
  * an unchecked index an assumed range or invents a larger backing object.
  *
  * Caller setup constants are evaluated independently at each real direct call.
+ * Source-labelled tail deliveries use the same complete setup and backing proof.
  * Missing, forwarded or otherwise unproved values simply retain unknown cycles.
  *
  * @param program Complete final placed program and its own storage certificate.
@@ -164,7 +165,29 @@ export function loopBorrows(
   const requests = program.certifiedStorage ?? [];
   const homes = new Map(certificate.homes.map((home) => [home.requestId, home]));
   if (homes.size !== certificate.homes.length || homes.size !== requests.length) return result;
-  const sites = directCallSites([program.startup, ...program.functions], body);
+  const sites = directCallSites([program.startup, ...program.functions], body, (caller, block) => {
+    const end = block.terminator;
+    if ((end.kind !== "jump" && end.kind !== "fallthrough") || !end.source) return false;
+    const owner = source.semantic.functions.find((fn) => fn.id === caller.sourceFunction);
+    // A selected tail call keeps the actual source-call span on its transfer.
+    // Require that source call and an immediate void return, not just a label
+    // that happens to name the same callee.
+    return (
+      owner?.blocks.some((sourceBlock) => {
+        const call = sourceBlock.operations.at(-1);
+        return (
+          sourceBlock.terminator.kind === "return" &&
+          sourceBlock.terminator.value === null &&
+          call?.kind === "call" &&
+          call.callee === fn.id &&
+          call.span === end.source &&
+          (caller.cycleBlocks ?? caller.observerBlocks)?.some(
+            ([source, labels]) => source === sourceBlock && labels.includes(block.label),
+          )
+        );
+      }) === true
+    );
+  });
   if (!sites) return result;
   const own = requests.filter(
     (request) => bindingIdentityKey(request.owner) === bindingIdentityKey(fn.id),
@@ -237,7 +260,8 @@ export function loopBorrows(
             site.caller,
             address,
             type,
-            site.block.instructions[site.index]!.source,
+            site.block.instructions[site.index]?.source ??
+              ("source" in site.block.terminator ? (site.block.terminator.source ?? null) : null),
           ) === undefined) ||
         own.some((request) => {
           const home = homes.get(request.id);

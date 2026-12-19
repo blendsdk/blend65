@@ -8,8 +8,14 @@ import type { AppliedRule, RuleSite } from "./optimization-rules.js";
 /** A known Y byte, or `null` once two paths disagree or Y was written opaquely. */
 type KnownY = number | null;
 
-/** The Y value after one instruction, given the value before it. */
-function stepY(instruction: MachineInstruction, before: KnownY): KnownY {
+/**
+ * The Y value after one instruction, given its previously proved byte.
+ * @param instruction Actual instruction whose register effects are retained.
+ * @param before Known incoming byte, or null when no byte has been proved.
+ * @returns The resulting byte, or null after an opaque definition or call.
+ * @example stepY(loadYZero, null) // 0
+ */
+export function stepY(instruction: MachineInstruction, before: KnownY): KnownY {
   if (instruction.opcode === "ldy" && instruction.operand?.kind === "immediate")
     return Number(instruction.operand.value) & 0xff;
   if (instruction.opcode === "iny") return before === null ? null : (before + 1) & 0xff;

@@ -541,13 +541,28 @@ export interface MachineStoreLabel {
   readonly place: SemanticPlace | null;
   /** Byte offset inside the stored, constructed or initialized value. */
   readonly byte: number;
+  /** Actual typed addressing recipe, also retained in builds without equivalence observers. */
+  readonly access?: MachineObserverOrigin;
+  /** Lowering's exact pointer or direct-index formation through this store, before final binding. */
+  readonly formation?: readonly MachineInstruction[];
+  /** Inclusive byte envelope relative to the root, conditional on the retained source guards. */
+  readonly range?: {
+    /** First possible written byte. */
+    readonly start: number;
+    /** Last possible written byte, including element scaling and this store's byte. */
+    readonly end: number;
+    /** Exact source program whose per-use proof produced this envelope. */
+    readonly program: WholeProgram;
+    /** Source loops whose guards and noninterference must close before using this envelope. */
+    readonly premises: readonly FixedLoopFacts[];
+  };
 }
 
 /** One legal or bindable NMOS instruction with explicit effects and cost. */
 export interface MachineInstruction {
   /** Opt-in original access associations; optional memory effects are not their bus oracle. */
   readonly observerOrigins?: readonly MachineObserverOrigin[];
-  /** Opt-in logical destination of a store, construction or constant initializer. */
+  /** Logical destination retained for final equivalence and cycle proofs. */
   readonly storeLabel?: MachineStoreLabel;
   /** Lowercase mnemonic; validation rejects anything outside the selected CPU grid. */
   readonly opcode: string;

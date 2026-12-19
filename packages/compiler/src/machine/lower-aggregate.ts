@@ -239,14 +239,6 @@ export function lowerAggregateStore(
     operation.span,
     LOADS_WITHOUT_REGISTERS.has(valueInput.kind),
   );
-  if (
-    process.env.BLEND65_DEBUG_STORE === "1" &&
-    operation.span.start > 14600 &&
-    operation.span.start < 16400
-  )
-    process.stderr.write(
-      `STORE span=${operation.span.start} direct=${JSON.stringify(direct)} placeRootType=${operation.place.rootType?.kind ?? "none"} path=${JSON.stringify(operation.place.path)} value=${JSON.stringify(operation.value)}\n`,
-    );
   if (direct !== null) {
     if (valueInput.kind === "condition") {
       throw loweringFailure("Packed aggregate store value was not materialized", operation.span);
@@ -310,6 +302,11 @@ export function lowerAggregateStore(
           direct,
           0,
           directIndexMaximum(operation, direct, state),
+          direct.kind === "indexed" &&
+            direct.register === undefined &&
+            direct.index.kind !== "register"
+            ? instructions
+            : undefined,
         ),
       );
     }
@@ -356,7 +353,16 @@ export function lowerAggregateStore(
       operation.span,
     );
     instructions.push(
-      observeTypedAccess(access, operation, state, offset, null, address.displacement),
+      observeTypedAccess(
+        access,
+        operation,
+        state,
+        offset,
+        null,
+        address.displacement,
+        undefined,
+        address.instructions.length === 0 ? undefined : instructions,
+      ),
     );
   }
   return Object.freeze(instructions);

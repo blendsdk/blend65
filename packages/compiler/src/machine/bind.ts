@@ -353,8 +353,30 @@ function bindInstruction(
   } else if (instruction.operand?.kind === "indirect-y") mode = "indirect-indexed-y";
   const cost =
     mode === instruction.mode ? instruction.cost : machineCost(NMOS_6510, instruction.opcode, mode);
+  let storeLabel = instruction.storeLabel;
+  if (storeLabel?.formation !== undefined) {
+    let formation: MachineInstruction[] | undefined = [];
+    for (const step of storeLabel.formation) {
+      const boundStep = bindInstruction(step, homes);
+      if (typeof boundStep === "string") {
+        formation = undefined;
+        break;
+      }
+      formation.push(boundStep);
+    }
+    if (formation === undefined) {
+      // Selection can erase a reload and its home. An optional address recipe
+      // cannot keep that storage alive or refuse otherwise valid instructions.
+      // Withdraw its envelope instead; actual operand failures above stay terminal.
+      const { formation: _formation, range: _range, ...label } = storeLabel;
+      storeLabel = Object.freeze(label);
+    } else {
+      storeLabel = Object.freeze({ ...storeLabel, formation: Object.freeze(formation) });
+    }
+  }
   return Object.freeze({
     ...instruction,
+    ...(storeLabel === undefined ? {} : { storeLabel }),
     mode,
     operand: bound.operand,
     memory: Object.freeze(memory),

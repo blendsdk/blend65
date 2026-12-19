@@ -9,7 +9,7 @@ export interface DirectCallSite {
   readonly caller: MachineFunction;
   /** Block holding the call instruction. */
   readonly block: MachineBlock;
-  /** Position of the call within that block's instructions. */
+  /** Position of the call, or the instruction count for an explicitly admitted tail transfer. */
   readonly index: number;
 }
 
@@ -101,6 +101,7 @@ function blockMentionsEntryOtherwise(
  * @param bodies Every body in the program, including platform startup.
  * @param target Single entry label, or a full body whose entry aliases and interior
  * targets must all be checked.
+ * @param admitTail Optional source proof for a whole-entry tail transfer; opaque jumps still refuse.
  * @returns Every direct call site, or `null` when they cannot be enumerated.
  * @example
  * const sites = directCallSites([startup, main, apply], apply.id);
@@ -109,6 +110,7 @@ function blockMentionsEntryOtherwise(
 export function directCallSites(
   bodies: readonly MachineFunction[],
   target: string | MachineFunction,
+  admitTail?: (caller: MachineFunction, block: MachineBlock) => boolean,
 ): readonly DirectCallSite[] | null {
   const entries = new Set([typeof target === "string" ? target : target.id]);
   const first = typeof target === "string" ? undefined : target.blocks[0]?.label;
@@ -120,7 +122,14 @@ export function directCallSites(
   const sites: DirectCallSite[] = [];
   for (const caller of bodies)
     for (const block of caller.blocks) {
-      if (blockMentionsEntryOtherwise(block, labels, caller === target)) return null;
+      const end = block.terminator;
+      const tail =
+        caller !== target &&
+        (end.kind === "jump" || end.kind === "fallthrough") &&
+        entries.has(end.target) &&
+        block.indirectTargets === undefined &&
+        admitTail?.(caller, block) === true;
+      if (!tail && blockMentionsEntryOtherwise(block, labels, caller === target)) return null;
       for (let index = 0; index < block.instructions.length; index += 1) {
         const instruction = block.instructions[index]!;
         const label = plainEntryLabel(instruction);
@@ -135,6 +144,7 @@ export function directCallSites(
         if (label !== undefined && entries.has(label))
           sites.push(Object.freeze({ caller, block, index }));
       }
+      if (tail) sites.push(Object.freeze({ caller, block, index: block.instructions.length }));
     }
   return sites.length === 0 ? null : Object.freeze(sites);
 }

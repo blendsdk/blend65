@@ -236,6 +236,110 @@ function loopCode(
 }
 
 /**
+ * Evaluate the placed initializer, comparison and update at every source counter
+ * value. Callers separately close entries, binary mode and memory interference;
+ * this shared numeric check never asks execution-context closure to prove itself.
+ *
+ * @param region Actual mapped control fragments.
+ * @param fact Source recurrence with its constant initializer.
+ * @param blocks Actual placed blocks.
+ * @param program Program used by the existing preheader memory query.
+ * @param low Certified counter's first byte.
+ * @param mapping Proved read visibility, or unbanked RAM only.
+ * @param budget Shared finite proof-work allowance.
+ * @returns Control clocks, or null when the emitted recurrence contradicts the source.
+ * @example evaluateLoopRecurrence(region, fact, blocks, program, counterHome, mapping, budget)
+ */
+export function evaluateLoopRecurrence(
+  region: LoopControlRegion,
+  fact: FixedLoopFacts,
+  blocks: ReadonlyMap<string, MachineBlock>,
+  program: MachineProgram,
+  low: number,
+  mapping: number | undefined,
+  budget: LoopEvaluationBudget,
+): LoopControlCycles | null {
+  if (fact.initial.kind !== "constant") return null;
+  const seed = blocks.get(region.seed);
+  const end = seed?.terminator;
+  if (
+    !seed ||
+    (end?.kind !== "jump" && end?.kind !== "fallthrough") ||
+    end.target !== (region.bottom ? region.body : region.header) ||
+    !placedEdges(seed, blocks)
+  )
+    return null;
+  const width = fact.type.kind === "scalar" && fact.type.name === "byte" ? 1 : 2;
+  const initial = fact.initial.value;
+  const step = fact.step ?? 1;
+  if (
+    !Number.isInteger(step) ||
+    step <= 0 ||
+    initial < 0 ||
+    initial + region.trips * step > (width === 1 ? 255 : 65535) ||
+    region.trips !== Math.max(0, Math.ceil((fact.bound - initial) / step)) ||
+    !spend(budget, seed.instructions.length)
+  )
+    return null;
+  const seeded = preheaderState(seed.instructions, mapping, (i, byte) =>
+    cycleWritePreservesByte(program, i, byte),
+  );
+  if (
+    seeded.memory.get(low) !== (initial & 255) ||
+    (width === 2 && seeded.memory.get(low + 1) !== initial >> 8)
+  )
+    return null;
+  const stateAt = (value: number): LoopMachineState => ({
+    d: 0,
+    mapping,
+    memory: new Map(
+      width === 1
+        ? [[low, value]]
+        : [
+            [low, value & 255],
+            [low + 1, value >> 8],
+          ],
+    ),
+  });
+  const valueOf = (state: LoopMachineState) => {
+    const lo = state.memory.get(low);
+    const hi = width === 1 ? 0 : state.memory.get(low + 1);
+    return lo === undefined || hi === undefined ? undefined : lo + hi * 256;
+  };
+  let total = 0;
+  let first = 0;
+  let last = 0;
+  for (let j = 0; j <= region.trips; j++) {
+    const value = initial + j * step;
+    if (!(region.bottom && j === 0)) {
+      const state = stateAt(value);
+      const test = run(region.header, region.headers, blocks, state, budget);
+      if (
+        !test ||
+        test.target !== (j < region.trips ? region.body : region.exit) ||
+        valueOf(state) !== value
+      )
+        return null;
+      total += test.clocks;
+      if (j === 0) first = total;
+    }
+    if (j === region.trips) break;
+    last = total;
+    const state = stateAt(value);
+    const update = run([...region.update][0]!, region.update, blocks, state, budget);
+    if (
+      !update ||
+      update.target !== region.header ||
+      valueOf(state) !== value + step ||
+      state.d !== 0
+    )
+      return null;
+    total += update.clocks;
+  }
+  return { normal: total, first, last };
+}
+
+/**
  * Authenticate seed bytes, then evaluate the final test and update at every
  * source counter value. This is intentionally not an emulator: unsupported
  * operations, unproved pointers, unknown consumed state and exhausted work all
@@ -319,6 +423,8 @@ export function evaluateLoopControl(
     [...body].reduce((total, label) => total + (blocks.get(label)?.instructions.length ?? 1), 0) *
     Math.max(1, immutableCode.length + LOOP_INTERRUPT_VECTORS.length);
   for (const low of addresses) {
+    // This cheap seed filter selects the candidate home before scanning its body.
+    // The shared recurrence evaluator then validates that home independently.
     if (!spend(budget, bodyWork)) return null;
     if (
       !loopRamVisible(low, mapping) ||
@@ -336,62 +442,12 @@ export function evaluateLoopControl(
         undefined,
         mapping,
         owner === undefined ? undefined : guarded.borrows.get(owner.id),
+        guarded.writes,
       )
     )
       continue;
-    const stateAt = (value: number): LoopMachineState => ({
-      d: 0,
-      mapping,
-      memory: new Map(
-        width === 1
-          ? [[low, value]]
-          : [
-              [low, value & 255],
-              [low + 1, value >> 8],
-            ],
-      ),
-    });
-    const valueOf = (s: LoopMachineState) => {
-      const lo = s.memory.get(low);
-      const hi = width === 1 ? 0 : s.memory.get(low + 1);
-      return lo === undefined || hi === undefined ? undefined : lo + hi * 256;
-    };
-    let total = 0;
-    let first = 0;
-    let last = 0;
-    let valid = true;
-    for (let j = 0; j <= region.trips; j++) {
-      const value = initial + j * step;
-      if (!(region.bottom && j === 0)) {
-        const state = stateAt(value);
-        const test = run(region.header, region.headers, blocks, state, budget);
-        if (
-          !test ||
-          test.target !== (j < region.trips ? region.body : region.exit) ||
-          valueOf(state) !== value
-        ) {
-          valid = false;
-          break;
-        }
-        total += test.clocks;
-        if (j === 0) first = total;
-      }
-      if (j === region.trips) break;
-      last = total;
-      const state = stateAt(value);
-      const update = run([...region.update][0]!, region.update, blocks, state, budget);
-      if (
-        !update ||
-        update.target !== region.header ||
-        valueOf(state) !== value + step ||
-        state.d !== 0
-      ) {
-        valid = false;
-        break;
-      }
-      total += update.clocks;
-    }
-    if (valid) return { normal: total, first, last };
+    const recurrence = evaluateLoopRecurrence(region, fact, blocks, program, low, mapping, budget);
+    if (recurrence) return recurrence;
   }
   return null;
 }

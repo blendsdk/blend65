@@ -661,7 +661,9 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
   if (direct?.kind === "failure") return direct;
   if (mode === "none" && direct?.kind === "resource-rejected")
     return { kind: "failure", failure: direct.failure };
-  if (mode === "none" && direct?.kind === "feasible") {
+  // Balanced must compare against the complete program a none build publishes,
+  // including optional direct-build fills, rather than its earlier construction.
+  if (direct?.kind === "feasible") {
     const selected = tryBorrowedFill(direct);
     if (selected.kind === "failure") return selected;
     direct = selected;

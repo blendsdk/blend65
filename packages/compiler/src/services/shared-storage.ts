@@ -112,8 +112,7 @@ class SharedEvidence {
   readonly #binder: StorageBinder;
   readonly #profile: TargetProfile;
   readonly #storage: StorageProfile;
-  readonly #machine: MachineContentObservation;
-  readonly #layout: MachineContentObservation;
+  readonly #programs: MachineContentObservation;
   readonly #content: string;
 
   /** Only this module's successful closure path has the private mint capability. */
@@ -131,8 +130,7 @@ class SharedEvidence {
     this.#binder = binder;
     this.#profile = profile;
     this.#storage = storage;
-    this.#machine = machineProgramContent(root.machine.program);
-    this.#layout = machineProgramContent(root.layout.program);
+    this.#programs = machineProgramContent(root.machine.program, root.layout.program);
     this.#content = sharedContent(root, profile);
     Object.freeze(this);
   }
@@ -152,8 +150,10 @@ class SharedEvidence {
       root.layout.program.storageProfile === this.#storage &&
       sharedContent(root, profile) === this.#content &&
       sharedContent(this.#root, this.#profile) === this.#content &&
-      sameMachineContent(this.#machine, machineProgramContent(root.machine.program)) &&
-      sameMachineContent(this.#layout, machineProgramContent(root.layout.program)) &&
+      sameMachineContent(
+        this.#programs,
+        machineProgramContent(root.machine.program, root.layout.program),
+      ) &&
       validLoweringProvenance(symbolic, binder, root.certificate.inventory, profile)
     );
   }

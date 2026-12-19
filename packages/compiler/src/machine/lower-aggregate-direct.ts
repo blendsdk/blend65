@@ -21,7 +21,9 @@ import {
   loweredPlace,
   type FunctionLoweringState,
   typeBytes,
+  labelStore,
 } from "./lower-state.js";
+import { typedStoreRange } from "./typed-store-range.js";
 import { hasNoAsynchronousInterleaving } from "./byte-capture-observers.js";
 import { narrowableCounters } from "./word-assignment-forwarding.js";
 
@@ -72,8 +74,8 @@ export function directIndexMaximum(
  * Retain the actual typed construction without inventing a numeric pointer or widening its bound.
  *
  * The final observers read this record to tie an emitted access back to the source place it
- * serves, the addressing recipe chosen for it and the proved range of its index. Canonical
- * lowering records nothing, because nothing observes it.
+ * serves, the addressing recipe chosen for it and the proved range of its index.
+ * Stores also retain their range label when equivalence observers are disabled.
  * @param instruction The emitted access.
  * @param operation The source load or store it implements.
  * @param state Current lowering context.
@@ -81,6 +83,7 @@ export function directIndexMaximum(
  * @param direct The direct access chosen, or null for the pointer form.
  * @param displacement Compile-time byte offset applied by the pointer form.
  * @param indexValueMaximum Proved maximum of the scaled index, when known.
+ * @param formation Complete fresh pointer or direct-index formation and byte selection.
  * @returns The instruction carrying its observer origin.
  */
 export function observeTypedAccess(
@@ -91,8 +94,9 @@ export function observeTypedAccess(
   direct: DirectAggregateAccess | null,
   displacement = 0,
   indexValueMaximum?: number,
+  formation?: readonly MachineInstruction[],
 ): MachineInstruction {
-  if (!state.input.observerEvidence) return instruction;
+  if (!state.input.observerEvidence && operation.kind !== "store") return instruction;
   const origin: MachineObserverOrigin = {
     kind: "typed",
     operation,
@@ -113,7 +117,35 @@ export function observeTypedAccess(
     ...(state.ordinalBounds === undefined ? {} : { indexBounds: state.ordinalBounds }),
     ...(indexValueMaximum === undefined ? {} : { indexValueMaximum }),
   };
-  return Object.freeze({ ...instruction, observerOrigins: Object.freeze([Object.freeze(origin)]) });
+  let result = instruction;
+  if (operation.kind === "store") {
+    const place = origin.place ?? operation.place;
+    const range = typedStoreRange(place, byte, state);
+    result = labelStore(
+      instruction,
+      {
+        kind: "store",
+        span: operation.span,
+        place,
+        byte,
+        access: origin,
+        ...(formation === undefined
+          ? {}
+          : {
+              formation: Object.freeze(
+                [...formation, instruction].map(({ storeLabel: _label, ...step }) =>
+                  Object.freeze(step),
+                ),
+              ),
+            }),
+        ...(range === undefined ? {} : { range }),
+      },
+      state.input,
+    );
+  }
+  return state.input.observerEvidence
+    ? Object.freeze({ ...result, observerOrigins: Object.freeze([Object.freeze(origin)]) })
+    : result;
 }
 
 /**

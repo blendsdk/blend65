@@ -1,0 +1,205 @@
+import { bindingIdentityKey } from "../frontend/semantic-types.js";
+import { bindingLabel } from "../machine/lower-control.js";
+import { validTypedStoreRange } from "../machine/typed-store-range.js";
+import type {
+  MachineBlock,
+  MachineFunction,
+  MachineInstruction,
+  MachineProgram,
+} from "../machine/machine-types.js";
+import { validFixedLoopFacts } from "../semantic/aggregate-place-proof.js";
+import type { FixedLoopFacts } from "../semantic/fixed-loop-facts.js";
+import type { LoopBorrow } from "./entry-loop-borrows.js";
+import type { LoopWriteRange } from "./entry-loop-memory.js";
+import { loopRamVisible } from "./entry-loop-state.js";
+import { storeFormationMatches } from "./entry-store-formation.js";
+
+/** A lowering-proved byte envelope whose source guards still require final closure. */
+export interface TypedStoreEnvelope {
+  /** Actual containing occurrence; an authentic label cannot be moved past its guard. */
+  readonly block: MachineBlock;
+  /** Actual store identity in the placed function. */
+  readonly instruction: MachineInstruction;
+  /** Physical destinations, never the hidden address slot itself. */
+  readonly range: LoopWriteRange;
+  /** Conditional guards retained by the existing per-use semantic proof. */
+  readonly premises: readonly FixedLoopFacts[];
+}
+
+/**
+ * Bind typed-store labels to actual global, local or authenticated borrowed
+ * backing. Pointer arithmetic is not decoded: the lowering owns its runtime
+ * recipe, while a visible direct operand must still name the recorded byte.
+ * The returned ranges are provisional until every guard premise closes.
+ */
+export function typedStoreEnvelopes(
+  program: MachineProgram,
+  fn: MachineFunction,
+  borrows: ReadonlyMap<number, LoopBorrow>,
+  charge: (amount: number) => boolean,
+  mapping?: number,
+): readonly TypedStoreEnvelope[] {
+  const certificate = program.cycleStorage;
+  const source = program.cycleSource;
+  if (
+    !source ||
+    !certificate?.closed ||
+    certificate.inventoryHash !== program.storageInventoryHash ||
+    certificate.profileId !== program.storageProfileId ||
+    fn.sourceFunction === undefined ||
+    (fn.executionContext !== undefined &&
+      (fn.executionContext.domain !== "main" || fn.executionContext.activationRoot !== undefined))
+  )
+    return [];
+  const owner = source.semantic.functions.find((source) => source.id === fn.sourceFunction);
+  if (!owner) return [];
+  const requests = program.certifiedStorage ?? [];
+  const homes = new Map(certificate.homes.map((home) => [home.requestId, home]));
+  if (homes.size !== requests.length || homes.size !== certificate.homes.length) return [];
+  const own = requests.filter((request) => request.owner === owner.id);
+  // The range describes loaded source values. RAM written beneath a visible
+  // ROM is not the value a later load reads, even when both homes have one name.
+  if (
+    !charge(own.length + fn.blocks.reduce((n, block) => n + block.instructions.length, 0)) ||
+    own.some((request) => {
+      const home = homes.get(request.id);
+      return (
+        !home ||
+        home.bytes !== request.bytes ||
+        !Number.isSafeInteger(home.address) ||
+        !Number.isSafeInteger(home.bytes) ||
+        home.bytes < 0 ||
+        home.address < 0 ||
+        home.address + home.bytes > 65536 ||
+        !loopRamVisible(home.address, mapping) ||
+        !loopRamVisible(home.address + home.bytes - 1, mapping)
+      );
+    }) ||
+    fn.blocks.some((block) =>
+      block.instructions.some(
+        (i) =>
+          i.operand?.kind === "absolute" &&
+          ["absolute", "zero-page"].includes(i.mode) &&
+          !["sta", "stx", "sty", "jsr", "jmp"].includes(i.opcode) &&
+          !loopRamVisible(i.operand.value, mapping),
+      ),
+    )
+  )
+    return [];
+  const result: TypedStoreEnvelope[] = [];
+  for (const block of fn.blocks)
+    for (const [index, i] of block.instructions.entries()) {
+      if (!charge(1)) return [];
+      const label = i.storeLabel;
+      const access = label?.access;
+      const proof = label?.range;
+      const place = label?.place;
+      const sourceBlock = owner.blocks.find(
+        (block) => access !== undefined && block.operations.includes(access.operation),
+      );
+      const occurrences = (fn.cycleBlocks ?? fn.observerBlocks)?.find(
+        ([source]) => source === sourceBlock,
+      )?.[1];
+      if (
+        !proof ||
+        !place ||
+        !access ||
+        access.kind !== "typed" ||
+        access.operation.kind !== "store" ||
+        !validTypedStoreRange(proof, place, label.byte) ||
+        access.operation.span !== label.span ||
+        access.byte !== label.byte ||
+        access.place !== place ||
+        i.source !== label.span ||
+        i.opcode !== "sta" ||
+        proof.program !== source ||
+        !sourceBlock ||
+        !(occurrences ?? [sourceBlock.id]).includes(block.label) ||
+        proof.premises.some(
+          (fact) =>
+            !validFixedLoopFacts(fact) || fact.program !== source || fact.function !== owner,
+        ) ||
+        !Number.isSafeInteger(proof.start) ||
+        !Number.isSafeInteger(proof.end) ||
+        proof.start < 0 ||
+        proof.end < proof.start
+      )
+        continue;
+      const root = bindingIdentityKey(place.root);
+      const globals = source.semantic.globals.filter(
+        (global) => bindingIdentityKey(global.id) === root,
+      );
+      const global = globals.length === 1 ? globals[0] : undefined;
+      const id = global === undefined ? undefined : bindingLabel("global", global.id);
+      const data = program.data.find((data) => data.id === id);
+      const start = program.cycleData?.find(([label]) => label === id)?.[1];
+      const locals = own.filter(
+        (request) => request.binding !== null && bindingIdentityKey(request.binding) === root,
+      );
+      const local = locals.length === 1 ? locals[0] : undefined;
+      const home = local === undefined ? undefined : homes.get(local.id);
+      const borrow =
+        local?.storageClass === "parameter" && home ? borrows.get(home.address) : undefined;
+      const backing =
+        borrow?.range ??
+        (data && start !== undefined
+          ? { start, length: data.bytes.length }
+          : local?.storageClass === "local" && home
+            ? { start: home.address, length: home.bytes }
+            : undefined);
+      if (
+        !backing ||
+        [backing, ...(backing.alternatives ?? [])].some(
+          (range) =>
+            !Number.isSafeInteger(range.start) ||
+            !Number.isSafeInteger(range.length) ||
+            range.start < 2 ||
+            proof.end >= range.length ||
+            range.start + range.length > 65536,
+        )
+      )
+        continue;
+      if (access.recipe === "typed-indirect") {
+        if (
+          i.mode !== "indirect-indexed-y" ||
+          i.operand?.kind !== "absolute" ||
+          !Number.isInteger(i.operand.value) ||
+          i.operand.value < 0 ||
+          i.operand.value > 254 ||
+          !storeFormationMatches(block.instructions, index, label.formation, charge)
+        )
+          continue;
+      } else {
+        const indexMode =
+          access.recipe === "typed-indexed" ? `absolute-${access.indexRegister ?? "y"}` : undefined;
+        const operand = i.operand;
+        const address =
+          operand?.kind === "absolute"
+            ? operand.value
+            : operand?.kind === "label" && operand.label === id && operand.addressByte === undefined
+              ? backing.start + (operand.offset ?? 0)
+              : undefined;
+        const offset = (access.displacement ?? 0) + (indexMode === undefined ? label.byte : 0);
+        if (
+          (indexMode === undefined
+            ? !["absolute", "zero-page"].includes(i.mode)
+            : i.mode !== indexMode) ||
+          address !== backing.start + offset ||
+          (indexMode !== undefined &&
+            !storeFormationMatches(block.instructions, index, label.formation, charge))
+        )
+          continue;
+      }
+      const ranges = [backing, ...(backing.alternatives ?? [])].map((range) => ({
+        start: range.start + proof.start,
+        length: proof.end - proof.start + 1,
+      }));
+      result.push({
+        block,
+        instruction: i,
+        range: { ...ranges[0]!, alternatives: ranges.slice(1) },
+        premises: proof.premises,
+      });
+    }
+  return result;
+}

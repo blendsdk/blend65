@@ -293,9 +293,9 @@ describe.sequential("four-profile raw takeover execution and normal return", () 
           await remove(atEntry);
 
           const atMain = await checkpoint(mainAddress);
+          expect(await resume()).toBe(mainAddress);
           const atIrq = await checkpoint(irqDefault);
           const atNmi = await checkpoint(nmiDefault);
-          expect(await resume()).toBe(mainAddress);
           const mainState = await machineState(monitor);
           expect(mainState.ports[0]! & 7).toBe(7);
           expect(mainState.ports[1]! & 7).toBe(5);

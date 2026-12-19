@@ -189,6 +189,7 @@ export function steppedCounters(
  * also adds bounded sums of two values and keeps facts across loop back edges (an edge
  * not yet reached does not erase a fact; a bound that grows on a revisit is dropped).
  * Omitting it keeps the original, loop-blind analysis.
+ * @param permittedGuards Optional successful comparison blocks whose premises the consumer can close.
  * @returns Sparse per-use maxima for indexes and shift counts, before function storage closes.
  */
 export function guardedOrdinalBounds(
@@ -205,6 +206,7 @@ export function guardedOrdinalBounds(
   observe?: (operation: SemanticOperation, bound: (value: ValueId) => bigint | undefined) => void,
   unsignedTypes = false,
   recurrences?: ReadonlyMap<string, SteppedCounter>,
+  permittedGuards?: ReadonlySet<BlockId>,
 ): ReadonlyMap<SemanticOperation, ReadonlyMap<ValueId, bigint>> {
   const stepped = recurrences ?? new Map<string, SteppedCounter>();
   // Literal/mask proofs already cover straight-line bodies. Do not replay long
@@ -313,11 +315,11 @@ export function guardedOrdinalBounds(
         bound = convertedBound(boundOf(operation.operand, facts), operation);
       } else if (
         operation.kind === "binary" &&
-        operation.operator === "+" &&
+        (operation.operator === "+" || (recurrences !== undefined && operation.operator === "*")) &&
         operation.integer?.signed === false
       ) {
-        // Add two proved unsigned maxima (a literal is its own maximum) only
-        // when their sum cannot wrap.
+        // A nonnegative constant scale, like addition, preserves an unsigned
+        // interval only when the complete result fits its evaluation width.
         const maximumOf = (value: ValueId) => {
           const exact = literal(value);
           if (exact !== undefined) return exact >= 0n ? exact : undefined;
@@ -327,8 +329,12 @@ export function guardedOrdinalBounds(
         const right = maximumOf(operation.right);
         const oneLiteral =
           literal(operation.left) !== undefined || literal(operation.right) !== undefined;
-        if (left !== undefined && right !== undefined && (oneLiteral || recurrences)) {
-          const sum = left + right;
+        if (
+          left !== undefined &&
+          right !== undefined &&
+          (oneLiteral || (recurrences && operation.operator === "+"))
+        ) {
+          const sum = operation.operator === "*" ? left * right : left + right;
           if (sum <= (1n << BigInt(operation.integer.width)) - 1n) bound = sum;
         }
       } else if (
@@ -405,6 +411,7 @@ export function guardedOrdinalBounds(
    */
   const selectedEdge = (block: SemanticBlock, output: GuardFacts, truth: boolean): GuardFacts => {
     if (block.terminator.kind !== "branch") return output;
+    if (permittedGuards !== undefined && !permittedGuards.has(block.id)) return output;
     const condition = definitions.get(block.terminator.condition);
     if (condition?.kind !== "merge" || !block.operations.includes(condition))
       return refine(block.terminator.condition, truth, output);
@@ -494,6 +501,7 @@ export function guardedOrdinalBounds(
   };
   for (let cursor = 0; cursor < pending.length; cursor += 1) {
     // Widening makes the walk finite; this cap only guards that argument.
+    // Drop recurrence precision, not the consumer's restrictions on usable guards.
     if (recurrences && cursor > blocks.length * 64)
       return guardedOrdinalBounds(
         entry,
@@ -505,6 +513,8 @@ export function guardedOrdinalBounds(
         mayAliasLocals,
         observe,
         unsignedTypes,
+        undefined,
+        permittedGuards,
       );
     const block = pending[cursor]!;
     queued.delete(block.id);
