@@ -549,6 +549,16 @@ in `balanced`/`speed`) / 10 GREEN (positive no-assumption checks, six controls).
 `test/rd08/stored-range-index-vice.spec.test.ts` (`dad062392aab87a0…`, 73 tests) is frozen after its first serial run on 2026-12-20 (73/73 pass on the current
 compiler; its bound checks hold vacuously until 1.4m makes the cycles known).
 
+## 1.4j.2 witnesses (2026-12-20)
+
+ST-4k authored by an implementation-blind spec author from row ST-4k only, using build-only probes of public artifacts, and
+independently reviewed (RV-007: the VICE precondition requires, for the same optimized build, a regression on one source arm and
+a net saving across both arms). Frozen as guard oracles: `test/rd08/route-trade-balanced.spec.test.ts` (`6659ad20564e6400…`) and
+`test/rd08/route-trade-balanced-vice.spec.test.ts` (`607f3febcab5e5c7…`). Record on `d4b17a5d`: host 6/6 pass (today `balanced`
+keeps `none` only because every bound is unknown); serial VICE 30/30, `size` and `speed` −180 clocks on the fill arm and +14 on
+the store arm (−166 combined), `balanced` equal to `none` on every input. Page-crossing and missing-correspondence cases were
+probed and are infeasible from public evidence; 1.4j.2 covers them with implementation-level refusal controls.
+
 ## 1.4h.2 results and approved amendment (2026-12-19)
 
 1.4h.2: stores through a callee's hidden result pointer and through struct-borrow pointers are proved from an SFA-carried result-backing
