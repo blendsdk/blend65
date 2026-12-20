@@ -222,12 +222,26 @@ function traffic(value: unknown, invalid?: EvidenceFieldFailure): boolean {
 
 /** Validate one closed cost-entry union. */
 function entry(value: unknown, invalid?: EvidenceFieldFailure): boolean {
+  if (!isEvidenceRecord(value)) {
+    invalid?.([], "expected an object record");
+    return false;
+  }
   if (
-    !isEvidenceRecord(value) ||
     !isEvidenceText(value.id, invalid, ["id"]) ||
     !owner(value.owner, (path, detail) => invalid?.(["owner", ...path], detail))
   )
     return false;
+  if (value.kind === "assumption") {
+    return (
+      hasExactEvidenceKeys(value, ["kind", "id", "owner", "sourceSites", "dependencyIds"]) &&
+      sourceSites(value.sourceSites, (path, detail) =>
+        invalid?.(["sourceSites", ...path], detail),
+      ) &&
+      Array.isArray(value.sourceSites) &&
+      value.sourceSites.length > 0 &&
+      areEvidenceStringsOrdered(value.dependencyIds)
+    );
+  }
   if (value.kind === "bytes") {
     return (
       hasExactEvidenceKeys(value, [
@@ -302,7 +316,9 @@ function entryKey(value: Record<string, unknown>): string {
       ? `${String(value.accounting)}\0${String(value.component)}`
       : value.kind === "blocks"
         ? String(value.component)
-        : String(value.pathId);
+        : value.kind === "assumption"
+          ? ""
+          : String(value.pathId);
   return `${String(value.kind)}\0${discriminator}\0${String(itemOwner.kind)}\0${String(itemOwner.id)}\0${String(value.id)}`;
 }
 
@@ -605,7 +621,7 @@ export function costsEvidenceValue(
       (item, _index, report) => entry(item, report),
       invalid,
       ["entries"],
-      "expected a bytes/cycles/resource entry record with valid ownership, attribution and nonnegative costs",
+      "expected a bytes/blocks/cycles/assumption entry with valid ownership, attribution and costs",
     )
   ) {
     return false;

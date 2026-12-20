@@ -1,4 +1,5 @@
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
+import { createImmutableArray, createImmutableRecord } from "../internal/sealed-data.js";
 import type { EmbeddedValue } from "../assets/asset-types.js";
 import type { SemanticBinding, TypedDeclaration } from "../frontend/semantic-types.js";
 import type { AnalysisResult } from "../frontend/service.js";
@@ -280,19 +281,19 @@ export function buildSemanticProgram(
     terminalRamWrites,
     frontend.assets.some(({ kind }) => kind === "resident-asset"),
   );
-  const program: SemanticProgram = Object.freeze({
+  const program: SemanticProgram = createImmutableRecord({
     main: mainCandidates[0]!.id,
     globals: alignedGlobals,
     ...(terminalRamWrites.length === 0
       ? {}
-      : { terminalRamWrites: Object.freeze(terminalRamWrites) }),
-    functions: Object.freeze(
+      : { terminalRamWrites: createImmutableArray(terminalRamWrites).value }),
+    functions: createImmutableArray(
       functions.map((fn) => sinkTerminalChoice(fn, functions, bindingsByKey)),
-    ),
+    ).value,
     effects: frontend.effects,
     assets: frontend.assets,
     loadUnits: frontend.loadUnits,
-    residentAssetRoots: Object.freeze([
+    residentAssetRoots: createImmutableArray([
       ...new Set(
         frontend.declarations.flatMap((declaration) =>
           !declaration.loadable &&
@@ -302,14 +303,14 @@ export function buildSemanticProgram(
             : [],
         ),
       ),
-    ]),
-    initializerOrder: Object.freeze(
+    ]).value,
+    initializerOrder: createImmutableArray(
       frontend.initializerOrder.filter(
         (binding) => !embeddedBindings.has(bindingIdentityKey(binding)),
       ),
-    ),
+    ).value,
     boundsChecked: options.boundsCheck ?? true,
-  });
+  }).value;
   const quiescence = checkLoadQuiescence(program);
   if (quiescence !== null) {
     return Object.freeze({

@@ -24,6 +24,7 @@ import type { PublishedFileExpectation } from "../publication/publication.js";
 import type { ServiceMeasurements } from "./types.js";
 import type { OptimizationCycleMeasurement } from "../machine/optimization-cost.js";
 import { deriveProgramPathCycles } from "./entry-path-cycles.js";
+import { cycleWriteAssumptions } from "./entry-cycle-assumptions.js";
 import { assetSymbolName, deriveDebugRecords } from "./evidence-records.js";
 import { deriveMemoryIntervals, sfaClosureHash } from "./memory-evidence-records.js";
 import type { LoadDestinationEvidence } from "./memory-evidence-records.js";
@@ -1154,6 +1155,12 @@ export async function prepareEvidence(
   );
   const unknownMeasurement = Object.freeze({ kind: "unknown" as const });
   const finalPathCycles = sizeCostVector(input.layout, input.certificate).pathCycles;
+  const assumptionEntries = cycleWriteAssumptions(input.layout.program);
+  const assumptionIds = Object.freeze(
+    assumptionEntries
+      .map(({ id }) => id)
+      .sort((left, right) => Buffer.compare(Buffer.from(left), Buffer.from(right))),
+  );
   // Steady-state regions belong to `main`; the entry-to-return path has no single site.
   const regionSite = input.layout.program.cycleRegions?.site;
   const regionSites = Object.freeze(
@@ -1188,7 +1195,7 @@ export async function prepareEvidence(
           Object.freeze({ kind: "write", target: "c64.vic", count: unknownMeasurement }),
         ]),
         sourceSites: pathId === "program.entry-to-return" ? Object.freeze([]) : regionSites,
-        dependencyIds: Object.freeze([]),
+        dependencyIds: cycles.kind === "unknown" ? Object.freeze([]) : assumptionIds,
       }),
     );
   // Final resources reconcile with the CPU program image. Hardware
@@ -1258,7 +1265,7 @@ export async function prepareEvidence(
       pathCycles: finalVector.pathCycles,
       resources: finalVector.resources,
     }),
-    entries: Object.freeze([...costEntries, ...cycleEntries]),
+    entries: Object.freeze([...assumptionEntries, ...costEntries, ...cycleEntries]),
     decisions,
   });
   const portableTools = Object.freeze([

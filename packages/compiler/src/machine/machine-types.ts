@@ -551,6 +551,11 @@ export interface MachineStoreLabel {
   readonly access?: MachineObserverOrigin;
   /** Lowering's exact pointer or direct-index formation through this store, before final binding. */
   readonly formation?: readonly MachineInstruction[];
+  /** Authentic unchecked occurrence; an assumption also requires positive final RAM-input evidence. */
+  readonly unboundedIndex?: {
+    /** Exact source program whose guard/recurrence queries supplied no index bound. */
+    readonly program: WholeProgram;
+  };
   /** Inclusive byte envelope relative to the root, conditional on the retained source guards. */
   readonly range?: {
     /** First possible written byte. */

@@ -5,6 +5,10 @@ import { NMOS_6510, nmosInstructionState } from "../target/nmos6510.js";
 import { machineCost } from "./lower-control.js";
 import { bindResultStoreFormation, bindStoreRegion } from "./result-store-proofs.js";
 import { remapResultCall } from "./result-backing.js";
+import {
+  bindUnboundedStoreFormation,
+  closeUnboundedStoreCertificates,
+} from "./typed-store-range.js";
 import { validateMachineInstruction } from "./validate.js";
 import { findMachineFlagsDefect } from "./validate-flags.js";
 import {
@@ -404,6 +408,14 @@ function bindInstruction(
       if (storeLabel.result)
         bindResultStoreFormation(storeLabel.result, storeLabel.formation, selected, bind, homes);
       else bindStoreRegion(storeLabel.formation, selected, bind, homes);
+      if (storeLabel.unboundedIndex)
+        bindUnboundedStoreFormation(
+          storeLabel.unboundedIndex,
+          storeLabel.formation,
+          selected,
+          bind,
+          homes,
+        );
       storeLabel = Object.freeze({ ...storeLabel, formation: selected });
     }
   }
@@ -930,6 +942,7 @@ export function bindMachineProgram(
   if (defect !== null) {
     return Object.freeze({ kind: "error", reason: "invalid-storage", requestId: null, defect });
   }
+  closeUnboundedStoreCertificates(boundProgram, certificate, homes);
   return Object.freeze({
     kind: "complete",
     program: boundProgram,

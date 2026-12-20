@@ -9,6 +9,7 @@ import type {
 import {
   literalResolver,
   ordinalBoundResolver,
+  rawAddressBoundResolver,
   placeMayEscapeRoot,
   placeUses,
   rawMayObserve,
@@ -365,6 +366,8 @@ export function foldFixedLoopOrdinal(
  * @param recurrences Also infer stepped counters, bounded sums of two values, facts kept
  * across loop back edges, and in-bounds indexed stores that leave locals unchanged.
  * @param permittedGuards Restrict metadata bounds to comparison premises the final consumer owns.
+ * @param assumptionExclusions Retain conditional source constraints only to refuse an opaque-input
+ * assumption. These answers never authorize a physical envelope or instruction selection.
  * @returns Per-use maxima for index values and shift counts.
  */
 export function ordinalBoundsForFunction(
@@ -374,6 +377,7 @@ export function ordinalBoundsForFunction(
   sourceLoops: readonly FixedLoopFacts[] = [],
   recurrences = false,
   permittedGuards?: ReadonlySet<string>,
+  assumptionExclusions = false,
 ): ReadonlyMap<SemanticOperation, ReadonlyMap<string, bigint>> {
   const hasIndexedAccess = blocks.some((block) =>
     block.operations.some((operation) =>
@@ -419,7 +423,24 @@ export function ordinalBoundsForFunction(
     )
   )
     return new Map();
-  const bound = ordinalBoundResolver(definitions, literal);
+  // Cycle-only metadata must retain a byte's maximum through zero extension and
+  // a word local. Losing that known limit must not create an unbounded-write assumption.
+  const loopBounds = new Map<string, bigint>();
+  for (const loop of selectedLoops)
+    for (const [value, maximum] of loop.valueBounds) {
+      const previous = loopBounds.get(value);
+      if (previous === undefined || maximum < previous) loopBounds.set(value, maximum);
+    }
+  const ordinaryBound =
+    recurrences && permittedGuards !== undefined
+      ? rawAddressBoundResolver(definitions, literal)
+      : ordinalBoundResolver(definitions, literal);
+  // Metadata may use the selected recurrence's existing value bounds as inputs
+  // to this same arithmetic walk. Ordinary instruction selection is unchanged.
+  const bound = (value: string): bigint | undefined =>
+    recurrences && permittedGuards !== undefined
+      ? (loopBounds.get(value) ?? ordinaryBound(value))
+      : ordinaryBound(value);
   const unstableRoots = new Set(
     input.program.semantic.globals.map(({ id }) => bindingIdentityKey(id)),
   );
@@ -467,6 +488,11 @@ export function ordinalBoundsForFunction(
     operation: SemanticOperation,
     boundAt: (value: string) => bigint | undefined = bound,
   ): boolean => {
+    // A possible alias can invalidate an address proof, but cannot turn a
+    // conditionally bounded source computation into positive opaque-input
+    // evidence. This query's caller uses such constraints only to deny an
+    // assumption; the ordinary separation query retains every alias barrier.
+    if (assumptionExclusions) return false;
     // An indexed store proved inside its object writes only that object, so it
     // cannot change a local scalar whose address the program never forms.
     if (
@@ -667,12 +693,6 @@ export function ordinalBoundsForFunction(
     }
   }
   const result = new Map<SemanticOperation, ReadonlyMap<string, bigint>>();
-  const loopBounds = new Map<string, bigint>();
-  for (const loop of selectedLoops)
-    for (const [value, maximum] of loop.valueBounds) {
-      const previous = loopBounds.get(value);
-      if (previous === undefined || maximum < previous) loopBounds.set(value, maximum);
-    }
   /** Source-level loop maxima remain valid when a layout keeps the word counter. */
   const sourceBounds = new Map<string, bigint>();
   for (const loop of sourceLoops)

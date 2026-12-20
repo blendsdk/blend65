@@ -298,15 +298,23 @@ export function retainResultBackingCertificate(
 /**
  * Reject missing, copied or changed certificate/source evidence before a cycle query uses it.
  * Content equality alone is insufficient: nested collection and record identities must also agree.
+ * @param certificate Exact completed certificate associated by its original closure.
+ * @param source Exact source associated with that certificate.
+ * @param reserve Optional caller work debit for the actual fresh full-mode observation.
+ * Returning false refuses the check; returning true never establishes validity.
+ * @returns True only for the unchanged original certificate and source.
+ * @example const valid = validResultBackingCertificate(certificate, source);
  */
 export function validResultBackingCertificate(
   certificate: StorageClosureCertificate,
   source: WholeProgram,
+  reserve?: (content: MachineContentObservation) => boolean,
 ): boolean {
   const original = certificates.get(certificate);
   if (!original || original.source !== source) return false;
   try {
     const current = storageProofContent(certificate, source);
+    if (reserve !== undefined && !reserve(current)) return false;
     return (
       current.fingerprint === original.content.fingerprint &&
       current.references.length === original.content.references.length &&

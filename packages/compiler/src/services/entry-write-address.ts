@@ -1,4 +1,5 @@
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
+import { semanticTypeSize } from "../frontend/semantic-type-relations.js";
 import type { BindingId } from "../frontend/semantic-types.js";
 import type { MachineInstruction, MachineProgram } from "../machine/machine-types.js";
 import { directCallSites } from "../machine/call-site-facts.js";
@@ -9,14 +10,21 @@ import {
   valueDefinitions,
 } from "../semantic/aggregate-place-proof.js";
 import { interruptWriteAddresses } from "../semantic/interrupt-address-facts.js";
-import type { MemoryWriteOperation, SemanticOperation } from "../semantic/operations.js";
+import type {
+  MemoryWriteOperation,
+  SemanticOperation,
+  StoreOperation,
+} from "../semantic/operations.js";
 import type { WholeProgram } from "../semantic/whole-program.js";
 import type { StorageRange } from "../storage/storage-types.js";
 import { evaluateControlInstruction } from "./entry-loop-state.js";
 import type { LoopMachineState } from "./entry-loop-state.js";
 import { writeProvenanceResolver } from "./entry-write-provenance.js";
+import type { WriteProvenanceInput } from "./entry-write-provenance.js";
 import { writeBlockEntries } from "./entry-write-predecessors.js";
 import { plainRamSource, readSourceMapping } from "./entry-write-read-source.js";
+import { unboundedTypedStore } from "./entry-unbounded-store.js";
+import { guardedOrdinalBounds } from "../semantic/guarded-place-proof.js";
 
 /** Address knowledge, not the spelling of an indirect operand. */
 export type CycleWriteAddress =
@@ -26,7 +34,9 @@ export type CycleWriteAddress =
 
 /** Source constraints remain relevant when the final pointer cannot be decoded locally. */
 interface SourceWrite {
-  readonly operation: MemoryWriteOperation;
+  readonly operation: MemoryWriteOperation | StoreOperation;
+  /** Complete logical write width, independent of how many machine stores remain. */
+  readonly width: number;
   readonly address: CycleWriteAddress;
   readonly parameters: readonly BindingId[];
   /** Actual source homes whose copied values must survive bounded raw writers. */
@@ -90,6 +100,18 @@ function sourceWrites(
 ): Map<string, SourceWrite> {
   const result = new Map<string, SourceWrite>();
   if (!source) return result;
+  const typedSources = new Set(
+    program.functions.flatMap((fn) =>
+      fn.blocks.flatMap((block) =>
+        block.instructions.flatMap((instruction) => {
+          const label = instruction.storeLabel;
+          return label?.unboundedIndex && label.access?.operation.kind === "store"
+            ? [label.access.operation]
+            : [];
+        }),
+      ),
+    ),
+  );
   const semantic = source.semanticBeforeProjection ?? source.semantic;
   const main = source.roots.find((root) => root.kind === "main");
   const functions = new Map(semantic.functions.map((fn) => [bindingIdentityKey(fn.id), fn]));
@@ -201,7 +223,7 @@ function sourceWrites(
         .filter((parameter) => parameter.type.kind !== "array" && parameter.type.kind !== "struct")
         .map((parameter) => [bindingIdentityKey(parameter.id), parameter.id] as const),
     );
-    const provenance = writeProvenanceResolver({
+    const provenanceInput: WriteProvenanceInput = {
       entry: body.entry,
       blocks: body.blocks,
       definitions,
@@ -235,7 +257,53 @@ function sourceWrites(
           );
         });
       },
-    });
+    };
+    const provenance = writeProvenanceResolver(provenanceInput);
+    const typedProvenance = body.blocks.some((block) =>
+      block.operations.some(
+        (operation) => operation.kind === "store" && typedSources.has(operation),
+      ),
+    )
+      ? writeProvenanceResolver({ ...provenanceInput, typedIndex: true })
+      : provenance;
+    const guardedArguments = new Map<SemanticOperation, ReadonlySet<string>>();
+    if (
+      body.entry !== null &&
+      body.blocks.some((block) => block.terminator.kind === "branch") &&
+      body.blocks.some((block) => block.operations.some((operation) => operation.kind === "call"))
+    ) {
+      const count = body.blocks.reduce((n, block) => n + 1 + block.operations.length, 0);
+      if (!charge((count + 1) * (count + 1))) return new Map();
+      const unstable = new Set(constrainedPlaces);
+      for (const block of body.blocks)
+        for (const operation of block.operations)
+          if (operation.kind === "place-address")
+            unstable.add(bindingIdentityKey(operation.place.root));
+      // These are denial-only constraints, like the local indexed-store
+      // exclusions. They never authorize a physical envelope or remove an alias
+      // obligation. The observer's final replay replaces provisional answers.
+      guardedOrdinalBounds(
+        body.entry,
+        body.blocks,
+        definitions,
+        unstable,
+        literal,
+        upper,
+        () => false,
+        (operation, bound) => {
+          if (operation.kind === "call")
+            guardedArguments.set(
+              operation,
+              new Set(operation.arguments.filter((argument) => bound(argument) !== undefined)),
+            );
+        },
+        true,
+        new Map(),
+        new Set(
+          body.blocks.filter((block) => block.terminator.kind === "branch").map(({ id }) => id),
+        ),
+      );
+    }
     for (const block of body.blocks)
       for (const operation of block.operations) {
         if (operation.kind === "call") {
@@ -252,6 +320,7 @@ function sourceWrites(
             if (
               literal(argument) !== undefined ||
               upper(argument) !== undefined ||
+              guardedArguments.get(operation)?.has(argument) ||
               !constraints.runtime
             )
               boundedParameters.add(key);
@@ -263,10 +332,17 @@ function sourceWrites(
             }
           }
         }
-        if (operation.kind !== "memory-write") continue;
-        const footprint = footprints.get(operation) ?? null;
+        if (
+          operation.kind !== "memory-write" &&
+          !(operation.kind === "store" && typedSources.has(operation))
+        )
+          continue;
+        const width =
+          operation.kind === "memory-write" ? operation.width : semanticTypeSize(operation.type);
+        const footprint =
+          operation.kind === "memory-write" ? (footprints.get(operation) ?? null) : null;
         const conditional =
-          footprint === null
+          footprint === null && operation.kind === "memory-write"
             ? rawAccessFootprint(
                 operation,
                 definitions,
@@ -274,7 +350,23 @@ function sourceWrites(
                 (value) => loopUpper.get(value) ?? upper(value),
               )
             : null;
-        const constraints = provenance(operation.address);
+        const indexes =
+          operation.kind === "store"
+            ? operation.place.path.flatMap((part) =>
+                part.kind === "index" && literal(part.value) === undefined
+                  ? [typedProvenance(part.value)]
+                  : [],
+              )
+            : [];
+        const constraints =
+          operation.kind === "memory-write"
+            ? provenance(operation.address)
+            : {
+                runtime: indexes.length > 0 && indexes.every((index) => index.runtime),
+                parameters: indexes.flatMap((index) => index.parameters),
+                bindings: indexes.flatMap((index) => index.bindings),
+                readBytes: indexes.flatMap((index) => index.readBytes),
+              };
         const address: CycleWriteAddress =
           footprint !== null
             ? { kind: "bounded", ranges: footprint }
@@ -285,9 +377,10 @@ function sourceWrites(
         result.set(
           key,
           result.has(key)
-            ? { operation, address: UNKNOWN, parameters: [], bindings: [], readBytes: [] }
+            ? { operation, width, address: UNKNOWN, parameters: [], bindings: [], readBytes: [] }
             : {
                 operation,
+                width,
                 address,
                 parameters: constraints.parameters,
                 bindings: constraints.bindings,
@@ -429,7 +522,7 @@ function collect(program: MachineProgram): WriteFacts {
           : { d: 0, memory: new Map(), mapping };
         let unresolved = previous ? previous.unresolved : entry.unresolved;
         const written = new Set(previous ? previous.written : []);
-        for (const i of block.instructions) {
+        for (const [index, i] of block.instructions.entries()) {
           if (!charge(1)) return false;
           let address = indirectAddress(i, state);
           const origin = i.source === null ? undefined : source.get(spanKey(i.source));
@@ -446,15 +539,22 @@ function collect(program: MachineProgram): WriteFacts {
             const raw =
               typed || !incomingClosed
                 ? undefined
-                : (origin ??
+                : ((origin?.operation.kind === "memory-write" ? origin : undefined) ??
                   i.observerOrigins
                     ?.flatMap((origin) =>
                       origin.kind === "raw" && origin.operation.kind === "memory-write"
                         ? [source.get(spanKey(origin.operation.span))]
                         : [],
                     )
-                    .find((origin) => origin !== undefined));
-            address = raw?.address.kind === "bounded" ? UNKNOWN : (raw?.address ?? UNKNOWN);
+                    .find((origin) => origin?.operation.kind === "memory-write"));
+            address =
+              origin?.operation.kind === "store" &&
+              origin.address.kind === "unbounded" &&
+              unboundedTypedStore(program, fn, block, index, charge)
+                ? UNBOUNDED
+                : raw?.address.kind === "bounded"
+                  ? UNKNOWN
+                  : (raw?.address ?? UNKNOWN);
           }
           const previous = instructions.get(i);
           instructions.set(
@@ -574,7 +674,9 @@ function collect(program: MachineProgram): WriteFacts {
             (i.mode !== "indirect-indexed-y" &&
               !i.memory.some((effect) => effect.kind === "write" && effect.volatile))
           ? []
-          : [source.get(spanKey(i.source))?.operation].filter((op) => op !== undefined);
+          : [source.get(spanKey(i.source))?.operation].flatMap((op) =>
+              op?.kind === "memory-write" ? [op] : [],
+            );
       if (!charge(operations.length))
         return { work, instructions: new Map(), source: new Map(), privateBytes: privateSet };
       if (operations.length > 0 && ranges) rawRanges.push(...ranges);
@@ -593,10 +695,7 @@ function collect(program: MachineProgram): WriteFacts {
       return { work, instructions: new Map(), source: new Map(), privateBytes: privateSet };
     const unresolvedReadWriter = [...source].some(([key, origin]) => {
       const proof = recovered.get(key);
-      return (
-        origin.address.kind === "unknown" &&
-        !(proof?.bounded && proof.count >= origin.operation.width)
-      );
+      return origin.address.kind === "unknown" && !(proof?.bounded && proof.count >= origin.width);
     });
     const clobbered = new Set<string>();
     if (!charge(program.cycleStorage?.homes.length ?? 0))
@@ -620,7 +719,7 @@ function collect(program: MachineProgram): WriteFacts {
       if (!charge(1 + origin.bindings.length + origin.readBytes.length * readExclusions.length))
         return { work, instructions: new Map(), source: new Map(), privateBytes: privateSet };
       const physical = recovered.get(key);
-      if (physical?.bounded && physical.count >= origin.operation.width)
+      if (physical?.bounded && physical.count >= origin.width)
         machineBounds.set(key, physical.ranges);
       if (origin.address.kind !== "unbounded") continue;
       const copiedValueChanged = origin.bindings.some((binding) =>
@@ -697,10 +796,13 @@ function writeFacts(program: MachineProgram): WriteFacts {
 
 /**
  * Classify a cost-proof write by available address evidence. A genuinely
- * unbounded runtime raw write is assumed not to hit generated code, private
+ * unbounded runtime raw write or authenticated unchecked typed index receives an
+ * exception only after positive ordinary-RAM input provenance and the absence
+ * of any proved index bound have been established. It is then assumed not to hit
+ * generated code, private
  * execution storage, the hardware stack, banking pins or interrupt vectors:
  * otherwise those implementation details would prevent costing ordinary pointer
- * code at all. This assumption never applies to a known address, an indexed or
+ * code at all. This assumption never applies to a known address, a bounded indexed or
  * borrowed envelope, or an unsupported typed-object proof. Such writes retain
  * their actual interference obligations.
  *
@@ -710,7 +812,7 @@ function writeFacts(program: MachineProgram): WriteFacts {
  *
  * @param program Actual immutable placed program.
  * @param instruction Actual store identity in that program.
- * @returns A physical interval, an unbounded raw destination, or missing proof.
+ * @returns A physical interval, an authenticated unbounded destination, or missing proof.
  */
 export function cycleWriteAddress(
   program: MachineProgram,

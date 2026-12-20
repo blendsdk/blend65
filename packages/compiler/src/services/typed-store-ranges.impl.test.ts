@@ -3,6 +3,7 @@ import { effectFixture } from "../../test-support/size-observer-effects-fixture.
 import type { MachineInstruction, MachineProgram } from "../machine/machine-types.js";
 import { closedExecutionContext } from "./entry-execution-context.js";
 import { deriveEntryPathCycles } from "./entry-path-cycles.js";
+import { cycleWriteAssumptions } from "./entry-cycle-assumptions.js";
 
 const TABLE = `module Game;
 struct Table { before: byte; values: word[256]; after: byte; }
@@ -101,14 +102,25 @@ describe.each(["none", "size"] as const)("typed store range evidence in %s", (mo
 });
 
 it.each([
-  ["runtime base", "peekw($C100)"],
-  ["wrapping product", "column * 2000"],
-  ["negative multiplier", "word(sword(column) * -8)"],
-] as const)("should not certify an affine store with a %s", (_name, base) => {
+  ["runtime base", "peekw($C100)", true],
+  ["wrapping product", "column * 2000", false],
+  ["negative multiplier", "word(sword(column) * -8)", false],
+] as const)("should not certify an affine store with a %s", (_name, base, priced) => {
   const program = placed(BITMAP.replace("column * 8", base));
   expect(stores(program)).toHaveLength(1);
   expect(stores(program)[0]?.storeLabel ?? {}).not.toHaveProperty("range");
-  expect(deriveEntryPathCycles(program)).toEqual({ kind: "unknown" });
+  // Missing an affine envelope is still not an in-bounds proof. A separate
+  // private-state assumption does not make unsupported arithmetic priceable.
+  if (priced) {
+    expect(stores(program)[0]?.storeLabel?.unboundedIndex).toBeDefined();
+    expect(cycleWriteAssumptions(program)).toHaveLength(1);
+    expect(deriveEntryPathCycles(program).kind).toMatch(/^(exact|range)$/u);
+  } else {
+    if (_name === "wrapping product")
+      expect(stores(program)[0]?.storeLabel?.unboundedIndex).toBeUndefined();
+    expect(cycleWriteAssumptions(program)).toEqual([]);
+    expect(deriveEntryPathCycles(program)).toEqual({ kind: "unknown" });
+  }
 });
 
 it("should not erase an unsupported non-loop guard from a conditional range", () => {

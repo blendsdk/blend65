@@ -1,4 +1,5 @@
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
+import { createImmutableArray, createImmutableRecord } from "../internal/sealed-data.js";
 import { typeBytes } from "../machine/lower.js";
 import type { WholeProgram } from "../semantic/whole-program.js";
 import type { SemanticGlobal } from "../semantic/operations.js";
@@ -58,15 +59,15 @@ export function reserveZeroPageGlobals(
   const allocatedGlobals = program.semantic.globals.map((global) => {
     if (!global.zeropage) return global;
     const at = addresses.get(bindingIdentityKey(global.id))!;
-    return Object.freeze({
+    return createImmutableRecord({
       ...global,
-      placement: Object.freeze({
+      placement: createImmutableRecord({
         at,
         align: global.placement?.align ?? 1,
         noCross: global.placement?.noCross ?? null,
         region: null,
-      }),
-    });
+      }).value,
+    }).value;
   });
   const zeroPage = profile.zeroPage.flatMap((range) => {
     const available: StorageRange[] = [];
@@ -81,10 +82,13 @@ export function reserveZeroPageGlobals(
   });
   return Object.freeze({
     kind: "complete",
-    program: Object.freeze({
+    program: createImmutableRecord({
       ...program,
-      semantic: Object.freeze({ ...program.semantic, globals: Object.freeze(allocatedGlobals) }),
-    }),
+      semantic: createImmutableRecord({
+        ...program.semantic,
+        globals: createImmutableArray(allocatedGlobals).value,
+      }).value,
+    }).value,
     storage: Object.freeze({ ...profile, zeroPage: Object.freeze(zeroPage) }),
   });
 }

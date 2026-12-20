@@ -1,4 +1,5 @@
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
+import { createImmutableArray, createImmutableRecord } from "../internal/sealed-data.js";
 import type {
   MemoryWriteOperation,
   SemanticOperation,
@@ -7,11 +8,7 @@ import type {
   SemanticTerminator,
 } from "./operations.js";
 import type { InterruptRoute, WholeProgram } from "./whole-program.js";
-import {
-  interruptExecutionContexts,
-  interruptDepthAt,
-  interruptPredecessorSlot,
-} from "./interrupt-contexts.js";
+import { interruptDepthAt, interruptPredecessorSlot } from "./interrupt-contexts.js";
 import type { InterruptExecutionContext } from "./interrupt-contexts.js";
 import { projectDiagnostic } from "../project/diagnostics.js";
 import type { ProjectDiagnostic, SourceSpan } from "../project/types.js";
@@ -25,7 +22,6 @@ import type { InterruptWriteAddress } from "./interrupt-address-facts.js";
 import type { TargetProfile } from "../target/profile.js";
 import {
   publishInterruptVector,
-  interruptVariantBindings,
   independentInterruptCallableBodies,
   interruptCpuControlState,
 } from "./interrupt-context-walk.js";
@@ -62,8 +58,12 @@ import {
   interruptIrqTransitionFailure,
   interruptEntrySelection,
   interruptExecutionKey,
-  closeInterruptCodeVariants,
 } from "./interrupt-context-facts.js";
+import { closeInterruptCodeVariants } from "./interrupt-code-variants.js";
+import {
+  emptyInterruptContextAnalysis,
+  publishInterruptContextAnalysis,
+} from "./interrupt-context-publication.js";
 import type {
   SelectedEntry,
   LinkCapture,
@@ -109,13 +109,14 @@ export function analyzeInterruptContexts(
     callable === undefined &&
     program.interruptRoutes?.some(({ sink }) => sink.domain === "nmi") !== true
   ) {
-    return {
-      contexts: interruptExecutionContexts(program),
-      bindings: new Map(),
-      reached: new Map(),
-      diagnostics: [],
-    };
+    return emptyInterruptContextAnalysis(program);
   }
+  /** Callable observers produce per-query evidence, not a new source-program publication. */
+  const publishRecord = <const T extends object>(fields: T): Readonly<T> =>
+    callable === undefined ? createImmutableRecord(fields).value : fields;
+  /** Preserve query-owned arrays; only the source producer constructs registered containers. */
+  const publishArray = <T>(members: readonly T[]): readonly T[] =>
+    callable === undefined ? createImmutableArray(members).value : members;
   const bodies = new Map<string, SemanticFunction | SemanticGlobal>(
     [...program.semantic.functions, ...program.semantic.globals].map((body) => [
       bindingIdentityKey(body.id),
@@ -226,11 +227,11 @@ export function analyzeInterruptContexts(
     const node = request(
       body,
       state,
-      {
+      publishRecord({
         domain: "main",
         irq: state.owners.irq.length,
         nmi: state.owners.nmi.length,
-      },
+      }),
       new Map(),
     );
     const positions = rootPositions.get(node) ?? new Set<number>();
@@ -508,11 +509,11 @@ export function analyzeInterruptContexts(
               break;
             }
             const { id, tail } = interruptEntrySelection(route, slot, program);
-            const entry: SelectedEntry = {
+            const entry: SelectedEntry = publishRecord({
               id,
               route,
               ...(tail === undefined ? {} : { tail }),
-              context: {
+              context: publishRecord({
                 domain: route.sink.domain,
                 activationRoot: id,
                 localIrqDepth: 0,
@@ -520,8 +521,8 @@ export function analyzeInterruptContexts(
                 entrySlot: slot,
                 irq: route.sink.domain === "irq" ? 1 : context.irq,
                 nmi: route.sink.domain === "nmi" ? 1 : context.nmi,
-              },
-            };
+              }),
+            });
             const alternative = {
               installer: context,
               entryIdentity: id,
@@ -538,10 +539,13 @@ export function analyzeInterruptContexts(
                   JSON.stringify(choice.installer) === JSON.stringify(context),
               )
             ) {
-              bindings.set(slot, {
-                requestId: slot,
-                captures: [...existing, { ...alternative, entry }],
-              });
+              bindings.set(
+                slot,
+                publishRecord({
+                  requestId: slot,
+                  captures: publishArray([...existing, publishRecord({ ...alternative, entry })]),
+                }),
+              );
             }
             const device =
               state.cia2 === undefined || route.sink.domain !== "nmi"
@@ -756,18 +760,19 @@ export function analyzeInterruptContexts(
       ? null
       : closeInterruptCodeVariants([...invocations.values()], program);
   if (code !== null) diagnostics.push(...code.diagnostics);
-  return {
-    contexts: code?.contexts ?? contexts,
-    bindings:
-      diagnostics.length === 0
-        ? code === null
-          ? bindings
-          : interruptVariantBindings(bindings, code.contexts, program)
-        : new Map(),
-    reached: diagnostics.length === 0 ? (code?.reached ?? reached) : new Map(),
-    diagnostics,
-    ...(code === null || diagnostics.length > 0
-      ? {}
-      : { cia2Restores: code.cia2Restores, cia2Calls: code.cia2Calls }),
-  };
+  if (callable !== undefined) {
+    return {
+      contexts,
+      bindings: diagnostics.length === 0 ? bindings : new Map<string, InterruptLinkBinding>(),
+      reached:
+        diagnostics.length === 0
+          ? reached
+          : new Map<string, ReadonlyMap<string, ReadonlySet<number>>>(),
+      diagnostics,
+    };
+  }
+  return publishInterruptContextAnalysis(
+    { contexts, bindings, reached, diagnostics, code },
+    program,
+  );
 }

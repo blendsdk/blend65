@@ -20,9 +20,28 @@ describe("borrowed array stores in counted cycle paths", () => {
   });
 
   it.each([false, true])(
-    "should not substitute the counter for an unrelated index with bounds %s",
+    "should price an unrelated byte-derived index using its own bound with bounds %s",
     (boundsCheck) => {
       const input = borrowedLoopFixture({ index: "word(peek($C300))", boundsCheck });
+      const program = input.reference.shared.layout.program;
+      const stores = program.functions.flatMap((fn) =>
+        fn.blocks.flatMap((block) =>
+          block.instructions.filter((i) =>
+            i.storeLabel?.place?.path.some((part) => part.kind === "index"),
+          ),
+        ),
+      );
+      expect(stores).toHaveLength(1);
+      expect(stores[0]!.storeLabel?.range).toMatchObject({ start: 0, end: 255 });
+      expect(stores[0]!.storeLabel?.unboundedIndex).toBeUndefined();
+      expect(deriveEntryPathCycles(program).kind).toBe("exact");
+    },
+  );
+
+  it.each([false, true])(
+    "should not substitute the counter for a bounded out-of-range index with bounds %s",
+    (boundsCheck) => {
+      const input = borrowedLoopFixture({ index: "word(peek($C300)) + 2000", boundsCheck });
       expect(deriveEntryPathCycles(input.reference.shared.layout.program)).toEqual({
         kind: "unknown",
       });

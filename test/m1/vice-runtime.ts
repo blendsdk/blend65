@@ -352,7 +352,7 @@ export async function startVice(
     profileId,
     maximumCycles,
     monitorPort: port,
-    enableJoystick1,
+    ...(enableJoystick1 === undefined ? {} : { enableJoystick1 }),
     enableJoystick2,
   });
   const capturedPath = await boundedReport(() => normalizeCapturedPath(process.env.PATH));

@@ -267,6 +267,8 @@ export interface FunctionLoweringState {
   readonly addressValues: ReadonlySet<string>;
   /** Existing inclusive unsigned maxima valid at this exact indexed access or shift. */
   ordinalBounds?: ReadonlyMap<string, bigint>;
+  /** Any existing guard/recurrence bound prevents an unchecked-index assumption, without proving separation. */
+  storeIndexBounds?: ReadonlyMap<string, bigint>;
   /** Call sites conservatively crossed by discovered storage. */
   readonly callSpans: readonly SourceSpan[];
   /** Edge-local copies needed to materialize control-flow merge values. */

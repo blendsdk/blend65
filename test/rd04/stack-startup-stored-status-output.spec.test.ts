@@ -178,7 +178,7 @@ describe("stored-status startup whole-artifact resource bounds", () => {
           expect(typeof candidate.id).toBe("string");
           if (typeof candidate.id !== "string") throw new TypeError("Missing candidate ID.");
           expect(candidate.id.endsWith(":compact-stored")).toBe(false);
-          expect(candidate.id).toMatch(/:(?:full|compact-unrolled|compact-looped)$/u);
+          expect(candidate.id).toMatch(/:(?:none|full|compact-unrolled|compact-looped)$/u);
         }
         if (mode !== "balanced" || selectedCandidateId !== decision.baselineCandidateId) {
           expect(selectedCandidateId.endsWith(":compact-stored")).toBe(false);

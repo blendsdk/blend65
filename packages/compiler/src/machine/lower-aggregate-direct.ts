@@ -23,7 +23,11 @@ import {
   typeBytes,
   labelStore,
 } from "./lower-state.js";
-import { typedStoreRange } from "./typed-store-range.js";
+import {
+  recordUnboundedStoreFormation,
+  typedStoreRange,
+  unboundedStoreIndex,
+} from "./typed-store-range.js";
 import { labelResultStore } from "./result-store-proofs.js";
 import { hasNoAsynchronousInterleaving } from "./byte-capture-observers.js";
 import { narrowableCounters } from "./word-assignment-forwarding.js";
@@ -124,6 +128,10 @@ export function observeTypedAccess(
   if (operation.kind === "store") {
     const place = origin.place ?? operation.place;
     const range = typedStoreRange(place, byte, state);
+    const unboundedIndex =
+      range === undefined && !isReturnedLocalPlace(operation.place, state)
+        ? unboundedStoreIndex(place, byte, state)
+        : undefined;
     result = labelStore(
       instruction,
       {
@@ -142,9 +150,12 @@ export function observeTypedAccess(
               ),
             }),
         ...(range === undefined ? {} : { range }),
+        ...(unboundedIndex === undefined ? {} : { unboundedIndex }),
       },
       state.input,
     );
+    if (unboundedIndex && result.storeLabel?.formation)
+      recordUnboundedStoreFormation(unboundedIndex, undefined, result.storeLabel.formation);
     if (
       formation !== undefined &&
       range !== undefined &&
@@ -168,8 +179,9 @@ export function observeTypedAccess(
 
 /**
  * Capture the actual composed prefix after ordinary scalar-load reuse has run.
- * The lowering supplied a fresh address recipe already;
- * this only retains what was emitted, not a new inference about a pointer.
+ * The lowering supplied a fresh address recipe or authenticated an unchecked
+ * index whose store can reuse its read's pointer. This retains what was emitted,
+ * rather than inferring a pointer from unrelated machine instructions.
  * Aggregate copies keep their own self-contained recipes rather than depending
  * on unrelated code earlier in the caller's block.
  */
@@ -179,20 +191,26 @@ export function composedTypedStore(
 ): MachineInstruction {
   const label = instruction.storeLabel;
   if (
-    !label?.formation ||
-    !label.range ||
+    !label ||
+    (!label.formation && !label.unboundedIndex) ||
+    (!label.range && !label.unboundedIndex) ||
     label.result ||
     label.access?.operation.kind !== "store" ||
     label.access.operation.type.kind === "struct" ||
     label.access.operation.type.kind === "array"
   )
     return instruction;
+  // An unchecked read/modify/write can reuse the pointer formed for its read.
+  // Its authenticated unbounded-index packet still names this actual store;
+  // capture the complete emitted prefix here rather than requiring fresh setup.
   const formation = Object.freeze(
     [...prefix, instruction].map((step) => {
       const { storeLabel: _label, observerOrigins: _origins, resultCalls: _calls, ...plain } = step;
       return Object.freeze(plain);
     }),
   );
+  if (label.unboundedIndex)
+    recordUnboundedStoreFormation(label.unboundedIndex, label.formation, formation);
   return Object.freeze({ ...instruction, storeLabel: Object.freeze({ ...label, formation }) });
 }
 

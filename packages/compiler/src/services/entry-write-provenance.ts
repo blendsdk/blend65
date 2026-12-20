@@ -41,6 +41,8 @@ export interface WriteProvenanceInput {
   readonly runtimeRead: (operation: MemoryReadOperation) => boolean;
   /** Shared finite source-proof budget. */
   readonly charge: (amount: number) => boolean;
+  /** Typed-index classification may preserve a positive RAM word through multiplication by a bounded operand. */
+  readonly typedIndex?: boolean;
 }
 
 const UNKNOWN: ValueProvenance = {
@@ -62,13 +64,16 @@ const CONSTANT: ValueProvenance = {
  * Follow only modelled scalar producers. A whole-word read supplies runtime bits
  * only after its complete ordinary-RAM source is proved; copies retain that identity.
  * Addition, subtraction and XOR with an independent bounded operand preserve a
- * full runtime word. Other operations, aliases, joins and cyclic definitions
- * remain unsupported instead of losing their constraints at an outer operator.
+ * full runtime word in raw-address mode. Typed-index mode also follows bounded
+ * counter arithmetic and multiplication by a bounded operand; its caller must
+ * separately reject every known guard or recurrence bound. That mode proves
+ * positive RAM dataflow, not that every word value is possible or in bounds.
+ * Other operations, aliases, joins and cyclic definitions remain unsupported.
  * Physical read dependencies follow the value so final write bounds can revoke
  * a provisional runtime-input proof without changing any emitted access.
  *
  * @param input Exact source body and existing constant/constraint facts.
- * @returns A memoized query; only `runtime: true` grants a runtime-word proof.
+ * @returns A memoized positive-input query; missing producer evidence stays unsupported.
  * @example const proof = writeProvenanceResolver(input)(write.address);
  */
 export function writeProvenanceResolver(input: WriteProvenanceInput): (value: string) => {
@@ -140,6 +145,7 @@ export function writeProvenanceResolver(input: WriteProvenanceInput): (value: st
       if (input.literal(value) !== undefined) return CONSTANT;
       const op = input.definitions.get(value);
       if (!op || !reachable?.has(sites.get(op)?.block.id ?? "")) return UNKNOWN;
+      if (input.typedIndex === true && input.counters.has(value)) return CONSTANT;
       if (op.kind === "memory-read") {
         if (!input.runtimeRead(op)) return UNKNOWN;
         const address = input.literal(op.address);
@@ -195,16 +201,21 @@ export function writeProvenanceResolver(input: WriteProvenanceInput): (value: st
       if (
         op.kind !== "binary" ||
         op.integer?.width !== 16 ||
-        !["+", "-", "^"].includes(op.operator)
+        !(
+          ["+", "-", "^"].includes(op.operator) ||
+          (input.typedIndex === true && op.operator === "*")
+        )
       )
         return UNKNOWN;
       const left = visit(op.left);
       const right = visit(op.right);
       if (left.kind === "unknown" || right.kind === "unknown") return UNKNOWN;
       if ([...left.roots].some((root) => right.roots.has(root))) return UNKNOWN;
-      if (left.kind === right.kind) return UNKNOWN;
+      const bounded =
+        input.typedIndex === true && left.kind === "bounded" && right.kind === "bounded";
+      if (left.kind === right.kind && !bounded) return UNKNOWN;
       return {
-        kind: "runtime",
+        kind: bounded ? "bounded" : "runtime",
         parameters: [...left.parameters, ...right.parameters],
         bindings: [...left.bindings, ...right.bindings],
         roots: new Set([...left.roots, ...right.roots]),

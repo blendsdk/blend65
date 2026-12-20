@@ -58,10 +58,16 @@ describe("authenticated canonical fallback", () => {
       const feasible = candidates
         .map(record)
         .filter((candidate) => record(candidate.feasibility).kind === "feasible");
-      expect(feasible).toHaveLength(1);
+      expect(feasible).toHaveLength(mode === "speed" ? 2 : 1);
       expect(feasible[0]?.id).toBe(selected.selectedCandidateId);
       expect(selected.baselineCandidateId).toBe(selected.selectedCandidateId);
       expect(record(feasible[0]?.feasibility).vector).toBeDefined();
+      if (mode === "speed") {
+        expect(feasible[1]?.id).toMatch(/:none$/u);
+        expect(record(feasible[1]?.feasibility).vector).toEqual(
+          record(feasible[0]?.feasibility).vector,
+        );
+      }
     },
     30_000,
   );

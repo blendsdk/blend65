@@ -358,7 +358,12 @@ export function evaluateLoopControl(
   budget: LoopEvaluationBudget,
 ): LoopControlCycles | null {
   if (!binary || fact.initial.kind !== "constant") return null;
-  const context = closedExecutionContext(program, (amount) => spend(budget, amount), fact.program);
+  const context = closedExecutionContext(
+    program,
+    (amount) => spend(budget, amount),
+    fact.program,
+    budget,
+  );
   if (!context?.interruptsClosed) return null;
   const guarded = context.guarded;
   const localCode = loopCode([...region.headers, ...region.members], blocks, budget);

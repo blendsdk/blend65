@@ -1,4 +1,6 @@
-import { reachableBlocks, valueLifetimes } from "./value-lifetimes.js";
+import { reachableBlocks } from "./value-lifetimes.js";
+import { publishValueLifetimes } from "./published-value-lifetimes.js";
+import { createImmutableArray, createImmutableRecord } from "../internal/sealed-data.js";
 import { projectDiagnostic } from "../project/diagnostics.js";
 import type { ProjectDiagnostic, SourceSpan } from "../project/types.js";
 import type {
@@ -578,11 +580,13 @@ export function closeWholeProgram(
     return Object.freeze({ kind: "error", diagnostics: ownership.diagnostics });
   }
 
-  const reachableFunctions = Object.freeze(reachableFunctionRecords.map(({ id }) => id));
+  const reachableFunctions = createImmutableArray(
+    reachableFunctionRecords.map(({ id }) => id),
+  ).value;
   const globals = new Map(
     retainedSemantic.globals.map((global) => [bindingIdentityKey(global.id), global] as const),
   );
-  const initializers = Object.freeze(
+  const initializers = createImmutableArray(
     semantic.initializerOrder.map((binding) => {
       const global = globals.get(bindingIdentityKey(binding));
       if (global === undefined || global.entry === null) {
@@ -593,39 +597,42 @@ export function closeWholeProgram(
       for (const call of callsIn(blocks, indirectTargets)) {
         callees.set(bindingIdentityKey(call.callee), call.callee);
       }
-      return Object.freeze({
+      return createImmutableRecord({
         binding,
-        callees: Object.freeze([...callees.values()].sort(compareBindings)),
-        lifetimes: valueLifetimes({ id: binding, entry: global.entry, blocks }),
-      });
+        callees: createImmutableArray([...callees.values()].sort(compareBindings)).value,
+        lifetimes: publishValueLifetimes({ id: binding, entry: global.entry, blocks }),
+      }).value;
     }),
-  );
-  const roots: ProgramRoot[] = [Object.freeze({ kind: "startup" })];
+  ).value;
+  const roots: ProgramRoot[] = [createImmutableRecord({ kind: "startup" }).value];
   roots.push(
-    ...semantic.initializerOrder.map((binding) =>
-      Object.freeze({ kind: "initializer" as const, binding }),
+    ...semantic.initializerOrder.map(
+      (binding) => createImmutableRecord({ kind: "initializer" as const, binding }).value,
     ),
-    Object.freeze({ kind: "main", function: semantic.main }),
+    createImmutableRecord({ kind: "main", function: semantic.main }).value,
     ...callable
       .filter((id) => bindingIdentityKey(id) !== bindingIdentityKey(semantic.main))
-      .map((id) => Object.freeze({ kind: "callable" as const, function: id })),
-    ...selected.routes.map(({ handler, sink }) =>
-      Object.freeze({
-        kind: "interrupt" as const,
-        function: handler,
-        variant: sink.variant,
-        domain: sink.domain,
-      }),
+      .map((id) => createImmutableRecord({ kind: "callable" as const, function: id }).value),
+    ...selected.routes.map(
+      ({ handler, sink }) =>
+        createImmutableRecord({
+          kind: "interrupt" as const,
+          function: handler,
+          variant: sink.variant,
+          domain: sink.domain,
+        }).value,
     ),
   );
   const reachableAssets = reachableAssetIds(retainedSemantic, functions, reachable);
   const callGraph = closeCallGraph(functions, calls, reachable);
   const domainAnalysis = analyzeInterruptDomains(retainedSemantic, roots, callGraph);
 
-  const program: WholeProgram = Object.freeze({
+  // Borrowed frontend/profile facts and the native target Map remain full-walk
+  // boundaries. Constructing this wrapper never adopts or registers those children.
+  const program: WholeProgram = createImmutableRecord({
     semantic: retainedSemantic,
     ...(retainedSemantic === observableSemantic ? {} : { semanticBeforeProjection: semantic }),
-    roots: Object.freeze(roots),
+    roots: createImmutableArray(roots).value,
     callGraph,
     indirectTargets,
     interruptRoutes: selected.routes,
@@ -634,16 +641,16 @@ export function closeWholeProgram(
     diagnostics: domainAnalysis.diagnostics,
     initializers,
     effects: closeEffects(functions, semantic.effects ?? [], reachable),
-    lifetimes: Object.freeze(
+    lifetimes: createImmutableArray(
       functions
         .filter((fn) => reachable.has(bindingIdentityKey(fn.id)))
-        .flatMap((fn) => valueLifetimes(fn)),
-    ),
+        .flatMap((fn) => publishValueLifetimes(fn)),
+    ).value,
     reachableFunctions,
-    reachableAssets: Object.freeze(
+    reachableAssets: createImmutableArray(
       semantic.assets.filter(({ id }) => reachableAssets.has(id)).map(({ id }) => id),
-    ),
-    reachableLoadUnits: Object.freeze(
+    ).value,
+    reachableLoadUnits: createImmutableArray(
       [
         ...new Set(
           retainedSemantic.functions
@@ -657,22 +664,25 @@ export function closeWholeProgram(
             ),
         ),
       ].sort(),
-    ),
-  });
+    ).value,
+  }).value;
   const contextAnalysis = analyzeInterruptContexts(program, addressSpace);
   if (contextAnalysis.diagnostics.length > 0) {
     return Object.freeze({ kind: "error", diagnostics: contextAnalysis.diagnostics });
   }
-  const completed = Object.freeze({ ...program, interruptContextAnalysis: contextAnalysis });
+  const completed = createImmutableRecord({
+    ...program,
+    interruptContextAnalysis: contextAnalysis,
+  }).value;
   const returnedLocalDestinations = proveReturnedLocalDestinations(completed, addressSpace);
   return Object.freeze({
     kind: "complete",
     program:
       returnedLocalDestinations.length === 0
         ? completed
-        : Object.freeze({
+        : createImmutableRecord({
             ...completed,
             returnedLocalDestinations,
-          }),
+          }).value,
   });
 }

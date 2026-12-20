@@ -6,9 +6,10 @@ import type { LoopWriteRange } from "./entry-loop-memory.js";
 import { guardedLoopWrites } from "./entry-loop-write-proofs.js";
 import type { GuardedLoopWrites } from "./entry-loop-write-proofs.js";
 import { cycleWriteProofWork } from "./entry-write-address.js";
-import { machineProgramContent } from "../machine/lowering-provenance.js";
+import { identityBoundMachineProgramContent } from "../machine/lowering-provenance.js";
 import type { MachineContentObservation } from "../machine/lowering-provenance.js";
 import { validResultBackingCertificate } from "../storage/result-backings.js";
+import { isSealedData } from "../internal/sealed-data.js";
 
 /** Separate obligations: a return needs intact stack bytes; flag pruning also needs stable code. */
 export interface ClosedExecutionContext {
@@ -26,7 +27,7 @@ export interface ClosedExecutionContext {
   readonly guarded: GuardedLoopWrites;
 }
 
-/** Cached work is charged again to each caller's own finite evaluation budget. */
+/** A recovered proof remains subject to fresh content and certificate checks on every use. */
 interface ContextProof {
   /** Source-associated result proofs require both nested machine content and identity to remain exact. */
   readonly content?: MachineContentObservation;
@@ -39,11 +40,23 @@ interface ContextProof {
 }
 
 const contexts = new WeakMap<MachineProgram, ContextProof>();
+/** Debit one caller-owned proof budget. */
+type ContextCharge = (amount: number) => boolean;
+
+/** Recovery payments are private to the exact budget, machine program and source identities. */
+const payments = new WeakMap<
+  object,
+  WeakMap<MachineProgram, Map<WholeProgram | undefined, ContextProof>>
+>();
 /** Host analysis cannot run without a bound even when a caller supplies no budget. */
 const MAX_CONTEXT_WORK = 2_000_000;
 
 /** Build facts from the complete placed program, never just the branch or call being priced. */
-function proveContext(program: MachineProgram, source: WholeProgram | undefined): ContextProof {
+function proveContext(
+  program: MachineProgram,
+  source: WholeProgram | undefined,
+  content: MachineContentObservation | undefined,
+): ContextProof {
   let work = 0;
   const charge = (amount: number) => {
     work += amount;
@@ -147,10 +160,36 @@ function proveContext(program: MachineProgram, source: WholeProgram | undefined)
     source,
     work,
     context,
-    ...(program.cycleStorage?.resultBackings === undefined
-      ? {}
-      : { content: machineProgramContent(program) }),
+    ...(content === undefined ? {} : { content }),
   };
+}
+
+/**
+ * Count deterministic observation markers and this reference-size scan. Every
+ * root and child emits one marker; a visited container also emits an end marker
+ * and plain records emit one key marker per field. Identity-bound sealed members
+ * emit only their incoming marker. Full-mode observations never use that cut-off.
+ * The scan itself costs one visit per reference and per enumerated record key.
+ */
+function revalidationWork(
+  content: MachineContentObservation,
+  identityBound: boolean,
+  roots: number,
+): number {
+  let work = roots + content.references.length;
+  for (const reference of content.references) {
+    if (typeof reference === "function" || (identityBound && isSealedData(reference))) continue;
+    const members =
+      reference instanceof Map
+        ? 2 * reference.size
+        : reference instanceof Set
+          ? reference.size
+          : Array.isArray(reference)
+            ? reference.length
+            : 3 * Object.keys(reference).length;
+    work += 1 + members;
+  }
+  return work;
 }
 
 /**
@@ -160,37 +199,88 @@ function proveContext(program: MachineProgram, source: WholeProgram | undefined)
  *
  * Missing source deliberately leaves interrupt closure false. Standalone machine
  * fixtures can still prove explicit stack-page separation without inventing roots.
- * The cache owns no runtime storage and cannot make a smaller caller budget pass.
+ * The cache owns no runtime storage. An explicit budget identity pays an
+ * identical recovery once, but still pays every per-use revalidation. A different
+ * budget object, program or source must pay its own recovery.
  *
  * @param program Complete immutable placed program.
- * @param charge Optional caller-owned work budget, including reused proof work.
+ * @param charge Optional debit function for the caller-owned work budget.
  * @param source Exact checked source; loop facts may supply it independently.
+ * @param budgetIdentity Actual budget object; omission pays recovery independently on each call.
  * @returns Closed facts, or null for malformed placement, missing writer closure or exhausted work.
  * @example const context = closedExecutionContext(program);
  */
 export function closedExecutionContext(
   program: MachineProgram,
-  charge: (amount: number) => boolean = () => true,
+  charge: ContextCharge = () => true,
   source = program.cycleSource,
+  budgetIdentity?: object,
 ): ClosedExecutionContext | null {
+  if (!charge(1)) return null;
+  let current: MachineContentObservation | undefined;
+  if (program.cycleStorage?.resultBackings !== undefined) {
+    try {
+      current = identityBoundMachineProgramContent(program);
+      let work = revalidationWork(current, true, 1);
+      // The source-identity scan costs work even when no reference matches.
+      // The validator below debits its actual full walk; a copied source fails
+      // its identity check without a walk of that source graph.
+      if (source !== undefined) {
+        const index = current.references.indexOf(source);
+        work += index < 0 ? current.references.length : index + 1;
+      }
+      if (!charge(work)) return null;
+    } catch {
+      // Malformed mutable evidence has no smaller trusted validation extent.
+      // Saturate the same caller cap rather than making failed work free.
+      charge(MAX_CONTEXT_WORK);
+      return null;
+    }
+  }
   if (
     program.cycleStorage?.resultBackings !== undefined &&
-    (!source || !validResultBackingCertificate(program.cycleStorage, source))
+    (!source ||
+      !validResultBackingCertificate(program.cycleStorage, source, (content) =>
+        charge(revalidationWork(content, false, 2) + 1 + content.references.length),
+      ))
   )
     return null;
-  let proof = contexts.get(program);
+  const paid =
+    budgetIdentity === undefined
+      ? undefined
+      : payments.get(budgetIdentity)?.get(program)?.get(source);
+  let proof = paid ?? contexts.get(program);
   if (proof === undefined || proof.source !== source) {
-    proof = proveContext(program, source);
+    proof = proveContext(program, source, current);
     contexts.set(program, proof);
   }
   if (proof.content !== undefined) {
-    const current = machineProgramContent(program);
+    if (!charge(1 + proof.content.references.length)) return null;
     if (
+      current === undefined ||
       proof.content.fingerprint !== current.fingerprint ||
       proof.content.references.length !== current.references.length ||
       proof.content.references.some((reference, index) => reference !== current.references[index])
     )
       return null;
+  } else if (current !== undefined) {
+    return null;
   }
-  return charge(proof.work) ? proof.context : null;
+  if (paid === undefined) {
+    if (!charge(proof.work)) return null;
+    if (budgetIdentity !== undefined) {
+      let programs = payments.get(budgetIdentity);
+      if (programs === undefined) {
+        programs = new WeakMap();
+        payments.set(budgetIdentity, programs);
+      }
+      let sources = programs.get(program);
+      if (sources === undefined) {
+        sources = new Map();
+        programs.set(program, sources);
+      }
+      sources.set(source, proof);
+    }
+  }
+  return proof.context;
 }

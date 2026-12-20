@@ -655,19 +655,31 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
   const { snapshot, profile } = source.value;
   const mode = snapshot.manifest.optimization;
   let direct =
-    mode === "none" || mode === "balanced"
+    mode === "none" || mode === "balanced" || mode === "speed"
       ? closeDirectBuild(source.value, options.signal)
       : undefined;
   if (direct?.kind === "failure") return direct;
   if (mode === "none" && direct?.kind === "resource-rejected")
     return { kind: "failure", failure: direct.failure };
-  // Balanced must compare against the complete program a none build publishes,
+  // Compare against the complete program a none build publishes,
   // including optional direct-build fills, rather than its earlier construction.
   if (direct?.kind === "feasible") {
     const selected = tryBorrowedFill(direct);
     if (selected.kind === "failure") return selected;
     direct = selected;
   }
+  // Speed must be able to keep a priced direct build that beats the optimized
+  // frontier. An unpriced or infeasible direct build does not replace the
+  // existing size-quality fallback for genuinely unknown timing.
+  if (
+    mode === "speed" &&
+    (direct?.kind === "resource-rejected" ||
+      (direct?.kind === "feasible" &&
+        sizeCostVector(direct.shared.layout, direct.shared.certificate.certificate).pathCycles.some(
+          ({ cycles }) => cycles.kind === "unknown",
+        )))
+  )
+    direct = undefined;
   // The cleaned reference proves changes in optimized constructions. It does
   // not decide which complete representation is the balanced fallback.
   const optimizationFacts =
@@ -1370,11 +1382,12 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
     } else if (direct?.kind === "resource-rejected") {
       evidenceCandidates.push(referenceRejection(direct, directId));
     }
-    const selectionBaselineId = directEntry
-      ? directId
-      : mode === "size"
-        ? collapseInactiveStartups(feasible, evidenceCandidates, baselineId)
-        : sizeWinnerId;
+    const selectionBaselineId =
+      mode === "balanced" && directEntry
+        ? directId
+        : mode === "size"
+          ? collapseInactiveStartups(feasible, evidenceCandidates, baselineId)
+          : sizeWinnerId;
     const baselineEntry = feasible.get(selectionBaselineId)!;
     // A faster startup can sample a different byte across a returning NMI.
     // Check the actual size-quality incumbent before comparing cycle costs,

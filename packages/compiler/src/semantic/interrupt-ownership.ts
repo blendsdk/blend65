@@ -1,4 +1,10 @@
 import { projectDiagnostic } from "../project/diagnostics.js";
+import {
+  createImmutableArray,
+  createImmutableMap,
+  createImmutableRecord,
+  createImmutableSet,
+} from "../internal/sealed-data.js";
 import type { ProjectDiagnostic, SourceSpan } from "../project/types.js";
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import type { IndirectTargetSets } from "./function-targets.js";
@@ -275,15 +281,20 @@ export function checkInterruptOwnership(
     cia1Handbacks,
   );
   if (ciaDiagnostics.length > 0) {
-    const emptyDepth = Object.freeze({ irq: 0, nmi: 0 });
-    return Object.freeze({
-      diagnostics: ciaDiagnostics,
-      cia1Handbacks: new Set<SemanticOperation>(),
+    const emptyDepth = createImmutableRecord({ irq: 0, nmi: 0 }).value;
+    return createImmutableRecord({
+      diagnostics: createImmutableArray(ciaDiagnostics).value,
+      cia1Handbacks: createImmutableSet<SemanticOperation>([]).value,
       maxDepth: emptyDepth,
-      relativeDepths: new Map(),
+      relativeDepths: createImmutableMap<
+        SemanticOperation,
+        Readonly<Record<InterruptSink, number>>
+      >([]).value,
       mainEntryDepth: emptyDepth,
-      initializerEntryDepths: new Map(),
-    });
+      initializerEntryDepths: createImmutableMap<string, Readonly<Record<InterruptSink, number>>>(
+        [],
+      ).value,
+    }).value;
   }
   const functions = new Map(
     program.functions.map((fn) => [bindingIdentityKey(fn.id), fn] as const),
@@ -383,7 +394,8 @@ export function checkInterruptOwnership(
       for (const operation of block.operations) {
         relativeDepths.set(
           operation,
-          Object.freeze({ irq: relativeDepth(state.irq), nmi: relativeDepth(state.nmi) }),
+          createImmutableRecord({ irq: relativeDepth(state.irq), nmi: relativeDepth(state.nmi) })
+            .value,
         );
         if (operation.kind === "platform") {
           const effect = ownershipOperation(operation.capability);
@@ -574,7 +586,7 @@ export function checkInterruptOwnership(
     if (global === undefined || global.entry === null) continue;
     initializerEntryDepths.set(
       bindingIdentityKey(initializer),
-      Object.freeze({ irq: relativeDepth(state.irq), nmi: relativeDepth(state.nmi) }),
+      createImmutableRecord({ irq: relativeDepth(state.irq), nmi: relativeDepth(state.nmi) }).value,
     );
     const effect = analyze(
       bindingIdentityKey(global.id),
@@ -594,29 +606,29 @@ export function checkInterruptOwnership(
       state = composed.state;
     }
     if (diagnostics.length > 0)
-      return Object.freeze({
-        diagnostics: Object.freeze(diagnostics),
-        maxDepth: maximum,
-        relativeDepths,
-        mainEntryDepth: Object.freeze({ irq: 0, nmi: 0 }),
-        initializerEntryDepths,
-        cia1Handbacks: new Set<SemanticOperation>(),
-      });
+      return createImmutableRecord({
+        diagnostics: createImmutableArray(diagnostics).value,
+        maxDepth: createImmutableRecord(maximum).value,
+        relativeDepths: createImmutableMap(relativeDepths).value,
+        mainEntryDepth: createImmutableRecord({ irq: 0, nmi: 0 }).value,
+        initializerEntryDepths: createImmutableMap(initializerEntryDepths).value,
+        cia1Handbacks: createImmutableSet<SemanticOperation>([]).value,
+      }).value;
   }
-  const mainEntryDepth = Object.freeze({
+  const mainEntryDepth = createImmutableRecord({
     irq: relativeDepth(state.irq),
     nmi: relativeDepth(state.nmi),
-  });
+  }).value;
   const mainSummary = summarize(main);
   if (diagnostics.length > 0)
-    return Object.freeze({
-      diagnostics: Object.freeze(diagnostics),
-      maxDepth: maximum,
-      relativeDepths,
+    return createImmutableRecord({
+      diagnostics: createImmutableArray(diagnostics).value,
+      maxDepth: createImmutableRecord(maximum).value,
+      relativeDepths: createImmutableMap(relativeDepths).value,
       mainEntryDepth,
-      initializerEntryDepths,
-      cia1Handbacks: new Set<SemanticOperation>(),
-    });
+      initializerEntryDepths: createImmutableMap(initializerEntryDepths).value,
+      cia1Handbacks: createImmutableSet<SemanticOperation>([]).value,
+    }).value;
   for (const sink of ["irq", "nmi"] as const) {
     maximum[sink] = Math.max(maximum[sink], relativeDepth(state[sink]) + mainSummary.peak[sink]);
   }
@@ -626,14 +638,14 @@ export function checkInterruptOwnership(
     state = composed.state;
   }
   if (diagnostics.length > 0)
-    return Object.freeze({
-      diagnostics: Object.freeze(diagnostics),
-      maxDepth: maximum,
-      relativeDepths,
+    return createImmutableRecord({
+      diagnostics: createImmutableArray(diagnostics).value,
+      maxDepth: createImmutableRecord(maximum).value,
+      relativeDepths: createImmutableMap(relativeDepths).value,
       mainEntryDepth,
-      initializerEntryDepths,
-      cia1Handbacks: new Set<SemanticOperation>(),
-    });
+      initializerEntryDepths: createImmutableMap(initializerEntryDepths).value,
+      cia1Handbacks: createImmutableSet<SemanticOperation>([]).value,
+    }).value;
   for (const sink of ["irq", "nmi"] as const) {
     if (state[sink].some((event) => event.kind !== "raw")) {
       const unmatched = state[sink].find((event) => event.kind === "pop");
@@ -704,26 +716,34 @@ export function checkInterruptOwnership(
       }
     }
   }
-  return Object.freeze({
-    diagnostics: Object.freeze(diagnostics),
-    cia1Handbacks: diagnostics.length === 0 ? cia1Handbacks : new Set<SemanticOperation>(),
-    maxDepth: Object.freeze(maximum),
-    relativeDepths,
+  return createImmutableRecord({
+    diagnostics: createImmutableArray(diagnostics).value,
+    cia1Handbacks: createImmutableSet(diagnostics.length === 0 ? cia1Handbacks : []).value,
+    maxDepth: createImmutableRecord(maximum).value,
+    relativeDepths: createImmutableMap(relativeDepths).value,
     mainEntryDepth,
-    initializerEntryDepths,
-    returningBodies: new Map([...summaries].map(([key, summary]) => [key, summary.returns])),
-    locallyBalancedBodies: new Set(
+    initializerEntryDepths: createImmutableMap(initializerEntryDepths).value,
+    returningBodies: createImmutableMap(
+      [...summaries].map(([key, summary]) => [key, summary.returns] as const),
+    ).value,
+    locallyBalancedBodies: createImmutableSet(
       [...summaries]
         .filter(([, s]) => s.returns && s.state.irq.length === 0 && s.state.nmi.length === 0)
         .map(([key]) => key),
-    ),
-    returningDepthChanges: new Map(
+    ).value,
+    returningDepthChanges: createImmutableMap(
       [...summaries]
         .filter(([, summary]) => summary.returns)
-        .map(([key, summary]) => [
-          key,
-          { irq: relativeDepth(summary.state.irq), nmi: relativeDepth(summary.state.nmi) },
-        ]),
-    ),
-  });
+        .map(
+          ([key, summary]) =>
+            [
+              key,
+              createImmutableRecord({
+                irq: relativeDepth(summary.state.irq),
+                nmi: relativeDepth(summary.state.nmi),
+              }).value,
+            ] as const,
+        ),
+    ).value,
+  }).value;
 }

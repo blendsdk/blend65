@@ -1,4 +1,9 @@
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
+import {
+  createImmutableArray,
+  createImmutableMap,
+  createImmutableRecord,
+} from "../internal/sealed-data.js";
 import type { BindingId } from "../frontend/semantic-types.js";
 import type {
   SemanticOperation,
@@ -61,6 +66,9 @@ export function walkInterruptExecutionContexts(
   program: WholeProgram,
   retainedRoots?: readonly BindingId[],
 ): InterruptExecutionContexts {
+  /** Retained ABI catalogues are not newly published source-execution evidence. */
+  const publishContext = (context: InterruptExecutionContext): InterruptExecutionContext =>
+    retainedRoots === undefined ? createImmutableRecord(context).value : Object.freeze(context);
   const byFunction = new Map(
     program.semantic.functions.map((fn) => [bindingIdentityKey(fn.id), fn] as const),
   );
@@ -126,7 +134,7 @@ export function walkInterruptExecutionContexts(
       observed ??
       (byFunction.get(key)?.entryKind === "interrupt"
         ? context
-        : Object.freeze({
+        : publishContext({
             domain: context.domain,
             ...(context.releaseVariant === undefined
               ? {}
@@ -186,7 +194,7 @@ export function walkInterruptExecutionContexts(
               : interruptRetainedEntryRoot(route);
           add(
             route.handler,
-            Object.freeze({
+            publishContext({
               domain: route.sink.domain,
               activationRoot,
               localIrqDepth: 0,
@@ -216,7 +224,7 @@ export function walkInterruptExecutionContexts(
     for (const root of retainedRoots)
       add(
         root,
-        Object.freeze({
+        publishContext({
           domain: "main",
           activationRoot: JSON.stringify(["retained", "raw", bindingIdentityKey(root)]),
           localIrqDepth: 0,
@@ -228,10 +236,10 @@ export function walkInterruptExecutionContexts(
   } else {
     const main = program.semantic.main;
     const mainEntry = program.interruptOwnership?.mainEntryDepth ?? { irq: 0, nmi: 0 };
-    add(main, Object.freeze({ domain: "main", ...mainEntry }));
+    add(main, publishContext({ domain: "main", ...mainEntry }));
     for (const root of program.roots) {
       if (root.kind === "callable") {
-        add(root.function, Object.freeze({ domain: "main", irq: 0, nmi: 0 }));
+        add(root.function, publishContext({ domain: "main", irq: 0, nmi: 0 }));
       }
     }
     for (const initializer of program.semantic.initializerOrder) {
@@ -244,7 +252,7 @@ export function walkInterruptExecutionContexts(
       if (global?.entry !== null && global !== undefined) {
         visit(
           global.blocks,
-          Object.freeze({ domain: "main", irq: entry?.irq ?? 0, nmi: entry?.nmi ?? 0 }),
+          publishContext({ domain: "main", irq: entry?.irq ?? 0, nmi: entry?.nmi ?? 0 }),
         );
       }
     }
@@ -272,7 +280,10 @@ export function walkInterruptExecutionContexts(
       ),
     );
   }
-  return contexts;
+  if (retainedRoots !== undefined) return contexts;
+  return createImmutableMap(
+    [...contexts].map(([key, entries]) => [key, createImmutableArray(entries).value] as const),
+  ).value;
 }
 
 /**
@@ -515,33 +526,44 @@ export function interruptVariantBindings(
   for (const body of [...program.semantic.functions, ...program.semantic.globals])
     for (const block of body.blocks)
       for (const operation of block.operations) owners.set(operation, bindingIdentityKey(body.id));
-  return new Map(
-    [...bindings].map(([slot, binding]) => [
-      slot,
-      {
-        ...binding,
-        captures: binding.captures.flatMap((capture) => {
-          const operation = capture.entry.route.installation;
-          const owner = owners.get(operation)!;
-          const original = interruptExecutionKey(owner, capture.installer);
-          const installers = (contexts.get(owner) ?? [])
-            .map((context) => interruptDepthAt(context, operation, program))
-            .filter((context) => physicalKey(owner, context) === original);
-          const handler = bindingIdentityKey(capture.entry.route.handler);
-          const selected = (contexts.get(handler) ?? []).find(
-            (context) =>
-              physicalKey(handler, context) ===
-              interruptExecutionKey(handler, capture.entry.context),
-          );
-          return (installers.length === 0 ? [capture.installer] : installers).map((installer) => ({
-            ...capture,
-            installer,
-            entry: { ...capture.entry, context: selected ?? capture.entry.context },
-          }));
-        }),
-      },
-    ]),
-  );
+  return createImmutableMap(
+    [...bindings].map(
+      ([slot, binding]) =>
+        [
+          slot,
+          createImmutableRecord({
+            ...binding,
+            captures: createImmutableArray(
+              binding.captures.flatMap((capture) => {
+                const operation = capture.entry.route.installation;
+                const owner = owners.get(operation)!;
+                const original = interruptExecutionKey(owner, capture.installer);
+                const installers = (contexts.get(owner) ?? [])
+                  .map((context) => interruptDepthAt(context, operation, program))
+                  .filter((context) => physicalKey(owner, context) === original);
+                const handler = bindingIdentityKey(capture.entry.route.handler);
+                const selected = (contexts.get(handler) ?? []).find(
+                  (context) =>
+                    physicalKey(handler, context) ===
+                    interruptExecutionKey(handler, capture.entry.context),
+                );
+                return (installers.length === 0 ? [capture.installer] : installers).map(
+                  (installer) =>
+                    createImmutableRecord({
+                      ...capture,
+                      installer,
+                      entry: createImmutableRecord({
+                        ...capture.entry,
+                        context: selected ?? capture.entry.context,
+                      }).value,
+                    }).value,
+                );
+              }),
+            ).value,
+          }).value,
+        ] as const,
+    ),
+  ).value;
 }
 
 /**

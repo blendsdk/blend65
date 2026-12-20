@@ -1,4 +1,9 @@
 import { createHash } from "node:crypto";
+import {
+  canCutOffSealedData,
+  installSealedDataTestObserver,
+  noteSealedDataObservation,
+} from "../internal/sealed-data.js";
 import type { StorageClosureCertificate } from "../storage/storage-types.js";
 import type { WholeProgram } from "../semantic/whole-program.js";
 import { storageInventoryHash } from "../storage/closure.js";
@@ -24,7 +29,11 @@ export interface MachineContentObservation {
   readonly references: readonly object[];
 }
 
-/** An independent machine owner compared after the original lowering receipt passes. */
+/**
+ * An independent machine owner compared after the original lowering receipt passes.
+ * Callers must compare the fingerprint, reference-array length and every reference
+ * in traversal order against their original capture. A fingerprint alone is not enough.
+ */
 export interface RelatedMachineCheck {
   /** Actual bound and placed roots appended after the lowering receipt's original roots. */
   readonly programs: readonly [MachineProgram, MachineProgram];
@@ -64,6 +73,9 @@ interface ContentCheckpoint {
   readonly compare: (fingerprint: string, references: readonly object[]) => void;
 }
 
+/** Only an exact-reference comparison may replace an immutable subtree with its identity. */
+type ContentObservationMode = "full" | "identity-bound";
+
 /**
  * Observe only data supplied by the typed producer boundaries. This is comparison,
  * not semantic analysis, serialization, or a general sealing API. Maps/Sets and
@@ -73,6 +85,7 @@ interface ContentCheckpoint {
 function observe(
   values: readonly unknown[],
   checkpoint?: ContentCheckpoint,
+  mode: ContentObservationMode = "full",
 ): MachineContentObservation {
   const hash = createHash("sha256");
   const references: object[] = [];
@@ -104,97 +117,114 @@ function observe(
       pending = "";
     }
   };
-  while (work.length > 0) {
-    const item = work.pop()!;
-    if (item.kind === "checkpoint") {
-      // Copy the streaming state, not the graph. The original receipt keeps
-      // its exact digest and reference numbering while the joint walk continues.
-      const prefix = hash.copy();
-      if (pending.length > 0) prefix.update(pending);
-      // The private comparison finishes before this array grows again. Its
-      // current length is the exact receipt prefix, so no reference copy escapes.
-      checkpoint?.compare(prefix.digest("hex"), references);
-      continue;
-    }
-    if (item.kind === "marker") {
-      marker(item.value);
-      continue;
-    }
-    const value = item.value;
-    if (value === null) {
-      marker("null");
-      continue;
-    }
-    if (typeof value === "undefined") {
-      marker("undefined");
-      continue;
-    }
-    if (typeof value === "string") {
-      marker(`string:${JSON.stringify(value)}`);
-      continue;
-    }
-    if (typeof value === "boolean") {
-      marker(`boolean:${value}`);
-      continue;
-    }
-    if (typeof value === "number") {
-      marker(`number:${Object.is(value, -0) ? "-0" : String(value)}`);
-      continue;
-    }
-    if (typeof value === "bigint") {
-      marker(`bigint:${value.toString()}`);
-      continue;
-    }
-    if (typeof value !== "object" && typeof value !== "function")
-      throw new Error("Unsupported selected-machine evidence member");
-    const known = seen.get(value);
-    if (known !== undefined) {
-      marker(`reference:${known}`);
-      continue;
-    }
-    const index = references.length;
-    seen.set(value, index);
-    references.push(value);
-    if (typeof value === "function") {
-      marker(`function:${index}`);
-      continue;
-    }
-    if (value instanceof Map) {
-      const entries: readonly (readonly [unknown, unknown])[] = [...value.entries()];
-      marker(`map:${index}:${entries.length}`);
-      work.push({ kind: "marker", value: "end-map" });
-      for (let i = entries.length - 1; i >= 0; i -= 1) {
-        work.push({ kind: "value", value: entries[i]![1] });
-        work.push({ kind: "value", value: entries[i]![0] });
+  try {
+    while (work.length > 0) {
+      const item = work.pop()!;
+      if (item.kind === "checkpoint") {
+        // Copy the streaming state, not the graph. The original receipt keeps
+        // its exact digest and reference numbering while the joint walk continues.
+        const prefix = hash.copy();
+        if (pending.length > 0) prefix.update(pending);
+        // The private comparison finishes before this array grows again. Its
+        // current length is the exact receipt prefix, so no reference copy escapes.
+        checkpoint?.compare(prefix.digest("hex"), references);
+        continue;
       }
-      continue;
+      if (item.kind === "marker") {
+        marker(item.value);
+        continue;
+      }
+      const value = item.value;
+      if (value === null) {
+        marker("null");
+        continue;
+      }
+      if (typeof value === "undefined") {
+        marker("undefined");
+        continue;
+      }
+      if (typeof value === "string") {
+        marker(`string:${JSON.stringify(value)}`);
+        continue;
+      }
+      if (typeof value === "boolean") {
+        marker(`boolean:${value}`);
+        continue;
+      }
+      if (typeof value === "number") {
+        marker(`number:${Object.is(value, -0) ? "-0" : String(value)}`);
+        continue;
+      }
+      if (typeof value === "bigint") {
+        marker(`bigint:${value.toString()}`);
+        continue;
+      }
+      if (typeof value !== "object" && typeof value !== "function")
+        throw new Error("Unsupported selected-machine evidence member");
+      const known = seen.get(value);
+      if (known !== undefined) {
+        marker(`reference:${known}`);
+        continue;
+      }
+      const index = references.length;
+      seen.set(value, index);
+      references.push(value);
+      if (typeof value === "function") {
+        marker(`function:${index}`);
+        continue;
+      }
+      if (mode === "identity-bound" && canCutOffSealedData(value)) {
+        // The reference was numbered above, before stopping. Parent digests
+        // therefore retain their normal alias handling and exact identity check.
+        marker(`sealed:${index}`);
+        continue;
+      }
+      if (value instanceof Map) {
+        const entries: readonly (readonly [unknown, unknown])[] = [...value.entries()];
+        marker(`map:${index}:${entries.length}`);
+        work.push({ kind: "marker", value: "end-map" });
+        for (let i = entries.length - 1; i >= 0; i -= 1) {
+          work.push({ kind: "value", value: entries[i]![1] });
+          work.push({ kind: "value", value: entries[i]![0] });
+        }
+        continue;
+      }
+      if (value instanceof Set) {
+        const entries: readonly unknown[] = [...value.values()];
+        marker(`set:${index}:${entries.length}`);
+        work.push({ kind: "marker", value: "end-set" });
+        for (let i = entries.length - 1; i >= 0; i -= 1)
+          work.push({ kind: "value", value: entries[i] });
+        continue;
+      }
+      if (Array.isArray(value)) {
+        marker(`array:${index}:${value.length}`);
+        work.push({ kind: "marker", value: "end-array" });
+        for (let i = value.length - 1; i >= 0; i -= 1)
+          work.push({ kind: "value", value: value[i] });
+        continue;
+      }
+      const keys = Object.keys(value).sort();
+      marker(`object:${index}:${keys.length}`);
+      work.push({ kind: "marker", value: "end-object" });
+      for (let i = keys.length - 1; i >= 0; i -= 1) {
+        const key = keys[i]!;
+        const descriptor = Object.getOwnPropertyDescriptor(value, key);
+        if (
+          descriptor === undefined ||
+          descriptor.get !== undefined ||
+          descriptor.set !== undefined
+        )
+          throw new Error("Selected-machine evidence must contain data properties");
+        const member: unknown = descriptor.value;
+        work.push({ kind: "value", value: member });
+        work.push({ kind: "marker", value: `key:${JSON.stringify(key)}` });
+      }
     }
-    if (value instanceof Set) {
-      const entries: readonly unknown[] = [...value.values()];
-      marker(`set:${index}:${entries.length}`);
-      work.push({ kind: "marker", value: "end-set" });
-      for (let i = entries.length - 1; i >= 0; i -= 1)
-        work.push({ kind: "value", value: entries[i] });
-      continue;
-    }
-    if (Array.isArray(value)) {
-      marker(`array:${index}:${value.length}`);
-      work.push({ kind: "marker", value: "end-array" });
-      for (let i = value.length - 1; i >= 0; i -= 1) work.push({ kind: "value", value: value[i] });
-      continue;
-    }
-    const keys = Object.keys(value).sort();
-    marker(`object:${index}:${keys.length}`);
-    work.push({ kind: "marker", value: "end-object" });
-    for (let i = keys.length - 1; i >= 0; i -= 1) {
-      const key = keys[i]!;
-      const descriptor = Object.getOwnPropertyDescriptor(value, key);
-      if (descriptor === undefined || descriptor.get !== undefined || descriptor.set !== undefined)
-        throw new Error("Selected-machine evidence must contain data properties");
-      const member: unknown = descriptor.value;
-      work.push({ kind: "value", value: member });
-      work.push({ kind: "marker", value: `key:${JSON.stringify(key)}` });
-    }
+  } finally {
+    // Track the unique original identities once per walk, including failed walks.
+    // Ordinary tests and production have no per-object tracking call or insertion.
+    if (process.env.NODE_ENV === "test") noteSealedDataObservation(references);
   }
   if (pending.length > 0) hash.update(pending);
   return Object.freeze({
@@ -202,6 +232,10 @@ function observe(
     references: Object.freeze(references),
   });
 }
+
+// Registration audits use this same full walker, with first-consumer tracking
+// suspended by the test guard. No backend dependency is introduced into the sealer.
+installSealedDataTestObserver((value) => observe([value]));
 
 /** Compare content and identity; same-size object/Set substitutions must not become a tie. */
 function sameContent(left: MachineContentObservation, right: MachineContentObservation): boolean {
@@ -213,7 +247,9 @@ function sameContent(left: MachineContentObservation, right: MachineContentObser
 }
 
 /**
- * Observe the complete selected machine data, including nested operands and proof collections.
+ * Observe selected machine data, including nested operands and proof collections.
+ * Ordinary reads remain full. A related receipt capture may use immutable leaves;
+ * its paired owner must compare exact references as well as the content digest.
  * No source rule is inferred here; existing source/recipe/lifetime validators still govern it.
  * @param program Actual symbolic, bound or final machine object to observe without mutation.
  * @param secondProgram Optional related root sharing the same reference numbering and membership.
@@ -235,22 +271,35 @@ export function machineProgramContent(
   return observe(secondProgram === undefined ? [program] : [program, secondProgram]);
 }
 
+/**
+ * Observe a machine root with construction-sealed members represented by identity.
+ * The owner must use this mode for both capture and checking, and compare the
+ * fingerprint, reference count and every ordered reference. Unsealed children
+ * remain fully observed; this supplies no producer or storage authority.
+ * @param program Actual machine root whose current visible contents are checked.
+ * @returns Identity-bound content for a paired exact-reference comparison.
+ * @example const content = identityBoundMachineProgramContent(program);
+ */
+export function identityBoundMachineProgramContent(
+  program: MachineProgram,
+): MachineContentObservation {
+  return observe([program], undefined, "identity-bound");
+}
+
 /** The allocation profile may reserve source ZP, but must retain all other target facts. */
 function compatibleProfile(input: MachineLoweringInput, target: TargetProfile): boolean {
   const selected = input.profile;
   const { zeroPage: selectedZp, ram: selectedRam, ...selectedBudget } = selected.storage;
   const { zeroPage: targetZp, ram: targetRam, ...targetBudget } = target.storage;
-  const staticFacts = (profile: TargetProfile) => [
-    profile.id,
-    profile.cpu,
-    profile.machine,
-    profile.serializer,
-    profile.packager,
-    profile.interrupts,
-  ];
-  // These target facts are plain typed data; observe still handles nested collections explicitly.
+  const members = ["id", "cpu", "machine", "serializer", "packager", "interrupts"] as const;
+  // Shared members are already the same value. Different objects still need
+  // their complete content compared: this boundary does not compare references.
   if (
-    observe(staticFacts(selected)).fingerprint !== observe(staticFacts(target)).fingerprint ||
+    !members.every(
+      (member) =>
+        selected[member] === target[member] ||
+        observe([selected[member]]).fingerprint === observe([target[member]]).fingerprint,
+    ) ||
     JSON.stringify(selectedBudget) !== JSON.stringify(targetBudget) ||
     JSON.stringify(selectedRam) !== JSON.stringify(targetRam)
   )
@@ -300,7 +349,7 @@ class LoweringEvidence {
     this.#binder = binder;
     this.#program = program;
     this.#inventoryHash = storageInventoryHash(inventory);
-    this.#content = observe(this.#roots());
+    this.#content = observe(this.#roots(), undefined, "identity-bound");
     Object.freeze(this);
   }
 
@@ -317,7 +366,7 @@ class LoweringEvidence {
   ): MachineContentObservation {
     if (symbolic !== this.#program)
       throw new Error("Related machine observation belongs to another symbolic program");
-    return observe([...this.#roots(), bound, placed]);
+    return observe([...this.#roots(), bound, placed], undefined, "identity-bound");
   }
 
   /** Only the paired checker has the original authority; copied markers fail root/content checks. */
@@ -339,14 +388,19 @@ class LoweringEvidence {
       validSourceEvidence(this.#input);
     if (!originalMembersMatch) return false;
     const roots = this.#roots();
-    if (related === undefined) return sameContent(this.#content, observe(roots));
+    if (related === undefined)
+      return sameContent(this.#content, observe(roots, undefined, "identity-bound"));
     let originalReceiptMatches = false;
-    const content = observe([...roots, ...related.programs], {
-      rootCount: roots.length,
-      compare: (fingerprint, references) => {
-        originalReceiptMatches = sameContent(this.#content, { fingerprint, references });
+    const content = observe(
+      [...roots, ...related.programs],
+      {
+        rootCount: roots.length,
+        compare: (fingerprint, references) => {
+          originalReceiptMatches = sameContent(this.#content, { fingerprint, references });
+        },
       },
-    });
+      "identity-bound",
+    );
     return originalReceiptMatches && related.matches(content);
   }
 }

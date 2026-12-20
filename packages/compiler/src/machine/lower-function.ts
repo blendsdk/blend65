@@ -435,6 +435,20 @@ export function lowerFunction(
         (fact) => fact.function === sourceFunction,
       )
     : [];
+  // A conditional bound can rule out an opaque-input assumption even when its
+  // premises cannot prove final object separation. Keep that negative evidence
+  // separate from the narrower range query used to authorize an envelope.
+  const storeIndexBounds = hasIndexedStore
+    ? ordinalBoundsForFunction(
+        blocks,
+        { ...input, observerEvidence: true },
+        storeRangePremises,
+        [],
+        true,
+        new Set(blocks.filter((block) => block.terminator.kind === "branch").map(({ id }) => id)),
+        true,
+      )
+    : new Map<SemanticOperation, ReadonlyMap<string, bigint>>();
   // Distinct loop nests own different guards. Reuse the existing numeric query
   // per guard set so an unrelated earlier loop is neither a premise nor an
   // accidentally erased condition of this store's bound.
@@ -770,6 +784,9 @@ export function lowerFunction(
           operation.aggregateDestination?.kind === "place" &&
           operation.aggregateDestination.place.path.some((part) => part.kind === "index"))
       ) {
+        const indexBounds = storeIndexBounds.get(operation);
+        if (indexBounds === undefined) delete state.storeIndexBounds;
+        else state.storeIndexBounds = indexBounds;
         const sourceBlockId = state.currentSemanticBlockId;
         state.storeRangePremises = storeRangePremises.filter(
           (fact) => sourceBlockId !== undefined && fact.members.has(sourceBlockId),
@@ -792,6 +809,7 @@ export function lowerFunction(
         if (bounds === undefined) delete state.storeRangeBounds;
         else state.storeRangeBounds = bounds;
       } else {
+        delete state.storeIndexBounds;
         delete state.storeRangeBounds;
         delete state.storeRangePremises;
       }

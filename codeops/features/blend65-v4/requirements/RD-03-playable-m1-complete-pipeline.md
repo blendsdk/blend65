@@ -774,8 +774,27 @@ The root contains exactly
 `CostEntryRecord` is exactly one of:
 
 - `{ kind: "bytes", id: string, owner: CostOwnerRecord, component: ByteCostComponent, accounting: ByteAccounting, bytes: integer, sourceSites: SourceSiteRecord[], dependencyIds: string[] }`;
-- `{ kind: "blocks", id: string, owner: CostOwnerRecord, component: "diskFile" | "diskMetadata" | "sectorOverhead", blocks: integer, sourceSites: SourceSiteRecord[], dependencyIds: string[] }`; or
-- `{ kind: "cycles", id: string, owner: CostOwnerRecord, pathId: string, cycles: MeasuredValue, traffic: TrafficRecord[], sourceSites: SourceSiteRecord[], dependencyIds: string[] }`.
+- `{ kind: "blocks", id: string, owner: CostOwnerRecord, component: "diskFile" | "diskMetadata" | "sectorOverhead", blocks: integer, sourceSites: SourceSiteRecord[], dependencyIds: string[] }`;
+- `{ kind: "cycles", id: string, owner: CostOwnerRecord, pathId: string, cycles: MeasuredValue, traffic: TrafficRecord[], sourceSites: SourceSiteRecord[], dependencyIds: string[] }`; or
+- `{ kind: "assumption", id: string, owner: CostOwnerRecord, sourceSites: SourceSiteRecord[], dependencyIds: string[] }`.
+
+An `assumption` entry records one source store whose cost proof assumes that an unbounded
+run-time write misses generated code, compiler-private execution storage, the hardware stack,
+the CPU banking port (`$00/$01`) and interrupt vectors. It applies to raw run-time-address
+writes and to unchecked typed stores only when the index is genuinely unbounded: every input byte
+is read from proven ordinary CPU-visible RAM and no bound is proved. It never asserts
+that a typed access is in bounds. A known or bounded address retains all of its actual
+interference obligations, and a missing result-destination or borrowed-object proof cannot be
+replaced by this assumption. Every store is still emitted with its exact address, count and
+order; declared objects, assets, placed data and MMIO retain their protections.
+
+Each assumed source site has its own unique entry ID, its source owner and nonempty
+`sourceSites`. Multiple emitted bytes of that same source store share the site's entry.
+Every cycles entry relying on the assumption includes that entry ID in `dependencyIds`;
+dependencies refer to cost-entry IDs, not source-site strings. The current whole-program
+execution-context proof is shared by every known cycle path, so every such path lists all
+assumptions used in that closure. An assumption contributes no bytes, blocks, clocks or
+resource totals.
 
 `CostOwnerRecord` is `{ kind: CostOwnerKind, id: string }`, where `CostOwnerKind` is
 `"function"`, `"symbol"`, `"asset"`, `"compiler"`, `"platform"`, `"loadUnit"`, or `"candidate"`.
@@ -809,7 +828,8 @@ entries sum to optimizer `B`; D64 filesystem and container overhead use only `di
 use and are not added to `residentRam` a second time. `existingRom` records already-present work and
 contributes zero program bytes. Entry IDs are unique. Byte entries sort by kind, accounting,
 component, owner kind, owner ID, then ID; block entries by kind, component, owner kind, owner ID,
-then ID; and cycle entries by kind, path ID, owner kind, owner ID, then ID. Dependencies are sorted
+then ID; cycle entries by kind, path ID, owner kind, owner ID, then ID; and assumption entries by
+kind, owner kind, owner ID, then ID. Dependencies are sorted
 unique entry IDs. Final
 totals come from reconciled liveness/residency and path composition rather than blindly summing
 entries whose lifetimes are mutually exclusive.

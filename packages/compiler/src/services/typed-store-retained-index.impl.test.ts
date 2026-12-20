@@ -64,7 +64,10 @@ function main(): void {
     ).toBe(false);
     expect(store.opcode).toBe("sta");
     expect(store.mode).toBe("absolute-y");
-    expect(closedExecutionContext(program)?.guarded.writes.has(store)).not.toBe(true);
+    // Every possible Y fits 256 bytes without the removed local or the source
+    // guard. The shorter object still needs that unavailable guard proof.
+    expect(closedExecutionContext(program)?.guarded.writes.has(store)).toBe(extent === 256);
+    if (extent === 256) expect(store.storeLabel?.range).toMatchObject({ start: 0, end: 255 });
 
     // Missing optional metadata is not the same as an executable missing a home.
     const symbolic = candidate.lowered.program;

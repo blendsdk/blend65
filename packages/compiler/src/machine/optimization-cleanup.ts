@@ -16,6 +16,7 @@ import { matchedStatusRestore } from "./status-save-window.js";
 import { returnSettlesFlags } from "./return-flag-facts.js";
 import { soleContinuation } from "./sole-continuation.js";
 import { tailTransfer } from "./tail-transfer.js";
+import { refreshStoreFormations } from "./store-formation-cleanup.js";
 
 /** One direct byte store or load operand. */
 function storageOperand(
@@ -1123,7 +1124,9 @@ export function applyFoundationCleanup(
           semanticFor,
         )
       : { functions: retained.functions, applied: [] };
-  const selected = new Map(indexed.functions.map((fn) => [fn.id, fn] as const));
+  const selected = new Map(
+    refreshStoreFormations(eligible, indexed.functions).map((fn) => [fn.id, fn] as const),
+  );
   return Object.freeze({
     functions: Object.freeze(program.functions.map((fn) => selected.get(fn.id) ?? fn)),
     ...(delivery.reliedOnSeparation ? { reliedOnSeparation: true as const } : {}),

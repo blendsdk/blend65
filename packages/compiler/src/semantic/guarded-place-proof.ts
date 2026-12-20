@@ -209,9 +209,14 @@ export function guardedOrdinalBounds(
   permittedGuards?: ReadonlySet<BlockId>,
 ): ReadonlyMap<SemanticOperation, ReadonlyMap<ValueId, bigint>> {
   const stepped = recurrences ?? new Map<string, SteppedCounter>();
-  // Literal/mask proofs already cover straight-line bodies. Do not replay long
-  // conversion chains when there is no comparison edge to add a use-site fact.
-  if (!blocks.some(({ terminator }) => terminator.kind === "branch")) return new Map();
+  // The ordinary query needs a comparison edge to add a fact. The recurrence
+  // query also carries masks through local copies and bounded arithmetic, even
+  // in a straight-line body, so it must run without a branch.
+  if (
+    (recurrences === undefined || permittedGuards === undefined) &&
+    !blocks.some(({ terminator }) => terminator.kind === "branch")
+  )
+    return new Map();
   const before = new Map<BlockId, GuardFacts>();
   const predecessors = new Map<BlockId, BlockId[]>();
   // With recurrences an edge starts unreached (undefined), so a loop's back
@@ -309,7 +314,10 @@ export function guardedOrdinalBounds(
         const root = bindingIdentityKey(operation.place.root);
         if (!unstableRoots.has(root)) {
           facts.loads.set(operation.result, root);
-          bound = facts.bindings.get(root);
+          // A metadata caller may already supply this exact load's conditional
+          // recurrence bound. Losing a reaching local-copy fact does not erase
+          // that separate input; its caller still owns the stated premises.
+          bound = facts.bindings.get(root) ?? (permittedGuards === undefined ? undefined : bound);
         }
       } else if (operation.kind === "convert") {
         bound = convertedBound(boundOf(operation.operand, facts), operation);
@@ -335,7 +343,13 @@ export function guardedOrdinalBounds(
           (oneLiteral || (recurrences && operation.operator === "+"))
         ) {
           const sum = operation.operator === "*" ? left * right : left + right;
-          if (sum <= (1n << BigInt(operation.integer.width)) - 1n) bound = sum;
+          const maximum = (1n << BigInt(operation.integer.width)) - 1n;
+          if (sum <= maximum) bound = sum;
+          else if (permittedGuards !== undefined) {
+            // Both operands were bounded. Wrapping can lose their tighter
+            // interval, but must not turn them into an unconstrained input.
+            bound = maximum;
+          }
         }
       } else if (
         operation.kind === "binary" &&
