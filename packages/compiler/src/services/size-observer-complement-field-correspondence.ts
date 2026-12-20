@@ -14,7 +14,6 @@ import { isTerminalSafetyStop, safetyStopLoop } from "../machine/safety-stop.js"
 import { operandAddress } from "../machine/nmos6510-access.js";
 import { validateByteWindowObservers } from "./size-observer-byte-windows.js";
 import { stateSafe } from "./size-observer-complement-field-state.js";
-import { provedProducer } from "../machine/optimization-cleanup.js";
 import type { MachineFunctionSourceFacts } from "../machine/machine-types.js";
 import type { SemanticBlock, SemanticFunction } from "../semantic/operations.js";
 import type { StorageHome, StorageRange, StorageRequest } from "../storage/storage-types.js";
@@ -24,6 +23,7 @@ import {
   direct,
   edge,
   immediate,
+  itemProducerSettled,
   request,
   scalar,
   storage,
@@ -582,7 +582,7 @@ export function forwardedLocalReloads(before: Body, after: Body): ReadonlySet<st
         (index === items.length - 1
           ? block.terminator.kind === "branch" || block.terminator.kind === "long-branch"
           : ["cmp", "cpx", "cpy", "eor"].includes(items[index + 1]?.source.opcode ?? "")) &&
-        provedProducer(items[index - 2]?.source, "a") &&
+        itemProducerSettled(before, items[index - 2], "a") &&
         store.source.observerOrigins === undefined &&
         load.source.observerOrigins === undefined &&
         !after.items.some(

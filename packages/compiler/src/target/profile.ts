@@ -7,6 +7,8 @@ import { ACME_097, createC64KernalMachine, CBM_D64, CBM_PRG } from "./c64-kernal
 import type { C64MachineFacts, PackagerFacts, SerializerFacts } from "./c64-kernal.js";
 import { NMOS_6510 } from "./nmos6510.js";
 import type { CpuFacts } from "./nmos6510.js";
+import { C64_BASIC_FIRMWARE_ENTRY, C64_FIRMWARE_EFFECTS } from "./c64-firmware-effects.js";
+import type { C64FirmwareEffect, C64FirmwareEntryState } from "./c64-firmware-effects.js";
 
 /** The firmware entry contracts qualified for the selected C64 profile. */
 export type InterruptVariantId =
@@ -18,6 +20,10 @@ export type InterruptVariantId =
 
 /** Fixed entry and exit duties for one interrupt handler variant. */
 export interface InterruptVariantFacts {
+  /** Selected stock predecessor at a proved cooperative capture.
+   * CBM-C64-KERNAL-03, init::VECTSS selects KEY ($EA31) and NNMI ($FE47).
+   */
+  readonly stockServiceAddress?: number;
   /** Profile-stable variant identity. */
   readonly id: InterruptVariantId;
   /** Owner of the A/X/Y save on this route. */
@@ -68,6 +74,10 @@ export interface InterruptProfileFacts {
 
 /** Fully composed facts for one of the nine C64 resident build targets. */
 export interface TargetProfile {
+  /** Revision-pinned firmware write effects; absent entries remain unrestricted. */
+  readonly firmwareEffects: readonly C64FirmwareEffect[];
+  /** Stock-BASIC firmware entry conditions; absent on firmware-takeover profiles. */
+  readonly firmwareEntryState: C64FirmwareEntryState | null;
   /** Qualified profile identity. */
   readonly id: C64KernalProfileId;
   /** Selected processor facts. */
@@ -93,18 +103,27 @@ export type TargetProfileResult =
   | { readonly kind: "error"; readonly diagnostics: readonly ProjectDiagnostic[] };
 
 /** CPU and tool contracts shared by every complete selected identity. */
-const COMMON_PROFILE: Omit<TargetProfile, "id" | "machine" | "storage" | "interrupts"> =
-  Object.freeze({
-    cpu: NMOS_6510,
-    serializer: ACME_097,
-    packager: CBM_PRG,
-  });
+const COMMON_PROFILE: Omit<
+  TargetProfile,
+  "id" | "machine" | "storage" | "interrupts" | "firmwareEffects" | "firmwareEntryState"
+> = Object.freeze({
+  cpu: NMOS_6510,
+  serializer: ACME_097,
+  packager: CBM_PRG,
+});
 
-/** Cooperative KERNAL interrupt routing maps. */
+/**
+ * Cooperative KERNAL entry selects the stock 901227-03 services as the base
+ * predecessors of the ordered link analysis. Its null predecessor names this
+ * selected route; it is not inferred from reset history or a wrapper's name.
+ * The physical capture and its live-word integrity remain separate proofs.
+ * CBM-C64-KERNAL-03, init::VECTSS, KEY and NNMI vector entries.
+ */
 const COOPERATIVE_INTERRUPTS: InterruptProfileFacts = Object.freeze({
   variants: Object.freeze([
     Object.freeze({
       id: "c64_kernal_cinv_chain",
+      stockServiceAddress: 0xea31,
       registerSaveOwner: "firmware",
       handlerEntryStackBytes: 7,
       decimalModeOnBodyEntry: "binary",
@@ -125,6 +144,7 @@ const COOPERATIVE_INTERRUPTS: InterruptProfileFacts = Object.freeze({
     }),
     Object.freeze({
       id: "c64_kernal_nminv_chain",
+      stockServiceAddress: 0xfe47,
       registerSaveOwner: "compiler",
       handlerEntryStackBytes: 7,
       decimalModeOnBodyEntry: "binary",
@@ -242,6 +262,8 @@ const PROFILES: readonly TargetProfile[] = Object.freeze(
         profileId: facts.id,
       }),
       interrupts: facts.ownership === "cooperative" ? COOPERATIVE_INTERRUPTS : TAKEOVER_INTERRUPTS,
+      firmwareEffects: facts.ownership === "cooperative" ? C64_FIRMWARE_EFFECTS : Object.freeze([]),
+      firmwareEntryState: facts.ownership === "cooperative" ? C64_BASIC_FIRMWARE_ENTRY : null,
     }),
   ),
 );

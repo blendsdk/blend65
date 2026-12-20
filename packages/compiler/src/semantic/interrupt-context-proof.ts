@@ -105,12 +105,13 @@ export function analyzeInterruptContexts(
   addressSpace?: Pick<TargetProfile["storage"], "ram" | "zeroPage">,
   callable?: CallableExecutionObserver,
 ): InterruptContextAnalysis {
-  if (
-    callable === undefined &&
-    program.interruptRoutes?.some(({ sink }) => sink.domain === "nmi") !== true
-  ) {
+  if (callable === undefined && !program.interruptRoutes?.length) {
     return emptyInterruptContextAnalysis(program);
   }
+  const irqOnly =
+    callable === undefined &&
+    program.interruptRoutes?.some(({ sink }) => sink.domain === "nmi") !== true;
+  const irqCatalogue = irqOnly ? emptyInterruptContextAnalysis(program) : undefined;
   /** Callable observers produce per-query evidence, not a new source-program publication. */
   const publishRecord = <const T extends object>(fields: T): Readonly<T> =>
     callable === undefined ? createImmutableRecord(fields).value : fields;
@@ -137,6 +138,7 @@ export function analyzeInterruptContexts(
   const diagnostics: ProjectDiagnostic[] = [];
   const bindings = new Map<string, InterruptLinkBinding>();
   const reached = new Map<string, Map<string, Set<number>>>();
+  const stockFirmware = { irq: false, nmi: false };
   const clobbers = {
     irq: interruptClobberedGlobals(
       program.semantic,
@@ -272,6 +274,10 @@ export function analyzeInterruptContexts(
     // A source return or vector transaction contains real instructions after
     // CLI/PLP. Their old-I delay cannot suppress IRQ throughout that prelude.
     const irqEligible = state.eligible || (instructionPrelude && state.enabled);
+    // Stock services have no source body to enter. Record their possible
+    // arrivals before the body-discovery skip; NMI never depends on the I bit.
+    if (state.vectors.irq === null && !nmiOnly && irqEligible) stockFirmware.irq = true;
+    if (state.vectors.nmi === null) stockFirmware.nmi = true;
     if (state.irqTransition !== undefined && !nmiOnly && irqEligible) {
       diagnostics.push(interruptIrqTransitionFailure(state));
       return [];
@@ -769,10 +775,27 @@ export function analyzeInterruptContexts(
           ? reached
           : new Map<string, ReadonlyMap<string, ReadonlySet<number>>>(),
       diagnostics,
+      ...(diagnostics.length === 0 ? { stockFirmware } : {}),
     };
   }
+  if (irqCatalogue) {
+    // Preserve the established IRQ ABI/retention catalogue. The ordered walk
+    // adds only capture evidence for physical-link consumers; failure grants
+    // no capture and does not invent an invocation or change source admission.
+    return publishInterruptContextAnalysis(
+      {
+        contexts: irqCatalogue.contexts,
+        bindings: diagnostics.length === 0 ? bindings : new Map(),
+        reached: irqCatalogue.reached,
+        diagnostics: irqCatalogue.diagnostics,
+        code: null,
+        ...(diagnostics.length === 0 ? { stockFirmware } : {}),
+      },
+      program,
+    );
+  }
   return publishInterruptContextAnalysis(
-    { contexts, bindings, reached, diagnostics, code },
+    { contexts, bindings, reached, diagnostics, code, stockFirmware },
     program,
   );
 }

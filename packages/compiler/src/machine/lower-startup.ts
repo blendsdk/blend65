@@ -16,18 +16,16 @@ import {
 import { bindingLabel, machineSuccessors } from "./lower-control.js";
 import type { MachineFunction, MachineInstruction, MachineLoweringInput } from "./machine-types.js";
 import { proveSpritePublications } from "./sprite-publication-proof.js";
+import { RAW_TRANSFERS } from "./raw-transfers.js";
 
 /** Whether a symbolic edge or address names any part of cooperative restoration. */
 function namesRestore(label: string): boolean {
   return label === "startup.restore" || label.startsWith("startup.restore.");
 }
 
-/** Transfers that are not modelled as selected block edges or direct calls. */
-const OPAQUE_TRANSFERS = new Set(["jmp", "rts", "rti", "brk"]);
-
 /** Decline transfers whose successors are not described by a block terminator or direct call. */
 function isOpaqueTransfer({ mode, opcode }: MachineInstruction): boolean {
-  return mode === "relative" || OPAQUE_TRANSFERS.has(opcode);
+  return mode === "relative" || RAW_TRANSFERS.has(opcode);
 }
 
 /** An operand keeps the restore partition live even when it is not used as a control edge. */

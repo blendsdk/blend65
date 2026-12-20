@@ -101,6 +101,18 @@ export interface VectorState {
 
 /** Context closure either proves finite bindings or retains one canonical failure. */
 export interface InterruptContextAnalysis {
+  /**
+   * Stock predecessors that may preempt some part of the complete execution.
+   * This is a conservative union over the ordered vector/mask states, not
+   * evidence that omitted stock arrivals are absent or that a route's RAM
+   * effects are bounded. Missing facts leave firmware composition unknown.
+   */
+  readonly stockFirmware?: {
+    /** Stock IRQ was selected at an interval where the modeled I-bit state permitted it. */
+    readonly irq: boolean;
+    /** Stock NMI was selected at an interval, independently of the I bit. */
+    readonly nmi: boolean;
+  };
   /** Shared selected source/helper contexts for inventory and machine lowering. */
   readonly contexts: InterruptExecutionContexts;
   /** Physical words and their correlated, observer-checked capture choices. */

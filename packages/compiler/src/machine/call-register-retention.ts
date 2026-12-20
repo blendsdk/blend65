@@ -7,12 +7,13 @@ import { machineInstruction } from "./lower-control.js";
 import type { MachineFunction, MachineInstruction, MachineProgram } from "./machine-types.js";
 import {
   privateMainTemporary,
-  provedProducer,
+  provedProducerAt,
   READS_STORAGE,
   readHomes,
   storageAccess,
 } from "./optimization-cleanup.js";
 import type { AppliedRule, RuleSite } from "./optimization-rules.js";
+import { RAW_TRANSFERS } from "./raw-transfers.js";
 import { retainedIndexSource } from "./retained-index-local.js";
 import type { RetainedIndexLocal } from "./retained-index-local.js";
 import { bodiesByLabel, controlTargets } from "./tail-transfer.js";
@@ -29,9 +30,6 @@ const TRANSFER_FOR: Readonly<Record<IndexRegister, string>> = Object.freeze({
 
 /** Read-modify-write opcodes: their storage operand is written as well as read. */
 const READ_MODIFY_WRITE = new Set(["inc", "dec", "asl", "lsr", "rol", "ror"]);
-
-/** Instructions that leave the straight line by themselves. */
-const LEAVES = new Set(["jmp", "rts", "rti", "brk"]);
 
 /** Instructions that enter code through a vector or return through the stack. */
 const VECTORED = new Set(["rti", "brk"]);
@@ -173,7 +171,10 @@ export function retentionByteAccess(
  * Check an exact store-to-reload interval against one machine construction.
  * Returns whether the interval crosses a call, or null if moving the byte
  * transfer would change a register, home or N/Z observation. The caller
- * separately proves the store and reload name the same private byte.
+ * separately proves the store and reload name the same private byte, and says
+ * whether the instruction before the store already left N and Z describing A:
+ * that needs the producer's position, because a decimal add or subtract leaves
+ * flags that describe its binary result instead (see `provedProducerAt`).
  */
 export function registerRetentionWindowQuery(
   bodies: readonly MachineFunction[],
@@ -203,14 +204,14 @@ export function registerRetentionWindowQuery(
     return overlaps;
   };
   return (
-    producer: MachineInstruction | undefined,
+    producerSettled: boolean,
     intervening: readonly MachineInstruction[],
     successor: MachineInstruction | undefined,
     register: IndexRegister,
     requestId: string,
     offset = 0,
   ): boolean | null => {
-    let transferFlagsSettled = provedProducer(producer, "a");
+    let transferFlagsSettled = producerSettled;
     let reloadFlagsChanged = false;
     let crossesCall = false;
     for (const instruction of intervening) {
@@ -233,7 +234,7 @@ export function registerRetentionWindowQuery(
         continue;
       }
       if (
-        LEAVES.has(instruction.opcode) ||
+        RAW_TRANSFERS.has(instruction.opcode) ||
         registersTouched(instruction).has(register) ||
         mayOverwrite?.(instruction, requestId, offset) === true ||
         (homesNamed(instruction).includes(requestId) &&
@@ -378,7 +379,7 @@ export function callRegisterRetention(
         register = candidate;
         break;
       }
-      if (LEAVES.has(instruction.opcode)) return undefined;
+      if (RAW_TRANSFERS.has(instruction.opcode)) return undefined;
       if (
         homesNamed(instruction).includes(written.requestId) &&
         (!READS_STORAGE.has(instruction.opcode) || READ_MODIFY_WRITE.has(instruction.opcode))
@@ -390,7 +391,7 @@ export function callRegisterRetention(
     if (reload.noReloadFold === true || reload.observerOrigins !== undefined) return undefined;
     if (!ownHome(fn, written.requestId)) return undefined;
     const crossesCall = window(
-      instructions[at - 1],
+      provedProducerAt(instructions, at - 1, fn, "a"),
       instructions.slice(at + 1, load),
       instructions[load + 1],
       register,

@@ -4,6 +4,7 @@ import {
 } from "../machine/typed-store-range.js";
 import type { MachineBlock, MachineFunction, MachineProgram } from "../machine/machine-types.js";
 import { storeFormationMatches } from "./entry-store-formation.js";
+import { ordinaryStorageBody } from "./entry-storage-requests.js";
 
 /**
  * Authenticate an unchecked typed store whose actual per-use index has no bound.
@@ -61,8 +62,7 @@ export function unboundedTypedStore(
     instruction.operand.value > 254 ||
     !validUnboundedStoreIndex(proof, place, label.byte) ||
     !validUnboundedStoreFormation(proof, label.formation, certificate) ||
-    (fn.executionContext !== undefined &&
-      (fn.executionContext.domain !== "main" || fn.executionContext.activationRoot !== undefined))
+    !ordinaryStorageBody(program, fn)
   )
     return false;
   const owner = source.semantic.functions.find((owner) => owner.id === fn.sourceFunction);

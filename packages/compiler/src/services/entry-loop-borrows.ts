@@ -10,6 +10,7 @@ import type { StorageHome, StorageRequest } from "../storage/storage-types.js";
 import type { LoopWriteRange } from "./entry-loop-memory.js";
 import { preheaderState } from "./entry-loop-state.js";
 import { cycleWritePreservesByte } from "./entry-write-address.js";
+import { ordinaryStorageBody } from "./entry-storage-requests.js";
 
 /** A complete typed object supplied at every enumerated direct call, never the address slot itself. */
 export interface LoopBorrow {
@@ -153,9 +154,7 @@ export function loopBorrows(
     certificate.inventoryHash !== program.storageInventoryHash ||
     certificate.profileId !== program.storageProfileId ||
     body.sourceFunction === undefined ||
-    (body.executionContext !== undefined &&
-      (body.executionContext.domain !== "main" ||
-        body.executionContext.activationRoot !== undefined))
+    !ordinaryStorageBody(program, body)
   )
     return result;
   const fn: SemanticFunction | undefined = source.semantic.functions.find(

@@ -259,6 +259,17 @@ describe("keeping a stored byte in an index register across a call", () => {
     ).not.toContain("tay");
   });
 
+  // A binary add already left N and Z describing A, so the moved transfer
+  // changes nothing a flag-saving callee could see. A decimal add left them
+  // describing the binary sum instead, so the transfer would change them.
+  it("trusts an add's flags at the store only when D is proved clear", () => {
+    const saves = body("fn.touch", [implied("php"), implied("plp")]);
+    const binary = [home("lda", TEMP), implied("clc"), immediate("adc", 1)];
+    const decimal = [home("lda", TEMP), implied("sed"), implied("clc"), immediate("adc", 1)];
+    expect(opcodes(run([caller("fn.touch", { before: binary }), saves]))).toContain("tay");
+    expect(opcodes(run([caller("fn.touch", { before: decimal }), saves]))).not.toContain("tay");
+  });
+
   it("drops the store of a temporary nothing reads any more", () => {
     const result = run([
       caller("fn.touch", { stored: TEMP, before: [data("lda", "g.seed")] }),

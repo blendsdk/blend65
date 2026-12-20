@@ -5,6 +5,7 @@ import {
   safetyStopLoop,
 } from "../machine/safety-stop.js";
 import { operandAddress } from "../machine/nmos6510-access.js";
+import { provedProducerAt } from "../machine/optimization-cleanup.js";
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import type { BindingId } from "../frontend/semantic-types.js";
 import type {
@@ -339,6 +340,32 @@ export function body(view: Side, owner: BindingId, source?: SemanticFunction) {
 }
 /** Bound symbolic/actual function, blocks, source mappings and occurrence records. */
 export type Body = NonNullable<ReturnType<typeof body>>;
+
+/**
+ * Whether one occurrence, as the producer before a store, leaves N and Z
+ * describing the register it wrote — read on the symbolic body, so both layouts
+ * reach the verdict the cleanup rule reached. A decimal add or subtract counts
+ * only where D is proved clear before it.
+ * @param body The bound body holding the occurrence.
+ * @param item The occurrence before the store, if any.
+ * @param register The register the store writes.
+ * @returns Whether N and Z certainly describe the stored byte.
+ * @example
+ * itemProducerSettled(before, items[index - 2], "a");
+ */
+export function itemProducerSettled(
+  body: Body,
+  item: Item | undefined,
+  register: "a" | "x" | "y",
+): boolean {
+  if (item === undefined) return false;
+  const block = body.symbolic.blocks.find(({ label }) => label === item.block.label);
+  return (
+    block !== undefined &&
+    block.instructions[item.index] === item.source &&
+    provedProducerAt(block.instructions, item.index, body.symbolic, register)
+  );
+}
 /** Actual instruction occurrence paired with its symbolic instruction and unique coordinate. */
 export type Item = Body["items"][number];
 

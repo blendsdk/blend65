@@ -12,6 +12,8 @@ import type { WholeProgram } from "./whole-program.js";
 
 /** Completed source facts; publication preserves the discovered objects and their aliases. */
 interface InterruptContextPublication {
+  /** Conservative stock-arrival union discovered independently of source-body invocation. */
+  readonly stockFirmware?: InterruptContextAnalysis["stockFirmware"];
   /** Source/helper execution descriptors in discovery order. */
   readonly contexts: InterruptContextAnalysis["contexts"];
   /** Correlated physical-word capture choices. */
@@ -40,6 +42,9 @@ export function emptyInterruptContextAnalysis(program: WholeProgram): InterruptC
     bindings: createImmutableMap<string, InterruptLinkBinding>([]).value,
     reached: createImmutableMap<string, ReadonlyMap<string, ReadonlySet<number>>>([]).value,
     diagnostics: createImmutableArray<ProjectDiagnostic>([]).value,
+    // Both stock routes are possible at the modeled BASIC entry. With no
+    // typed vector routes, later masking cannot remove that earlier interval.
+    stockFirmware: createImmutableRecord({ irq: true, nmi: true }).value,
   }).value;
 }
 
@@ -50,7 +55,7 @@ export function emptyInterruptContextAnalysis(program: WholeProgram): InterruptC
  * @returns The same immutable proof projection consumed by source and machine owners.
  */
 export function publishInterruptContextAnalysis(
-  { contexts, bindings, reached, diagnostics, code }: InterruptContextPublication,
+  { contexts, bindings, reached, diagnostics, code, stockFirmware }: InterruptContextPublication,
   program: WholeProgram,
 ): InterruptContextAnalysis {
   return createImmutableRecord({
@@ -83,6 +88,9 @@ export function publishInterruptContextAnalysis(
           ).value)
         : createImmutableMap<string, ReadonlyMap<string, ReadonlySet<number>>>([]).value,
     diagnostics: createImmutableArray(diagnostics).value,
+    ...(diagnostics.length > 0 || stockFirmware === undefined
+      ? {}
+      : { stockFirmware: createImmutableRecord(stockFirmware).value }),
     ...(code === null || diagnostics.length > 0
       ? {}
       : { cia2Restores: code.cia2Restores, cia2Calls: code.cia2Calls }),

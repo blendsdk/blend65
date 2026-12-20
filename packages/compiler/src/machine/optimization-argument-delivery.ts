@@ -25,7 +25,7 @@ import type {
   MachineProgram,
 } from "./machine-types.js";
 import type { AppliedRule, RuleSite } from "./optimization-rules.js";
-import { provedProducer, READS_STORAGE } from "./optimization-cleanup.js";
+import { provedProducerAt, READS_STORAGE } from "./optimization-cleanup.js";
 
 /** Reloading the byte restores the accumulator and its sign and zero flags. */
 const RELOAD_STATE = BYTE_WINDOW_CHANGED.a | BYTE_WINDOW_CHANGED.n | BYTE_WINDOW_CHANGED.z;
@@ -629,7 +629,7 @@ function receiverOverwritesState(receiver: MachineFunction): boolean {
   const next = entry[at + 1];
   if (
     load?.opcode !== "lda" ||
-    !provedProducer(load, "a") ||
+    !provedProducerAt(entry, at, receiver, "a") ||
     (byteWindowStateMask(load.uses) & RELOAD_STATE) !== 0
   )
     return false;
@@ -690,7 +690,7 @@ function ordinaryProducer(
     !saved ||
     saved.observerOrigins !== undefined ||
     (storageOperand(saved)?.offset ?? 0) !== (source.offset ?? 0) ||
-    !provedProducer(block.instructions[producer - 1], "a")
+    !provedProducerAt(block.instructions, producer - 1, fn, "a")
   )
     return;
   for (let at = producer + 1; at < pair.store; at++) {
@@ -915,7 +915,7 @@ export function argumentDelivery(
             (produced.offset ?? 0) !== 0 ||
             producerInstruction.opcode !== "sta" ||
             producerInstruction.source !== saved.source ||
-            !provedProducer(sample, "a") ||
+            !provedProducerAt(block.instructions, producer - 1, fn, "a") ||
             sample.source !== saved.source ||
             (definition.kind === "memory-read" &&
               fixedSample(sample, definition, literal) === undefined) ||

@@ -10,15 +10,17 @@ import type { LoopBorrow } from "./entry-loop-borrows.js";
 import { typedStoreEnvelopes } from "./entry-typed-store-ranges.js";
 import type { TypedStoreEnvelope } from "./entry-typed-store-ranges.js";
 import type { FixedLoopFacts } from "../semantic/fixed-loop-facts.js";
-import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import { evaluateLoopRecurrence } from "./entry-loop-cycles.js";
 import type { LoopControlRegion } from "./entry-loop-cycles.js";
 import { resultBackingWrites } from "./entry-result-backings.js";
+import { storedValueWriteRanges } from "./entry-stored-write-ranges.js";
+import { bodyStorageRequest } from "./entry-storage-requests.js";
+import { storedCounterMinimum } from "../machine/typed-store-range.js";
 
 /**
- * Tightened stride maxima need the actual initializer and update, not merely a
- * matching comparison. Reuse the finite placed-control evaluator while keeping
- * its numeric checks independent of this joint memory closure.
+ * Tightened stride maxima and positive counter floors need the actual initializer
+ * and update, not merely a matching comparison. Reuse the finite placed-control
+ * evaluator while keeping its numeric checks independent of this joint memory closure.
  */
 function recurrenceMatches(
   region: LoopControlRegion,
@@ -94,7 +96,7 @@ function recurrenceMatches(
 
 /** Conditional object writers plus the placed code which establishes their range guards. */
 export interface GuardedLoopWrites {
-  /** Result-delivery calls whose reached writers preserve an authenticated source counter. */
+  /** Actual calls whose reached writers preserve an authenticated source counter. */
   readonly calls?: ReadonlyMap<
     MachineInstruction,
     readonly {
@@ -187,6 +189,54 @@ export function guardedLoopWrites(
     if (fn.blocks[0]) entries.set(fn.id, fn.blocks[0]);
   const borrows = new Map<string, ReadonlyMap<number, LoopBorrow>>();
   const protectedBodies = new Set<(typeof program.functions)[number]>();
+  for (const fn of program.functions) {
+    const source =
+      program.cycleSource ??
+      program.cycleLoops?.find((fact) => fact.function.id === fn.sourceFunction)?.program;
+    const borrowed = new Map(source === undefined ? [] : loopBorrows(program, fn, source, charge));
+    const incoming = results.bodies.get(fn.id);
+    if (incoming) {
+      if (borrowed.has(incoming.home)) return null;
+      borrowed.set(incoming.home, incoming);
+    }
+    borrows.set(fn.id, borrowed);
+    if (retained === undefined)
+      envelopes.push(...typedStoreEnvelopes(program, fn, borrowed, charge, mapping));
+  }
+  if (retained === undefined) {
+    const candidates = program.functions.flatMap((fn) =>
+      typedStoreEnvelopes(
+        program,
+        fn,
+        borrows.get(fn.id)!,
+        charge,
+        mapping,
+        undefined,
+        true,
+      ).filter((entry) => entry.instruction.storeLabel?.range === undefined),
+    );
+    const stored = storedValueWriteRanges(program, borrows, envelopes, candidates, charge, mapping);
+    if (stored.size) {
+      const recovered = program.functions.flatMap((fn) =>
+        typedStoreEnvelopes(program, fn, borrows.get(fn.id)!, charge, mapping, stored).filter(
+          (entry) => stored.has(entry.instruction),
+        ),
+      );
+      const dependencies = [...envelopes, ...recovered].map((entry) => entry.instruction);
+      envelopes.push(
+        ...recovered.map((entry) => ({
+          ...entry,
+          dependencies: dependencies.filter((instruction) => instruction !== entry.instruction),
+        })),
+      );
+      for (const fn of program.functions)
+        if (borrows.get(fn.id)!.size) {
+          protectedBodies.add(fn);
+          for (const borrow of borrows.get(fn.id)!.values()) setupCode.push(...borrow.setupCode);
+        }
+    }
+  }
+  for (const entry of envelopes) writes.set(entry.instruction, entry.range);
   // The consumer map is keyed by instruction identity. A shared object at two
   // physical sites must not let one guarded occurrence authorize the other.
   const occurrences = new Map<MachineInstruction, number>();
@@ -196,27 +246,13 @@ export function guardedLoopWrites(
       for (const i of block.instructions) occurrences.set(i, (occurrences.get(i) ?? 0) + 1);
     }
   for (const fn of program.functions) {
-    const source =
-      program.cycleSource ??
-      program.cycleLoops?.find((fact) => fact.function.id === fn.sourceFunction)?.program;
-    const borrowed = new Map(
-      source === undefined
-        ? new Map<number, LoopBorrow>()
-        : loopBorrows(program, fn, source, charge),
-    );
+    const borrowed = new Map(borrows.get(fn.id));
     const incomingResult = results.bodies.get(fn.id);
     if (incomingResult) {
-      if (borrowed.has(incomingResult.home)) return null;
-      borrowed.set(incomingResult.home, incomingResult);
       protectedBodies.add(fn);
       setupCode.push(...incomingResult.setupCode);
     }
     borrows.set(fn.id, borrowed);
-    if (retained === undefined) {
-      const labelled = typedStoreEnvelopes(program, fn, borrowed, charge, mapping);
-      envelopes.push(...labelled);
-      for (const entry of labelled) writes.set(entry.instruction, entry.range);
-    }
     // Fixed struct members need the same incoming-pointer lifetime proof as
     // counted array writes, even when the routine contains no source loop.
     if (borrowed.size && envelopes.some((entry) => fn.blocks.includes(entry.block))) {
@@ -324,8 +360,66 @@ export function guardedLoopWrites(
       }
       if (!closed) continue;
       const guardedCode: LoopWriteRange[] = [];
-      const recurrence = (fact.step ?? 1) !== 1;
+      // A header proves an upper bound but says nothing about a positive floor.
+      // Keep the original zero-floor envelope available if seed/update recovery
+      // fails, then reclose all writers against that wider physical range.
+      const positiveFloor = storedCounterMinimum(fact) > 0;
+      if (
+        positiveFloor &&
+        !charge(envelopes.reduce((work, entry) => work + 1 + entry.premises.length, 0))
+      )
+        return null;
+      const floorEntries = new Set(
+        positiveFloor
+          ? envelopes.filter(
+              (entry) =>
+                (entry.zeroFloorRange === undefined ||
+                  entry.range.start > entry.zeroFloorRange.start) &&
+                entry.premises.some(
+                  (premise) =>
+                    premise.program === fact.program &&
+                    premise.function === fact.function &&
+                    premise.header === fact.header,
+                ),
+            )
+          : [],
+      );
+      const recurrence = (fact.step ?? 1) !== 1 || floorEntries.size > 0;
       const seed = labels(fact.preheader.id).at(-1);
+      const matches = () =>
+        seed !== undefined &&
+        recurrenceMatches(
+          {
+            seed,
+            header: header.label,
+            headers: new Set(headers),
+            body: bodyEntry,
+            exit,
+            update,
+            members: new Set([...body, ...update]),
+            bottom: false,
+            trips: fact.tripDomain.maximum,
+          },
+          fact,
+          blocks,
+          program,
+          low,
+          mapping,
+          charge,
+        );
+      // Other strides keep their existing lazy check after body/storage closure.
+      // A positive unit-step floor must close first so fallback can widen and retry.
+      const matchedFloor = floorEntries.size ? matches() : undefined;
+      if ((fact.step ?? 1) === 1 && floorEntries.size && !matchedFloor) {
+        const widened = envelopes.flatMap((entry) =>
+          !floorEntries.has(entry)
+            ? [entry]
+            : entry.zeroFloorRange === undefined
+              ? []
+              : [{ ...entry, range: entry.zeroFloorRange }],
+        );
+        return guardedLoopWrites(program, blocks, charge, mapping, widened);
+      }
       if (recurrence && !seed) continue;
       for (const label of new Set([
         ...headers,
@@ -404,47 +498,35 @@ export function guardedLoopWrites(
         // RAM byte that happens to appear in an otherwise matching header.
         // The legacy pointer matcher below is separately tied to physical bytes.
         if (!charge(program.certifiedStorage?.length ?? 0)) return null;
-        const counter = program.certifiedStorage?.find(
-          (request) =>
-            request.owner === fact.function.id &&
-            request.binding !== null &&
-            bindingIdentityKey(request.binding) === bindingIdentityKey(fact.counter) &&
-            (request.domain ?? "main") === (fn.executionContext?.domain ?? "main") &&
-            request.activationRoot === fn.executionContext?.activationRoot,
-        );
+        const counter = bodyStorageRequest(program, fn, fact.counter);
         const home = program.cycleStorage?.homes.find((home) => home.requestId === counter?.id);
         if (
           counter &&
           home?.address === low &&
           home.bytes === counter.bytes &&
           home.bytes === width &&
-          (!recurrence ||
-            recurrenceMatches(
-              {
-                seed: seed!,
-                header: header.label,
-                headers: new Set(headers),
-                body: bodyEntry,
-                exit,
-                update,
-                members: new Set([...body, ...update]),
-                bottom: false,
-                trips: fact.tripDomain.maximum,
-              },
-              fact,
-              blocks,
-              program,
-              low,
-              mapping,
-              charge,
-            ))
+          (!recurrence || (matchedFloor ?? matches()))
         ) {
           authenticated.push(fact);
           guardedOccurrences.set(fact, body);
           for (const instruction of preservedCalls) {
-            // This handoff prices proved result delivery, not arbitrary loop
-            // calls. General call-loop summaries keep their existing boundary.
-            if (!results.bodies.has(plainEntryLabel(instruction) ?? "")) continue;
+            if (!charge(1 + envelopes.length + program.functions.length)) return null;
+            const label = plainEntryLabel(instruction);
+            const entry = entries.get(label ?? "");
+            const callee = program.functions.find((owner) => owner.blocks[0] === entry);
+            const storedCounter = envelopes.some(
+              (envelope) =>
+                envelope.dependencies !== undefined &&
+                ((envelope.premises.includes(fact) && fn.blocks.includes(envelope.block)) ||
+                  callee?.blocks.includes(envelope.block) === true),
+            );
+            // Only a call used by a stored-value or result-delivery proof gains
+            // this handoff. Unrelated ordinary call-loop summaries retain their
+            // own admission boundary.
+            if (!results.bodies.has(label ?? "") && !storedCounter) continue;
+            // This actual call's reached writers preserved this exact counter
+            // and every protected code/vector range. Another call or counter
+            // must close its own proof; a callee name alone grants nothing.
             calls.set(instruction, [
               ...(calls.get(instruction) ?? []),
               { address: low, bytes: width },
@@ -463,7 +545,7 @@ export function guardedLoopWrites(
       }
     }
   }
-  const closed = envelopes.filter(
+  let closed = envelopes.filter(
     (entry) =>
       occurrences.get(entry.instruction) === 1 &&
       entry.premises.every((premise) =>
@@ -480,6 +562,18 @@ export function guardedLoopWrites(
         ),
       ),
   );
+  while (
+    closed.some((entry) =>
+      entry.dependencies?.some(
+        (instruction) => !closed.some((other) => other.instruction === instruction),
+      ),
+    )
+  ) {
+    const present = new Set(closed.map((entry) => entry.instruction));
+    closed = closed.filter(
+      (entry) => entry.dependencies?.every((instruction) => present.has(instruction)) ?? true,
+    );
+  }
   // All provisional envelopes form one inductive invariant. If one guard fails,
   // repeat without its dependent writers; none may rely on a withdrawn range.
   if (closed.length !== envelopes.length)

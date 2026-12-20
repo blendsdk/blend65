@@ -1,15 +1,50 @@
 import { semanticTypeSize } from "../frontend/semantic-type-relations.js";
+import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import type { SemanticType, StructFieldType } from "../frontend/semantic-types.js";
-import type { SemanticPlace } from "../semantic/operations.js";
+import type { SemanticOperation, SemanticPlace } from "../semantic/operations.js";
+import {
+  literalResolver,
+  ordinalBoundResolver,
+  valueDefinitions,
+} from "../semantic/aggregate-place-proof.js";
 import type { FunctionLoweringState } from "./lower-state.js";
 import type { MachineInstruction, MachineProgram, MachineStoreLabel } from "./machine-types.js";
 import type { StorageClosureCertificate, StorageHome } from "../storage/storage-types.js";
+import type { WholeProgram } from "../semantic/whole-program.js";
+import type { FixedLoopFacts } from "../semantic/fixed-loop-facts.js";
+
+/** Original typed destinations visited by lowering, including accesses without a numeric bound. */
+const destinations = new WeakMap<WholeProgram, WeakMap<SemanticPlace, Set<number>>>();
+
+/**
+ * Authenticate the exact source destination before a final stored-value proof is attempted.
+ * A copied source graph or place record cannot acquire another lowering's authority.
+ */
+export function validTypedStoreDestination(
+  program: WholeProgram,
+  place: SemanticPlace,
+  byte: number,
+): boolean {
+  return destinations.get(program)?.get(place)?.has(byte) === true;
+}
 
 /** Only this producer can create a proved envelope for a particular logical byte. */
 const ranges = new WeakMap<
   NonNullable<MachineStoreLabel["range"]>,
-  { readonly place: SemanticPlace; readonly byte: number }
+  { readonly place: SemanticPlace; readonly byte: number; readonly zeroFloor: number }
 >();
+
+/**
+ * Recover the original maximum-only start without trusting any dynamic minimum.
+ * Fixed fields and literal indices stay anchored to the same root object.
+ * @param range An authentic range from this producer.
+ * @returns Its conservative start, or nothing for a copied proof packet.
+ */
+export function typedStoreZeroFloor(
+  range: NonNullable<MachineStoreLabel["range"]>,
+): number | undefined {
+  return ranges.get(range)?.zeroFloor;
+}
 
 /** One recipe's producer lineage and the exact storage binding that later closed it. */
 interface IndexFormation {
@@ -20,7 +55,10 @@ interface IndexFormation {
   /** Exact final ordered home collection, not a copied public array. */
   homeList?: readonly StorageHome[];
   /** Original home identities and immutable value snapshots detect replacement and mutation. */
-  snapshot?: readonly { readonly home: StorageHome; readonly value: StorageHome }[];
+  snapshot?: readonly {
+    readonly home: StorageHome;
+    readonly value: StorageHome;
+  }[];
 }
 
 /** A missing range alone is not evidence; this packet authenticates only the unchecked source occurrence. */
@@ -202,7 +240,12 @@ export function unboundedStoreIndex(
   }
   if (!unbounded) return undefined;
   const proof = Object.freeze({ program: state.input.program });
-  unboundedIndices.set(proof, { place, byte, formations: new WeakMap(), initialized: false });
+  unboundedIndices.set(proof, {
+    place,
+    byte,
+    formations: new WeakMap(),
+    initialized: false,
+  });
   return proof;
 }
 
@@ -231,10 +274,222 @@ export function typedStoreRange(
   state: FunctionLoweringState,
   bytes = 1,
 ): MachineStoreLabel["range"] {
+  let places = destinations.get(state.input.program);
+  if (!places) {
+    places = new WeakMap();
+    destinations.set(state.input.program, places);
+  }
+  const emitted = places.get(place) ?? new Set<number>();
+  emitted.add(byte);
+  places.set(place, emitted);
+  const literal = (value: string) => {
+    const lowered = state.values.get(value);
+    return lowered?.kind === "constant" ? BigInt(lowered.value) : undefined;
+  };
+  const premises = state.storeRangePremises ?? [];
+  let minimumOf: ((value: string) => bigint | undefined) | undefined;
+  if (
+    place.path.some(
+      (part) =>
+        part.kind === "index" &&
+        literal(part.value) === undefined &&
+        state.storeRangeBounds?.has(part.value),
+    )
+  ) {
+    const owner =
+      state.input.program.semantic.functions.find((fn) => fn.id === state.owner) ??
+      state.input.program.semantic.globals.find((global) => global.id === state.owner);
+    if (owner) {
+      const definitions = valueDefinitions(owner.blocks);
+      const sourceLiteral = literalResolver(definitions);
+      const ordinary = ordinalBoundResolver(definitions, sourceLiteral);
+      const bounds = new Map(state.storeRangeBounds);
+      for (const loop of premises)
+        for (const [value, maximum] of loop.valueBounds) {
+          const previous = bounds.get(value);
+          if (previous === undefined || maximum < previous) bounds.set(value, maximum);
+        }
+      minimumOf = storedOrdinalMinimumResolver(
+        definitions,
+        sourceLiteral,
+        (value) => bounds.get(value) ?? ordinary(value),
+        premises,
+      );
+    }
+  }
+  return storedTypedStoreRange(
+    place,
+    byte,
+    state.input.program,
+    (value) => state.storeRangeBounds?.get(value),
+    literal,
+    premises,
+    bytes,
+    minimumOf,
+  );
+}
+
+/**
+ * Keep the counter minimum expressible by independent low/high byte intervals.
+ * A domain crossing a byte boundary loses its low-byte minimum, not its proved
+ * high-byte floor. The source and emitted-byte queries use the same floor.
+ * @param loop Existing body-domain proof, including its non-wrapping counter.
+ * @returns A conservative nonnegative floor representable without byte correlation.
+ * @example storedCounterMinimum(loop) // 256 for a domain spanning 258 through 767
+ */
+export function storedCounterMinimum(loop: FixedLoopFacts): number {
+  const minimum = loop.bodyDomain?.minimum ?? 0;
+  const maximum = loop.bound - 1;
+  if (
+    !Number.isSafeInteger(minimum) ||
+    !Number.isSafeInteger(maximum) ||
+    minimum < 0 ||
+    maximum < minimum ||
+    maximum > 65535
+  )
+    return 0;
+  return Math.floor(minimum / 256) === Math.floor(maximum / 256)
+    ? minimum
+    : Math.floor(minimum / 256) * 256;
+}
+
+/**
+ * Derive a minimum using the same unsigned maxima and loop premises as the
+ * existing ordinal proof. Constants and non-wrapping additions/scales retain
+ * their floor; masks and opaque bounded inputs start at zero. A conversion or
+ * arithmetic step that may wrap supplies no tighter minimum.
+ *
+ * The iterative dependency walk is finite even for cycles and long source
+ * expressions. Its memo belongs only to this one use-site maximum query.
+ * @param definitions Original body-local value definitions.
+ * @param literal Existing exact literal/conversion proof.
+ * @param maximumOf The same proved nonnegative maxima used by the envelope.
+ * @param premises Existing loop guards retained on that envelope.
+ * @param charge Existing finite proof budget; failure leaves the minimum unknown.
+ * @returns A per-use query whose unknown answers must be treated as zero.
+ * @example storedOrdinalMinimumResolver(definitions, literal, maximum, loops)(index)
+ */
+export function storedOrdinalMinimumResolver(
+  definitions: ReadonlyMap<string, SemanticOperation>,
+  literal: (value: string) => bigint | undefined,
+  maximumOf: (value: string) => bigint | undefined,
+  premises: readonly FixedLoopFacts[],
+  charge: (amount: number) => boolean = () => true,
+): (value: string) => bigint | undefined {
+  const counters = new Map<string, bigint>();
+  for (const loop of premises)
+    for (const value of loop.valueBounds.keys()) {
+      const load = definitions.get(value);
+      if (
+        load?.kind === "load" &&
+        load.place.path.length === 0 &&
+        bindingIdentityKey(load.place.root) === bindingIdentityKey(loop.counter)
+      ) {
+        const minimum = BigInt(storedCounterMinimum(loop));
+        const previous = counters.get(value);
+        counters.set(value, previous === undefined || minimum < previous ? minimum : previous);
+      }
+    }
+  const memo = new Map<string, bigint | undefined>();
+  return (value) => {
+    const active = new Set<string>();
+    const pending = [{ value, expanded: false }];
+    while (pending.length) {
+      const point = pending.pop()!;
+      if (memo.has(point.value)) continue;
+      if (!charge(1)) return undefined;
+      const exact = literal(point.value);
+      const maximum = exact ?? maximumOf(point.value);
+      if (maximum === undefined || maximum < 0n) {
+        memo.set(point.value, undefined);
+        continue;
+      }
+      if (exact !== undefined) {
+        memo.set(point.value, exact);
+        continue;
+      }
+      const operation = definitions.get(point.value);
+      const operands =
+        operation?.kind === "convert"
+          ? [operation.operand]
+          : operation?.kind === "binary" && ["+", "*", ">>"].includes(operation.operator)
+            ? [operation.left, operation.right]
+            : [];
+      if (!point.expanded && operands.length) {
+        if (active.has(point.value)) {
+          memo.set(point.value, undefined);
+          continue;
+        }
+        active.add(point.value);
+        pending.push({ ...point, expanded: true });
+        for (const operand of operands) pending.push({ value: operand, expanded: false });
+        continue;
+      }
+      let minimum: bigint | undefined = counters.get(point.value) ?? 0n;
+      if (operation?.kind === "convert" || operation?.kind === "binary") {
+        minimum = undefined;
+        const integer = operation.integer;
+        if (integer?.signed === false && (integer.width === 8 || integer.width === 16)) {
+          const limit = (1n << BigInt(integer.width)) - 1n;
+          if (operation.kind === "convert") {
+            const upper = literal(operation.operand) ?? maximumOf(operation.operand);
+            if (upper !== undefined && upper >= 0n && upper <= limit)
+              minimum = memo.get(operation.operand);
+          } else if (operation.operator === "&") minimum = 0n;
+          else if (operation.operator === "+" || operation.operator === "*") {
+            const left = literal(operation.left) ?? maximumOf(operation.left);
+            const right = literal(operation.right) ?? maximumOf(operation.right);
+            const lowLeft = memo.get(operation.left);
+            const lowRight = memo.get(operation.right);
+            if (
+              left !== undefined &&
+              right !== undefined &&
+              left >= 0n &&
+              right >= 0n &&
+              lowLeft !== undefined &&
+              lowRight !== undefined
+            ) {
+              const upper = operation.operator === "+" ? left + right : left * right;
+              if (upper <= limit)
+                minimum = operation.operator === "+" ? lowLeft + lowRight : lowLeft * lowRight;
+            }
+          } else if (operation.operator === ">>") {
+            const shift = literal(operation.right);
+            const low = memo.get(operation.left);
+            if (shift !== undefined && shift >= 0n && low !== undefined)
+              minimum = shift >= BigInt(integer.width) ? 0n : low >> shift;
+          }
+        }
+      }
+      memo.set(point.value, minimum !== undefined && minimum <= maximum ? minimum : undefined);
+      active.delete(point.value);
+    }
+    return memo.get(value);
+  };
+}
+
+/**
+ * Scale recovered stored-value bounds through the existing typed destination proof.
+ * Only a place visited by the real lowering may acquire this late, costing-only range.
+ * Loop premises remain conditional until the placed writer closure authenticates them.
+ * @param minimumOf Optional minimum from the same proved facts; unknown keeps the zero floor.
+ */
+export function storedTypedStoreRange(
+  place: SemanticPlace,
+  byte: number,
+  program: WholeProgram,
+  maximumOf: (value: string) => bigint | undefined,
+  literal: (value: string) => bigint | undefined,
+  premises: readonly FixedLoopFacts[],
+  bytes = 1,
+  minimumOf?: (value: string) => bigint | undefined,
+): MachineStoreLabel["range"] {
+  if (!validTypedStoreDestination(program, place, byte)) return undefined;
   const rootType = place.rootType;
   if (rootType === undefined) return undefined;
   let type: SemanticType = rootType;
   let start = byte;
+  let zeroFloor = byte;
   if (!Number.isSafeInteger(bytes) || bytes < 1) return undefined;
   let end = byte + bytes - 1;
   let conditional = false;
@@ -246,17 +501,20 @@ export function typedStoreRange(
       );
       if (!field) return undefined;
       start += field.offset;
+      zeroFloor += field.offset;
       end += field.offset;
       type = field.type;
     } else {
       if (type.kind !== "array") return undefined;
-      const lowered = state.values.get(part.value);
-      const exact = lowered?.kind === "constant" ? BigInt(lowered.value) : undefined;
-      const maximum = exact ?? state.storeRangeBounds?.get(part.value);
+      const exact = literal(part.value);
+      const maximum = exact ?? maximumOf(part.value);
       if (maximum === undefined || maximum < 0n || maximum >= BigInt(type.length)) return undefined;
+      const minimum = exact ?? minimumOf?.(part.value) ?? 0n;
+      if (minimum < 0n || minimum > maximum) return undefined;
       conditional ||= exact === undefined;
       const stride = semanticTypeSize(type.element);
-      start += Number(exact ?? 0n) * stride;
+      start += Number(minimum) * stride;
+      zeroFloor += Number(exact ?? 0n) * stride;
       end += Number(maximum) * stride;
       type = type.element;
     }
@@ -265,9 +523,9 @@ export function typedStoreRange(
   const range = Object.freeze({
     start,
     end,
-    program: state.input.program,
-    premises: Object.freeze(conditional ? [...(state.storeRangePremises ?? [])] : []),
+    program,
+    premises: Object.freeze(conditional ? [...premises] : []),
   });
-  ranges.set(range, { place, byte });
+  ranges.set(range, { place, byte, zeroFloor });
   return range;
 }

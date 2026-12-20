@@ -5,13 +5,11 @@ import { directCallSites, plainEntryLabel } from "./call-site-facts.js";
 import { machineCost, machineSuccessors } from "./lower-control.js";
 import type { MachineBlock, MachineFunction } from "./machine-types.js";
 import type { AppliedRule, RuleSite } from "./optimization-rules.js";
+import { RAW_TRANSFERS } from "./raw-transfers.js";
 import { bodiesByLabel, stackAboveFrameUnread } from "./tail-transfer.js";
 
 /** The startup code that every exit of the program entry continues into. */
 const RESTORATION = "startup.restore";
-
-/** Instructions that leave a body by themselves, outside its structured terminators. */
-const SELF_EXITS = new Set(["rts", "rti", "brk", "jmp"]);
 
 /**
  * The single block through which a body returns, when its shape allows it to
@@ -28,7 +26,7 @@ function soleReturnBlock(body: MachineFunction): MachineBlock | undefined {
   let found: MachineBlock | undefined;
   for (const block of body.blocks) {
     if (block.indirectTargets !== undefined || block.observerBodies !== undefined) return undefined;
-    if (block.instructions.some(({ opcode }) => SELF_EXITS.has(opcode))) return undefined;
+    if (block.instructions.some(({ opcode }) => RAW_TRANSFERS.has(opcode))) return undefined;
     if (block.terminator.kind === "return") {
       if (found !== undefined) return undefined;
       found = block;

@@ -5,7 +5,7 @@ import {
   machineSuccessors,
 } from "../machine/lower-control.js";
 import { operandAddress, validRange } from "../machine/nmos6510-access.js";
-import { provedProducer } from "../machine/optimization-cleanup.js";
+import { provedProducerAt } from "../machine/optimization-cleanup.js";
 import type {
   ByteWindowAddress,
   MachineBlock,
@@ -465,7 +465,7 @@ function byteWindowFailure(input: FinalObserverInput): ObserverFailure | null {
             pc: 0,
             labels: side.labels,
           }) === left &&
-          provedProducer(from.instructions.at(-3), "a");
+          provedProducerAt(from.instructions, from.instructions.length - 3, body, "a");
         const loadPC =
           from.origin +
           from.instructions

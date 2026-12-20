@@ -5,7 +5,6 @@ import { valueDefinitions } from "../semantic/aggregate-place-proof.js";
 import { bindingLabel, BYTE_WINDOW_CHANGED as STATE } from "../machine/lower-control.js";
 import { boundsStopLoop } from "../machine/safety-stop.js";
 import { instructionAccessEnvelope } from "../machine/nmos6510-access.js";
-import { provedProducer } from "../machine/optimization-cleanup.js";
 import type { InstructionAccessEnvelope } from "../machine/nmos6510-access.js";
 import type {
   FixedCounterProof,
@@ -13,7 +12,12 @@ import type {
   MachineFunctionSourceFacts,
 } from "../machine/machine-types.js";
 import type { StorageRequest, StorageRange } from "../storage/storage-types.js";
-import { immediate, request, storage } from "./size-observer-complement-field-layout.js";
+import {
+  immediate,
+  itemProducerSettled,
+  request,
+  storage,
+} from "./size-observer-complement-field-layout.js";
 import type { Body, Item } from "./size-observer-complement-field-layout.js";
 import {
   copiedParameterLocals,
@@ -120,7 +124,7 @@ function forwardedReload(before: Body, reload: Item, delivery: readonly Item[]):
     stored?.kind === "storage" &&
     stored.requestId === operand.requestId &&
     (stored.offset ?? 0) === (operand.offset ?? 0) &&
-    provedProducer(block[index - 1]?.source, register)
+    itemProducerSettled(before, block[index - 1], register)
   );
 }
 

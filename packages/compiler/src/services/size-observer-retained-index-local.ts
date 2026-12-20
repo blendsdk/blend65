@@ -1,5 +1,6 @@
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import { registerRetentionWindowQuery } from "../machine/call-register-retention.js";
+import { provedProducer } from "../machine/optimization-cleanup.js";
 import { plainEntryLabel } from "../machine/call-site-facts.js";
 import { bindingLabel } from "../machine/lower-control.js";
 import { instructionAccessEnvelope, operandAddress } from "../machine/nmos6510-access.js";
@@ -155,14 +156,14 @@ function exactWindows(
   const newWindow = registerRetentionWindowQuery([newProgram.startup, ...newProgram.functions]);
   return (
     oldWindow(
-      oldShift.instruction,
+      provedProducer(oldShift.instruction, "a"),
       [oldCall.instruction],
       oldLiteral?.instruction,
       "y",
       declared.id,
     ) === true &&
     newWindow(
-      newShift.instruction,
+      provedProducer(newShift.instruction, "a"),
       [newCall.instruction],
       newLiteral?.instruction,
       "y",

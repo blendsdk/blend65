@@ -7,7 +7,7 @@ import type { MachineInstruction } from "../machine/machine-types.js";
 import { instructionAccessEnvelope } from "../machine/nmos6510-access.js";
 import type { StorageRange } from "../storage/storage-types.js";
 import type { CpuFacts } from "../target/nmos6510.js";
-import { request } from "./size-observer-complement-field-layout.js";
+import { itemProducerSettled, request } from "./size-observer-complement-field-layout.js";
 import type { Body, Item } from "./size-observer-complement-field-layout.js";
 
 /** Exact extra instructions on each side of an asymmetric register reload fold. */
@@ -406,21 +406,21 @@ function matchDirection(
       heldPhysical ??= physicalWindow(held, cpu);
       if (
         plainWindow(
-          original[start - 1]?.source,
+          itemProducerSettled(plain, original[start - 1], "a"),
           between.map((item) => item.source),
           original[end + 1]?.source,
           register,
           requestId,
         ) === null ||
         heldWindow(
-          items[at - 2]?.source,
+          itemProducerSettled(held, items[at - 2], "a"),
           items.slice(at + 1, heldAfter).map((item) => item.source),
           items[heldAfter]?.source,
           register,
           requestId,
         ) === null ||
         plainPhysical(
-          original[start - 1]?.instruction,
+          itemProducerSettled(plain, original[start - 1], "a"),
           between.map((item) => item.instruction),
           original[end + 1]?.instruction,
           register,
@@ -428,7 +428,7 @@ function matchDirection(
           offset,
         ) === null ||
         heldPhysical(
-          items[at - 2]?.instruction,
+          itemProducerSettled(held, items[at - 2], "a"),
           items.slice(at + 1, heldAfter).map((item) => item.instruction),
           items[heldAfter]?.instruction,
           register,

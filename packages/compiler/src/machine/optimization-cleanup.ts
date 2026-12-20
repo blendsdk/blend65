@@ -13,7 +13,9 @@ import { argumentDelivery } from "./optimization-argument-delivery.js";
 import { copyParameterLocals } from "./optimization-copy-propagation.js";
 import type { AppliedRule, RuleObligation, RuleSite } from "./optimization-rules.js";
 import { matchedStatusRestore } from "./status-save-window.js";
-import { returnSettlesFlags } from "./return-flag-facts.js";
+import { decimalClearBefore, returnSettlesFlags } from "./return-flag-facts.js";
+import { cheapestFlagSettle } from "./returned-flag-settle.js";
+import type { CpuFacts } from "../target/nmos6510.js";
 import { soleContinuation } from "./sole-continuation.js";
 import { tailTransfer } from "./tail-transfer.js";
 import { refreshStoreFormations } from "./store-formation-cleanup.js";
@@ -160,12 +162,8 @@ function mainline(fn: MachineFunction): boolean {
   );
 }
 
-/**
- * Whether a producer proves the stored register and its N/Z flags already agree.
- * Exported for the final observers that must accept the same forwarding in both
- * the canonical reference and the selected representation.
- */
-export function provedProducer(
+/** Whether one instruction writes the register and both N and Z in a producer's shape. */
+function producerShape(
   producer: MachineInstruction | undefined,
   register: StoredRegister,
 ): producer is MachineInstruction {
@@ -176,6 +174,60 @@ export function provedProducer(
     producer.defines.registers.includes(register) &&
     producer.defines.flags.includes("n") &&
     producer.defines.flags.includes("z")
+  );
+}
+
+/**
+ * Whether a producer, judged on its own, proves the stored register and its N/Z
+ * flags already agree.
+ *
+ * For most producers N and Z are a function of the byte written. A decimal
+ * `adc` or `sbc` is the exception on the NMOS 6510: it corrects the register to
+ * BCD but sets N and Z from the binary result. Whether it ran in decimal mode
+ * depends on the instructions before it, which a lone instruction does not
+ * show, so this predicate refuses every producer that reads D. Callers that
+ * know the producer's position use `provedProducerAt` instead.
+ * @param producer The instruction just before the store, if any.
+ * @param register The register the store writes.
+ * @returns Whether N and Z certainly describe the stored byte.
+ * @example
+ * provedProducer(andImmediate, "a"); // true
+ * provedProducer(adcImmediate, "a"); // false: D is unknown here
+ */
+export function provedProducer(
+  producer: MachineInstruction | undefined,
+  register: StoredRegister,
+): producer is MachineInstruction {
+  return producerShape(producer, register) && !producer.uses.flags.includes("d");
+}
+
+/**
+ * Whether the producer at one position proves the stored register and its N/Z
+ * flags already agree, accepting an add or subtract only where D is proved
+ * clear before it.
+ *
+ * Exported for the rules and final observers that must reach the same verdict
+ * on the canonical reference and on the selected representation.
+ * @param instructions The instructions of the block holding the producer, in order.
+ * @param at Position of the producer; out of range means no producer.
+ * @param body The body holding the block.
+ * @param register The register the store writes.
+ * @returns Whether N and Z certainly describe the stored byte.
+ * @example
+ * // clc; adc #1; sta t   -> true
+ * // sed; clc; adc #1; sta t -> false
+ * provedProducerAt(block.instructions, at - 1, fn, "a");
+ */
+export function provedProducerAt(
+  instructions: readonly MachineInstruction[],
+  at: number,
+  body: MachineFunction,
+  register: StoredRegister,
+): boolean {
+  const producer = at < 0 ? undefined : instructions[at];
+  return (
+    producerShape(producer, register) &&
+    (!producer.uses.flags.includes("d") || decimalClearBefore(instructions, at, body))
   );
 }
 
@@ -317,8 +369,13 @@ function flagsDead(
   });
 }
 
-/** Remove `sta home; lda home` when the stored value and flags are still in place. */
+/**
+ * Remove `sta home; lda home` when the stored value and flags are still in place,
+ * or restate the flags from A with one cheaper instruction after a call whose
+ * callee leaves flags that do not describe the returned byte.
+ */
 function copyForward(
+  cpu: CpuFacts,
   program: MachineProgram,
   items: readonly MachineFunction[],
   semanticFor: (fn: MachineFunction) => SemanticFunction | undefined,
@@ -416,6 +473,7 @@ function copyForward(
     const sites: RuleSite[] = [];
     const spans: SourceSpan[] = [];
     let savedBytes = 0;
+    let settleBytes = 0;
     const blocks = fn.blocks.map((block) => {
       const kept: MachineInstruction[] = [];
       for (let index = 0; index < block.instructions.length; index += 1) {
@@ -452,6 +510,10 @@ function copyForward(
           index === 0 &&
           block !== fn.blocks[0] &&
           flagsDead(reachable, block, index + 2, undefined, undefined, across);
+        // An adjacent producer vouches for the stored byte's flags, except a
+        // decimal add or subtract: its N and Z describe the binary result, not
+        // the BCD byte it leaves, so it counts only when D is proved clear.
+        const trustedProducer = provedProducerAt(block.instructions, index - 1, fn, register);
         // A call writes A and no flag of its own, so it can never be an adjacent
         // producer on its own terms. What it can carry is its callee's promise:
         // if every reachable return of that body leaves N and Z describing the
@@ -460,11 +522,22 @@ function copyForward(
           register === "a" &&
           producer?.opcode === "jsr" &&
           returnSettlesFlags(byEntry, producer, fn);
+        // When the callee's flags cannot be trusted, the byte the call returned
+        // is still in A, so the reload only has to restate N and Z from it. The
+        // cheapest instruction that does that replaces the store/reload round
+        // trip — nothing at all when no path reads the flags before they are
+        // rewritten.
+        const restated =
+          register === "a" &&
+          producer?.opcode === "jsr" &&
+          !returnedProducer &&
+          !entryForwarding &&
+          !trustedProducer;
         if (
           load === null ||
           load.requestId !== store.requestId ||
           load.offset !== store.offset ||
-          (!entryForwarding && !returnedProducer && !provedProducer(producer, register)) ||
+          (!entryForwarding && !returnedProducer && !restated && !trustedProducer) ||
           !(
             privateMainTemporary(program, store.requestId) ||
             (localForwarding &&
@@ -478,14 +551,26 @@ function copyForward(
                 (["cmp", "cpx", "cpy", "eor"].includes(
                   block.instructions[index + 2]?.opcode ?? "",
                 ) &&
-                  provedProducer(producer, register))))
+                  trustedProducer)))
           )
         ) {
           kept.push(instruction);
           continue;
         }
-        // The stored byte is still in the register and N/Z still describe it.
+        // The stored byte is still in the register and N/Z still describe it,
+        // or are restated from it by the settle that replaces the reload.
         kept.push(instruction);
+        if (restated && !flagsDead(reachable, block, index + 2, undefined, undefined, across)) {
+          const settle = cheapestFlagSettle(
+            cpu,
+            (label) => reachable.get(label),
+            block,
+            index + 2,
+            next.source,
+          );
+          kept.push(settle);
+          settleBytes += settle.cost.bytes;
+        }
         sites.push(Object.freeze({ block: block.label, index: index + 1 }));
         spans.push(instruction.source, next.source);
         savedBytes += next.cost.bytes;
@@ -505,7 +590,7 @@ function copyForward(
           Object.freeze({
             kind: "cost",
             before: Object.freeze({ component: "B", value: String(savedBytes) }),
-            after: Object.freeze({ component: "B", value: "0" }),
+            after: Object.freeze({ component: "B", value: String(settleBytes) }),
           }),
         ]),
       }),
@@ -1075,7 +1160,7 @@ export function applyFoundationCleanup(
   // result narrowed to its low byte stores a high byte nothing reads — and the
   // second removes stores the forwarding itself leaves unread.
   const unread = deadByteStore(program, entry.functions, semanticFor, facts.unreadBytes);
-  const forward = copyForward(program, unread.functions, semanticFor);
+  const forward = copyForward(facts.profile.cpu, program, unread.functions, semanticFor);
   const stages = deadStageStores(program, forward.functions, semanticFor);
   const stores = deadStore(facts, program, stages.functions, semanticFor);
   const bytes = deadByteStore(program, stores.functions, semanticFor, facts.unreadBytes);
