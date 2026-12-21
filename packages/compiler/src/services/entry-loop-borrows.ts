@@ -2,6 +2,7 @@ import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import type { SemanticType } from "../frontend/semantic-types.js";
 import { semanticTypesEqual, semanticTypeSize } from "../frontend/semantic-type-relations.js";
 import { directCallSites } from "../machine/call-site-facts.js";
+import type { DirectCallSite } from "../machine/call-site-facts.js";
 import { bindingLabel } from "../machine/lower-control.js";
 import type { MachineBlock, MachineFunction, MachineProgram } from "../machine/machine-types.js";
 import type { SemanticFunction } from "../semantic/operations.js";
@@ -11,6 +12,7 @@ import type { LoopWriteRange } from "./entry-loop-memory.js";
 import { preheaderState } from "./entry-loop-state.js";
 import { cycleWritePreservesByte } from "./entry-write-address.js";
 import { ordinaryStorageBody } from "./entry-storage-requests.js";
+import { asynchronouslyStable, forwardedSlot } from "./entry-forwarded-borrows.js";
 
 /** A complete typed object supplied at every enumerated direct call, never the address slot itself. */
 export interface LoopBorrow {
@@ -22,6 +24,18 @@ export interface LoopBorrow {
   readonly range: LoopWriteRange;
   /** Encoded caller setup whose byte constants authenticated the incoming pointers. */
   readonly setupCode: readonly LoopWriteRange[];
+  /** Objects each enumerated call site can lend, when the sites were proved one by one. */
+  readonly lenders?: readonly LoopLender[];
+}
+
+/** The objects one call site can place in an incoming slot. */
+export interface LoopLender {
+  /** Block holding the call or tail transfer. */
+  readonly block: MachineBlock;
+  /** Position of the call, or the instruction count for a tail transfer. */
+  readonly index: number;
+  /** Start addresses of every object this site can lend. */
+  readonly starts: readonly number[];
 }
 
 /**
@@ -132,7 +146,12 @@ function globalBacking(
  *
  * Caller setup constants are evaluated independently at each real direct call.
  * Source-labelled tail deliveries use the same complete setup and backing proof.
- * Missing, forwarded or otherwise unproved values simply retain unknown cycles.
+ * A caller may instead pass on its own authenticated borrow: the actual copy of
+ * its incoming slot is followed byte by byte, and the callee inherits that
+ * borrow's backings only when both slots have the same declared type. Cyclic
+ * forwarding, a write between entry and the copy, or an interrupt writer that
+ * can reach any byte of the copy leaves the borrow unproved. Missing or
+ * otherwise unproved values simply retain unknown cycles.
  *
  * @param program Complete final placed program and its own storage certificate.
  * @param body Actual emitted callee, not a generated-name reconstruction.
@@ -146,6 +165,36 @@ export function loopBorrows(
   body: MachineFunction,
   source: WholeProgram,
   charge: (amount: number) => boolean,
+): ReadonlyMap<number, LoopBorrow> {
+  return bodyBorrows(program, body, source, charge, new Set());
+}
+
+/** A caller's slot request when it is a borrowed parameter of exactly this type. */
+function sameTypedSlot(
+  program: MachineProgram,
+  homes: ReadonlyMap<string, StorageHome>,
+  caller: MachineFunction,
+  address: number,
+  type: SemanticType,
+): boolean {
+  const slots = (program.certifiedStorage ?? []).filter(
+    (request) =>
+      caller.sourceFunction !== undefined &&
+      bindingIdentityKey(request.owner) === bindingIdentityKey(caller.sourceFunction) &&
+      request.storageClass === "parameter" &&
+      request.bytes === 2 &&
+      homes.get(request.id)?.address === address,
+  );
+  return slots.length === 1 && slots[0]!.type !== null && semanticTypesEqual(slots[0]!.type, type);
+}
+
+/** Borrows of one body; `visiting` holds the forwarding chain above it. */
+function bodyBorrows(
+  program: MachineProgram,
+  body: MachineFunction,
+  source: WholeProgram,
+  charge: (amount: number) => boolean,
+  visiting: ReadonlySet<MachineFunction>,
 ): ReadonlyMap<number, LoopBorrow> {
   const result = new Map<number, LoopBorrow>();
   const certificate = program.cycleStorage;
@@ -191,6 +240,59 @@ export function loopBorrows(
   const own = requests.filter(
     (request) => bindingIdentityKey(request.owner) === bindingIdentityKey(fn.id),
   );
+  /** Whether a lent object overlaps this callee's own storage, or misses ordinary RAM. */
+  const unusable = (address: number, size: number): boolean =>
+    address < 2 ||
+    (address < 0x200 ? address + size > 0x100 : address + size > 0xd000) ||
+    own.some((request) => {
+      const home = homes.get(request.id);
+      return !home || (address < home.address + home.bytes && address + size > home.address);
+    });
+  /**
+   * Inherit the caller's own authenticated backings when the call setup copies
+   * its incoming slot. The caller's borrow already proved each backing for this
+   * exact type at every one of its call sites; every inherited backing must still
+   * clear this callee's storage, and the copy code joins the protected setup.
+   */
+  const forwardedBorrow = (
+    site: DirectCallSite,
+    slot: number,
+    type: SemanticType,
+    code: LoopWriteRange,
+  ): { readonly ranges: LoopWriteRange[]; readonly setup: LoopWriteRange[] } | undefined => {
+    if (site.caller === body || visiting.has(site.caller)) return undefined;
+    const incoming = bodyBorrows(
+      program,
+      site.caller,
+      source,
+      charge,
+      new Set([...visiting, body]),
+    );
+    const copy = forwardedSlot(
+      program,
+      site.caller,
+      site.block,
+      site.index,
+      [...incoming.keys()],
+      slot,
+    );
+    const borrow = copy === undefined ? undefined : incoming.get(copy.home);
+    if (
+      !copy ||
+      !borrow ||
+      borrow.length !== semanticTypeSize(type) ||
+      !sameTypedSlot(program, homes, site.caller, copy.home, type) ||
+      !asynchronouslyStable(program, copy.bytes, charge)
+    )
+      return undefined;
+    const ranges = [borrow.range, ...(borrow.range.alternatives ?? [])].map(
+      ({ start, length }) => ({ start, length }),
+    );
+    const size = semanticTypeSize(type);
+    if (ranges.some((range) => range.length !== size || unusable(range.start, size)))
+      return undefined;
+    return { ranges, setup: [code, ...borrow.setupCode] };
+  };
   for (const parameter of fn.parameters) {
     if (!charge(1)) return new Map();
     const type = parameter.type;
@@ -216,6 +318,7 @@ export function loopBorrows(
     if (!slot || slot.bytes !== 2) continue;
     const ranges: LoopWriteRange[] = [];
     const setup: LoopWriteRange[] = [];
+    const lenders: LoopLender[] = [];
     let proved = true;
     for (const site of sites) {
       if (!charge(1 + site.index + requests.length + source.semantic.globals.length))
@@ -248,11 +351,25 @@ export function loopBorrows(
       const high = state.memory.get(slot.address + 1);
       const address = low === undefined || high === undefined ? undefined : low + high * 256;
       const code = codeRange(site.block);
+      if (address === undefined && code) {
+        const forwarded = forwardedBorrow(site, slot.address, type, code);
+        if (!forwarded) {
+          proved = false;
+          break;
+        }
+        ranges.push(...forwarded.ranges);
+        setup.push(...forwarded.setup);
+        lenders.push({
+          block: site.block,
+          index: site.index,
+          starts: forwarded.ranges.map((range) => range.start),
+        });
+        continue;
+      }
       if (
         address === undefined ||
         !code ||
-        address < 2 ||
-        (address < 0x200 ? address + type.size > 0x100 : address + type.size > 0xd000) ||
+        unusable(address, type.size) ||
         (!globalBacking(program, source, address, type) &&
           localBacking(
             program,
@@ -262,19 +379,14 @@ export function loopBorrows(
             type,
             site.block.instructions[site.index]?.source ??
               ("source" in site.block.terminator ? (site.block.terminator.source ?? null) : null),
-          ) === undefined) ||
-        own.some((request) => {
-          const home = homes.get(request.id);
-          return (
-            !home || (address < home.address + home.bytes && address + type.size > home.address)
-          );
-        })
+          ) === undefined)
       ) {
         proved = false;
         break;
       }
       ranges.push({ start: address, length: type.size });
       setup.push(code);
+      lenders.push({ block: site.block, index: site.index, starts: [address] });
     }
     if (proved && ranges[0])
       result.set(slot.address, {
@@ -282,6 +394,7 @@ export function loopBorrows(
         length: semanticTypeSize(type),
         range: { ...ranges[0], alternatives: ranges.slice(1) },
         setupCode: setup,
+        lenders,
       });
   }
   return result;

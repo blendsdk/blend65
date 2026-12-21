@@ -189,11 +189,14 @@ export function tailTransfer(
         ...block,
         instructions: Object.freeze(block.instructions.slice(0, -1)),
         ...(call.resultCalls === undefined ? {} : { resultCalls: call.resultCalls }),
+        // The replaced call's span lets proof owners match the transfer to its
+        // source call instead of trusting a label that merely names the callee.
         terminator: Object.freeze({
           kind: "jump" as const,
           opcode: "jmp" as const,
           target,
           cost: jump,
+          ...(call.source === null ? {} : { source: call.source }),
         }),
       });
     });

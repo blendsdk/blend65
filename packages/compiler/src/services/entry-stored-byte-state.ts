@@ -1,4 +1,5 @@
-import type { MachineInstruction } from "../machine/machine-types.js";
+import type { MachineFunction, MachineInstruction } from "../machine/machine-types.js";
+import type { LoopWriteRange } from "./entry-loop-memory.js";
 
 /** Inclusive bounds of one actual byte; absence means that no value proof is available. */
 export interface StoredByteBounds {
@@ -22,6 +23,20 @@ export interface StoredByteState {
   binary: boolean;
   /** Actual writes earlier in this block, not facts from a previous invocation. */
   readonly memory: Map<number, StoredByteBounds>;
+  /**
+   * Present while the walk is still in its body's entry block and every byte outside
+   * `killed` still holds the value the callers left there. Any unknown write ends it.
+   */
+  entry?:
+    | {
+        /** Body whose callers supply the entry values. */
+        readonly fn: MachineFunction;
+        /** Bytes possibly changed since entry, by an unknown update or a call. */
+        readonly killed: LoopWriteRange[];
+        /** Selected lent object per incoming slot, when the walk evaluates one activation. */
+        readonly context?: ReadonlyMap<number, number>;
+      }
+    | undefined;
 }
 
 /** Construct a singleton fact without treating an unknown input as a type-width bound. */

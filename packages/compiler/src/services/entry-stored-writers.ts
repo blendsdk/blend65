@@ -67,6 +67,37 @@ export function storedTransferLabel(instruction: MachineInstruction): string | u
     : undefined;
 }
 
+/** Opcodes that write memory whenever they are not in accumulator mode. */
+const WRITING_OPCODES: ReadonlySet<string> = new Set([
+  "sta",
+  "stx",
+  "sty",
+  "inc",
+  "dec",
+  "asl",
+  "lsr",
+  "rol",
+  "ror",
+  "pha",
+  "php",
+]);
+
+/**
+ * Whether an instruction may write memory. Lowered stores do not always list
+ * their write effect, so the opcode counts alongside every recorded effect.
+ *
+ * @param instruction Emitted instruction.
+ * @returns True when the writer inventory must account for the instruction.
+ * @example storedWritesMemory(store); // true for `sta grid+1`
+ */
+export function storedWritesMemory(instruction: MachineInstruction): boolean {
+  return (
+    instruction.mode !== "accumulator" &&
+    (WRITING_OPCODES.has(instruction.opcode) ||
+      instruction.memory.some((effect) => effect.kind === "write"))
+  );
+}
+
 /** Enumerate every explicit startup, ordinary and interrupt memory writer. */
 export function storedWriters(
   program: MachineProgram,
@@ -77,14 +108,7 @@ export function storedWriters(
     for (const block of fn.blocks) {
       if (!charge(1 + block.instructions.length)) return undefined;
       for (const [index, instruction] of block.instructions.entries())
-        if (
-          instruction.mode !== "accumulator" &&
-          (["sta", "stx", "sty", "inc", "dec", "asl", "lsr", "rol", "ror", "pha", "php"].includes(
-            instruction.opcode,
-          ) ||
-            instruction.memory.some((e) => e.kind === "write"))
-        )
-          result.push({ fn, block, index, instruction });
+        if (storedWritesMemory(instruction)) result.push({ fn, block, index, instruction });
     }
   return result;
 }
