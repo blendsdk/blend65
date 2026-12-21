@@ -855,7 +855,7 @@ the corresponding final memory/stack ledger values; and each path cycle equals t
 entries for that path. Profile resources define their entry mapping in the selected profile.
 
 `OptimizationDecisionRecord` contains exactly
-`{ id: string, scope: string, mode: "balanced" | "speed" | "size", sourceSites: SourceSiteRecord[], closurePoint: ClosurePoint, baselineCandidateId: string, selectedCandidateId: string, candidates: CandidateRecord[], incomparableComponents: CostComponentRef[], tieBreak: TieBreakRecord }`.
+`{ id: string, scope: string, mode: "balanced" | "speed" | "size", sourceSites: SourceSiteRecord[], closurePoint: ClosurePoint, baselineCandidateId: string, selectedCandidateId: string, candidates: CandidateRecord[], incomparableComponents: CostComponentRef[], tieBreak: TieBreakRecord, routeProof?: RouteProofRecord }`.
 `ClosurePoint` is `"local"`, `"function"`, `"wholeProgram"`, `"postLayout"`, or
 `"postPackaging"`. A `CandidateRecord` is exactly
 `{ id: string, feasibility: { kind: "feasible", vector: CostVectorRecord } }` or
@@ -865,6 +865,35 @@ entries for that path. Profile resources define their entry mapping in the selec
 `CostComponentRef` is exactly `"B"`, `"T:<pathId>"`, or `"R:<resourceId>"`.
 `TieBreakRecord` is `{ kind: "none" }` or
 `{ kind: "stableId", candidateIds: string[] }`.
+
+`RouteProofRecord` is exactly
+`{ inputModel: "per-input-value", paths: RouteProofPathRecord[] }`, where a
+`RouteProofPathRecord` is exactly
+`{ pathId: string, maxDelta: integer, leaves: RouteProofLeafRecord[] }` and a
+`RouteProofLeafRecord` is exactly
+`{ kind: "exact" | "matched" | "opaque", sourceSites: SourceSiteRecord[], delta: integer }`.
+The signed safe integers are candidate-minus-baseline nominal CPU clocks.
+The input model compares equal values returned by one-to-one corresponding input, hardware or
+interrupt-shared reads with the same source occurrence, effective address, count and order relative to
+other volatile accesses; sampling time is outside this promise, and unpaired reads make their governing
+region opaque.
+`exact` subtracts exact work, `matched` relates decision-equivalent work with
+the same dynamic timing conditions, and `opaque` subtracts the baseline minimum
+from the candidate maximum when tighter correspondence is unavailable.
+Leaves are nonempty, carry nonempty canonical source sites, and sum to their
+path's `maxDelta`. Alternative source arms are not added together: each path
+records an upper bound on the worst summed difference along one route, with
+counted repetitions and early exits included.
+
+The optional record occurs only on a post-layout `balanced` decision whose
+selected candidate was admitted using that relative proof against the feasible
+published `none` construction. It never occurs on a retained baseline or merely
+because a proof was attempted. Both candidates retain known absolute exact/range
+measurements, and the proof covers each shared named path exactly once. Every
+`maxDelta` is at most zero. Proof source sites must resolve inside the build's
+source inventory. This explanation contributes no cost entries or totals and
+changes no schema version. Decisions that do not use relative admission omit
+the field and retain their existing representation.
 
 Decision and candidate IDs are unique; decisions and candidates sort by ID. The baseline ID
 resolves to an existing candidate, feasible or rejected; the selected ID resolves to a feasible

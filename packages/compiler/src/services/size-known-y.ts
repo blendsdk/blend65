@@ -1,8 +1,10 @@
 import {
   compareOptimizationCosts,
+  selectFeasibleBalancedCandidate,
   selectOptimizationCandidate,
 } from "../machine/optimization-cost.js";
 import type { OptimizationCandidate, OptimizationSelection } from "../machine/optimization-cost.js";
+import type { RouteAdmissionProver } from "../machine/route-proof.js";
 import { closeSizeCandidate } from "./size-selection.js";
 import type { SizeCandidateInput, SizeCandidateResult } from "./size-selection.js";
 
@@ -41,14 +43,15 @@ export function tryKnownYCandidate(input: SizeCandidateInput): SizeCandidateResu
  * selection left a real tradeoff or an unknown cost unresolved, publishing a
  * rebuild of the fallback would quietly decide that tradeoff. The rebuild must
  * also be strictly cheaper than the winner and then win an ordinary selection
- * over the same feasible inventory. Balanced applies baseline admission again;
- * excluded alternatives do not gain a vote during the rebuild. A selected direct
- * balanced baseline is evidence of keeping the existing program, not permission
- * to start another candidate search, so it cannot acquire a rebuild here.
+ * over the same feasible inventory. When the direct build is feasible, balanced
+ * applies baseline admission again; excluded alternatives do not gain a vote.
+ * A selected direct balanced baseline is evidence of keeping the existing
+ * program, not permission to start another candidate search, so it cannot
+ * acquire a rebuild here.
  *
- * If the direct baseline was infeasible, the initial unfiltered balanced winner
- * already dominated every feasible entry. Strictly improving that winner also
- * improves the feasible surrogate, so this rerun cannot add a new preference.
+ * If the direct baseline was infeasible, balanced reruns its unfiltered feasible
+ * frontier instead. The surrogate has no privileged route-safety threshold;
+ * imposing one could refuse an overlapping range that ordinary ranking improves.
  * @param mode Optimization mode whose ordering decides.
  * @param baseline Selection baseline used for the original decision.
  * @param competitors Every other feasible candidate of that decision.
@@ -56,6 +59,7 @@ export function tryKnownYCandidate(input: SizeCandidateInput): SizeCandidateResu
  * @param sibling The rebuilt winner's identity and cost, or null when none closed.
  * @param hasFeasibleDirectBaseline Whether balanced has a genuine direct baseline;
  *   defaults to true. False preserves rebuild admission for a selected feasible surrogate.
+ * @param proveRoutes The same final-layout relation used by the original balanced selection.
  * @returns The selection to publish: the rebuild's when it wins, otherwise `initial`.
  * @example const published = knownYSelection(mode, baseline, others, selection, rebuilt);
  */
@@ -66,6 +70,7 @@ export function knownYSelection(
   initial: OptimizationSelection,
   sibling: OptimizationCandidate | null,
   hasFeasibleDirectBaseline = true,
+  proveRoutes?: RouteAdmissionProver,
 ): OptimizationSelection {
   if (
     sibling === null ||
@@ -79,6 +84,9 @@ export function knownYSelection(
     compareOptimizationCosts(mode, sibling.cost, winner.cost).kind !== "less"
   )
     return initial;
-  const again = selectOptimizationCandidate(mode, baseline, [...competitors, sibling]);
+  const again =
+    mode === "balanced" && !hasFeasibleDirectBaseline
+      ? selectFeasibleBalancedCandidate([baseline, ...competitors, sibling])
+      : selectOptimizationCandidate(mode, baseline, [...competitors, sibling], proveRoutes);
   return again.kind === "selected" && again.candidateId === sibling.id ? again : initial;
 }

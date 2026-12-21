@@ -3,6 +3,7 @@ import type { SourceSpan } from "../project/types.js";
 import type { StorageClosureCertificate } from "../storage/storage-types.js";
 import type { TargetProfile } from "../target/profile.js";
 import { repairMachineBranches } from "../machine/block-layout.js";
+import { foldedAddressOperand } from "../machine/bound-address-origins.js";
 import { vicConsumerAlignment, vicFieldFailure, vicFieldValue } from "../machine/vic-fields.js";
 import type { MachineInstruction } from "../machine/machine-types.js";
 import type {
@@ -151,7 +152,10 @@ function foldConstantImmediateOps(
             : left ^ right;
       folded[folded.length - 1] = Object.freeze({
         ...previous,
-        operand: Object.freeze({ kind: "immediate" as const, value: value & 0xff }),
+        operand: foldedAddressOperand(
+          Object.freeze({ kind: "immediate" as const, value: value & 0xff }),
+          [previous.operand, instruction.operand],
+        ),
       });
       // Keep the logical instruction with its identity operand. Removing it
       // would shorten the block after sizing and leave executable zero fill at

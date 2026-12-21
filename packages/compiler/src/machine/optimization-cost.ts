@@ -1,3 +1,5 @@
+import type { RouteAdmissionProof, RouteAdmissionProver, RouteProofRecord } from "./route-proof.js";
+
 /** Exact, bounded, symbolic or honestly unavailable cycle term. */
 export type OptimizationCycleMeasurement =
   | { readonly kind: "exact"; readonly value: number }
@@ -47,6 +49,8 @@ export type OptimizationSelection =
       readonly candidateId: string;
       readonly tieBreak: "none" | "stableId";
       readonly incomparableComponents: readonly string[];
+      /** Present only when this winner required the relative route proof for admission. */
+      readonly routeProof?: RouteProofRecord;
     }
   | { readonly kind: "none"; readonly incomparableComponents: readonly string[] };
 
@@ -92,8 +96,9 @@ function sameFormula(
 }
 
 /**
- * Compare two measurements. Unknown terms and crossing ranges are incomparable;
- * a range that is no worse at both its best and worst bound is a real win.
+ * Rank endpoint costs without inventing route frequencies. Endpoint dominance
+ * is a preference, not proof that corresponding source routes cannot regress.
+ * Admission against the direct baseline uses a separate route-safety check.
  */
 function compareMeasurement(
   left: OptimizationCycleMeasurement,
@@ -278,6 +283,197 @@ function compareBalanced(
   return { kind: "equal" };
 }
 
+/** Directional safety is independent of strict improvement and of a complete tie. */
+interface AdmissionRelation {
+  /** The left component cannot regress against the right on any represented route. */
+  readonly leftSafe: boolean;
+  /** The reverse route-safety claim, used to prove the baseline already best. */
+  readonly rightSafe: boolean;
+  /** A safe left component also has a strictly smaller worst-case cost. */
+  readonly leftStrict: boolean;
+  /** A safe right component also has a strictly smaller worst-case cost. */
+  readonly rightStrict: boolean;
+  /** Exact equality or the identical symbolic formula over identical domains. */
+  readonly equal: boolean;
+}
+
+/** Missing proof cannot establish either direction or a tie. */
+const UNPROVED_ADMISSION: AdmissionRelation = {
+  leftSafe: false,
+  rightSafe: false,
+  leftStrict: false,
+  rightStrict: false,
+  equal: false,
+};
+
+/** A touching endpoint can prove safety without proving strict improvement or equality. */
+function routeAdmission(
+  left: OptimizationCycleMeasurement,
+  right: OptimizationCycleMeasurement,
+): AdmissionRelation {
+  if (sameFormula(left, right))
+    return { leftSafe: true, rightSafe: true, leftStrict: false, rightStrict: false, equal: true };
+  // Variable domains do not bound an arbitrary expression over those variables.
+  if (left.kind === "symbolic" || right.kind === "symbolic") return UNPROVED_ADMISSION;
+  const a = bounds(left);
+  const b = bounds(right);
+  if (!a || !b) return UNPROVED_ADMISSION;
+  const leftSafe = a.maximum <= b.minimum;
+  const rightSafe = b.maximum <= a.minimum;
+  return {
+    leftSafe,
+    rightSafe,
+    leftStrict: leftSafe && a.maximum < b.maximum,
+    rightStrict: rightSafe && b.maximum < a.maximum,
+    equal: left.kind === "exact" && right.kind === "exact" && left.value === right.value,
+  };
+}
+
+/**
+ * Check every named component against the direct baseline before frontier
+ * ranking. A byte saving cannot pay for an unproved source route. Safety and
+ * strict improvement stay separate: exact nine beats a baseline range [9,10],
+ * while [8,9] against exact nine needs another component to improve strictly.
+ * Keeping the baseline only requires proving it no worse, not a strict win.
+ */
+function compareBaselineAdmission(
+  left: OptimizationCostVector,
+  right: OptimizationCostVector,
+  routeProof?: RouteProofRecord,
+): CostComparison {
+  const rows: (AdmissionRelation & { readonly id: string })[] = [];
+  /** Missing resources provide no comparison; ordinary scalar values compare in both directions. */
+  const scalar = (id: string, a: number | undefined, b: number | undefined): void => {
+    rows.push(
+      a === undefined || b === undefined
+        ? { id, ...UNPROVED_ADMISSION }
+        : {
+            id,
+            leftSafe: a <= b,
+            rightSafe: b <= a,
+            leftStrict: a < b,
+            rightStrict: b < a,
+            equal: a === b,
+          },
+    );
+  };
+  scalar("B", left.programBytes, right.programBytes);
+  const leftResources = resourceValues(left);
+  const rightResources = resourceValues(right);
+  for (const id of RESOURCE_ORDER)
+    scalar(`R:${id}`, leftResources?.get(id), rightResources?.get(id));
+  const leftPaths = new Map(left.pathCycles.map(({ pathId, cycles }) => [pathId, cycles]));
+  const rightPaths = new Map(right.pathCycles.map(({ pathId, cycles }) => [pathId, cycles]));
+  const unique =
+    leftPaths.size === left.pathCycles.length && rightPaths.size === right.pathCycles.length;
+  const routePaths = new Map(routeProof?.paths.map((path) => [path.pathId, path]));
+  for (const id of new Set([...leftPaths.keys(), ...rightPaths.keys()])) {
+    const a = leftPaths.get(id);
+    const b = rightPaths.get(id);
+    let relation = unique && a && b ? routeAdmission(a, b) : UNPROVED_ADMISSION;
+    const path = routePaths.get(id);
+    if (!relation.leftSafe && path && a && b) {
+      const aMaximum = a.kind === "exact" ? a.value : a.kind === "range" ? a.maximum : undefined;
+      const bMaximum = b.kind === "exact" ? b.value : b.kind === "range" ? b.maximum : undefined;
+      relation = {
+        leftSafe: true,
+        rightSafe: false,
+        leftStrict:
+          path.maxDelta < 0 ||
+          (aMaximum !== undefined && bMaximum !== undefined && aMaximum < bMaximum),
+        rightStrict: false,
+        equal: false,
+      };
+    }
+    rows.push({
+      id: `T:${id}`,
+      ...relation,
+    });
+  }
+  if (rows.every((row) => row.leftSafe) && rows.some((row) => row.leftStrict))
+    return { kind: "less" };
+  if (rows.every((row) => row.rightSafe) && !rows.every((row) => row.equal))
+    return { kind: "greater" };
+  if (rows.every((row) => row.equal)) return { kind: "equal" };
+  const missing = rows.filter((row) => !row.leftSafe && !row.rightSafe);
+  const directional = rows.filter((row) => !row.equal);
+  const opposed = rows.some((row) => row.leftStrict) && rows.some((row) => row.rightStrict);
+  // A real tradeoff names both sides. Otherwise report only missing proof,
+  // or the one-way bounds that cannot establish a strict winner or a full tie.
+  return {
+    kind: "incomparable",
+    components: (opposed ? directional : missing.length ? missing : directional)
+      .map((row) => row.id)
+      .sort(),
+  };
+}
+
+/**
+ * Keep relative timing attached to its exact candidate pair and complete path set.
+ * The service owns the machine proof; this boundary rejects incomplete numeric
+ * claims rather than letting a byte win hide a missing or positive path.
+ */
+function admittedRouteRecord(
+  candidate: OptimizationCandidate,
+  baseline: OptimizationCandidate,
+  proof: RouteAdmissionProof | undefined,
+): RouteProofRecord | undefined {
+  if (
+    !proof ||
+    proof.record.inputModel !== "per-input-value" ||
+    proof.baselineCandidateId !== baseline.id ||
+    proof.candidateId !== candidate.id
+  )
+    return undefined;
+  const before = new Map(baseline.cost.pathCycles.map((path) => [path.pathId, path.cycles]));
+  const after = new Map(candidate.cost.pathCycles.map((path) => [path.pathId, path.cycles]));
+  const paths = new Map(proof.record.paths.map((path) => [path.pathId, path]));
+  if (
+    before.size !== baseline.cost.pathCycles.length ||
+    after.size !== candidate.cost.pathCycles.length ||
+    paths.size !== proof.record.paths.length ||
+    !before.size ||
+    before.size !== after.size ||
+    before.size !== paths.size
+  )
+    return undefined;
+  for (const [id, cycles] of before) {
+    const other = after.get(id);
+    const path = paths.get(id);
+    if (
+      !other ||
+      !path ||
+      cycles.kind === "unknown" ||
+      other.kind === "unknown" ||
+      !Number.isSafeInteger(path.maxDelta) ||
+      path.maxDelta > 0 ||
+      !path.leaves.length
+    )
+      return undefined;
+    let sum = 0;
+    for (const leaf of path.leaves) {
+      if (
+        !["exact", "matched", "opaque"].includes(leaf.kind) ||
+        !Number.isSafeInteger(leaf.delta) ||
+        !leaf.sourceSites.length ||
+        leaf.sourceSites.some(
+          (site) =>
+            !site.path ||
+            !Number.isSafeInteger(site.startByte) ||
+            !Number.isSafeInteger(site.endByte) ||
+            site.startByte < 0 ||
+            site.endByte < site.startByte,
+        )
+      )
+        return undefined;
+      sum += leaf.delta;
+      if (!Number.isSafeInteger(sum)) return undefined;
+    }
+    if (sum !== path.maxDelta) return undefined;
+  }
+  return proof.record;
+}
+
 /**
  * Select among all feasible entries when the direct baseline is infeasible.
  *
@@ -355,12 +551,24 @@ export function selectFeasibleBalancedCandidate(
 function selectBalanced(
   baseline: OptimizationCandidate,
   candidates: readonly OptimizationCandidate[],
+  proveRoutes?: RouteAdmissionProver,
 ): OptimizationSelection {
   const improving: OptimizationCandidate[] = [];
   const blockers = new Set<string>();
+  const routeRecords = new Map<string, RouteProofRecord>();
   let baselineProvedBest = true;
   for (const candidate of candidates) {
-    const comparison = compareBalanced(candidate.cost, baseline.cost);
+    let comparison = compareBaselineAdmission(candidate.cost, baseline.cost);
+    if (comparison.kind === "incomparable" && proveRoutes !== undefined) {
+      const record = admittedRouteRecord(candidate, baseline, proveRoutes(candidate, baseline));
+      if (record !== undefined) {
+        const relative = compareBaselineAdmission(candidate.cost, baseline.cost, record);
+        if (relative.kind === "less") {
+          comparison = relative;
+          routeRecords.set(candidate.id, record);
+        }
+      }
+    }
     if (comparison.kind !== "equal" && comparison.kind !== "greater") baselineProvedBest = false;
     if (comparison.kind === "less") improving.push(candidate);
     else if (comparison.kind === "incomparable")
@@ -374,7 +582,12 @@ function selectBalanced(
       incomparableComponents: [],
     };
   if (improving.length === 0) return { kind: "none", incomparableComponents: [...blockers].sort() };
-  return selectFeasibleBalancedCandidate(improving);
+  const selected = selectFeasibleBalancedCandidate(improving);
+  const routeProof =
+    selected.kind === "selected" ? routeRecords.get(selected.candidateId) : undefined;
+  return selected.kind === "selected" && routeProof !== undefined
+    ? { ...selected, routeProof }
+    : selected;
 }
 
 /**
@@ -390,6 +603,7 @@ function selectBalanced(
  * @param mode Preference applied after feasibility has been proved.
  * @param baseline Feasible reference; balanced requires the direct none build, not a surrogate.
  * @param candidates Other feasible alternatives with stable identities.
+ * @param proveRoutes Optional final-layout relation; queried only after conservative balanced admission fails.
  * @returns The selected winner or the components preventing selection.
  * @example const choice = selectOptimizationCandidate("balanced", direct, alternatives);
  */
@@ -397,9 +611,10 @@ export function selectOptimizationCandidate(
   mode: Mode,
   baseline: OptimizationCandidate,
   candidates: readonly OptimizationCandidate[],
+  proveRoutes?: RouteAdmissionProver,
 ): OptimizationSelection {
   const all = [baseline, ...candidates];
-  if (mode === "balanced") return selectBalanced(baseline, candidates);
+  if (mode === "balanced") return selectBalanced(baseline, candidates, proveRoutes);
   const proved = all.map(() => true);
   const conflicts = new Set<string>();
   // An incumbent scan can discard the first range that exposes a conflict

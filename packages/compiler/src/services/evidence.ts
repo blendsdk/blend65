@@ -23,6 +23,7 @@ import type { TargetProfile } from "../target/profile.js";
 import type { PublishedFileExpectation } from "../publication/publication.js";
 import type { ServiceMeasurements } from "./types.js";
 import type { OptimizationCycleMeasurement } from "../machine/optimization-cost.js";
+import type { RouteProofRecord } from "../machine/route-proof.js";
 import { deriveProgramPathCycles } from "./entry-path-cycles.js";
 import { cycleWriteAssumptions } from "./entry-cycle-assumptions.js";
 import { assetSymbolName, deriveDebugRecords } from "./evidence-records.js";
@@ -114,6 +115,8 @@ export interface SizeEvidenceDecision {
   readonly tieBreak:
     | { readonly kind: "none" }
     | { readonly kind: "stableId"; readonly candidateIds: readonly string[] };
+  /** Present only when relative route timing admitted the selected balanced construction. */
+  readonly routeProof?: RouteProofRecord;
 }
 
 import { paddedD64Name } from "../packaging/d64/index.js";

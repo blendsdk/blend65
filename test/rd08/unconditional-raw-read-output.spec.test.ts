@@ -174,6 +174,60 @@ function expectRowLeaf(row: Cia2CodeSlice): void {
     .toEqual([0, 0, 0, 0, 1, 1, 1, 1]);
 }
 
+/** Endpoints of a known bound: nonnegative safe integers with the minimum not above the maximum. */
+function cycleEndpoints(value: unknown): readonly [minimum: number, maximum: number] {
+  const cycles = profileRecord(value);
+  const minimum = cycles.kind === "exact" ? cycles.value : cycles.minimum;
+  const maximum = cycles.kind === "exact" ? cycles.value : cycles.maximum;
+  if (
+    (cycles.kind !== "exact" && cycles.kind !== "range") ||
+    typeof minimum !== "number" ||
+    typeof maximum !== "number" ||
+    !Number.isSafeInteger(minimum) ||
+    !Number.isSafeInteger(maximum) ||
+    minimum < 0 ||
+    minimum > maximum
+  )
+    throw new TypeError(`Expected a known cycle bound: ${JSON.stringify(cycles)}`);
+  return [minimum, maximum];
+}
+
+/** A nonempty route inventory keyed by unique string path IDs, every bound known and valid. */
+function routeBounds(pathCycles: unknown, label: string): Map<string, readonly [number, number]> {
+  const routes = profileRecords(pathCycles);
+  expect(routes.length, `${label} publishes at least one route`).toBeGreaterThan(0);
+  const bounds = new Map<string, readonly [number, number]>();
+  for (const { pathId, cycles } of routes) {
+    if (typeof pathId !== "string" || pathId.length === 0)
+      throw new TypeError(`${label} route IDs must be nonempty strings`);
+    expect(bounds.has(pathId), `${label} route ${pathId} is unique`).toBe(false);
+    bounds.set(pathId, cycleEndpoints(cycles));
+  }
+  return bounds;
+}
+
+/** Published resources keyed by unique kind and identity, each a nonnegative safe integer. */
+function resourceValues(resources: unknown, label: string): Map<string, number> {
+  const values = new Map<string, number>();
+  for (const { kind, id, value } of profileRecords(resources)) {
+    if (typeof kind !== "string" || typeof id !== "string")
+      throw new TypeError(`${label} resources need a kind and an identity`);
+    if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0)
+      throw new TypeError(`${label} resource ${kind}:${id} needs a nonnegative safe integer`);
+    const key = `${kind}:${id}`;
+    expect(values.has(key), `${label} resource ${key} is unique`).toBe(false);
+    values.set(key, value);
+  }
+  return values;
+}
+
+/** A published byte total as a nonnegative safe integer. */
+function byteTotal(value: unknown, label: string): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0)
+    throw new TypeError(`${label} program bytes need a nonnegative safe integer`);
+  return value;
+}
+
 const directAbsoluteLoads = [0xac, 0xad, 0xae];
 
 /** Project the required effects without matching any intervening register or memory staging. */
@@ -269,21 +323,62 @@ for (const { name, declaration } of positiveCases) {
     expectMainLoop(emittedBody(artifacts, "main"), row.start, observed.start);
   }, 120_000);
 
-  it(`retains the direct output in balanced mode with ${name}`, async () => {
+  it(`keeps the direct output or selects the route-safe size build in balanced mode with ${name}`, async () => {
     const artifacts = await buildArtifacts(declaration, "balanced");
     const direct = await buildArtifacts(declaration, "none");
     const { decision, selectedCandidateId } = wholeProgramDecision(artifacts, "balanced");
-    expect(selectedCandidateId).toBe(decision.baselineCandidateId);
-    expect(selectedCandidateId).toMatch(/:none$/u);
-    const baseline = profileRecords(decision.candidates).filter(
+    const selected = profileRecords(decision.candidates).filter(
       ({ id }) => id === selectedCandidateId,
     );
-    expect(baseline).toHaveLength(1);
-    const feasibility = profileRecord(baseline[0]?.feasibility);
+    expect(selected).toHaveLength(1);
+    const feasibility = profileRecord(selected[0]?.feasibility);
     const { programBytes, resources, pathCycles } = profileRecord(direct.costs.totals);
     expect(feasibility.kind).toBe("feasible");
-    expect(feasibility.vector).toStrictEqual({ programBytes, resources, pathCycles });
-    expect(artifacts.prg).toEqual(direct.prg);
+    if (selectedCandidateId === decision.baselineCandidateId) {
+      expect(selectedCandidateId).toMatch(/:none$/u);
+      expect(feasibility.vector).toStrictEqual({ programBytes, resources, pathCycles });
+      expect(artifacts.prg).toEqual(direct.prg);
+      return;
+    }
+    // An optimized choice must be the full construction already checked in
+    // size mode, no worse than the direct build in any published component,
+    // and strictly better in at least one.
+    expect(selectedCandidateId).toMatch(fullSelection);
+    const size = await buildArtifacts(declaration, "size");
+    expect(artifacts.prg, "balanced selects the size build's bytes").toEqual(size.prg);
+    const vector = profileRecord(feasibility.vector);
+    const totals = profileRecord(artifacts.costs.totals);
+    expect(vector, "the selected vector is the selected build's published cost").toStrictEqual({
+      programBytes: totals.programBytes,
+      resources: totals.resources,
+      pathCycles: totals.pathCycles,
+    });
+    let strictlyBetter = false;
+
+    const selectedBytes = byteTotal(vector.programBytes, "selected");
+    const directBytes = byteTotal(programBytes, "direct");
+    expect(selectedBytes, "program bytes").toBeLessThanOrEqual(directBytes);
+    if (selectedBytes < directBytes) strictlyBetter = true;
+
+    const directResources = resourceValues(resources, "direct");
+    const selectedResources = resourceValues(vector.resources, "selected");
+    expect([...selectedResources.keys()].sort()).toEqual([...directResources.keys()].sort());
+    for (const [key, value] of selectedResources) {
+      const directValue = directResources.get(key)!;
+      expect(value, `resource ${key}`).toBeLessThanOrEqual(directValue);
+      if (value < directValue) strictlyBetter = true;
+    }
+
+    // Each route's worst case must not exceed the direct build's best case.
+    const directRoutes = routeBounds(pathCycles, "direct");
+    const selectedRoutes = routeBounds(vector.pathCycles, "selected");
+    expect([...selectedRoutes.keys()].sort()).toEqual([...directRoutes.keys()].sort());
+    for (const [pathId, [, worst]] of selectedRoutes) {
+      const [directBest, directWorst] = directRoutes.get(pathId)!;
+      expect(worst, `${pathId} worst case`).toBeLessThanOrEqual(directBest);
+      if (worst < directWorst) strictlyBetter = true;
+    }
+    expect(strictlyBetter, "strictly better in bytes, a resource or a route").toBe(true);
   }, 120_000);
 }
 

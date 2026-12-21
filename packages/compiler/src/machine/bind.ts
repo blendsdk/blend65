@@ -3,6 +3,7 @@ import type { StorageClosureCertificate, StorageHome } from "../storage/storage-
 import type { MachineResultCall } from "../storage/result-backing-types.js";
 import { NMOS_6510, nmosInstructionState } from "../target/nmos6510.js";
 import { machineCost } from "./lower-control.js";
+import { boundAddressByte } from "./bound-address-origins.js";
 import { bindResultStoreFormation, bindStoreRegion } from "./result-store-proofs.js";
 import { remapResultCall } from "./result-backing.js";
 import {
@@ -102,13 +103,14 @@ function bindOperand(
     // An address byte may point one past the object's last byte (the expected load end).
     if (!Number.isInteger(offset) || offset < 0 || offset > home.bytes) return "offset";
     return Object.freeze({
-      operand: Object.freeze({
-        kind: "immediate",
-        value:
-          operand.addressByte === "low"
-            ? (home.address + offset) & 0xff
-            : ((home.address + offset) >> 8) & 0xff,
-      }),
+      operand: boundAddressByte(
+        {
+          requestId: operand.requestId,
+          offset,
+          byte: operand.addressByte,
+        },
+        home.address,
+      ),
       mode: "immediate",
     });
   }

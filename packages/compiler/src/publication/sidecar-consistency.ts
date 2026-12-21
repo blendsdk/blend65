@@ -57,6 +57,13 @@ function evidenceSourceSites(
   );
   for (const decision of costs.decisions as Record<string, unknown>[]) {
     costSites.push(...(decision.sourceSites as Record<string, unknown>[]));
+    if (decision.routeProof !== undefined) {
+      const proof = decision.routeProof as Record<string, unknown>;
+      for (const path of proof.paths as Record<string, unknown>[]) {
+        for (const leaf of path.leaves as Record<string, unknown>[])
+          costSites.push(...(leaf.sourceSites as Record<string, unknown>[]));
+      }
+    }
     for (const candidate of decision.candidates as Record<string, unknown>[]) {
       const feasibility = candidate.feasibility as Record<string, unknown>;
       if (feasibility.kind !== "rejected") continue;

@@ -14,6 +14,7 @@ import {
   selectFeasibleBalancedCandidate,
   selectOptimizationCandidate,
 } from "../machine/optimization-cost.js";
+import type { RouteAdmissionProver } from "../machine/route-proof.js";
 import { analyzeProjectWithAssets } from "../frontend/service.js";
 import type { C64KernalProfileId } from "../profile/c64-kernal.js";
 import { projectDiagnostic } from "../project/diagnostics.js";
@@ -49,6 +50,7 @@ import {
 } from "./shared-storage.js";
 import { tryRetainedAddressFallback } from "./size-fallback-address.js";
 import { knownYSelection, tryKnownYCandidate } from "./size-known-y.js";
+import { proveRouteAdmission } from "./route-admission.js";
 import { tryActorPublicationCandidates } from "./size-actor-publication.js";
 import { tryByteUnitUpdateCandidates } from "./size-byte-unit-updates.js";
 import { tryFrameDeliveryCandidates } from "./size-frame-delivery.js";
@@ -1430,12 +1432,35 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
     const competitors = [...feasible.entries()]
       .filter(([id]) => id !== selectionBaselineId)
       .map(([id, value]) => ({ id, cost: value.cost }));
+    // The sibling is not in the published inventory until its complete rerun
+    // wins. The same relation still needs its actual final layout during that
+    // rerun, rather than borrowing the original winner's proof.
+    let routeSibling: ClosedSizeCandidate | null = null;
+    const proveRoutes: RouteAdmissionProver = (candidate, baseline) => {
+      if (mode !== "balanced" || directEntry === undefined || baseline.id !== directId)
+        return undefined;
+      const challenger =
+        feasible.get(candidate.id) ??
+        (routeSibling?.plan.id === candidate.id ? routeSibling : undefined);
+      if (challenger === undefined) return undefined;
+      const record = proveRouteAdmission(
+        directEntry.shared.layout.program,
+        challenger.shared.layout.program,
+      );
+      return record === undefined
+        ? undefined
+        : {
+            baselineCandidateId: directId,
+            candidateId: candidate.id,
+            record,
+          };
+    };
     // A rejected direct build supplies no comparison vector. Its feasible
     // surrogate is an ordinary entrant, not a new admission threshold.
     const selection =
       mode === "balanced" && directEntry === undefined
         ? selectFeasibleBalancedCandidate([selectionBaseline, ...competitors])
-        : selectOptimizationCandidate(mode, selectionBaseline, competitors);
+        : selectOptimizationCandidate(mode, selectionBaseline, competitors, proveRoutes);
     if (selection.kind === "none" && direct?.kind === "resource-rejected") {
       const components = selection.incomparableComponents.map(tradeoffComponent).join(", ");
       return {
@@ -1480,6 +1505,7 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
       )
         ? sibling.value
         : null;
+    routeSibling = admissible;
     const published = knownYSelection(
       mode,
       { id: selectionBaselineId, cost: baselineEntry.cost },
@@ -1489,6 +1515,7 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
       selection,
       admissible === null ? null : { id: admissible.plan.id, cost: admissible.cost },
       directEntry !== undefined,
+      proveRoutes,
     );
     if (published !== selection && sibling?.kind === "complete") {
       recordCandidate(sibling);
@@ -1499,12 +1526,30 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
     }
     const incomparableComponents =
       published.kind === "selected" ? [] : published.incomparableComponents;
+    /** Equal aggregate vectors do not admit an unsafe route into the recorded tie. */
+    const admittedTie = (id: string, cost: SizeCostVector): boolean => {
+      if (
+        mode !== "balanced" ||
+        published.kind !== "selected" ||
+        published.routeProof === undefined
+      )
+        return true;
+      if (id === selectionBaselineId) return false;
+      const admitted = selectOptimizationCandidate(
+        "balanced",
+        selectionBaseline,
+        [{ id, cost }],
+        proveRoutes,
+      );
+      return admitted.kind === "selected" && admitted.candidateId === id;
+    };
     const tiedIds =
       published.kind === "selected" && published.tieBreak === "stableId"
         ? [...feasible.entries()]
             .filter(
-              ([, value]) =>
-                compareOptimizationCosts(mode, chosen[1].cost, value.cost).kind === "equal",
+              ([id, value]) =>
+                compareOptimizationCosts(mode, chosen[1].cost, value.cost).kind === "equal" &&
+                admittedTie(id, value.cost),
             )
             .map(([id]) => id)
             .sort((left, right) => Buffer.compare(Buffer.from(left), Buffer.from(right)))
@@ -1530,6 +1575,9 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
         tiedIds.length > 1
           ? Object.freeze({ kind: "stableId" as const, candidateIds: Object.freeze([...tiedIds]) })
           : Object.freeze({ kind: "none" as const }),
+      ...(published.kind !== "selected" || published.routeProof === undefined
+        ? {}
+        : { routeProof: published.routeProof }),
     });
     selectedPipeline = chosen[1].pipeline;
     selectedShared = chosen[1].shared;

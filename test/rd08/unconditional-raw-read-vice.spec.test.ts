@@ -115,8 +115,9 @@ describe.sequential("unconditional fixed-address word reads", () => {
           `whole-program ${optimization} selection`,
         );
         const candidate = selection.selectedCandidateId;
-        if (optimization === "balanced") {
-          expect(candidate).toBe(selection.baselineCandidateId);
+        // Balanced either keeps the direct build or selects the same full
+        // construction as size; the host oracle checks its bytes and routes.
+        if (optimization === "balanced" && candidate === selection.baselineCandidateId) {
           expect(candidate).toMatch(/:none$/u);
         } else {
           expect

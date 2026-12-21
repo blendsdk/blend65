@@ -182,4 +182,26 @@ describe("known-Y rebuild selection", () => {
       candidateId: rebuilt.id,
     });
   });
+
+  it("should improve overlapping surrogate ranges through unfiltered balanced ranking", () => {
+    const surrogate = candidate(
+      "surrogate",
+      { kind: "range", minimum: 10, maximum: 20 },
+      exact(80),
+    );
+    const initial = selectFeasibleBalancedCandidate([surrogate]);
+    expect(initial).toMatchObject({ kind: "selected", candidateId: surrogate.id });
+    const rebuilt = candidate(
+      "surrogate:known-y",
+      { kind: "range", minimum: 9, maximum: 15 },
+      exact(80),
+      90,
+    );
+    expect(knownYSelection("balanced", surrogate, [], initial, rebuilt, false)).toEqual({
+      kind: "selected",
+      candidateId: rebuilt.id,
+      tieBreak: "none",
+      incomparableComponents: [],
+    });
+  });
 });

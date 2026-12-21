@@ -79,3 +79,34 @@ export function zeroClockEndpoint(
   }
   return undefined;
 }
+
+/**
+ * Reserve each physical instruction byte once. Empty aliases occupy no bytes.
+ * Both absolute costing and relative correspondence use this same placement check.
+ * @param block Actual final block with its physical origin and selected instruction sizes.
+ * @param occupied Caller-owned set of already reserved code addresses.
+ * @returns False for malformed placement, overflow or any overlapping physical code.
+ * @example const valid = reservePlacedCycleBlock(block, occupied);
+ */
+export function reservePlacedCycleBlock(block: MachineBlock, occupied: Set<number>): boolean {
+  const end = block.terminator;
+  const width =
+    end.kind === "fallthrough" || end.kind === "unreachable"
+      ? 0
+      : end.kind === "return"
+        ? 1
+        : end.kind === "branch"
+          ? 2
+          : end.kind === "long-branch"
+            ? 5
+            : 3;
+  const start = block.origin;
+  if (start === undefined || !Number.isInteger(start) || start < 0) return false;
+  const limit = block.instructions.reduce((at, i) => at + i.cost.bytes, start + width);
+  if (!Number.isInteger(limit) || limit > 0x10000 || limit < start) return false;
+  for (let address = start; address < limit; address++) {
+    if (occupied.has(address)) return false;
+    occupied.add(address);
+  }
+  return true;
+}
