@@ -8,7 +8,7 @@ import type {
   MachineTerminator,
 } from "../machine/machine-types.js";
 import { selectTargetProfile } from "../target/profile.js";
-import { deriveEntryPathCycles } from "./entry-path-cycles.js";
+import { measureCooperativeCycles } from "../../test-support/cooperative-cycle-fixture.js";
 
 const selected = selectTargetProfile("c64-pal-prg-kernal-6581");
 const cycleSource = effectFixture("module Game; function main():void {}", "none", false).checked
@@ -89,7 +89,7 @@ function measure(
     label === "done"
       ? { label, origin: at, instructions: [], terminator: rts }
       : { label, origin: at, instructions: [implied("nop")], terminator: jump("never") };
-  return deriveEntryPathCycles({
+  return measureCooperativeCycles({
     cycleSource,
     startup: {
       id: "startup",

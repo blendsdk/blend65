@@ -16,6 +16,7 @@ import { resultBackingWrites } from "./entry-result-backings.js";
 import { storedValueWriteRanges } from "./entry-stored-write-ranges.js";
 import { bodyStorageRequest } from "./entry-storage-requests.js";
 import { storedCounterMinimum } from "../machine/typed-store-range.js";
+import { startupLoopRanges } from "../machine/startup-loop-ranges.js";
 
 /**
  * Tightened stride maxima and positive counter floors need the actual initializer
@@ -173,9 +174,9 @@ export function guardedLoopWrites(
 ): GuardedLoopWrites | null {
   const results = resultBackingWrites(program, charge, mapping);
   const envelopes = retained === undefined ? [...results.envelopes] : [...retained];
-  const writes = new Map<MachineInstruction, LoopWriteRange>(
-    envelopes.map((entry) => [entry.instruction, entry.range]),
-  );
+  const writes = new Map<MachineInstruction, LoopWriteRange>([
+    ...envelopes.map((entry) => [entry.instruction, entry.range] as const),
+  ]);
   const authenticated: FixedLoopFacts[] = [];
   const calls = new Map<
     MachineInstruction,
@@ -245,6 +246,8 @@ export function guardedLoopWrites(
       if (!charge(1 + block.instructions.length)) return null;
       for (const i of block.instructions) occurrences.set(i, (occurrences.get(i) ?? 0) + 1);
     }
+  for (const [writer, range] of startupLoopRanges(program, charge))
+    if (occurrences.get(writer) === 1) writes.set(writer, range);
   for (const fn of program.functions) {
     const borrowed = new Map(borrows.get(fn.id));
     const incomingResult = results.bodies.get(fn.id);

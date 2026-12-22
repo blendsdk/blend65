@@ -11,8 +11,9 @@ import { closedExecutionContext } from "./entry-execution-context.js";
 function fixture(temporary: number, port: number) {
   const input = effectFixture(
     `module Game;
-place(at:$4000) let pixels:byte[8000];
-function main():void { poke($01,$36); for(let i:word=0;i<8000;i+=1) { pixels[i]=0; } }`,
+struct Pixel { value: byte; }
+place(at:$4000) let pixels:Pixel[8000];
+function main():void { poke($01,$36); for(let i:word=0;i<8000;i+=1) { pixels[i]={value:0}; } }`,
     "none",
     false,
   );

@@ -147,7 +147,9 @@ describe("one whole-program selection over every entrant", () => {
       for (const order of [pair, [...pair].reverse()]) {
         const outcome = decide(mode, [...direct, ...constructions, ...order]);
         expect(outcome.resolved).toBe(false);
-        expect(outcome.decision.selectedCandidateId).toBe(mode === "balanced" ? DIRECT : "p:a");
+        expect(outcome.decision.selectedCandidateId).toBe(
+          mode === "balanced" ? DIRECT : "p:a:known-y",
+        );
         expect(outcome.decision.incomparableComponents).toEqual(
           mode === "balanced" ? ["T:loop", "T:tail"] : ["T:loop"],
         );

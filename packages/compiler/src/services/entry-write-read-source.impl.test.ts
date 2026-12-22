@@ -128,7 +128,10 @@ it("should admit underlying I/O-window RAM when startup proves the $34 selection
   expect(loopMemoryMapping(program, new Set(), () => true)).toBe(4);
   expect(cycleRawWriteAddress(program, original.operation).kind).toBe("unbounded");
   expect(closedExecutionContext(program)?.mapping).toBe(4);
-  expect(deriveEntryPathCycles(program).kind).not.toBe("unknown");
+  // The address classifier can see RAM here, but cooperative stock NMI entry
+  // still requires KERNAL. Hiding that ROM prevents a whole-program timing proof.
+  expect(closedExecutionContext(program)?.interruptCodeStable).toBe(false);
+  expect(deriveEntryPathCycles(program)).toEqual({ kind: "unknown" });
 });
 
 it.each([

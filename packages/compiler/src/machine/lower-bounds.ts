@@ -393,7 +393,7 @@ export function ordinalBoundsForFunction(
     block.operations.some(
       (operation) =>
         (operation.kind === "memory-read" || operation.kind === "memory-write") &&
-        operation.width === 1,
+        (operation.width === 1 || (recurrences && permittedGuards !== undefined)),
     ),
   );
   /** Wider-result shifts retain their existing full-count selection. */
@@ -746,7 +746,7 @@ export function ordinalBoundsForFunction(
       // form can be selected only for a proved unsigned index below 256.
       if (
         (operation.kind === "memory-read" || operation.kind === "memory-write") &&
-        operation.width === 1
+        (operation.width === 1 || (recurrences && permittedGuards !== undefined))
       ) {
         const row = rowOrdinals.get(operation);
         const address = definitions.get(operation.address);

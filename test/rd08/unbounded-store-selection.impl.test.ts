@@ -38,7 +38,7 @@ it("should keep the faster published none build in speed's priced frontier", asy
   const none = await build(INPUT_STORE, "none");
   const speed = await build(INPUT_STORE, "speed");
   expect(profileRecord(none.costs.totals).pathCycles).toEqual([
-    { pathId: "program.entry-to-return", cycles: { kind: "exact", value: 1147 } },
+    { pathId: "program.entry-to-return", cycles: { kind: "exact", value: 1117 } },
   ]);
   expect(speed.costs.totals).toEqual(none.costs.totals);
   expect(speed.prg).toEqual(none.prg);

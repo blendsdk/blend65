@@ -1,6 +1,10 @@
 import type { MachineBlock, MachineInstruction, MachineProgram } from "../machine/machine-types.js";
 import type { WholeProgram } from "../semantic/whole-program.js";
-import { closedLoopInterrupts, loopMemoryMapping } from "./entry-loop-environment.js";
+import {
+  closedLoopInterrupts,
+  codeInterruptsClosed,
+  loopMemoryMapping,
+} from "./entry-loop-environment.js";
 import { placedWriteDisjoint } from "./entry-loop-memory.js";
 import type { LoopWriteRange } from "./entry-loop-memory.js";
 import { guardedLoopWrites } from "./entry-loop-write-proofs.js";
@@ -16,11 +20,14 @@ import { isSealedData } from "../internal/sealed-data.js";
 import { captureContextReuse } from "./entry-context-reuse.js";
 import type { ContextReuseCheck } from "./entry-context-reuse.js";
 import type { StorageClosureCertificate } from "../storage/storage-types.js";
+import { storedWritesMemory } from "./entry-stored-writers.js";
 
 /** Separate obligations: a return needs intact stack bytes; flag pruning also needs stable code. */
 export interface ClosedExecutionContext {
   /** Source-root, external-call and vector-publication closure; missing source is not proof. */
   readonly interruptsClosed: boolean;
+  /** All interrupt destinations preserve code, including authenticated generated handler routes. */
+  readonly interruptCodeStable: boolean;
   /** Every explicit writer, including authenticated borrowed stores, leaves encoded code alone. */
   readonly codeStable: boolean;
   /** Explicit RAM-addressed writers cannot overwrite any possible active hardware-stack byte. */
@@ -175,7 +182,10 @@ function proveContext(
       )
         return null;
       if (length !== 0) code.push({ start, length });
-      for (const instruction of block.instructions) instructions.push(instruction);
+      // Non-writers cannot corrupt any code span. Retain the complete block
+      // inventory above, but do not compare a pure load/NOP with every fragment.
+      for (const instruction of block.instructions)
+        if (storedWritesMemory(instruction)) instructions.push(instruction);
     }
     let stackSafe = true;
     let codeStable = true;
@@ -191,11 +201,14 @@ function proveContext(
     }
     const interruptsClosed =
       source !== undefined && closedLoopInterrupts(source, program, charge, guarded.writes);
+    const interruptCodeStable =
+      interruptsClosed || codeInterruptsClosed(source, program, charge, guarded.writes, mapping);
     if (work > MAX_CONTEXT_WORK) return null;
     // The address of a writer is itself an encoded operand. A patched operand
     // can redirect an apparently disjoint store into a live return address.
     return {
       interruptsClosed,
+      interruptCodeStable,
       codeStable,
       stackSafe: stackSafe && codeStable,
       mapping,

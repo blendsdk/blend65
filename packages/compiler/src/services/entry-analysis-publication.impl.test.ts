@@ -35,13 +35,13 @@ describe("counted analysis publication", () => {
   });
 
   it("should retain earlier loops past the cap but discard them when a shared input changes", () => {
-    const { program, payload } = fixture(38);
-    expect(program.cycleLoops).toHaveLength(38);
+    const { program, payload } = fixture(39);
+    expect(program.cycleLoops).toHaveLength(39);
     const analysis = new EntryPathAnalysis(program);
     const controls = analysis.controls();
     expect(controls).toBeDefined();
     expect(controls?.size).toBeGreaterThan(0);
-    expect(controls?.size).toBeLessThan(38);
+    expect(controls?.size).toBeLessThan(39);
     expect([...(controls?.values() ?? [])].every((control) => control.trips === 2)).toBe(true);
     expect(analysis.measure()).toEqual({ kind: "unknown" });
     expect(analysis.controls()?.size).toBe(controls?.size);

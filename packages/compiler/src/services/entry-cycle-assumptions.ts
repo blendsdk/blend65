@@ -3,7 +3,12 @@ import type { SourceSpan } from "../project/types.js";
 import { cycleWriteAddress } from "./entry-write-address.js";
 import { functionName, globalName } from "./evidence-records.js";
 
-/** One source store whose cycle proof assumes private execution state is not overwritten. */
+/**
+ * One source store whose cycle proof assumes private execution state and stock
+ * interrupt-routing configuration are not overwritten. This includes generated
+ * code, execution storage, the hardware stack, banking pins and interrupt vectors.
+ * It does not preserve arbitrary stored values or general device state.
+ */
 export interface CycleWriteAssumption {
   /** Cost-entry discriminator; this entry contributes no clocks, bytes or resources. */
   readonly kind: "assumption";
@@ -42,7 +47,8 @@ function siteKey(span: SourceSpan): string {
  *
  * Every known cycle path uses the same whole-program execution-context closure.
  * Its dependencies therefore include all of these sites, even when a store is
- * outside the particular region being timed.
+ * outside the particular region being timed. The same published assumption
+ * preserves the configuration bytes steering stock firmware interrupt routes.
  * @param program Actual selected placed program, not another candidate's source.
  * @returns Canonically ordered assumption entries with their source owners.
  */

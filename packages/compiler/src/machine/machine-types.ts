@@ -543,11 +543,11 @@ export interface MachineStoreLabel {
   readonly kind: "store" | "aggregate" | "initializer";
   /** Source span of that construct; with the byte, the store's identity in every build. */
   readonly span: SourceSpan;
-  /** Object actually written, or null when it is reached only through the caller's result pointer. */
+  /** Object written, or null for a raw address or the caller's hidden result pointer. */
   readonly place: SemanticPlace | null;
   /** Byte offset inside the stored, constructed or initialized value. */
   readonly byte: number;
-  /** Actual typed addressing recipe, also retained in builds without equivalence observers. */
+  /** Actual addressing recipe, also retained in builds without equivalence observers. */
   readonly access?: MachineObserverOrigin;
   /** Lowering's exact pointer or direct-index formation through this store, before final binding. */
   readonly formation?: readonly MachineInstruction[];
@@ -556,7 +556,10 @@ export interface MachineStoreLabel {
     /** Exact source program whose guard/recurrence queries supplied no index bound. */
     readonly program: WholeProgram;
   };
-  /** Inclusive byte envelope relative to the root, conditional on the retained source guards. */
+  /**
+   * Inclusive byte envelope relative to a typed root or in the raw address domain.
+   * A raw end above $ffff records wrapping and is split only at final consumption.
+   */
   readonly range?: {
     /** First possible written byte. */
     readonly start: number;
@@ -564,13 +567,15 @@ export interface MachineStoreLabel {
     readonly end: number;
     /** Exact source program whose per-use proof produced this envelope. */
     readonly program: WholeProgram;
-    /** Source loops whose guards and noninterference must close before using this envelope. */
+    /** Typed loop premises; a raw store's guards belong to its complete captured region. */
     readonly premises: readonly FixedLoopFacts[];
   };
 }
 
 /** One legal or bindable NMOS instruction with explicit effects and cost. */
 export interface MachineInstruction {
+  /** Original typed or startup interrupt transaction; only its producer authenticates this recipe. */
+  readonly interruptPublication?: readonly MachineInstruction[];
   /** Original aggregate call arms and their actual result-pointer setup, in every build mode. */
   readonly resultCalls?: readonly MachineResultCall[];
   /** Opt-in original access associations; optional memory effects are not their bus oracle. */
@@ -772,6 +777,8 @@ export interface AggregateAddressCache {
 
 /** One reachable source/startup function in structured machine form. */
 export interface MachineFunction {
+  /** Original generated startup-loop tokens; only their producer can authenticate these captures. */
+  readonly startupLoopProofs?: readonly MachineBlock[];
   /** Maximum bytes the body itself pushes on the hardware stack. */
   readonly stackBytes?: number;
   /** Actual full-object capture demands, not a proof that their copies or consumers are safe. */

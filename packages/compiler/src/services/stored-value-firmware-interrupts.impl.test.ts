@@ -181,23 +181,23 @@ describe("routine-local RAM effects composed with firmware interrupt routes", ()
     expect(range(loaded)).toBeUndefined();
   });
 
-  it.each([0x8003, 0x8008])(
-    "should widen stock NMI for loaded code over the cartridge signature at %i",
-    (origin) => {
-      const program = called(placed("", true), 0xffba);
-      expect(range(program)).toBeDefined();
-      const loaded = loadedCode(program, origin);
-      expect(effects(loaded).writes).toContain(undefined);
-      expect(range(loaded)).toBeUndefined();
-    },
-  );
+  it.each([
+    [0x8003, false],
+    [0x8008, true],
+  ] as const)("should check actual opcode exclusions for loaded code at %i", (origin, excluded) => {
+    const program = called(placed("", true), 0xffba);
+    expect(range(program)).toBeDefined();
+    const loaded = loadedCode(program, origin);
+    expect(effects(loaded).writes.every((ranges) => ranges !== undefined)).toBe(excluded);
+    expect(range(loaded) !== undefined).toBe(excluded);
+  });
 
-  it("should include loaded startup code and the return byte in signature overlap", () => {
+  it("should use a loaded startup return opcode to exclude the signature", () => {
     const program = called(placed("", true), 0xffba);
     // The six instruction bytes end at $8003; RTS alone occupies $8004.
     const loaded = loadedCode(program, 0x7ffe, true);
-    expect(effects(loaded).writes).toContain(undefined);
-    expect(range(loaded)).toBeUndefined();
+    expect(effects(loaded).writes.every((ranges) => ranges !== undefined)).toBe(true);
+    expect(range(loaded)).toBeDefined();
   });
 
   it.each([0x7ffd, 0x8009])(

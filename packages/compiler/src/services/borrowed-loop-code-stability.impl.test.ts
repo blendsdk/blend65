@@ -57,10 +57,23 @@ it.each(["disjoint", "operand", "return"] as const)(
     // The two STA operand bytes at $C803/$C804 are outside the loop and
     // caller-setup ranges. Once patched, that STA targets the loop's bound.
     const patchAddress = target === "disjoint" ? 0xc300 : target === "operand" ? 0xc803 : 0xc805;
+    const drivenPort = originalEntry.instructions.findIndex(
+      (instruction) =>
+        instruction.opcode === "sta" &&
+        instruction.operand?.kind === "absolute" &&
+        instruction.operand.value === 0,
+    );
+    if (drivenPort < 0 || originalEntry.origin === undefined)
+      throw new Error("Missing actual startup banking transaction");
+    // Keep the patch before the application, but after real banking is established.
+    // Moving this prefix (rather than duplicating it) preserves the independent cost.
+    const prefix = originalEntry.instructions.slice(0, drivenPort + 1);
+    const prefixBytes = prefix.reduce((sum, instruction) => sum + instruction.cost.bytes, 0);
     const patcher = {
       label: "patch-before-startup",
       origin: 0xc900,
       instructions: [
+        ...prefix,
         machineInstruction(cpu, "cld", "implied", null),
         load(boundByte & 255),
         store(patchAddress),
@@ -72,7 +85,18 @@ it.each(["disjoint", "operand", "return"] as const)(
     };
     const cycles = deriveEntryPathCycles({
       ...program,
-      startup: { ...program.startup, blocks: [patcher, ...program.startup.blocks] },
+      startup: {
+        ...program.startup,
+        blocks: [
+          patcher,
+          {
+            ...originalEntry,
+            origin: originalEntry.origin + prefixBytes,
+            instructions: originalEntry.instructions.slice(drivenPort + 1),
+          },
+          ...program.startup.blocks.slice(1),
+        ],
+      },
       functions: [...program.functions, writer],
     });
     if (target !== "disjoint") expect(cycles).toEqual({ kind: "unknown" });
@@ -92,7 +116,7 @@ it("should keep a borrowed store disjoint from encoded writers outside the loop"
   if (!placed) throw new Error("Missing actual placed object");
   const changed = {
     ...program,
-    cycleData: program.cycleData?.map(
+    cycleData: program.cycleData!.map(
       ([id, start]) => [id, id === placed.id ? 0xc7ff : start] as const,
     ),
     functions: [

@@ -18,6 +18,13 @@ import {
   startupStateInstruction as stateInstruction,
 } from "./startup-status.js";
 import type { C64StartupPolicy } from "./startup-status.js";
+import { recordStartupLoopRanges } from "../machine/startup-loop-ranges.js";
+import { recordTakeoverPublication } from "../machine/interrupt-publication-proofs.js";
+import {
+  C64_BASIC_BORROW_START,
+  C64_BASIC_BORROW_END,
+  C64_STARTUP_BPL_MAX_BYTES,
+} from "./startup-borrow-window.js";
 
 export { C64_STARTUP_STATE_ID } from "./startup-status.js";
 export type { C64StartupPolicy } from "./startup-status.js";
@@ -113,7 +120,7 @@ export function borrowedBasicBytes(
   input: Pick<C64StartupInput, "borrowedZeroPage">,
 ): readonly number[] {
   return [...new Set(input.borrowedZeroPage)]
-    .filter((address) => address >= 3 && address <= 0x8f)
+    .filter((address) => address >= C64_BASIC_BORROW_START && address <= C64_BASIC_BORROW_END)
     .sort((left, right) => left - right);
 }
 
@@ -300,6 +307,12 @@ export function createC64Startup(input: C64StartupInput): C64StartupResult {
   const status = createStartupStatus(cpu, policy.policy, input.preserveY === true);
   const { state } = status;
   const borrowed = borrowedBasicBytes(input);
+  // BPL observes bit seven after DEX, so a larger seed can exit after its
+  // first copy. Instead visit X = length..1 and bias both operands down by one.
+  const indexMinimum = borrowed.length > C64_STARTUP_BPL_MAX_BYTES ? 1 : 0;
+  const countdownSeed = borrowed.length - 1 + indexMinimum;
+  const countdownBranch = indexMinimum === 0 ? "bpl" : "bne";
+  const countdownFlag = indexMinimum === 0 ? "n" : "z";
   const machine = input.profile.machine;
   const preservedDevices = Object.freeze([
     Object.freeze({ address: cpu.portDirectionAddress, offset: state.cpuDirection }),
@@ -471,7 +484,7 @@ export function createC64Startup(input: C64StartupInput): C64StartupResult {
         cpu,
         "ldx",
         "immediate",
-        Object.freeze({ kind: "immediate", value: borrowed.length - 1 }),
+        Object.freeze({ kind: "immediate", value: countdownSeed }),
       ),
     );
   }
@@ -531,7 +544,7 @@ export function createC64Startup(input: C64StartupInput): C64StartupResult {
         cpu,
         "ldx",
         "immediate",
-        Object.freeze({ kind: "immediate", value: borrowed.length - 1 }),
+        Object.freeze({ kind: "immediate", value: countdownSeed }),
       ),
     );
     restore.splice(0, restore.length, ...restorePrefix, ...restoreSuffix);
@@ -541,157 +554,169 @@ export function createC64Startup(input: C64StartupInput): C64StartupResult {
       kind: "complete",
       stackDemand: Object.freeze({ heldBytes: 1, transientPeakBytes: 2 }),
       stub: Object.freeze({ origin: 0x0801, bytes: BASIC_STUB }),
-      startup: Object.freeze({
-        id: "startup",
-        origin: 0x080d,
-        blocks: Object.freeze(
-          [
-            Object.freeze({
-              label: "startup.entry",
-              instructions: Object.freeze(entry),
-              terminator: Object.freeze({ kind: "fallthrough", target: "startup.capture" }),
-            }),
-            Object.freeze({
-              label: "startup.capture",
-              instructions: Object.freeze([
-                machineInstruction(
-                  cpu,
-                  "lda",
-                  "absolute-x",
-                  Object.freeze({ kind: "absolute", value: first }),
-                  [
-                    Object.freeze({
-                      kind: "read" as const,
-                      address: Object.freeze({ kind: "absolute" as const, value: first }),
-                      width: 1,
-                      volatile: false,
-                      order: 0,
-                    }),
-                  ],
-                ),
-                machineInstruction(
-                  cpu,
-                  "sta",
-                  "absolute-x",
-                  Object.freeze({
-                    kind: "label",
-                    label: C64_STARTUP_STATE_ID,
-                    offset: state.bytes,
-                  }),
-                  [
-                    Object.freeze({
-                      kind: "write" as const,
-                      address: Object.freeze({
-                        kind: "symbolic" as const,
-                        label: C64_STARTUP_STATE_ID,
-                        offset: state.bytes,
+      startup: recordStartupLoopRanges(
+        Object.freeze({
+          id: "startup",
+          origin: 0x080d,
+          blocks: Object.freeze(
+            [
+              Object.freeze({
+                label: "startup.entry",
+                instructions: Object.freeze(entry),
+                terminator: Object.freeze({ kind: "fallthrough", target: "startup.capture" }),
+              }),
+              Object.freeze({
+                label: "startup.capture",
+                instructions: Object.freeze([
+                  machineInstruction(
+                    cpu,
+                    "lda",
+                    "absolute-x",
+                    Object.freeze({ kind: "absolute", value: first - indexMinimum }),
+                    [
+                      Object.freeze({
+                        kind: "read" as const,
+                        address: Object.freeze({
+                          kind: "absolute" as const,
+                          value: first - indexMinimum,
+                        }),
+                        width: 1,
+                        volatile: false,
+                        order: 0,
                       }),
-                      width: 1,
-                      volatile: false,
-                      order: 0,
-                    }),
-                  ],
-                ),
-                machineInstruction(cpu, "dex", "implied", null),
-              ]),
-              terminator: Object.freeze({
-                kind: "branch" as const,
-                opcode: "bpl" as const,
-                target: "startup.capture",
-                fallthrough: captureDone,
-                uses: machineState([], ["n"]),
-                cost: machineCost(cpu, "bpl", "relative"),
-              }),
-            }),
-            ...(initializerInstructions.length > 0
-              ? [
-                  Object.freeze({
-                    label: "startup.entry.initializers",
-                    instructions: Object.freeze(initializerInstructions),
-                    terminator: Object.freeze({
-                      kind: "fallthrough" as const,
-                      target: "startup.entry.main",
-                    }),
-                  }),
-                ]
-              : []),
-            Object.freeze({
-              label: "startup.entry.main",
-              instructions: Object.freeze(mainEntry),
-              terminator: Object.freeze({ kind: "fallthrough", target: input.mainLabel }),
-            }),
-            Object.freeze({
-              label: "startup.restore",
-              instructions: Object.freeze(restorePrefix),
-              terminator: Object.freeze({
-                kind: "fallthrough",
-                target: "startup.restore.borrow",
-              }),
-            }),
-            Object.freeze({
-              label: "startup.restore.borrow",
-              instructions: Object.freeze([
-                machineInstruction(
-                  cpu,
-                  "lda",
-                  "absolute-x",
-                  Object.freeze({
-                    kind: "label",
-                    label: C64_STARTUP_STATE_ID,
-                    offset: state.bytes,
-                  }),
-                  [
+                    ],
+                  ),
+                  machineInstruction(
+                    cpu,
+                    "sta",
+                    "absolute-x",
                     Object.freeze({
-                      kind: "read" as const,
-                      address: Object.freeze({
-                        kind: "symbolic" as const,
-                        label: C64_STARTUP_STATE_ID,
-                        offset: state.bytes,
+                      kind: "label",
+                      label: C64_STARTUP_STATE_ID,
+                      offset: state.bytes - indexMinimum,
+                    }),
+                    [
+                      Object.freeze({
+                        kind: "write" as const,
+                        address: Object.freeze({
+                          kind: "symbolic" as const,
+                          label: C64_STARTUP_STATE_ID,
+                          offset: state.bytes - indexMinimum,
+                        }),
+                        width: 1,
+                        volatile: false,
+                        order: 0,
                       }),
-                      width: 1,
-                      volatile: false,
-                      order: 0,
-                    }),
-                  ],
-                ),
-                machineInstruction(
-                  cpu,
-                  "sta",
-                  "absolute-x",
-                  Object.freeze({ kind: "absolute", value: first }),
-                  [
+                    ],
+                  ),
+                  machineInstruction(cpu, "dex", "implied", null),
+                ]),
+                terminator: Object.freeze({
+                  kind: "branch" as const,
+                  opcode: countdownBranch,
+                  target: "startup.capture",
+                  fallthrough: captureDone,
+                  uses: machineState([], [countdownFlag]),
+                  cost: machineCost(cpu, countdownBranch, "relative"),
+                }),
+              }),
+              ...(initializerInstructions.length > 0
+                ? [
                     Object.freeze({
-                      kind: "write" as const,
-                      address: Object.freeze({ kind: "absolute" as const, value: first }),
-                      width: 1,
-                      volatile: false,
-                      order: 0,
+                      label: "startup.entry.initializers",
+                      instructions: Object.freeze(initializerInstructions),
+                      terminator: Object.freeze({
+                        kind: "fallthrough" as const,
+                        target: "startup.entry.main",
+                      }),
                     }),
-                  ],
-                ),
-                machineInstruction(cpu, "dex", "implied", null),
-              ]),
-              terminator: Object.freeze({
-                kind: "branch" as const,
-                opcode: "bpl" as const,
-                target: "startup.restore.borrow",
-                fallthrough: "startup.restore.tail",
-                uses: machineState([], ["n"]),
-                cost: machineCost(cpu, "bpl", "relative"),
+                  ]
+                : []),
+              Object.freeze({
+                label: "startup.entry.main",
+                instructions: Object.freeze(mainEntry),
+                terminator: Object.freeze({ kind: "fallthrough", target: input.mainLabel }),
               }),
-            }),
-            Object.freeze({
-              label: "startup.restore.tail",
-              instructions: Object.freeze(restoreSuffix),
-              terminator: Object.freeze({
-                kind: "return" as const,
-                opcode: "rts" as const,
-                cost: machineCost(cpu, "rts", "implied"),
+              Object.freeze({
+                label: "startup.restore",
+                instructions: Object.freeze(restorePrefix),
+                terminator: Object.freeze({
+                  kind: "fallthrough",
+                  target: "startup.restore.borrow",
+                }),
               }),
-            }),
-          ].filter(keepStartupBlock),
-        ),
-      }),
+              Object.freeze({
+                label: "startup.restore.borrow",
+                instructions: Object.freeze([
+                  machineInstruction(
+                    cpu,
+                    "lda",
+                    "absolute-x",
+                    Object.freeze({
+                      kind: "label",
+                      label: C64_STARTUP_STATE_ID,
+                      offset: state.bytes - indexMinimum,
+                    }),
+                    [
+                      Object.freeze({
+                        kind: "read" as const,
+                        address: Object.freeze({
+                          kind: "symbolic" as const,
+                          label: C64_STARTUP_STATE_ID,
+                          offset: state.bytes - indexMinimum,
+                        }),
+                        width: 1,
+                        volatile: false,
+                        order: 0,
+                      }),
+                    ],
+                  ),
+                  machineInstruction(
+                    cpu,
+                    "sta",
+                    "absolute-x",
+                    Object.freeze({ kind: "absolute", value: first - indexMinimum }),
+                    [
+                      Object.freeze({
+                        kind: "write" as const,
+                        address: Object.freeze({
+                          kind: "absolute" as const,
+                          value: first - indexMinimum,
+                        }),
+                        width: 1,
+                        volatile: false,
+                        order: 0,
+                      }),
+                    ],
+                  ),
+                  machineInstruction(cpu, "dex", "implied", null),
+                ]),
+                terminator: Object.freeze({
+                  kind: "branch" as const,
+                  opcode: countdownBranch,
+                  target: "startup.restore.borrow",
+                  fallthrough: "startup.restore.tail",
+                  uses: machineState([], [countdownFlag]),
+                  cost: machineCost(cpu, countdownBranch, "relative"),
+                }),
+              }),
+              Object.freeze({
+                label: "startup.restore.tail",
+                instructions: Object.freeze(restoreSuffix),
+                terminator: Object.freeze({
+                  kind: "return" as const,
+                  opcode: "rts" as const,
+                  cost: machineCost(cpu, "rts", "implied"),
+                }),
+              }),
+            ].filter(keepStartupBlock),
+          ),
+        }),
+        first,
+        borrowed.length,
+        { label: C64_STARTUP_STATE_ID, offset: state.bytes },
+        indexMinimum,
+      ),
     });
   }
 
@@ -742,7 +767,11 @@ function takeoverVectorWrite(
     machineInstruction(cpu, "sta", "absolute", Object.freeze({ kind: "absolute", value: target }), [
       deviceEffect("write", target),
     ]);
-  return Object.freeze([byte(0), store(address), byte(1), store(address + 1)]);
+  return recordTakeoverPublication(
+    [byte(0), store(address), byte(1), store(address + 1)],
+    address,
+    label,
+  );
 }
 
 /** Build one fixed raw entry with no source body and no fallthrough path. */

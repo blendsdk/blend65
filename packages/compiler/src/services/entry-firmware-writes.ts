@@ -5,7 +5,7 @@ import type {
   MachineProgram,
 } from "../machine/machine-types.js";
 import { selectTargetProfile } from "../target/profile.js";
-import { c64MmioRangeOverlaps } from "../target/c64-mmio-mirrors.js";
+import { firmwareRoutingIntact } from "./entry-firmware-routing.js";
 import type { InterruptLinkBinding } from "../semantic/interrupt-context-facts.js";
 import type { LoopWriteRange } from "./entry-loop-memory.js";
 import type { StoredWriter } from "./entry-stored-writers.js";
@@ -280,37 +280,6 @@ function qualifiedVectorWrite(
 }
 
 /**
- * Loaded instructions can replace firmware state before any source store runs.
- * Include every emitted block, even an unreachable one, and its terminal bytes.
- * An absent final origin cannot prove that the loaded code avoids a premise.
- */
-function loadedCodeRanges(
-  program: MachineProgram,
-  charge: (amount: number) => boolean,
-): readonly LoopWriteRange[] | undefined {
-  const ranges: LoopWriteRange[] = [];
-  for (const fn of [program.startup, ...program.functions])
-    for (const block of fn.blocks) {
-      if (!charge(1 + block.instructions.length)) return undefined;
-      const end = block.terminator;
-      const terminal = end.kind === "return" ? 1 : "cost" in end ? end.cost.bytes : 0;
-      const length = block.instructions.reduce((sum, i) => sum + i.cost.bytes, terminal);
-      if (!Number.isSafeInteger(length) || length < 0) return undefined;
-      if (length === 0) continue;
-      const start = block.origin;
-      if (
-        start === undefined ||
-        !Number.isSafeInteger(start) ||
-        start < 0 ||
-        start + length > 65536
-      )
-        return undefined;
-      ranges.push({ start, length });
-    }
-  return ranges;
-}
-
-/**
  * Inventory firmware and unknown external transfers using exact published link
  * captures. An absent entry, changed link, routing-state writer or unknown
  * destination remains an unrestricted writer, never an omitted writer.
@@ -335,8 +304,6 @@ export function externalStoredWrites(
   let mayTerminate = false;
   if (!charge((program.cycleData?.length ?? 0) + program.data.length))
     return { writes: [undefined], hasCalls: true, mayTerminate: true };
-  const dataAddresses = new Map(program.cycleData);
-  const code = loadedCodeRanges(program, charge);
   /** Unknown routes can both write arbitrary RAM and fail to return. */
   const unrestricted = (): undefined => {
     mayTerminate = true;
@@ -346,48 +313,12 @@ export function externalStoredWrites(
     const effect = profile?.firmwareEffects.find((e) => e.address === address);
     if (!effect || effect.unrestricted) return unrestricted();
     if (effect.requiresBasicEntry && !profile?.firmwareEntryState) return unrestricted();
-    // Code and data can create a cartridge signature before the first source
-    // instruction, even when no emitted store ever writes the checked bytes.
     if (
-      effect.routingState.length > 0 &&
-      (code === undefined ||
-        code.some((range) =>
-          effect.routingState.some((state) =>
-            c64MmioRangeOverlaps(range.start, range.length, state.start, state.end),
-          ),
-        ))
+      !firmwareRoutingIntact(program, effect, writers, footprints, charge, (writer) =>
+        qualifiedVectorWrite(program, writer, writers, footprints, charge),
+      )
     )
       return unrestricted();
-    for (const data of program.data) {
-      if (!charge(1)) return unrestricted();
-      const start = dataAddresses.get(data.id);
-      if (
-        data.kind !== "bss" &&
-        start !== undefined &&
-        effect.routingState.some((state) =>
-          c64MmioRangeOverlaps(start, data.bytes.length, state.start, state.end),
-        )
-      )
-        return unrestricted();
-    }
-    for (const writer of writers) {
-      if (!charge(1)) return unrestricted();
-      const ranges = footprints.get(writer.instruction);
-      if (
-        !ranges ||
-        ranges.some(
-          (r) =>
-            (effect.routingState.some((s) =>
-              c64MmioRangeOverlaps(r.start, r.length, s.start, s.end),
-            ) &&
-              !qualifiedVectorWrite(program, writer, writers, footprints, charge)) ||
-            // Compiler startup establishes port pins; source or later physical
-            // changes can instead expose RAM at the numeric ROM entry address.
-            (r.start < 2 && writer.instruction.source !== null),
-        )
-      )
-        return unrestricted();
-    }
     if (effect.nonReturningPath !== undefined) mayTerminate = true;
     return effect.writes.map((r) => ({ start: r.start, length: r.end - r.start + 1 }));
   };

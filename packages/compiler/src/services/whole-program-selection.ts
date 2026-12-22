@@ -1,5 +1,6 @@
 import {
   compareOptimizationCosts,
+  compareKnownOptimizationCosts,
   selectFeasibleBalancedCandidate,
   selectOptimizationCandidate,
 } from "../machine/optimization-cost.js";
@@ -62,7 +63,7 @@ export type WholeProgramSelection =
       readonly kind: "decided";
       /** The complete published decision. */
       readonly decision: SizeEvidenceDecision;
-      /** Whether the mode's rule chose a winner; otherwise its baseline is published. */
+      /** Whether the mode's full rule chose a winner; a fallback does not resolve timing. */
       readonly resolved: boolean;
       /** When unresolved, the components that prevented a choice, in the rule's own order. */
       readonly unresolvedComponents: readonly string[];
@@ -72,6 +73,25 @@ export type WholeProgramSelection =
 /** Byte order of stable identities, independent of locale. */
 function byIdentity(left: string, right: string): number {
   return Buffer.compare(Buffer.from(left), Buffer.from(right));
+}
+
+/** Use every eligible entrant's known keys, never an old discovery-time winner. */
+function unresolvedFallback<Entry extends SelectionEntry>(
+  mode: "size" | "speed",
+  feasible: ReadonlyMap<string, Entry>,
+  directId: string,
+): string | undefined {
+  const entrants = [...feasible]
+    .filter(([id]) => mode !== "speed" || id !== directId)
+    .sort(([left], [right]) => byIdentity(left, right));
+  let best = entrants[0];
+  if (best === undefined) return undefined;
+  for (const entrant of entrants.slice(1)) {
+    const comparison = compareKnownOptimizationCosts(mode, entrant[1].cost, best[1].cost);
+    if (comparison.kind === "incomparable") return undefined;
+    if (comparison.kind === "less") best = entrant;
+  }
+  return best[0];
 }
 
 /**
@@ -102,12 +122,14 @@ export function selectWholeProgram<Entry extends SelectionEntry>(
   // A faster startup can sample a different byte across a returning NMI. Check
   // the actual baseline before comparing cycle costs, and remove refused
   // entrants from both ranking and tie participation.
-  const refused = mode === "speed" ? input.startupGuard?.(baselineEntry) : undefined;
-  if (refused !== undefined) {
+  /** Retain refusals from each required startup comparison before choosing a fallback. */
+  const pruneStartup = (id: string, baseline: Entry): boolean => {
+    const refused = mode === "speed" ? input.startupGuard?.(baseline) : undefined;
+    if (refused === undefined) return true;
     for (const [index, row] of evidence.entries()) {
-      if (row.id === baselineId || row.feasibility.kind !== "feasible") continue;
+      if (row.id === id || row.feasibility.kind !== "feasible") continue;
       const challenger = feasible.get(row.id);
-      if (challenger === undefined) return { kind: "incomplete" };
+      if (challenger === undefined) return false;
       if (!refused(challenger)) continue;
       feasible.delete(row.id);
       evidence[index] = {
@@ -115,7 +137,9 @@ export function selectWholeProgram<Entry extends SelectionEntry>(
         feasibility: { kind: "rejected", reasons: [input.startupRefusal] },
       };
     }
-  }
+    return true;
+  };
+  if (!pruneStartup(baselineId, baselineEntry)) return { kind: "incomplete" };
   // Evidence names the unoptimized build even when it cannot fit and only the
   // remaining feasible entrants take part.
   const recordedBaselineId =
@@ -140,8 +164,18 @@ export function selectWholeProgram<Entry extends SelectionEntry>(
           mode === "balanced" ? proveRoutes : undefined,
         );
   const resolved = selection.kind === "selected" && feasible.has(selection.candidateId);
-  const chosenId = resolved ? selection.candidateId : baselineId;
+  const chosenId = resolved
+    ? selection.candidateId
+    : mode === "balanced"
+      ? baselineId
+      : unresolvedFallback(mode, feasible, directId);
+  if (chosenId === undefined) return { kind: "incomplete" };
   const chosen = feasible.get(chosenId)!;
+  // A later fallback can introduce a returning startup loop that the original
+  // baseline did not have. Preserve earlier refusals, then apply the guard from
+  // the actual published build; pruning cannot remove that build itself.
+  if (mode === "speed" && chosenId !== baselineId && !pruneStartup(chosenId, chosen))
+    return { kind: "incomplete" };
   /** Equal aggregate vectors do not admit an unsafe route into the recorded tie. */
   const admittedTie = (id: string, cost: SizeCostVector): boolean => {
     if (mode !== "balanced" || selection.kind !== "selected" || !selection.routeProof) return true;

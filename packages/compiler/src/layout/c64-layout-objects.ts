@@ -4,6 +4,7 @@ import type { StorageClosureCertificate } from "../storage/storage-types.js";
 import type { TargetProfile } from "../target/profile.js";
 import { repairMachineBranches } from "../machine/block-layout.js";
 import { foldedAddressOperand } from "../machine/bound-address-origins.js";
+import { transformCachedStoreRegions } from "../machine/result-store-proofs.js";
 import { vicConsumerAlignment, vicFieldFailure, vicFieldValue } from "../machine/vic-fields.js";
 import type { MachineInstruction } from "../machine/machine-types.js";
 import type {
@@ -444,10 +445,11 @@ export function resolvePlacementTransforms(
       });
     });
     if (blocks.some((block) => block === null)) return null;
-    return Object.freeze({
+    const resolved = Object.freeze({
       ...fn,
       blocks: Object.freeze(blocks.filter((block) => block !== null)),
     });
+    return transformCachedStoreRegions(fn, resolved, resolveFunction);
   };
   const startup = resolveFunction(program.startup);
   const functions = program.functions.map(resolveFunction);
@@ -615,7 +617,7 @@ export function compactFoldedFunctions(program: MachineProgram): MachineProgram 
     if (repaired.kind === "error") return fn;
     const original = functionBytes(fn);
     if (original === null || repaired.byteLength > original) return fn;
-    return repaired.function;
+    return transformCachedStoreRegions(fn, repaired.function, compact);
   };
   return Object.freeze({
     ...program,

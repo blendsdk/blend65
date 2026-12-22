@@ -49,7 +49,7 @@ describe("measured optimizer output identity", () => {
       sourceFile: "input-caller.blend",
       balancedBytes: 2303,
       balancedSha256: "f23ca207ae33f3ab98e5ba79535db179ccd1be636ac27912822bf9d6fa3e3714",
-      speedBytes: 935,
+      speedBytes: 928,
     },
   ])(
     "keeps the direct fallback and speed output for $label",

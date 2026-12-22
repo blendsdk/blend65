@@ -7,8 +7,9 @@ import { deriveEntryPathCycles } from "./entry-path-cycles.js";
 
 const input = effectFixture(
   `module Game;
-place(at: $4000) let cells: byte[8000];
-function main():void { for(let i:word=0;i<8000;i+=1) { cells[i]=0; } }
+struct Cell { value: byte; }
+place(at: $4000) let cells: Cell[8000];
+function main():void { for(let i:word=0;i<8000;i+=1) { cells[i]={value:0}; } }
 `,
   "none",
   false,

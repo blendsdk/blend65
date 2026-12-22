@@ -29,6 +29,7 @@ import type { CheckedSourceInput } from "../src/services/size-selection.js";
  * @param optimization Canonical manifest option; size retains internal observer evidence.
  * @param boundsCheck Preserve the caller's configured source bounds policy.
  * @param loopPolicy Optional independently lowered Closed candidate, not reference reuse.
+ * @param target Exact selected profile; omitted callers retain the cooperative C64 fixture.
  * @returns Checked source, real feasible reference and the independently closed candidate.
  * @throws {Error} If any actual source, lowering, storage or layout stage fails.
  * @example const input = effectFixture(source, "size", true, "original");
@@ -38,8 +39,8 @@ export function effectFixture(
   optimization: "none" | "size" = "size",
   boundsCheck = true,
   loopPolicy?: FixedLoopPolicy,
+  target = "c64-pal-prg-kernal-6581",
 ) {
-  const target = "c64-pal-prg-kernal-6581";
   const sha256 = createHash("sha256").update(text).digest("hex");
   const snapshot: ProjectSnapshot = {
     manifest: {

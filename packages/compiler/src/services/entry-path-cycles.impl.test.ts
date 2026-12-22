@@ -9,6 +9,7 @@ import type {
   MachineInstruction,
   MachineTerminator,
 } from "../machine/machine-types.js";
+import { measureCooperativeCycles } from "../../test-support/cooperative-cycle-fixture.js";
 import { deriveEntryPathCycles } from "./entry-path-cycles.js";
 
 const fixture = prepareFixedLoopFixture(
@@ -56,7 +57,7 @@ function placed(blocks: MachineBlock[], origin = 0x1000): MachineBlock[] {
 }
 
 function measure(startup: MachineFunction, functions: MachineFunction[] = []) {
-  return deriveEntryPathCycles({
+  return measureCooperativeCycles({
     startup,
     functions,
     data: [],

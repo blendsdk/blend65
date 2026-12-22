@@ -4,7 +4,7 @@ import { machineInstruction, machineState } from "../machine/lower-control.js";
 import type { MachineBlock, MachineProgram } from "../machine/machine-types.js";
 import { NMOS_6510 } from "../target/nmos6510.js";
 import { cycleWriteAddress } from "./entry-write-address.js";
-import { deriveEntryPathCycles } from "./entry-path-cycles.js";
+import { measureCooperativeCycles } from "../../test-support/cooperative-cycle-fixture.js";
 
 const source = effectFixture(
   "module Game; function main():void { poke(peekw($C110),42); }",
@@ -15,6 +15,7 @@ const operation = source.semantic.functions
   .flatMap((fn) => fn.blocks.flatMap((block) => block.operations))
   .find((op) => op.kind === "memory-write");
 if (!operation) throw new Error("Missing actual raw source association");
+const sourceSpan = operation.span;
 const immediate = (opcode: string, value: number) =>
   machineInstruction(NMOS_6510, opcode, "immediate", { kind: "immediate", value });
 const zeroPage = (opcode: string, value: number) =>
@@ -30,7 +31,7 @@ function fixture(destination: number): {
       kind: "absolute",
       value: 0x20,
     }),
-    source: operation.span,
+    source: sourceSpan,
   };
   const blocks: MachineBlock[] = [
     {
@@ -97,7 +98,7 @@ it.each([0x0100, 0x01ff, 0x1107])(
   (address) => {
     const { program, store } = fixture(address);
     expect(cycleWriteAddress(program, store).kind).not.toBe("unbounded");
-    expect(deriveEntryPathCycles(program)).toEqual({ kind: "unknown" });
+    expect(measureCooperativeCycles(program)).toEqual({ kind: "unknown" });
   },
 );
 
@@ -108,7 +109,7 @@ it("should retain the independently priced split-block RAM control", () => {
     ranges: [{ start: 0xc200, end: 0xc200 }],
   });
   // Four LDA, two ZP stores, LDY, indirect STA, JMP, untaken BNE and RTS.
-  expect(deriveEntryPathCycles(program)).toEqual({ kind: "exact", value: 33 });
+  expect(measureCooperativeCycles(program)).toEqual({ kind: "exact", value: 33 });
 });
 
 it("should fail closed when two incoming pointer setups disagree", () => {

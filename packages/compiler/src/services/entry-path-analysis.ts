@@ -13,10 +13,13 @@ import { steadyCallTransfer } from "./entry-steady-call.js";
 import {
   beginLoopContextAnalysis,
   closedExecutionContext,
+  closedLoopExecutionContext,
   validateLoopContextAnalysis,
 } from "./entry-execution-context.js";
 import { closedDecimal } from "./entry-loop-memory.js";
+import { spendLoopEvaluationWork } from "./entry-loop-cycles.js";
 import type { LoopEvaluationBudget } from "./entry-loop-cycles.js";
+import { loopCodeVisible } from "./entry-loop-environment.js";
 import { withCycleCallSite } from "./entry-cycle-differences.js";
 import type {
   CountedCycleControl,
@@ -45,6 +48,8 @@ export class EntryPathAnalysis {
   private invalid = false;
   private binary = false;
   private readonly controlBudget: LoopEvaluationBudget = { remaining: 2_000_000, used: 0 };
+  /** Every priced path depends on unchanged encoded bytes visible to CPU instruction fetches. */
+  private executionCodeSafe: boolean | undefined;
   /** Filled only for an explicitly requested relative traversal. */
   private readonly measuredDifferences = new Map<string, CycleDifference | undefined>();
   /** Region measurements must not enter a counted recurrence midway through its execution. */
@@ -53,7 +58,7 @@ export class EntryPathAnalysis {
   constructor(
     private readonly program: MachineProgram,
     fallbackLoops: readonly FixedLoopFacts[] = [],
-    private readonly differences?: EntryCycleDifferences,
+    private differences?: EntryCycleDifferences,
   ) {
     beginLoopContextAnalysis(program, this.controlBudget);
     const functions = [program.startup, ...program.functions];
@@ -146,7 +151,14 @@ export class EntryPathAnalysis {
   measure(): OptimizationCycleMeasurement {
     const entry = this.program.startup.blocks[0];
     const cost =
-      entry && !this.invalid ? this.walk(entry.label, undefined, 0)?.returned : undefined;
+      entry &&
+      !this.invalid &&
+      this.ensureExecutionCodeSafe(() => {
+        const cost = this.walk(entry.label, undefined, 0)?.returned;
+        return cost !== undefined && Number.isSafeInteger(cost.maximum);
+      })
+        ? this.walk(entry.label, undefined, 0)?.returned
+        : undefined;
     if (!this.closeContextInputs()) return Object.freeze({ kind: "unknown" });
     this.measuredDifferences.set("program.entry-to-return", cost?.difference);
     if (!cost || !Number.isSafeInteger(cost.maximum)) return Object.freeze({ kind: "unknown" });
@@ -209,8 +221,18 @@ export class EntryPathAnalysis {
         ? Object.freeze({ kind: "exact", value: cost.minimum })
         : Object.freeze({ kind: "range", minimum: cost.minimum, maximum: cost.maximum });
     };
+    if (
+      !this.ensureExecutionCodeSafe(() => {
+        const costs = [
+          this.walk(entry.label, steady, 0)?.repeat,
+          this.walk(block.label, steady, 0)?.repeat,
+        ];
+        return costs.some((cost) => cost !== undefined && Number.isSafeInteger(cost.maximum));
+      })
+    )
+      return [unknown, unknown];
     const startupPaths = this.walk(entry.label, steady, 0);
-    const iterationPaths = this.walkBlock(block, steady, 0);
+    const iterationPaths = this.walk(block.label, steady, 0);
     if (!this.closeContextInputs()) return [unknown, unknown];
     const catalogue = this.program.cycleRegions;
     if (catalogue !== undefined) {
@@ -275,6 +297,13 @@ export class EntryPathAnalysis {
       bottom: false,
       trips: 0,
     };
+    if (
+      !this.ensureExecutionCodeSafe(() => {
+        const cost = this.walk(first.label, boundary, 0)?.repeat;
+        return cost !== undefined && Number.isSafeInteger(cost.maximum);
+      })
+    )
+      return undefined;
     const cost = this.walk(first.label, boundary, 0)?.repeat;
     if (!this.closeContextInputs()) return undefined;
     return cost && Number.isSafeInteger(cost.maximum) ? cost : undefined;
@@ -296,6 +325,43 @@ export class EntryPathAnalysis {
       paths.push({ pathId, maxDelta: difference.maximum, leaves: difference.leaves });
     }
     return paths.length === 0 ? undefined : { inputModel: "per-input-value", paths };
+  }
+
+  /**
+   * Recover code safety only after an absolute walk could publish a finite bound.
+   * Relative callbacks run only after this capture, so their final input check
+   * cannot miss a mutation made while local prices are being collected. The
+   * preliminary walk and any relative retry share the same traversal allowance.
+   */
+  private ensureExecutionCodeSafe(probe: () => boolean): boolean {
+    if (this.executionCodeSafe !== undefined) return this.executionCodeSafe;
+    const differences = this.differences;
+    this.differences = undefined;
+    let known: boolean;
+    try {
+      known = probe();
+    } finally {
+      this.differences = differences;
+      if (differences !== undefined) this.memo.clear();
+    }
+    if (!known) return false;
+    const charge = (amount: number) => spendLoopEvaluationWork(this.controlBudget, amount);
+    const context =
+      this.program.cycleSource === undefined
+        ? closedExecutionContext(this.program, charge, undefined, this.controlBudget)
+        : closedLoopExecutionContext(
+            this.program,
+            charge,
+            this.program.cycleSource,
+            this.controlBudget,
+          );
+    this.executionCodeSafe =
+      context?.codeStable === true &&
+      context.interruptCodeStable &&
+      context.code.every(
+        ({ start, length }) => charge(1) && loopCodeVisible(start, length, context.mapping),
+      );
+    return this.executionCodeSafe;
   }
 
   /** No counted or relative result may escape a failed final input check. */

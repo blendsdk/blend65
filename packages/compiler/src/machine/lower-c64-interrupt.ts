@@ -4,6 +4,7 @@ import { selectC64KernalFacts } from "../profile/c64-kernal.js";
 import type { PlatformOperation, SemanticFunction } from "../semantic/operations.js";
 import type { TargetProfile, InterruptVariantFacts } from "../target/profile.js";
 import { machineInstruction } from "./lower-control.js";
+import { recordInterruptPublication } from "./interrupt-publication-proofs.js";
 import type { C64Lowering, C64LoweringSupport } from "./lower-c64.js";
 import type {
   MachineBlock,
@@ -470,7 +471,12 @@ export function lowerC64InterruptOperation(
     machineInstruction(cpu, "plp", "implied", null, [], source),
   );
   return Object.freeze({
-    instructions: Object.freeze(instructions),
+    instructions: recordInterruptPublication(
+      instructions,
+      operation,
+      binding.linkRequestId,
+      binding.entryLabel,
+    ),
     result: null,
     data: Object.freeze([]),
   });

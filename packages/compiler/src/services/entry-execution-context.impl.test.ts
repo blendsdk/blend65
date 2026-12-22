@@ -3,7 +3,7 @@ import { effectFixture } from "../../test-support/size-observer-effects-fixture.
 import { closedExecutionContext } from "./entry-execution-context.js";
 import { machineInstruction } from "../machine/lower-control.js";
 import { NMOS_6510 } from "../target/nmos6510.js";
-import { deriveEntryPathCycles } from "./entry-path-cycles.js";
+import { measureCooperativeCycles } from "../../test-support/cooperative-cycle-fixture.js";
 
 const input = effectFixture("module Game; function main():void {}", "none", false);
 const program = input.reference.shared.layout.program;
@@ -52,7 +52,7 @@ it.each([1, 0xc000])("should inspect the entire indexed stack-write envelope fro
       ],
     },
   };
-  expect(deriveEntryPathCycles(changed)).toEqual(
+  expect(measureCooperativeCycles(changed)).toEqual(
     base === 1 ? { kind: "unknown" } : { kind: "exact", value: 15 },
   );
 });

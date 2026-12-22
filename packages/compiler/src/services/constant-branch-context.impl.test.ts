@@ -7,6 +7,8 @@ import { deriveEntryPathCycles } from "./entry-path-cycles.js";
 import { constantBranchEdges } from "./entry-constant-branch.js";
 import { placedEdges } from "./entry-cycle-edges.js";
 import { closedExecutionContext } from "./entry-execution-context.js";
+import { measureCooperativeCycles } from "../../test-support/cooperative-cycle-fixture.js";
+import { loopCodeVisible, loopMemoryMapping } from "./entry-loop-environment.js";
 
 const input = effectFixture("module Game; function main():void {}", "none", false);
 const source = input.checked.program;
@@ -134,7 +136,7 @@ describe("constant-branch closed execution context", () => {
   );
 
   it("should retain the independent 22-clock disjoint-write control", () => {
-    expect(deriveEntryPathCycles(vectorFixture(0xc200, 0xc201))).toEqual({
+    expect(measureCooperativeCycles(vectorFixture(0xc200, 0xc201))).toEqual({
       kind: "exact",
       value: 22,
     });
@@ -150,8 +152,15 @@ describe("constant-branch closed execution context", () => {
     [0xe000, 2, "unknown"],
     [0xe000, 0, "exact"],
   ] as const)("should fetch the represented bytes at %i under pins %i", (origin, pins, kind) => {
-    const cycles = deriveEntryPathCycles(bankFixture(origin, pins));
-    if (kind === "exact") expect(cycles).toEqual({ kind: "exact", value: 25 });
+    const program = bankFixture(origin, pins);
+    const cycles = deriveEntryPathCycles(program);
+    if (pins === 0) {
+      expect(loopMemoryMapping(program, new Set(), () => true)).toBe(0);
+      expect(loopCodeVisible(origin, 4, 0)).toBe(true);
+      // RAM fetch visibility alone cannot establish cooperative stock NMI entry.
+      expect(closedExecutionContext(program)?.interruptCodeStable).toBe(false);
+      expect(cycles).toEqual({ kind: "unknown" });
+    } else if (kind === "exact") expect(cycles).toEqual({ kind: "exact", value: 25 });
     else expect(cycles).toEqual({ kind: "unknown" });
   });
 
@@ -166,9 +175,10 @@ describe("constant-branch closed execution context", () => {
       cycleLoops: _loops,
       cycleRegions: _regions,
       storageSelection: _selection,
+      cycleSource: _source,
       ...without
     } = program;
-    expect(deriveEntryPathCycles({ ...without, cycleSource: undefined })).toEqual({
+    expect(deriveEntryPathCycles(without)).toEqual({
       kind: "unknown",
     });
   });

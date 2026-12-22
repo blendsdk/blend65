@@ -25,6 +25,7 @@ import { writeBlockEntries } from "./entry-write-predecessors.js";
 import { plainRamSource, readSourceMapping } from "./entry-write-read-source.js";
 import { unboundedTypedStore } from "./entry-unbounded-store.js";
 import { guardedOrdinalBounds } from "../semantic/guarded-place-proof.js";
+import { rawStoreRanges } from "./entry-raw-store-ranges.js";
 
 /** Address knowledge, not the spelling of an indirect operand. */
 export type CycleWriteAddress =
@@ -267,10 +268,15 @@ function sourceWrites(
       ? writeProvenanceResolver({ ...provenanceInput, typedIndex: true })
       : provenance;
     const guardedArguments = new Map<SemanticOperation, ReadonlySet<string>>();
+    const guardedRawWrites = new Set<SemanticOperation>();
     if (
       body.entry !== null &&
       body.blocks.some((block) => block.terminator.kind === "branch") &&
-      body.blocks.some((block) => block.operations.some((operation) => operation.kind === "call"))
+      body.blocks.some((block) =>
+        block.operations.some(
+          (operation) => operation.kind === "call" || operation.kind === "memory-write",
+        ),
+      )
     ) {
       const count = body.blocks.reduce((n, block) => n + 1 + block.operations.length, 0);
       if (!charge((count + 1) * (count + 1))) return new Map();
@@ -296,6 +302,11 @@ function sourceWrites(
               operation,
               new Set(operation.arguments.filter((argument) => bound(argument) !== undefined)),
             );
+          if (
+            operation.kind === "memory-write" &&
+            rawAccessFootprint(operation, definitions, literal, bound) !== null
+          )
+            guardedRawWrites.add(operation);
         },
         true,
         new Map(),
@@ -370,7 +381,7 @@ function sourceWrites(
         const address: CycleWriteAddress =
           footprint !== null
             ? { kind: "bounded", ranges: footprint }
-            : constraints.runtime && conditional === null
+            : constraints.runtime && conditional === null && !guardedRawWrites.has(operation)
               ? UNBOUNDED
               : UNKNOWN;
         const key = spanKey(operation.span);
@@ -483,7 +494,41 @@ function privateBytes(program: MachineProgram, charge: (amount: number) => boole
 function collect(program: MachineProgram): WriteFacts {
   let work = 0;
   const charge = (amount: number) => (work += amount) <= MAX_WRITE_WORK;
+  // A graph containing only source-free direct instructions has no pointer or
+  // source association for this query to recover. Direct physical footprints
+  // are proved by its callers. Avoid repeatedly rebuilding a predecessor graph
+  // full of empty aliases when every answer here is necessarily unknown.
+  let needsProvenance = false;
+  provenanceSearch: for (const fn of [program.startup, ...program.functions])
+    for (const block of fn.blocks) {
+      if (!charge(1 + block.instructions.length))
+        return { work, instructions: new Map(), source: new Map(), privateBytes: new Set() };
+      needsProvenance = block.instructions.some(
+        (i) =>
+          i.mode === "indirect-indexed-y" ||
+          i.source !== null ||
+          i.storeLabel !== undefined ||
+          !!i.observerOrigins?.length,
+      );
+      if (needsProvenance) break provenanceSearch;
+    }
+  const original = program.cycleSource ?? program.cycleLoops?.[0]?.program;
+  if (!needsProvenance)
+    sourceSearch: for (const semantic of new Set([
+      original?.semantic,
+      original?.semanticBeforeProjection,
+    ]))
+      for (const body of [...(semantic?.functions ?? []), ...(semantic?.globals ?? [])])
+        for (const block of body.blocks) {
+          if (!charge(1 + block.operations.length))
+            return { work, instructions: new Map(), source: new Map(), privateBytes: new Set() };
+          needsProvenance = block.operations.some((operation) => operation.kind === "memory-write");
+          if (needsProvenance) break sourceSearch;
+        }
+  if (!needsProvenance)
+    return { work, instructions: new Map(), source: new Map(), privateBytes: new Set() };
   let mapping = readSourceMapping(program, charge);
+  let rawStoreBounds = rawStoreRanges(program, charge, mapping);
   const source = sourceWrites(
     program,
     program.cycleSource ?? program.cycleLoops?.[0]?.program,
@@ -525,6 +570,8 @@ function collect(program: MachineProgram): WriteFacts {
         for (const [index, i] of block.instructions.entries()) {
           if (!charge(1)) return false;
           let address = indirectAddress(i, state);
+          const rawRange = rawStoreBounds.get(i);
+          if (rawRange !== undefined) address = { kind: "bounded", ranges: rawRange };
           const origin = i.source === null ? undefined : source.get(spanKey(i.source));
           if (address.kind === "unbounded") {
             // Source constraints prevent the exception; only actual machine
@@ -630,6 +677,10 @@ function collect(program: MachineProgram): WriteFacts {
     // preserves them; otherwise no provisional read-based exemption survives.
     if (mapping !== undefined && readSourceMapping(program, charge, instructions) !== mapping) {
       mapping = undefined;
+      // These regions authenticated address calculations under the old read
+      // mapping. Revalidate them before rescanning; stores still reach RAM
+      // beneath ROM, but subsequent address loads can read different bytes.
+      rawStoreBounds = rawStoreRanges(program, charge, mapping);
       changed = true;
     }
     // Machine setup can reveal bounds which the source expression query cannot
@@ -659,7 +710,8 @@ function collect(program: MachineProgram): WriteFacts {
           ranges = [{ start: 0, end: 255 }];
       }
       if (ranges) readExclusions.push(...ranges);
-      if (i.opcode !== "sta" || i.storeLabel !== undefined) continue;
+      if (i.opcode !== "sta" || (i.storeLabel !== undefined && i.storeLabel.access?.kind !== "raw"))
+        continue;
       // Source spans can also mark pointer setup. Only indirect destination
       // stores or explicitly volatile direct stores count toward raw byte coverage.
       const operations = i.observerOrigins?.length
@@ -799,8 +851,8 @@ function writeFacts(program: MachineProgram): WriteFacts {
  * unbounded runtime raw write or authenticated unchecked typed index receives an
  * exception only after positive ordinary-RAM input provenance and the absence
  * of any proved index bound have been established. It is then assumed not to hit
- * generated code, private
- * execution storage, the hardware stack, banking pins or interrupt vectors:
+ * generated code, private execution storage, the hardware stack, banking pins,
+ * interrupt vectors or other stock interrupt-routing configuration bytes:
  * otherwise those implementation details would prevent costing ordinary pointer
  * code at all. This assumption never applies to a known address, a bounded indexed or
  * borrowed envelope, or an unsupported typed-object proof. Such writes retain
@@ -808,7 +860,8 @@ function writeFacts(program: MachineProgram): WriteFacts {
  *
  * This query is only for those private-state cost obligations. It does not
  * remove or move a store, change volatile effects, or discharge ordering against
- * declared objects, placed data, assets or MMIO.
+ * declared objects, placed data, assets or general MMIO. Preserving stock
+ * routing configuration is a timing assumption, not a stored-value guarantee.
  *
  * @param program Actual immutable placed program.
  * @param instruction Actual store identity in that program.

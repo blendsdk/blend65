@@ -229,6 +229,33 @@ function compareResources(
   return { kind: "equal" };
 }
 
+/**
+ * Compare only fully known byte/resource keys in the selected mode's own order.
+ * This is a fallback preference, never a comparison or resolution of unknown timing.
+ * @param mode Size uses bytes then resources; speed uses resources then bytes.
+ * @param left One feasible entrant's closed vector.
+ * @param right Another eligible entrant's closed vector.
+ * @returns Their known-key order, or refusal for an incomplete resource vector.
+ */
+export function compareKnownOptimizationCosts(
+  mode: "size" | "speed",
+  left: OptimizationCostVector,
+  right: OptimizationCostVector,
+): CostComparison {
+  const bytes = (): CostComparison =>
+    left.programBytes < right.programBytes
+      ? { kind: "less" }
+      : left.programBytes > right.programBytes
+        ? { kind: "greater" }
+        : { kind: "equal" };
+  if (mode === "size") {
+    const compared = bytes();
+    return compared.kind === "equal" ? compareResources(left, right) : compared;
+  }
+  const resources = compareResources(left, right);
+  return resources.kind === "equal" ? bytes() : resources;
+}
+
 /** Compare one complete vector under the selected mode's exact order. */
 export function compareOptimizationCosts(
   mode: Mode,
@@ -237,19 +264,13 @@ export function compareOptimizationCosts(
 ): CostComparison {
   if (mode === "balanced") return compareBalanced(left, right);
   if (mode === "size") {
-    if (left.programBytes < right.programBytes) return { kind: "less" };
-    if (left.programBytes > right.programBytes) return { kind: "greater" };
-    const resources = compareResources(left, right);
-    if (resources.kind !== "equal") return resources;
+    const known = compareKnownOptimizationCosts(mode, left, right);
+    if (known.kind !== "equal") return known;
     return compareCycles(left, right);
   }
   const cycles = compareCycles(left, right, true);
   if (cycles.kind !== "equal") return cycles;
-  const resources = compareResources(left, right);
-  if (resources.kind !== "equal") return resources;
-  if (left.programBytes < right.programBytes) return { kind: "less" };
-  if (left.programBytes > right.programBytes) return { kind: "greater" };
-  return { kind: "equal" };
+  return compareKnownOptimizationCosts(mode, left, right);
 }
 
 /** Balanced compares each named path in place: a cheaper main cannot pay for a slower IRQ. */

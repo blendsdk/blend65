@@ -4,6 +4,7 @@ import type { SourceSpan } from "../project/types.js";
 import { selectedStoragePlace } from "../storage/selection.js";
 import { lowerAggregateIndex, type AggregateIndexTerm } from "./lower-aggregate-index.js";
 import {
+  bindingLabel,
   machineInstruction,
   modeForValue,
   operandForValue,
@@ -266,6 +267,10 @@ export function lowerAggregateAddress(
     ((place.rootType?.kind === "array" || place.rootType?.kind === "struct") &&
       root.kind === "storage" &&
       root.requestId.includes(":parameter:"));
+  // Any other label or frame home is the object itself, at an address the
+  // assembler resolves.
+  const fixedRoot =
+    !parameterRoot && (root.kind === "label" || root.kind === "storage") ? root : null;
   const addressStaticOffset = cache === null ? plan.staticOffset : borrowedField ? fieldPage : 0;
   const instructions: MachineInstruction[] = [];
   const term = plan.indices.length === 1 ? plan.indices[0]! : null;
@@ -310,21 +315,9 @@ export function lowerAggregateAddress(
       const offset = addressByte === "low" ? 0 : 1;
       const operand = parameterRoot
         ? operandForValue(root, offset)
-        : root.kind === "storage"
-          ? Object.freeze({
-              kind: "storage" as const,
-              requestId: root.requestId,
-              offset: addressStaticOffset,
-              addressByte,
-            })
-          : root.kind === "label"
-            ? Object.freeze({
-                kind: "label" as const,
-                label: root.label,
-                offset: addressStaticOffset,
-                addressByte,
-              })
-            : null;
+        : fixedRoot === null
+          ? null
+          : fixedAddressOperand(fixedRoot, addressStaticOffset, addressByte);
       if (operand === null) throw loweringFailure("Aggregate root has no stable address", source);
       instructions.push(
         machineInstruction(
@@ -350,6 +343,35 @@ export function lowerAggregateAddress(
       }
       instructions.push(storeA(pointer, offset, state, source));
     }
+    if (cache !== null) state.aggregateAddressCache = cache;
+    return Object.freeze({ instructions: Object.freeze(instructions), pointer, displacement });
+  }
+  // A fixed object's address is known to the assembler, so a word index with
+  // one-byte elements is added to it directly, with no copy of the index and
+  // no base staged through the pointer. A borrowed pointer, a scaled or byte
+  // index, or an address being formed for transport keeps its existing path.
+  const fixedWordIndex =
+    fixedRoot !== null &&
+    retainedId === null &&
+    accessBytes === 1 &&
+    term?.stride === 1 &&
+    (ordinal?.kind === "storage" || ordinal?.kind === "label") &&
+    ordinal.bytes === 2 &&
+    ordinal.signed !== true
+      ? ordinal
+      : null;
+  if (fixedRoot !== null && fixedWordIndex !== null) {
+    instructions.push(
+      ...fixedBaseWordIndex(
+        place,
+        fixedRoot,
+        fixedWordIndex,
+        addressStaticOffset,
+        pointer,
+        state,
+        source,
+      ),
+    );
     if (cache !== null) state.aggregateAddressCache = cache;
     return Object.freeze({ instructions: Object.freeze(instructions), pointer, displacement });
   }
@@ -423,24 +445,9 @@ export function lowerAggregateAddress(
       );
     }
   } else if (!parameterRoot) {
+    if (fixedRoot === null) throw loweringFailure("Aggregate root has no stable address", source);
     for (const addressByte of ["low", "high"] as const) {
-      const operand =
-        root.kind === "storage"
-          ? Object.freeze({
-              kind: "storage" as const,
-              requestId: root.requestId,
-              offset: addressStaticOffset,
-              addressByte,
-            })
-          : root.kind === "label"
-            ? Object.freeze({
-                kind: "label" as const,
-                label: root.label,
-                offset: addressStaticOffset,
-                addressByte,
-              })
-            : null;
-      if (operand === null) throw loweringFailure("Aggregate root has no stable address", source);
+      const operand = fixedAddressOperand(fixedRoot, addressStaticOffset, addressByte);
       instructions.push(
         machineInstruction(state.input.profile.cpu, "lda", "immediate", operand, [], source),
         storeA(pointer, addressByte === "low" ? 0 : 1, state, source),
@@ -488,4 +495,113 @@ export function lowerAggregateAddress(
     pointer,
     displacement,
   });
+}
+
+/**
+ * The low byte of a fixed object's address plus a static offset, when lowering
+ * already knows it. Only a global placed at a fixed address or aligned to a
+ * whole page qualifies; frame homes and unplaced globals are placed later.
+ */
+function knownBaseLowByte(
+  place: SemanticPlace,
+  root: Extract<LoweredValue, { readonly kind: "label" | "storage" }>,
+  offset: number,
+  state: FunctionLoweringState,
+): number | undefined {
+  const selected = selectedStoragePlace(place, state.sourceFacts?.storage);
+  if (
+    root.kind !== "label" ||
+    selected.asset !== undefined ||
+    root.label !== bindingLabel("global", selected.root)
+  )
+    return undefined;
+  const key = bindingIdentityKey(selected.root);
+  const placement = state.input.program.semantic.globals.find(
+    (global) => bindingIdentityKey(global.id) === key,
+  )?.placement;
+  if (placement === undefined || placement === null) return undefined;
+  if (placement.at !== null) return (placement.at + offset) & 0xff;
+  return placement.align >= 0x100 ? offset & 0xff : undefined;
+}
+
+/**
+ * Add an unsigned word index straight to a fixed object's address.
+ *
+ * A placed global, an unplaced global, or a local in a static frame has an
+ * address the assembler knows, so the base enters as two immediate operands
+ * and the index is read once, low byte then high byte, exactly as the copying
+ * form reads it. The carry from the low sum joins the high sum, so the pointer
+ * is the same full 16-bit address, wrapping the same way. When the base's low
+ * byte is known to be zero the low sum cannot carry and is skipped.
+ * @param root The object's label or certified frame home, never a borrowed pointer.
+ * @param index Retained word index in memory, element size one.
+ * @param offset Static offset folded into the address operands.
+ * @param pointer Zero-page pair receiving the effective address.
+ * @returns Instructions that leave the effective address in the pointer.
+ * @example fixedBaseWordIndex(place, label, index, 0, pointer, state, source)
+ */
+function fixedBaseWordIndex(
+  place: SemanticPlace,
+  root: Extract<LoweredValue, { readonly kind: "label" | "storage" }>,
+  index: LoweredValue,
+  offset: number,
+  pointer: LoweredValue,
+  state: FunctionLoweringState,
+  source: SourceSpan,
+): readonly MachineInstruction[] {
+  const cpu = state.input.profile.cpu;
+  const clc = () => machineInstruction(cpu, "clc", "implied", null, [], source);
+  const high = machineInstruction(
+    cpu,
+    "adc",
+    "immediate",
+    fixedAddressOperand(root, offset, "high"),
+    [],
+    source,
+  );
+  if (knownBaseLowByte(place, root, offset, state) === 0)
+    return [
+      loadA(index, 0, state, source),
+      storeA(pointer, 0, state, source),
+      loadA(index, 1, state, source),
+      clc(),
+      high,
+      storeA(pointer, 1, state, source),
+    ];
+  return [
+    loadA(index, 0, state, source),
+    clc(),
+    machineInstruction(
+      cpu,
+      "adc",
+      "immediate",
+      fixedAddressOperand(root, offset, "low"),
+      [],
+      source,
+    ),
+    storeA(pointer, 0, state, source),
+    loadA(index, 1, state, source),
+    high,
+    storeA(pointer, 1, state, source),
+  ];
+}
+
+/**
+ * One byte of a fixed object's address, plus a static offset, as an operand
+ * the assembler resolves. Labels name globals; storage requests name frame
+ * homes that storage closure places before emission.
+ * @param root The object's label or certified frame home, never a borrowed pointer.
+ * @param offset Static offset added before the byte is taken.
+ * @param addressByte Which byte of the 16-bit address the operand selects.
+ * @returns An immediate-ready operand for that address byte.
+ * @example fixedAddressOperand(label, 300, "high") // #>(label + 300)
+ */
+function fixedAddressOperand(
+  root: Extract<LoweredValue, { readonly kind: "label" | "storage" }>,
+  offset: number,
+  addressByte: "low" | "high",
+) {
+  return root.kind === "label"
+    ? Object.freeze({ kind: "label" as const, label: root.label, offset, addressByte })
+    : Object.freeze({ kind: "storage" as const, requestId: root.requestId, offset, addressByte });
 }

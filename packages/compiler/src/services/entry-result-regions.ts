@@ -3,7 +3,10 @@ import type { ResultStoreRegion } from "../machine/result-store-proofs.js";
 import { storeFormationMatches } from "./entry-store-formation.js";
 import { placedEdges } from "./entry-cycle-edges.js";
 
-/** Empty layout bridges affect clocks, but not the initialization or byte/page recipe. */
+/**
+ * Empty layout bridges affect clocks, not address formation. A closed empty
+ * transfer cycle has one canonical identity even though it has no finite exit.
+ */
 function endpoint(
   start: string,
   blocks: ReadonlyMap<string, MachineBlock>,
@@ -22,7 +25,14 @@ function endpoint(
     if (edges?.length !== 1) return undefined;
     label = edges[0]!.target;
   }
-  return undefined;
+  if (!charge(seen.size)) return undefined;
+  let inCycle = false;
+  let canonical = label;
+  for (const member of seen) {
+    inCycle ||= member === label;
+    if (inCycle && member < canonical) canonical = member;
+  }
+  return canonical;
 }
 
 /** Compare logical control destinations after ordinary branch relaxation and empty-label folding. */
@@ -44,12 +54,18 @@ function sameExit(
     return (
       (right.kind === "fallthrough" || right.kind === "jump") && same(left.target, right.target)
     );
-  if (left.kind !== "branch" || (right.kind !== "branch" && right.kind !== "long-branch"))
+  if (
+    (left.kind !== "branch" && left.kind !== "long-branch") ||
+    (right.kind !== "branch" && right.kind !== "long-branch")
+  )
     return false;
+  // Either capture may already contain an inverse-branch-over-JMP. Compare
+  // destinations selected by the opcode, not the spelling of the long form.
+  const leftTarget = left.kind === "branch" ? left.target : left.fallthrough;
+  const leftNext = left.kind === "branch" ? left.fallthrough : left.jump.target;
   const target = right.kind === "branch" ? right.target : right.fallthrough;
   const next = right.kind === "branch" ? right.fallthrough : right.jump.target;
-  if (left.opcode === right.opcode)
-    return same(left.target, target) && same(left.fallthrough, next);
+  if (left.opcode === right.opcode) return same(leftTarget, target) && same(leftNext, next);
   const inverse = new Map([
     ["beq", "bne"],
     ["bne", "beq"],
@@ -61,9 +77,7 @@ function sameExit(
     ["bvs", "bvc"],
   ]);
   return (
-    inverse.get(left.opcode) === right.opcode &&
-    same(left.target, next) &&
-    same(left.fallthrough, target)
+    inverse.get(left.opcode) === right.opcode && same(leftTarget, next) && same(leftNext, target)
   );
 }
 

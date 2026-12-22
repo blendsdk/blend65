@@ -173,22 +173,21 @@ export function bindStoreRegion(
       if (!selected) return false;
       mapped.set(step, selected);
     }
-    regions.set(
-      bound,
-      Object.freeze({
-        blocks: Object.freeze(
-          region.blocks.map((block) =>
-            Object.freeze({
-              ...block,
-              instructions: Object.freeze(block.instructions.map((step) => mapped.get(step)!)),
-            }),
-          ),
+    const selected = Object.freeze({
+      blocks: Object.freeze(
+        region.blocks.map((block) =>
+          Object.freeze({
+            ...block,
+            instructions: Object.freeze(block.instructions.map((step) => mapped.get(step)!)),
+          }),
         ),
-        continuation: region.continuation,
-        restoration: Object.freeze(region.restoration.map((step) => mapped.get(step)!)),
-        updates: Object.freeze(region.updates.map((step) => mapped.get(step)!)),
-      }),
-    );
+      ),
+      continuation: region.continuation,
+      restoration: Object.freeze(region.restoration.map((step) => mapped.get(step)!)),
+      updates: Object.freeze(region.updates.map((step) => mapped.get(step)!)),
+    });
+    regions.set(bound, selected);
+    if (cachedRegions.has(region)) cachedRegions.add(selected);
     boundHomes.set(bound, Object.freeze([...homes.values()]));
   }
   return true;
@@ -323,17 +322,17 @@ export function labelResultRegion(
 }
 
 /**
- * Retain existing cached-address decisions whose initializer may be in an earlier block.
- * The lowering already proved its cache entries and joins. Capture that complete
- * emitted body rather than inventing another pointer or reaching-definition analysis.
+ * Retain cached typed addresses and source-bounded raw stores. Their initializer or
+ * guard may be in an earlier block. Capture the complete emitted body rather than
+ * inventing another pointer or reaching-definition analysis.
  */
 export function labelCachedStoreRegions(fn: MachineFunction): MachineFunction {
   const cached = (instruction: MachineInstruction) => {
     const label = instruction.storeLabel;
     return (
       instruction.opcode === "sta" &&
-      instruction.mode === "indirect-indexed-y" &&
-      label?.access?.operation.kind === "store" &&
+      ((instruction.mode === "indirect-indexed-y" && label?.access?.operation.kind === "store") ||
+        label?.access?.operation.kind === "memory-write") &&
       label.range !== undefined &&
       label.formation === undefined &&
       label.result === undefined
@@ -468,7 +467,8 @@ export function refreshCachedStoreRegions(
         !regionRanges.has(label.range) ||
         label.result !== undefined ||
         instruction.opcode !== "sta" ||
-        instruction.mode !== "indirect-indexed-y" ||
+        (instruction.mode !== "indirect-indexed-y" &&
+          label.access?.operation.kind !== "memory-write") ||
         placements.get(label)?.has(block.label) !== true ||
         !regionIsBody(region, before) ||
         regionIsBody(region, after)
@@ -485,6 +485,81 @@ export function refreshCachedStoreRegions(
       instruction.storeLabel !== undefined &&
       authentic.get(instruction.storeLabel)?.has(block) === true,
   );
+}
+
+/**
+ * Replay a placement-owned transformation on authentic whole-body store regions.
+ * The expected body is transformed independently, never replaced with the actual
+ * output being checked. Copied labels or formations cannot acquire authority.
+ * Each output receives its own recipe, so earlier candidates keep their captures.
+ *
+ * This is for the same existing placement/folding operation that produced `after`.
+ * Final consumers still compare all instructions and control edges with that
+ * independently transformed expectation.
+ *
+ * This moves trust: the replay trusts the placement and folding operations to
+ * keep the source store, the address it writes and every other observable write.
+ * Applying the same operation to the private capture is not an independent
+ * proof of that operation's soundness, just as a cleanup refresh trusts the
+ * cleanup chain before comparing final code with its refreshed capture.
+ * @param before Input body whose original label occurrences may retain authority.
+ * @param after Actual output of the placement transformation.
+ * @param transform The producer's same operation, applied to each private capture.
+ * @returns Output body with authenticated regions carried through that operation.
+ * @example transformCachedStoreRegions(input, placed, placeFunction)
+ */
+export function transformCachedStoreRegions(
+  before: MachineFunction,
+  after: MachineFunction,
+  transform: (fn: MachineFunction) => MachineFunction | null,
+): MachineFunction {
+  if (before.id !== after.id) return after;
+  const placements = labelPlacements(before);
+  const transformed = new Map<ResultStoreRegion, ResultStoreRegion | null>();
+  return Object.freeze({
+    ...after,
+    blocks: Object.freeze(
+      after.blocks.map((block) =>
+        Object.freeze({
+          ...block,
+          instructions: Object.freeze(
+            block.instructions.map((instruction) => {
+              const label = instruction.storeLabel;
+              const formation = label?.formation;
+              const region = formation === undefined ? undefined : regions.get(formation);
+              const homes = formation === undefined ? undefined : boundHomes.get(formation);
+              if (
+                !label ||
+                !formation ||
+                !region ||
+                !homes ||
+                !cachedRegions.has(region) ||
+                region.continuation !== before.id ||
+                placements.get(label)?.has(block.label) !== true
+              )
+                return instruction;
+              let selected = transformed.get(region);
+              if (selected === undefined) {
+                const output = transform(Object.freeze({ ...before, blocks: region.blocks }));
+                selected =
+                  output === null ? null : Object.freeze({ ...region, blocks: output.blocks });
+                transformed.set(region, selected);
+                if (selected !== null) cachedRegions.add(selected);
+              }
+              if (selected === null) return instruction;
+              const recipe = Object.freeze([plainInstruction(instruction)]);
+              regions.set(recipe, selected);
+              boundHomes.set(recipe, homes);
+              return Object.freeze({
+                ...instruction,
+                storeLabel: Object.freeze({ ...label, formation: recipe }),
+              });
+            }),
+          ),
+        }),
+      ),
+    ),
+  });
 }
 
 /** Every block label holding each store label object, keyed by label identity. */

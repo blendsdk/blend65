@@ -5,6 +5,7 @@ import { NMOS_6510 } from "../target/nmos6510.js";
 import { closedExecutionContext } from "./entry-execution-context.js";
 import { deriveEntryPathCycles } from "./entry-path-cycles.js";
 import type { MachineBlock } from "../machine/machine-types.js";
+import { measureCooperativeCycles } from "../../test-support/cooperative-cycle-fixture.js";
 
 const source = effectFixture("module Game; function main():void {}", "none", false).checked.program;
 const immediate = (opcode: string, value: number) =>
@@ -95,7 +96,7 @@ function fixture(address: number) {
 it.each([0x0100, 0x01ff, 0x1006, 0x0314, 0x0315, 0x0318, 0x0319, 0xfffa, 0xffff, 0, 1])(
   "should retain a write through a pointer proved to target %i",
   (address) => {
-    expect(deriveEntryPathCycles(fixture(address))).toEqual({ kind: "unknown" });
+    expect(measureCooperativeCycles(fixture(address))).toEqual({ kind: "unknown" });
   },
 );
 
@@ -103,7 +104,7 @@ it("should retain a priced control for a pinned ordinary-RAM pointer", () => {
   const program = fixture(0xc200);
   expect(closedExecutionContext(program)?.codeStable).toBe(true);
   expect(closedExecutionContext(program)?.stackSafe).toBe(true);
-  expect(deriveEntryPathCycles(program)).toEqual({ kind: "exact", value: 30 });
+  expect(measureCooperativeCycles(program)).toEqual({ kind: "exact", value: 30 });
 });
 
 it.each([0x0100, 0x1000, 0xc200])(
@@ -114,14 +115,18 @@ it.each([0x0100, 0x1000, 0xc200])(
       ...original,
       startup: {
         ...original.startup,
-        blocks: original.startup.blocks.map((block) => ({
-          ...block,
-          origin: block.label === "done" ? block.origin - 4 : block.origin,
-          instructions: block.label === "entry" ? block.instructions.slice(2) : block.instructions,
-        })),
+        blocks: original.startup.blocks.map((block) => {
+          if (block.origin === undefined) throw new Error("Missing physical fixture origin");
+          return {
+            ...block,
+            origin: block.label === "done" ? block.origin - 4 : block.origin,
+            instructions:
+              block.label === "entry" ? block.instructions.slice(2) : block.instructions,
+          };
+        }),
       },
     };
-    expect(deriveEntryPathCycles(program)).toEqual(
+    expect(measureCooperativeCycles(program)).toEqual(
       address === 0xc200 ? { kind: "exact", value: 25 } : { kind: "unknown" },
     );
   },

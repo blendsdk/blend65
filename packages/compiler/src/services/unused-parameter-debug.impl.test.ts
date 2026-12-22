@@ -53,7 +53,7 @@ function entryAddress(labels: string, label: unknown): number {
 function entryFixture() {
   const parameter = sourceParameter(2, BYTE);
   const body = semanticFunction(1, "first", [parameter], VOID, [
-    semanticBlock("entry", [], { kind: "return", value: null, span: sourceSpan(3) }),
+    semanticBlock("entry", [], { kind: "return", value: null }),
   ]);
   const request = inventoryStorage(wholeProgramFor([body])).requests.find(
     ({ storageClass }) => storageClass === "parameter",
@@ -157,7 +157,18 @@ describe("unused parameter entry locations", () => {
         );
         if (decoded.kind !== "complete") throw new Error("Expected valid debug evidence");
         const debug = decoded.value;
-        if (optimization === "balanced") {
+        const costs = record(
+          JSON.parse(await readFile(join(built.generation.directory, ".costs.json"), "utf8")),
+        );
+        const decisions = costs.decisions;
+        const speedUsesDirect =
+          optimization === "speed" &&
+          Array.isArray(decisions) &&
+          decisions.some((decision) => {
+            const id = record(decision).selectedCandidateId;
+            return typeof id === "string" && id.endsWith(":none");
+          });
+        if (optimization === "balanced" || speedUsesDirect) {
           const direct = await buildProject({ project, optimization: "none" });
           if (direct.kind !== "success") throw new Error("Expected complete direct evidence");
           const directDebug = validateDebugEvidence(
@@ -165,7 +176,7 @@ describe("unused parameter entry locations", () => {
           );
           if (directDebug.kind !== "complete") throw new Error("Expected valid direct evidence");
           expect(debug).toMatchObject({
-            optimization: "balanced",
+            optimization,
             primaryArtifact: directDebug.value.primaryArtifact,
             functions: directDebug.value.functions,
             symbols: directDebug.value.symbols,
@@ -201,9 +212,8 @@ describe("unused parameter entry locations", () => {
             expect(debug.ranges[integer(rangeIndex)]).toMatchObject({ contextIndex });
           }
           const span = record(record(symbol.origin).span);
-          // Only return shaping erases the declaration point and needs the entry
-          // fallback. Size publishes the smaller unoptimized build here (104 bytes
-          // against 111), which keeps the declaration point.
+          // A mode can choose direct or return-shaped code. Only the latter
+          // erases the declaration point and needs the entry fallback.
           if (optimization === "speed" && span.startByte === SOURCE.indexOf("unused:byte")) {
             expect(ranges).toHaveLength(1);
             const variants = debug.functions[functionIndex]!.entryVariants;
@@ -211,9 +221,42 @@ describe("unused parameter entry locations", () => {
             const variant = record(
               variants[integer(debug.contexts[contextIndex]!.entryVariantIndex)],
             );
-            expect(record(debug.ranges[integer(ranges[0])]!.machine).start).toBe(
-              entryAddress(labels, variant.label),
-            );
+            const entry = entryAddress(labels, variant.label);
+            const range = record(debug.ranges[integer(ranges[0])]!.machine);
+            if (speedUsesDirect) {
+              const prg = await readFile(
+                join(built.generation.directory, built.generation.primaryArtifact),
+              );
+              const offset = entry - prg.readUInt16LE(0) + 2;
+              // Direct code loads the used parameter, then returns. The retained
+              // declaration point is the RTS, not a fabricated entry instruction.
+              expect(prg[offset]).toBe(0xad);
+              expect(prg[offset + 3]).toBe(0x60);
+              expect(range).toMatchObject({ start: entry + 3, end: entry + 4 });
+              const availability = record(locations[0]!.availability);
+              if (!Array.isArray(availability.pieces))
+                throw new TypeError("Expected the actual parameter home");
+              const home = integer(record(record(availability.pieces[0]).machine).start);
+              expect(prg.readUInt16LE(offset + 1)).not.toBe(home);
+              // The caller stores 9 into this home immediately before the JSR.
+              // LDA and RTS cannot change it before the reported range.
+              expect(
+                prg.indexOf(
+                  Buffer.from([
+                    0xa9,
+                    9,
+                    0x8d,
+                    home & 255,
+                    home >>> 8,
+                    0x20,
+                    entry & 255,
+                    entry >>> 8,
+                  ]),
+                ),
+              ).toBeGreaterThanOrEqual(2);
+            } else {
+              expect(range.start).toBe(entry);
+            }
           }
           expect(locations[0]!.availability).toMatchObject({
             kind: "available",
@@ -259,7 +302,7 @@ describe("unused parameter entry locations", () => {
               place: { root: parameter.id, path: [] },
             },
           ],
-          { kind: "return", value: null, span: sourceSpan(5) },
+          { kind: "return", value: null },
         ),
       ],
     };

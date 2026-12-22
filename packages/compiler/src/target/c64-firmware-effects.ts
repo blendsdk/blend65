@@ -147,7 +147,14 @@ const CIA2_INTERRUPT_CONTROL = Object.freeze({ start: 0xdd0d, end: 0xdd0d });
  * A program image or store can create that signature even without a cartridge.
  * CBM-C64-KERNAL-03, init::A0INT/TBLA0R; rs232nmi::NNMI18.
  */
-const AUTOSTART_SIGNATURE = Object.freeze({ start: 0x8004, end: 0x8008 });
+export const C64_AUTOSTART_SIGNATURE = Object.freeze({
+  /** First RAM byte compared by A0INT. */
+  start: 0x8004,
+  /** Last RAM byte compared by A0INT, inclusive. */
+  end: 0x8008,
+  /** Exact five-byte cartridge marker; a single differing byte excludes this dispatch. */
+  bytes: Object.freeze([0xc3, 0xc2, 0xcd, 0x38, 0x30]),
+});
 /** SETLFS directly assigns LA/SA/FA. CBM-C64-KERNAL-03, init::SETLFS; declare.
  */
 const FILE_SELECTION = Object.freeze({ start: 0x00b8, end: 0x00ba });
@@ -215,7 +222,7 @@ export const C64_FIRMWARE_EFFECTS: readonly C64FirmwareEffect[] = Object.freeze(
     routingState: Object.freeze([
       RS232_ENABLE,
       CIA2_INTERRUPT_CONTROL,
-      AUTOSTART_SIGNATURE,
+      C64_AUTOSTART_SIGNATURE,
       KERNAL_VECTORS,
     ]),
     unrestricted: false,

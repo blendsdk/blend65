@@ -58,11 +58,17 @@ export interface LoopControlCycles {
 
 /** Consume finite work even for malformed internal cycles. */
 function tick(budget: LoopEvaluationBudget): boolean {
-  return spend(budget, 1);
+  return spendLoopEvaluationWork(budget, 1);
 }
 
-/** Reserve structural scans as well as executed instructions in the same budget. */
-function spend(budget: LoopEvaluationBudget, amount: number): boolean {
+/**
+ * Reserve structural scans and instruction evaluations in the same finite allowance.
+ * A failed reservation records only the cap plus a refusal marker, not admitted work.
+ * @param budget Actual analysis allowance, shared by context and loop proofs.
+ * @param amount Nonnegative proof work about to be consumed.
+ * @returns Whether all requested work was prepaid.
+ */
+export function spendLoopEvaluationWork(budget: LoopEvaluationBudget, amount: number): boolean {
   if (amount > budget.remaining) {
     budget.used += Math.max(0, budget.remaining) + 1;
     budget.remaining = -1;
@@ -213,7 +219,11 @@ function loopCode(
   const code: { start: number; length: number }[] = [];
   for (const label of new Set(labels)) {
     const block = blocks.get(label);
-    if (!block || block.origin === undefined || !spend(budget, 1 + block.instructions.length))
+    if (
+      !block ||
+      block.origin === undefined ||
+      !spendLoopEvaluationWork(budget, 1 + block.instructions.length)
+    )
       return null;
     const length =
       block.instructions.reduce((n, i) => n + i.cost.bytes, 0) +
@@ -279,7 +289,7 @@ export function evaluateLoopRecurrence(
     initial + region.trips * step > (width === 1 ? 255 : 65535) ||
     initial + region.trips * step < 0 ||
     region.trips !== Math.max(0, Math.ceil((fact.bound - initial) / step)) ||
-    !spend(budget, seed.instructions.length)
+    !spendLoopEvaluationWork(budget, seed.instructions.length)
   )
     return null;
   const seeded = preheaderState(seed.instructions, mapping, (i, byte) =>
@@ -361,7 +371,7 @@ export function evaluateLoopControl(
   if (!binary || fact.initial.kind !== "constant") return null;
   const context = closedLoopExecutionContext(
     program,
-    (amount) => spend(budget, amount),
+    (amount) => spendLoopEvaluationWork(budget, amount),
     fact.program,
     budget,
   );
@@ -416,7 +426,7 @@ export function evaluateLoopControl(
     region.trips !== Math.max(0, Math.ceil((fact.bound - initial) / step))
   )
     return null;
-  if (!spend(budget, seed.instructions.length)) return null;
+  if (!spendLoopEvaluationWork(budget, seed.instructions.length)) return null;
   const seeded = preheaderState(seed.instructions, mapping, (i, byte) =>
     cycleWritePreservesByte(program, i, byte),
   );
@@ -435,7 +445,7 @@ export function evaluateLoopControl(
   for (const low of addresses) {
     // This cheap seed filter selects the candidate home before scanning its body.
     // The shared recurrence evaluator then validates that home independently.
-    if (!spend(budget, bodyWork)) return null;
+    if (!spendLoopEvaluationWork(budget, bodyWork)) return null;
     if (
       !loopRamVisible(low, mapping) ||
       !loopRamVisible(low + width - 1, mapping) ||

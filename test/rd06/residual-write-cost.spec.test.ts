@@ -43,18 +43,14 @@ describe("proved ordinal raw-write selection", () => {
   );
 
   it.each(["byte(index)", "$55"] as const)(
-    "should keep the canonical indirect store for a bounded write of %s in balanced mode",
+    "should replace the canonical indirect store for a bounded write of %s in balanced mode",
     async (value) => {
       await withBoundedWriteAssembly(value, "none", async (canonical) => {
         const stores = routineBody(canonical, "main").filter((line) => /sta \(/iu.test(line));
         expect(stores).toHaveLength(1);
         await withBoundedWriteAssembly(value, "balanced", (assembly) => {
-          expect(assembly).not.toMatch(/sta(?:\+\d+)? \$0c00,x\b/iu);
-          const body = routineBody(assembly, "main");
-          expect(
-            body.filter((line) => /sta \(/iu.test(line)),
-            body.join("\n"),
-          ).toEqual(stores);
+          expect(assembly).toMatch(/sta(?:\+\d+)? \$0c00,x\b/iu);
+          expect(assembly).not.toMatch(/sta \(/iu);
         });
       });
     },

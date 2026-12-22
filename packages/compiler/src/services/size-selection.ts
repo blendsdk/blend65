@@ -4,6 +4,10 @@ import { comparisonTailEdgesMatch } from "./size-observer-comparison-return.js";
 import { privateFrameContinuationProgram } from "./size-private-frame-win.js";
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import { C64_STARTUP_STATE_ID, type C64StartupPolicy } from "../layout/startup.js";
+import {
+  C64_STARTUP_BPL_MAX_BYTES,
+  C64_STARTUP_MAX_BORROWED_BYTES,
+} from "../layout/startup-borrow-window.js";
 import { deriveC64ActiveScreen } from "../machine/active-screen.js";
 import { bindMachineProgram } from "../machine/bind.js";
 import type { BorrowedFillOrder } from "../machine/borrowed-fill-loop.js";
@@ -1529,11 +1533,11 @@ export function hasReturningStartupLoops(
   const restore = edge("startup.restore.borrow");
   return (
     capture?.kind === "branch" &&
-    capture.opcode === "bpl" &&
+    (capture.opcode === "bpl" || capture.opcode === "bne") &&
     capture.target === "startup.capture" &&
     capture.fallthrough === "startup.entry.main" &&
     restore?.kind === "branch" &&
-    restore.opcode === "bpl" &&
+    restore.opcode === capture.opcode &&
     restore.target === "startup.restore.borrow" &&
     restore.fallthrough === "startup.restore.tail" &&
     edge("startup.restore.tail")?.kind === "return"
@@ -1604,10 +1608,14 @@ export function sameWrappingClearStartup(
   };
   // The actual loop count excludes duplicate homes and the free $02 byte.
   const captureX = startingX("startup.entry");
+  const captureBranch = left.startup.blocks.find(
+    (block) => block.label === "startup.capture",
+  )?.terminator;
+  const minimumX = captureBranch?.kind === "branch" && captureBranch.opcode === "bne" ? 1 : 0;
   if (
     captureX === undefined ||
-    captureX < 0 ||
-    captureX > 0x7f ||
+    captureX < minimumX ||
+    captureX > (minimumX === 0 ? C64_STARTUP_BPL_MAX_BYTES - 1 : C64_STARTUP_MAX_BORROWED_BYTES) ||
     startingX("startup.restore") !== captureX
   )
     return false;
@@ -1644,7 +1652,7 @@ export function sameWrappingClearStartup(
       if (mode === "absolute-x" && opcode === "lda") {
         const leftLow = (leftState.start + offset) & 0xff;
         const rightLow = (rightState.start + offset) & 0xff;
-        for (let x = 0; x <= max; x += 1)
+        for (let x = minimumX; x <= max; x += 1)
           if (leftLow + x > 0xff !== rightLow + x > 0xff) return false;
       }
     }

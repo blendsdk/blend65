@@ -41,7 +41,7 @@ export interface LoadUnitRecord {
   readonly logicalSha256: string;
   /** Source initializer provenance. */
   readonly provenance: LoadUnitProvenance;
-  /** RD-06 handler constraints that constrain every destination. */
+  /** Interrupt-handler constraints that apply to every destination. */
   readonly destinationConstraints: readonly string[];
   /** Reachable canonical aliases. */
   readonly aliases: readonly string[];

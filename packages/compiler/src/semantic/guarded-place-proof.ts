@@ -292,6 +292,24 @@ export function guardedOrdinalBounds(
               const bound = boundOf(selection.value, facts);
               if (bound !== undefined) ordinals.set(selection.value, bound);
             }
+        // Cost metadata can retain the same use-site facts for a raw address.
+        // Ordinary instruction selection keeps its previous query. The eventual
+        // writer still needs its authenticated complete emitted region.
+        if (
+          recurrences !== undefined &&
+          permittedGuards !== undefined &&
+          (operation.kind === "memory-read" || operation.kind === "memory-write")
+        ) {
+          const address = definitions.get(operation.address);
+          const values =
+            address?.kind === "binary" && address.operator === "+"
+              ? [operation.address, address.left, address.right]
+              : [operation.address];
+          for (const value of values) {
+            const bound = boundOf(value, facts);
+            if (bound !== undefined) ordinals.set(value, bound);
+          }
+        }
         if (ordinals.size > 0) accesses.set(operation, ordinals);
       }
       if (mayAliasLocals(operation, (value) => boundOf(value, facts))) {

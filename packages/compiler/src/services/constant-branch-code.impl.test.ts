@@ -7,6 +7,7 @@ import type {
   MachineTerminator,
 } from "../machine/machine-types.js";
 import { NMOS_6510 } from "../target/nmos6510.js";
+import { measureCooperativeCycles } from "../../test-support/cooperative-cycle-fixture.js";
 import { deriveEntryPathCycles } from "./entry-path-cycles.js";
 
 const cycleSource = effectFixture(
@@ -20,6 +21,7 @@ const rawWrite = cycleSource.semantic.functions
   .flatMap((fn) => fn.blocks.flatMap((block) => block.operations))
   .find((op) => op.kind === "memory-write");
 if (!rawWrite) throw new Error("Missing actual raw-write source association");
+const rawWriteSpan = rawWrite.span;
 const instruction = (opcode: string, value: number, mode = "absolute") =>
   machineInstruction(NMOS_6510, opcode, mode, {
     kind: mode === "immediate" ? "immediate" : "absolute",
@@ -70,7 +72,7 @@ function fixture(
     instruction("lda", 1, "immediate"),
     {
       ...instruction(opcode, address, mode),
-      ...(mode === "indirect-indexed-y" ? { source: rawWrite.span } : {}),
+      ...(mode === "indirect-indexed-y" ? { source: rawWriteSpan } : {}),
     },
     instruction("lda", 0, "immediate"),
   ];
@@ -125,26 +127,26 @@ describe("constant-branch encoded-byte stability", () => {
   it.each([0x1005, 0x1006, 0x1007, 0x1008])(
     "should not prune a branch when a local store can patch code byte %i",
     (address) => {
-      expect(deriveEntryPathCycles(fixture(address))).toEqual({ kind: "unknown" });
+      expect(measureCooperativeCycles(fixture(address))).toEqual({ kind: "unknown" });
     },
   );
 
   it("should retain the 16-clock result for a disjoint store", () => {
-    expect(deriveEntryPathCycles(fixture(0xc200))).toEqual({ kind: "exact", value: 16 });
+    expect(measureCooperativeCycles(fixture(0xc200))).toEqual({ kind: "exact", value: 16 });
   });
 
   it("should treat a possible indexed code write as unproved stability", () => {
-    expect(deriveEntryPathCycles(fixture(0x0ff0, "sta", "absolute-x"))).toEqual({
+    expect(measureCooperativeCycles(fixture(0x0ff0, "sta", "absolute-x"))).toEqual({
       kind: "unknown",
     });
-    expect(deriveEntryPathCycles(fixture(0xc200, "sta", "absolute-x"))).toEqual({
+    expect(measureCooperativeCycles(fixture(0xc200, "sta", "absolute-x"))).toEqual({
       kind: "exact",
       value: 17,
     });
   });
 
   it("should price an unbounded store without treating its pointer home as the destination", () => {
-    const cycles = deriveEntryPathCycles(fixture(2, "sta", "indirect-indexed-y", false, true));
+    const cycles = measureCooperativeCycles(fixture(2, "sta", "indirect-indexed-y", false, true));
     // LDA #7; STA $00; LDA #6; STA $01 costs ten clocks. The original
     // body still costs eighteen; the entry meter must charge both portions.
     expect(cycles).toEqual({ kind: "exact", value: 28 });
@@ -162,21 +164,21 @@ describe("constant-branch encoded-byte stability", () => {
   });
 
   it("should protect code bytes against read-modify-write instructions", () => {
-    expect(deriveEntryPathCycles(fixture(0x1006, "inc"))).toEqual({ kind: "unknown" });
-    expect(deriveEntryPathCycles(fixture(0xc200, "inc"))).toEqual({ kind: "exact", value: 18 });
+    expect(measureCooperativeCycles(fixture(0x1006, "inc"))).toEqual({ kind: "unknown" });
+    expect(measureCooperativeCycles(fixture(0xc200, "inc"))).toEqual({ kind: "exact", value: 18 });
   });
 
   it.each([0x1009, 0x100a, 0x100b])(
     "should protect every JMP byte in a relaxed conditional transfer at %i",
     (address) => {
-      expect(deriveEntryPathCycles(fixture(address, "sta", "absolute", true))).toEqual({
+      expect(measureCooperativeCycles(fixture(address, "sta", "absolute", true))).toEqual({
         kind: "unknown",
       });
     },
   );
 
   it("should retain the physical relaxed-edge cost for a disjoint write", () => {
-    expect(deriveEntryPathCycles(fixture(0xc200, "sta", "absolute", true))).toEqual({
+    expect(measureCooperativeCycles(fixture(0xc200, "sta", "absolute", true))).toEqual({
       kind: "exact",
       value: 19,
     });
@@ -221,7 +223,7 @@ describe("constant-branch encoded-byte stability", () => {
       },
       functions: [writer],
     };
-    expect(deriveEntryPathCycles(changed)).toEqual(
+    expect(measureCooperativeCycles(changed)).toEqual(
       overlap ? { kind: "unknown" } : { kind: "exact", value: 30 },
     );
   });
@@ -265,6 +267,6 @@ describe("constant-branch encoded-byte stability", () => {
       },
       functions: [writer],
     };
-    expect(deriveEntryPathCycles(changed)).toEqual({ kind: "unknown" });
+    expect(measureCooperativeCycles(changed)).toEqual({ kind: "unknown" });
   });
 });

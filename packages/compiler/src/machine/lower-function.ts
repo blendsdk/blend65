@@ -75,6 +75,7 @@ import { selectRetainedByteCapture } from "./lower-retained-byte.js";
 import { selectSwitchDispatch } from "./switch-dispatch.js";
 import { lowerCheckedDivision } from "./lower-checked-division.js";
 import { lowerBoundsGuards, ordinalBoundsForFunction } from "./lower-bounds.js";
+import { labelRawStoreRange } from "./typed-store-range.js";
 import { boundsStopLabels, lowerSafetyStop } from "./safety-stop.js";
 import { lowerHeldRawRowBlock, lowerOrderedScreenFillBlock } from "./lower-ordered-screen-fill.js";
 import { lowerPointerScreenFillBlock } from "./lower-pointer-screen-fill.js";
@@ -778,20 +779,28 @@ export function lowerFunction(
       if (currentBounds === undefined) delete state.ordinalBounds;
       else state.ordinalBounds = currentBounds;
       if (
+        operation.kind === "memory-write" ||
         (operation.kind === "store" &&
           operation.place.path.some((part) => part.kind === "index")) ||
         ((operation.kind === "call" || operation.kind === "indirect-call") &&
           operation.aggregateDestination?.kind === "place" &&
           operation.aggregateDestination.place.path.some((part) => part.kind === "index"))
       ) {
-        const indexBounds = storeIndexBounds.get(operation);
+        const indexBounds =
+          operation.kind === "memory-write" ? undefined : storeIndexBounds.get(operation);
         if (indexBounds === undefined) delete state.storeIndexBounds;
         else state.storeIndexBounds = indexBounds;
         const sourceBlockId = state.currentSemanticBlockId;
-        state.storeRangePremises = storeRangePremises.filter(
-          (fact) => sourceBlockId !== undefined && fact.members.has(sourceBlockId),
-        );
-        const headers = state.storeRangePremises.map((fact) => fact.header.id);
+        state.storeRangePremises =
+          operation.kind === "memory-write"
+            ? []
+            : storeRangePremises.filter(
+                (fact) => sourceBlockId !== undefined && fact.members.has(sourceBlockId),
+              );
+        const headers =
+          operation.kind === "memory-write"
+            ? blocks.filter((block) => block.terminator.kind === "branch").map((block) => block.id)
+            : state.storeRangePremises.map((fact) => fact.header.id);
         const key = JSON.stringify(headers);
         let query = storeRangeQueries.get(key);
         if (query === undefined) {
@@ -1213,7 +1222,11 @@ export function lowerFunction(
           }
         }
         for (let index = emittedStart; index < currentInstructions.length; index += 1) {
-          const instruction = currentInstructions[index]!;
+          const instruction: MachineInstruction =
+            operation.kind === "memory-write"
+              ? labelRawStoreRange(currentInstructions[index]!, operation, state)
+              : currentInstructions[index]!;
+          currentInstructions[index] = instruction;
           if (instruction.storeLabel?.access?.operation === operation)
             currentInstructions[index] = composedTypedStore(
               instruction,

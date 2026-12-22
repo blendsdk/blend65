@@ -1,10 +1,16 @@
 import { semanticTypeSize } from "../frontend/semantic-type-relations.js";
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import type { SemanticType, StructFieldType } from "../frontend/semantic-types.js";
-import type { SemanticOperation, SemanticPlace } from "../semantic/operations.js";
+import type {
+  MemoryWriteOperation,
+  SemanticOperation,
+  SemanticPlace,
+} from "../semantic/operations.js";
 import {
   literalResolver,
   ordinalBoundResolver,
+  rawAccessFootprint,
+  rawAddressBoundResolver,
   valueDefinitions,
 } from "../semantic/aggregate-place-proof.js";
 import type { FunctionLoweringState } from "./lower-state.js";
@@ -28,11 +34,93 @@ export function validTypedStoreDestination(
   return destinations.get(program)?.get(place)?.has(byte) === true;
 }
 
-/** Only this producer can create a proved envelope for a particular logical byte. */
+/** Only this producer can create an envelope for one original destination and logical byte. */
 const ranges = new WeakMap<
   NonNullable<MachineStoreLabel["range"]>,
-  { readonly place: SemanticPlace; readonly byte: number; readonly zeroFloor: number }
+  {
+    readonly place: SemanticPlace | MemoryWriteOperation;
+    readonly byte: number;
+    readonly zeroFloor: number;
+  }
 >();
+
+/**
+ * Retain a raw write's existing use-site address bounds without changing its code.
+ * The complete body is captured by the same region producer as cached typed stores,
+ * so a final consumer must authenticate both the guard and the actual writer.
+ * Wrapped intervals keep their mathematical end until the consumer splits them.
+ * @param instruction Actual volatile byte writer emitted for this operation.
+ * @param operation Original raw write, including its complete width.
+ * @param state The same use-site bounds and source identities used by typed stores.
+ * @returns The same instruction, optionally carrying an authentic bounded destination.
+ */
+export function labelRawStoreRange(
+  instruction: MachineInstruction,
+  operation: MemoryWriteOperation,
+  state: FunctionLoweringState,
+): MachineInstruction {
+  if (!["indirect-indexed-y", "absolute-x", "absolute-y"].includes(instruction.mode))
+    return instruction;
+  const byte = instruction.memory.find(
+    (effect) => effect.kind === "write" && effect.volatile,
+  )?.order;
+  if (byte === undefined || instruction.opcode !== "sta" || instruction.source !== operation.span)
+    return instruction;
+  const owner =
+    state.input.program.semantic.functions.find((fn) => fn.id === state.owner) ??
+    state.input.program.semantic.globals.find((global) => global.id === state.owner);
+  if (!owner) return instruction;
+  const definitions = valueDefinitions(owner.blocks);
+  const literal = literalResolver(definitions);
+  const ordinary = rawAddressBoundResolver(definitions, literal);
+  const footprint = rawAccessFootprint(
+    operation,
+    definitions,
+    literal,
+    (value) => state.storeRangeBounds?.get(value) ?? ordinary(value),
+  );
+  if (!footprint?.length) return instruction;
+  const first = footprint[0]!;
+  const last = footprint.at(-1)!;
+  const range = Object.freeze({
+    start: first.start,
+    end: last.end + (footprint.length > 1 ? 65536 : 0),
+    program: state.input.program,
+    premises: Object.freeze([]),
+  });
+  ranges.set(range, { place: operation, byte, zeroFloor: first.start });
+  return Object.freeze({
+    ...instruction,
+    storeLabel: Object.freeze({
+      kind: "store" as const,
+      span: operation.span,
+      place: null,
+      byte,
+      access: Object.freeze({
+        kind: "raw" as const,
+        operation,
+        recipe:
+          instruction.mode === "indirect-indexed-y"
+            ? ("raw-indirect" as const)
+            : ("raw-indexed" as const),
+        position: 0,
+        length: 1,
+        byte,
+      }),
+      range,
+    }),
+  });
+}
+
+/** Authenticate the original raw operation and byte; copied range packets have no authority. */
+export function validRawStoreRange(
+  range: NonNullable<MachineStoreLabel["range"]>,
+  operation: MemoryWriteOperation,
+  byte: number,
+): boolean {
+  const origin = ranges.get(range);
+  return origin?.place === operation && origin.byte === byte;
+}
 
 /**
  * Recover the original maximum-only start without trusting any dynamic minimum.
@@ -43,7 +131,8 @@ const ranges = new WeakMap<
 export function typedStoreZeroFloor(
   range: NonNullable<MachineStoreLabel["range"]>,
 ): number | undefined {
-  return ranges.get(range)?.zeroFloor;
+  const origin = ranges.get(range);
+  return origin !== undefined && "root" in origin.place ? origin.zeroFloor : undefined;
 }
 
 /** One recipe's producer lineage and the exact storage binding that later closed it. */
