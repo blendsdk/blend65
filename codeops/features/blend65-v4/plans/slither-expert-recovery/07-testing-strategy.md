@@ -58,7 +58,7 @@ differential runs are supporting evidence only.
 |---|---|---|
 | ST-9 | `temporary-storage-values.spec` (existing, RED) | GREEN: ≤ two intermediates in `size` |
 | ST-10 | `borrowed-field-values.spec` (existing, RED) | GREEN: matching expert budgets in `size` |
-| ST-11 | `sink(peekw(a) + peekw(b))` | `size` emits `LDA a; CLC; ADC b; STA p; LDA a+1; ADC b+1; STA p+1; JSR` |
+| ST-11 | `sink(left + right)` on `word` variables, a constant operand, a widened byte, two arguments; a volatile shift count (#270). Corrected 2026-12-22: the earlier `peekw(a) + peekw(b)` example interleaved two volatile reads, which Ch 12 §3.1 forbids; `peekw` stays as a read-order control | `size` and `speed` emit `LDA l; CLC; ADC r; STA p; LDA l+1; ADC r+1; STA p+1; JSR` or better, no temporary written and read back; values right when a later argument changes a source or calls the same function |
 | ST-12 | Counted and conditional loops | Body on the fall-through path; no `bcs; jmp` pair; zero-trip loop skips the body |
 
 ### Structs and loops (03-04)
