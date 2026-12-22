@@ -52,7 +52,7 @@ Coverage hunt (four clusters, 2026-12-14) and the AR-7 complexity challenger are
 
 ### Key Decisions
 
-AR-2 phase order · AR-3/AR-5 expert cost gates apply to optimized modes only · AR-4/AR-14 routine
+AR-2 phase order, amended by AR-29 (byte-heavy work first) · AR-3/AR-5 expert cost gates apply to optimized modes only · AR-4/AR-14 routine
 charging in the amended Slither test · AR-7 dependency-closed choice groups · AR-8 refusal versus
 terminal failure · AR-9 region cycle costs · AR-16 verification.
 

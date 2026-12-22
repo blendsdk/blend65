@@ -2,12 +2,12 @@
 
 > **CodeOps Artifact Schema**: 1
 > **Feature**: blend65-v4 · **Created**: 2026-12-15 01:19
-> **Progress**: 32/73 tasks (44%)
+> **Progress**: 42/78 tasks (54%)
 > **Reasoning**: high — selection, storage and proof changes touch every optimized program.
 
 ## Overview
 
-Seven phases in the AR-2 order. Each task cites its design (`03-xx`) and its ST-cases
+Seven phases; after Phase 1 the tasks run in the AR-29 order below, not in phase order. Each task cites its design (`03-xx`) and its ST-cases
 (`07-testing-strategy.md`); spec tasks precede implementation tasks.
 
 ## Implementation Phases
@@ -22,12 +22,27 @@ Seven phases in the AR-2 order. Each task cites its design (`03-xx`) and its ST-
 | 6 Size transforms | 03-06 §1 | measured gap closed or filed |
 | 7 Requalification | 03-06 §2–3 | ST-21, ST-22; full gate |
 
+## Work order after Phase 1 (AR-29)
+
+Task numbers and phase ownership stay as they are; only the order changes.
+
+1. 2.3b, build speed.
+2. The code that dominates `main` and `resetBoard`: 3.1, 3.2 and 3.4, then 4.1–4.4 (record results,
+   fixed borrowed addresses, induction, fill loops), each behind its spec witness.
+3. Draft the Slither input contract from 7.1 (valid screen positions) and bring it to the user before
+   the checkpoint: without it `balanced` keeps `none` and cannot meet the gate.
+4. **Checkpoint:** Slither `size` below about 1,600 code bytes by the frozen gate's accounting (2,077 at
+   `718e3bca`, limit 790). If not, stop and rethink with the user before any further task.
+5. 2.1 and 2.2 when 3.3 needs their homes or the 18-byte home limit requires them, then 3.3 and the
+   remaining tasks in phase order. The causes attributed so far cover about 925 of the 1,287 excess code
+   bytes, so 6.1 is refreshed at the checkpoint.
+
 ## Phase 1: Optimizer foundation
 
 - [x] 1.1 Spec author: ST-1..ST-6 witnesses; record RED. ✅ (completed: 2026-12-15 15:05)
 - [x] 1.2 Burn down whole-program refusals: unknown-address reads with the protected-state proof, constant element addresses of globals, then Slither's next refusals (03-01 §Implementation Details, AR-8, AR-17, AR-18). ✅ (completed: 2026-12-15 14:57)
 - [x] 1.3 Group search with recorded timings and memory (03-01 §3, AR-7, AR-15), built only if 1.2 ends on a correct refusal that still discards unrelated functions; it then gets its own failing witness. Otherwise close it with that evidence; either way it adds ST-2 as an implementation test with an injected fault. ✅ (completed: 2026-12-15 15:10)
-- [x] 1.4 Region cycle cover for non-returning programs (03-01 §4, AR-9), with a pure witness (ST-4a); fixed-address reads of placed objects through the protected-write comparison (AR-22); Boing Ball's whole-program refusal in `main` (see 1.3 result). ST-4 itself goes GREEN with 4.3. ✅ (completed: 2026-12-16 06:40)
+- [x] 1.4 Region cycle cover for non-returning programs (03-01 §4, AR-9), with a pure witness (ST-4a); fixed-address reads of placed objects through the protected-write comparison (AR-22); Boing Ball's whole-program refusal in `main` (see 1.3 result). ST-4 itself goes GREEN with 4.3. ✅ (completed: 2026-12-16 06:40) Note 2026-12-21: the tick covers the region cover and AR-22 work only; Boing Ball `main`'s refusal ("Raw indirect calls, control flow, platform or asynchronous observations remain unproved") is unchanged at `718e3bca` and is reopened as 1.4v.
 - [x] 1.5 Known-register propagation; MC-001 (03-01 §5). ✅ (completed: 2026-12-16 12:40)
 - [x] 1.5b The borrowed-field observer accepts a Y proved on entry to the read's block (03-01 §5, MC-702):
   a failing observer-level witness first (a borrowed read in a non-entry block whose predecessor
@@ -36,7 +51,7 @@ Seven phases in the AR-2 order. Each task cites its design (`03-xx`) and its ST-
 - [x] 1.5c Raw writes under loop-free branches no longer force the fallback (`branch-raw-write-selection` + VICE). ✅ (completed: 2026-12-16 12:40)
 - [x] 1.5d A routine shared by several records keeps its pointer parameter under the named-borrow proof (two-record ST-5). ✅ (completed: 2026-12-16 12:40)
 - [x] 1.6 Qualify existing time-shared candidate homes (AR-10; ST-6). Keep the optimized proof reference unchanged. Implementation pair on independently lowered and closed constructions: distinct requests access shared bytes with disjoint proved occupancy and the observers accept them; an access where the other request lives is refused by the ownership proof. Repair only a demonstrated current-path defect; general reference narrowing needs a measured consumer and belongs to 2.2. Record the exact supported boundary, not blanket AR-10 completion (re-scoped 2026-12-16, design-challenger) ✅ (completed: 2026-12-16 16:30)
-- [ ] 1.4b Known cycles for real counted loops, so `balanced`/`speed` can price programs such as Slither's harness (MC-1701). Diagnosis (2026-12-16, instrumented walker on Slither): five independent blockers, each a general defect with its own non-Slither witness, spec first; unknown stays unknown wherever a step is unproved.
+- [x] 1.4b Known cycles for real counted loops, so `balanced`/`speed` can price programs such as Slither's harness (MC-1701). Diagnosis (2026-12-16, instrumented walker on Slither): five independent blockers, each a general defect with its own non-Slither witness, spec first; unknown stays unknown wherever a step is unproved. Closed 2026-12-21 (Phase 1 exit measurement): every subtask done; borrowed fills now price (ST-4f 8/8 at `718e3bca`, 1.4b.5's "parameter/borrowed pointers remain" is out of date). Slither's harness is still unpriced, by 1.4w (sound refusal) and 1.4t (proof budget), not by a 1.4b blocker.
   - [x] 1.4b.1 Full-range loop facts for cycle accounting: `byte` and `word` counters, constant start and bound, constant step `k`, trips `ceil((bound - start) / k)`, no counter wrap (`start + trips * k <= max`); a separate query so existing fact consumers are unchanged; attached to every build including `none` (witness ST-4b).
   - [x] 1.4b.2 Exact pricing of the emitted test and update shapes, including the `INC lo; BNE; INC hi` carry (design: independent challenge, then ST-4b).
   - [x] 1.4b.3 A `SED` closed by `CLD` before any branch, call or loop disables only what it can reach, not every loop in the program (witness: a BCD counter beside a priced loop).
@@ -66,15 +81,22 @@ Seven phases in the AR-2 order. Each task cites its design (`03-xx`) and its ST-
 - [x] 1.4r Read-at-use on time-shared homes: a reload of a local from a time-shared SFA home uses the certified request, its reaching writes and activation/lifetime (with callee and interrupt interference), instead of the union of every occupant's writers. Spec author first: a witness whose bounded local shares its home with an unrelated unbounded temporary. Finding 2026-12-20: not reproducible after 1.4m. The implementation-blind witness ST-4q (shared home with an earlier unbounded occupant, in both `balanced` and `speed`) already proves the reload: 1.4m resolves the reload from the reaching block-local write rather than the physical-address union. Seven probed shapes behaved the same; the only `unknown` shape (a two-trip loop) is unknown with or without the unbounded occupant, so it does not isolate this gap. ST-4q is frozen as a guard against reintroducing the union; ST-4q's VICE run passed 37/37. ✅ (completed: 2026-12-20)
 - [x] 1.4s Return-flag miscompile (#266, found 2026-12-20 by an audit of committed code): the return-flag summary skips `jsr` in its backward exit scan and ignores tail-transfer exits, so copy-forward cleanup can delete the caller's reload and branch on a helper's flags (for example a variable shift's loop counter). Refuse, or follow the callee, on calls and non-return exits; behaviour witness ST-4l in every mode with serial VICE; replace the endorsing implementation test; record every byte delta. Fixed before any further optimization work is committed. Approved oracle amendment (user, 2026-12-20, exact text, after a first version that broke the `balanced` cases was reverted uncommitted): `test/rd04/returned-byte-flags.spec.test.ts:182,190` now require one A-preserving flag setter (`tax`, `tay` or `ora #$00`) in `size` and accept the unoptimized two-instruction reload or that single instruction in `balanced` (new SHA-256 `0f032ef6…`). The restore became one instruction (#267), `speed` again selects the optimized tail-shift build (#268), and decimal-mode producers never vouch for the flags (ST-4m). ✅ (completed: 2026-12-20)
 - [x] 1.4n Per-use context revalidation at its real cost. Decision 2026-12-19 (1.4l review RV-001): done inside 1.4l's fix round, because 1.4l's new per-use reservation alone fits about 2 loop registrations under the cap where about 6 fit before; a precision regression is not committed. Gate adds a published-costs exactness matrix (no costs entry may move toward unknown). Ownership (sealing review RV-005): the identity-bound reader `identityBoundMachineProgramContent` and its revalidation caller belong to this task, handed over from 1.4g.3; both sealing reviews checked that the caller captures and compares in the same mode with every reference. After 1.4l each loop registration still reserves the full structural walk (about 640,000–706,000 units), so a third counted loop in `Game.main` exhausts the same finite cap. Once 1.4g.3 lets revalidation stop at sealed, identity-equal data, reserve only the work actually done; keep every check, the certificate comparison and the cap. Witness outside Slither: several loop registrations against a large shared context that today exhaust the cap and then price exactly; mutation: an altered sealed member is still refused. ✅ (completed: 2026-12-20)
+- [x] 1.4t Proof budget per loop (Phase 1 exit measurement 2026-12-21, class B): each counted-loop registration spends about 292,000 analysis units (about 30% more since `d4b17a5d`; already overrunning at `53a96acf`), so a program with more than about 6 loops leaves the rest unpriced under the 2,000,000 cap (Slither `resetBoard`: never more than 1 of 4 loops priced). Make per-loop proof cost proportional to the loop's own region, not the whole program, without raising the cap and without changing any priced result. Witness ST-4s; performance review. Scope added 2026-12-21: descending counted loops (count-down `for`, constant start, bound and step) get the same loop fact and exact pricing as ascending ones (1.4b.1 covered ascending only); ST-4s contains one and an expert's idiomatic `DEX; BNE` loop is a count-down. Fix round 2026-12-22 (`proof-budget/handoff.md`): 12/12 witness and 7/7 Slither-without-`markPixel` loops priced; a synthetic program of sequential loops prices up to 37 loops (12 at `718e3bca`). The remaining faster-than-linear terms are A-1 in `notes/after-slither.md`. Gate 2026-12-22 for 1.4t, 1.4w and 1.4x together in an isolated worktree: package suites 6,710 passed, root host 7,502/7,502, serial VICE 179/179 in 7 files (VICE-verified / hardware-unverified). ✅ (completed: 2026-12-22 01:50)
+- [ ] 1.4u `none` in the `speed` and `size` frontier (Phase 1 exit measurement, R8.8/R8.9/R8.51): `size` never builds the `none` construction (`services.ts:659-662`), so it can publish a larger build than `none` (707 vs 703 B, 1,175 vs 1,133 B); `speed` drops `none` whenever any `none` path is unknown (`services.ts:673-684`), so Boing Ball `speed`/`size` publish a build with no byte gain, 9-10 more zero-page bytes and a slower known startup. Decision 2026-12-21: `none` is a candidate in every optimized mode (R8.51 identical frontier); `speed` compares only comparable paths (R8.8), an unknown path on both sides is not a reason to drop a candidate. Witness ST-4t; list every changed public selection. Build cost accepted 2026-12-21: `balanced`/`speed` now run the construction chain `size` always ran, so Ledge Room goes from 7.0/7.4 s to 32.7/30.4 s (`size` 23.4 s to 25.4 s; 88 impact builds 146 s to 205 s). The profile found no work repeated between candidates; the speed-up is owned by 2.3b.
+- [x] 1.4w Slither `markPixel` refusal (class A; already ruled sound by 1.4m and the platform audit): `bitmap[offset] |= mask` takes its index from injected input, so whole-program stack/code/vector safety cannot be proved in any build. Freeze a non-Slither spec witness of this sound refusal (ST-4r). The remedy is an input contract in the Slither harness, owned by 7.1 (user-approved exact values); no compiler change. ✅ (completed: 2026-12-22 01:50)
+- [x] 1.4x Optimized typed stores keep their object envelope (found 2026-12-21 by ST-4r's masked control): in `speed`/`size` the selected construction's masked store `buffer[index & 4095] |= mask` loses the proved object range that `none`/`balanced` keep, so whole-program stack/code/vector safety fails and every cycle bound turns unknown. Attribute the transformation that drops the label or range, carry it through, and keep the refusal for the unmasked program. Witness ST-4r. ✅ (completed: 2026-12-22 01:50)
 
 **Phase 1 exit criterion (amended 2026-12-18):** ST-1..ST-6 and the full gate, plus: Slither `balanced` selects a non-`none` build proved no slower than `none` on every matched source route, with Boing Ball and Ledge Room rechecked without regression; **or** every remaining refusal is shown sound with a non-Slither witness and owned by a numbered task in this plan (AR-1: never parked in an issue or a later plan).
-- [ ] 1.7 Reviews (correctness, machine-code, SFA, target-platform), full gate, Slither + Boing Ball, commit.
+
+Exit reading (2026-12-21, measurement `phase1-exit/report.md`): branch 1 is out of reach in Phase 1 because the sound refusal 1.4w fires first. Branch 2 applies to the refusals that fire once 1.4t lands: 1.4w (sound, owned by 7.1) and, behind it, the real startup slowdown of the borrowed clear loop (sound, owned by 4.2b with 4.3/4.4; non-Slither witness `witness-borrow-clear`, 82,893 vs 58,917 clocks).
+- [ ] 1.7 Reviews (correctness, machine-code, SFA, target-platform), full gate, Slither + Boing Ball, commit. The full VICE run is the AR-30 warp trial: record total time, in-emulator time and every warp failure with its explanation. Harness patch reviewed 2026-12-22, ready for the trial (`warp-trial/REPORT.md`): apply `warp-trial.patch` and `allowlist-hashes.patch` together, run `vice-speed`, `vice-reuse-allowlist` and `vice-gate-source-safety` implementation tests first, set `RD07_VICE=1` for D64 or report it as not run, and rerun each warp failure with `BLEND65_VICE_NORMAL_SPEED=1`. A warp pass does not prove that a program stops within the normal-speed time limit. If warp is kept, first close RV-001 to RV-004: (1) state that limit in the test guide; (2) a source check on who may omit the monitor speed; (3) the launcher refuses a takeover profile in warp; (4) leave stand-in launches out of the time summary. If it is not kept, drop the patch.
 
 ## Phase 2: Storage sharing
 
 - [ ] 2.1 Spec author: ST-7 (extend lifetime oracle to `speed`/`balanced`), ST-8; record RED.
-- [ ] 2.2 Close the storage gaps demonstrated by 2.1. Attribute each failing witness to candidate lifetime coverage, observer rejection, fallback/selection or value lowering. Repair candidate-storage and observer gaps first against the unchanged proof reference, preserving feasible constructions and each mode's selection rules. Narrow the proof reference only if a named witness needs a benefit candidate-only repair cannot deliver; that change must also qualify startup capture/restoration and every affected observer. Record GREEN behaviour and storage/cost evidence in `size`, `speed` and `balanced` with no output regression. If the probe matrix (ST-7 shapes at 2 and 8 repetitions, ST-8 against `none`, Direct and Closed constructions, canonical fallback, all optimized modes) exposes no storage gap, close with bounded evidence. The two-intermediate value bound stays ST-9 (Phase 3). 2.3 keeps the empty-frontier rebuild unless independently proved redundant (03-02 §1–3).
+- [ ] 2.2 Close the storage gaps demonstrated by 2.1. Attribute each failing witness to candidate lifetime coverage, observer rejection, fallback/selection or value lowering. Repair candidate-storage and observer gaps first against the unchanged proof reference, preserving feasible constructions and each mode's selection rules. Narrow the proof reference only if a named witness needs a benefit candidate-only repair cannot deliver; that change must also qualify startup capture/restoration and every affected observer. Record GREEN behaviour and storage/cost evidence in `size`, `speed` and `balanced` with no output regression. If the probe matrix (ST-7 shapes at 2 and 8 repetitions, ST-8 against `none`, Direct and Closed constructions, canonical fallback, all optimized modes) exposes no storage gap, close with bounded evidence. The two-intermediate value bound stays ST-9 (Phase 3). 2.3 keeps the empty-frontier rebuild unless independently proved redundant (03-02 §1–3). Also owns (found 2026-12-21 by 1.4u): Boing Ball's optimized `canonical` construction uses 9-10 more zero-page bytes and starts slower ([785,796]/[792,803] against `none` [781,795]) for equal payload bytes, so `speed`/`size` correctly publish `none`; the optimized construction must become no worse than `none` in zero page and startup so its smaller code wins again.
 - [ ] 2.3 Remove the empty-frontier rebuild when redundant (03-02 §3).
+- [ ] 2.3b Provenance re-checking cost per candidate (found 2026-12-21 by the 1.4u profile, `none-floor/handoff.md`): in a Ledge Room `balanced` build, re-checking each candidate's own lowering at capture, storage and layout takes 19.5 s, ahead of observer validation (10.9 s) and lowering (6.7 s). Reduce it without weakening the tamper evidence and with byte-identical artifacts, building on 1.4g.1-1.4g.3 and re-reading why the remaining sealing steps were dropped there. Target: Ledge Room `balanced`/`speed` back near 7 s; report what is reachable. Performance review.
 - [ ] 2.4 Spec author: ST-23; record RED. Then narrow address-formed locals whose formed address is used up before the local's last use (03-02 §4).
 - [ ] 2.5 Reviews, full gate, Slither + Ledge Room, commit.
 
@@ -82,7 +104,7 @@ Seven phases in the AR-2 order. Each task cites its design (`03-xx`) and its ST-
 
 - [ ] 3.1 Spec author: ST-11, ST-12 (ST-9, ST-10 exist); record RED.
 - [ ] 3.2 Direct operands and argument delivery (03-03 §1). Also owns MC-2701 (#270, found 2026-12-20): a variable shift's volatile count goes `LDA; STA temp; LDX temp` instead of a direct `LDX` (6 B / 8 cycles per execution plus a temporary).
-- [ ] 3.3 Allocation-aware cleanup (03-03 §2, AR-11).
+- [ ] 3.3 Allocation-aware cleanup (03-03 §2, AR-11). Also owns (found 2026-12-21 by ST-4r, `unbounded-input-index`): a read-modify-write `buffer[i] |= mask` stages the updated byte through a private temporary (`STA tmp; LDA tmp`, +6 B and +8 cycles per call) instead of keeping it in A.
 - [ ] 3.4 Rotated loop layout (03-03 §3).
 - [ ] 3.4b Skip stores of a value memory provably already holds (for example zero high bytes into a buffer the program cleared), with MMIO, interrupt-visible and aliasing exclusions. Card `codeops/techniques/stores-of-held-values.md`; spec witness first.
 - [ ] 3.4c Hoist and sink code shared by every branch arm into the branch block or one shared exit (card `codeops/techniques/branch-common-code.md`); spec witness first.
@@ -104,7 +126,7 @@ Seven phases in the AR-2 order. Each task cites its design (`03-xx`) and its ST-
 
 - [ ] 5.1 Spec author: ST-17..ST-20; record RED.
 - [ ] 5.2 General constant multiply; delete special cases (03-05 §1).
-- [ ] 5.3 Bounded shift, boolean bytes, INC/DEC (03-05 §2–4).
+- [ ] 5.3 Bounded shift, boolean bytes, INC/DEC (03-05 §2–4). Also owns (found 2026-12-21 by ST-4r): `word(peek(a)) | (word(peek(b)) << 8)` lowers `<< 8` as eight shift pairs (48 B, 96 cycles); an expert moves the byte into the high half. ST-4r's `plot` routine is about 158 B against about 23 B hand-written.
 - [ ] 5.3b Table-based address arithmetic where a small constant table beats computed multiply/shift (technique card first), and elision of `!= 0` normalisation when every consumer only tests zero; spec witnesses first.
 - [ ] 5.4 Reviews, affected gate, Slither + Boing Ball, commit.
 
@@ -658,3 +680,17 @@ removal.
 
 - MC-703/MC-704 (uncovered store/reload pair; position-recorded loads kept), minor parity debt:
   issue #256.
+
+## 1.4t / 1.4u / 1.4w witnesses (2026-12-21)
+
+Authored implementation-blind from rows ST-4r, ST-4s and ST-4t, independently reviewed (RV-012 speed compares only paths known on both
+sides; RV-013 fixture qualification for the unknown-loop program; the candidate check compares the complete discovery inventory) and frozen.
+RED evidence at `718e3bca`:
+
+| Witness | File | SHA-256 (16) | Result at `718e3bca` |
+| --- | --- | --- | --- |
+| ST-4r | `test/rd08/unbounded-input-index.spec.test.ts` | `c54f0a7a9ddcb259` | 7/9; masked control loses its bounds in `speed`/`size` (cause under attribution in 1.4t) |
+| ST-4r | `test/rd08/unbounded-input-index-vice.spec.test.ts` | `474e5cff11584790` | 2/2 (behaviour companion) |
+| ST-4s | `test/rd08/many-loop-pricing.spec.test.ts` | `482025ce26ef95e4` | 1/3; entry-to-return bound unknown in `none` and `balanced` |
+| ST-4s | `test/rd08/many-loop-pricing-vice.spec.test.ts` | `0558b37fd9688cb7` | 3/5; known-bound checks RED |
+| ST-4t | `test/rd08/none-floor-selection.spec.test.ts` | `d46ffa2bde358387` | 4/11; `none` missing from `speed`/`size`, `size` 707 > 703 B, `speed` startup 454 > 447 |
