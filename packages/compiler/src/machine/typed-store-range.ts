@@ -338,8 +338,8 @@ export function typedStoreRange(
  * @example storedCounterMinimum(loop) // 256 for a domain spanning 258 through 767
  */
 export function storedCounterMinimum(loop: FixedLoopFacts): number {
-  const minimum = loop.bodyDomain?.minimum ?? 0;
-  const maximum = loop.bound - 1;
+  if (loop.bodyDomain === null) return 0;
+  const { minimum, maximum } = loop.bodyDomain;
   if (
     !Number.isSafeInteger(minimum) ||
     !Number.isSafeInteger(maximum) ||
@@ -377,7 +377,8 @@ export function storedOrdinalMinimumResolver(
   charge: (amount: number) => boolean = () => true,
 ): (value: string) => bigint | undefined {
   const counters = new Map<string, bigint>();
-  for (const loop of premises)
+  for (const loop of premises) {
+    if (loop.bodyDomain === null) continue;
     for (const value of loop.valueBounds.keys()) {
       const load = definitions.get(value);
       if (
@@ -390,6 +391,7 @@ export function storedOrdinalMinimumResolver(
         counters.set(value, previous === undefined || minimum < previous ? minimum : previous);
       }
     }
+  }
   const memo = new Map<string, bigint | undefined>();
   return (value) => {
     const active = new Set<string>();

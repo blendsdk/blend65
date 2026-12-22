@@ -8,8 +8,14 @@ import type { GuardedLoopWrites } from "./entry-loop-write-proofs.js";
 import { cycleWriteProofWork } from "./entry-write-address.js";
 import { identityBoundMachineProgramContent } from "../machine/lowering-provenance.js";
 import type { MachineContentObservation } from "../machine/lowering-provenance.js";
-import { validResultBackingCertificate } from "../storage/result-backings.js";
+import {
+  resultBackingCertificateIdentity,
+  validResultBackingCertificate,
+} from "../storage/result-backings.js";
 import { isSealedData } from "../internal/sealed-data.js";
+import { captureContextReuse } from "./entry-context-reuse.js";
+import type { ContextReuseCheck } from "./entry-context-reuse.js";
+import type { StorageClosureCertificate } from "../storage/storage-types.js";
 
 /** Separate obligations: a return needs intact stack bytes; flag pruning also needs stable code. */
 export interface ClosedExecutionContext {
@@ -50,6 +56,48 @@ const payments = new WeakMap<
 >();
 /** Host analysis cannot run without a bound even when a caller supplies no budget. */
 const MAX_CONTEXT_WORK = 2_000_000;
+
+/** Only this analysis budget can reuse the already paid complete context validation. */
+interface LoopContextReuse {
+  /** Exact closure-owned certificate that passed its full validator. */
+  readonly certificate: StorageClosureCertificate;
+  /** Private association version, distinct from certificate content. */
+  readonly association: object;
+  /** Every still-mutable edge of that full input observation. */
+  readonly matches: ContextReuseCheck;
+  /** Independent obligations proved from those unchanged inputs. */
+  readonly context: ClosedExecutionContext;
+}
+
+/** Reuse cannot cross an analysis's budget lifetime or either input identity. */
+const loopContexts = new WeakMap<
+  object,
+  WeakMap<MachineProgram, Map<WholeProgram, LoopContextReuse>>
+>();
+
+/** The first validated use retains dependencies; unsupported snapshots keep full validation. */
+interface AnalysisContextSource {
+  /** Initial authority must not change between full validations. */
+  readonly certificate: StorageClosureCertificate | undefined;
+  /** Opaque original certificate/source association, when one exists. */
+  readonly association: object | undefined;
+  /** Complete dependencies whose result-boundary check has already been paid. */
+  cached?: LoopContextReuse;
+}
+
+/** Unpublished loop proofs belong to exactly one program and finite analysis allowance. */
+interface LoopContextAnalysis {
+  /** Actual placed input, not a shallow copy or another build's program. */
+  readonly program: MachineProgram;
+  /** Separate source-associated dependencies under this same analysis. */
+  readonly sources: Map<WholeProgram, AnalysisContextSource>;
+  /** Changed inputs or authority poison every dependent result, unlike loop-work exhaustion. */
+  failed: boolean;
+  /** A completed analysis cannot start another unpublished reuse interval. */
+  finalized?: boolean;
+}
+
+const loopAnalyses = new WeakMap<object, LoopContextAnalysis>();
 
 /** Build facts from the complete placed program, never just the branch or call being priced. */
 function proveContext(
@@ -283,4 +331,175 @@ export function closedExecutionContext(
     }
   }
   return proof.context;
+}
+
+/**
+ * Reuse a context within one actual loop-analysis budget. Standalone callers
+ * revalidate on each use. An explicit analysis keeps reused results provisional
+ * until its final mutable-input and private-association check succeeds.
+ * Other budgets, programs and sources pay their own complete validation.
+ * @param program Exact placed machine program.
+ * @param charge Work reservation owned by the loop evaluator.
+ * @param source Actual source supplying the loop fact.
+ * @param budgetIdentity Actual finite analysis budget, never a shared debit callback.
+ * @returns The unchanged closed context, or no proof after a failed check or debit.
+ */
+export function closedLoopExecutionContext(
+  program: MachineProgram,
+  charge: ContextCharge,
+  source: WholeProgram,
+  budgetIdentity: object,
+): ClosedExecutionContext | null {
+  const analysis = loopAnalyses.get(budgetIdentity);
+  if (analysis !== undefined) {
+    if (analysis.program !== program || analysis.failed || analysis.finalized !== undefined)
+      return null;
+    let exhausted = false;
+    const reserve = (amount: number) => {
+      const paid = charge(amount);
+      exhausted ||= !paid;
+      return paid;
+    };
+    const previous = analysis.sources.get(source);
+    if (previous?.cached !== undefined) {
+      // These costs are provisional until the owning analysis's final check.
+      // No mutable frontier is walked for each successive loop registration.
+      return reserve(1) ? previous.cached.context : null;
+    }
+    const context = closedExecutionContext(program, reserve, source, budgetIdentity);
+    if (context === null) {
+      analysis.failed ||= !exhausted;
+      return null;
+    }
+    const certificate = program.cycleStorage;
+    const association =
+      certificate === undefined ? undefined : resultBackingCertificateIdentity(certificate, source);
+    if (
+      previous !== undefined &&
+      (certificate !== previous.certificate || association !== previous.association)
+    ) {
+      analysis.failed = true;
+      return null;
+    }
+    if (previous === undefined) {
+      const cached = captureLoopContext(program, reserve, source, budgetIdentity, context);
+      if (cached === null) return null;
+      // Protect final validation before a later loop can exhaust the allowance.
+      // A refused registration never consumes an earlier loop's validation.
+      if (cached !== undefined && !reserve(1 + cached.matches.work)) return null;
+      analysis.sources.set(source, {
+        certificate,
+        association,
+        ...(cached === undefined ? {} : { cached }),
+      });
+    }
+    return context;
+  }
+  const cached = loopContexts.get(budgetIdentity)?.get(program)?.get(source);
+  if (cached !== undefined) {
+    if (!charge(1)) return null;
+    if (
+      program.cycleStorage !== cached.certificate ||
+      resultBackingCertificateIdentity(cached.certificate, source) !== cached.association ||
+      !cached.matches(charge)
+    )
+      return null;
+    return cached.context;
+  }
+  const context = closedExecutionContext(program, charge, source, budgetIdentity);
+  if (context === null) return null;
+  const retained = captureLoopContext(program, charge, source, budgetIdentity, context);
+  if (retained === null) return null;
+  if (retained === undefined) return context;
+  let programs = loopContexts.get(budgetIdentity);
+  if (programs === undefined) {
+    programs = new WeakMap();
+    loopContexts.set(budgetIdentity, programs);
+  }
+  let sources = programs.get(program);
+  if (sources === undefined) {
+    sources = new Map();
+    programs.set(program, sources);
+  }
+  sources.set(source, retained);
+  return context;
+}
+
+/**
+ * Capture only after full validation. Structural inability keeps the valid
+ * context uncached; an unpaid reservation must still refuse it.
+ */
+function captureLoopContext(
+  program: MachineProgram,
+  charge: ContextCharge,
+  source: WholeProgram,
+  budgetIdentity: object,
+  context: ClosedExecutionContext,
+): LoopContextReuse | null | undefined {
+  if (program.cycleStorage === undefined) return undefined;
+  const proof = payments.get(budgetIdentity)?.get(program)?.get(source);
+  const content = proof?.content;
+  if (content === undefined) return undefined;
+  if (!charge(1 + content.references.length)) return null;
+  // A fallback source outside the machine observation still needs its full
+  // separate certificate walk. It cannot borrow this smaller validation scope.
+  if (!content.references.includes(source)) return undefined;
+  const association = resultBackingCertificateIdentity(program.cycleStorage, source);
+  if (association === undefined) return undefined;
+  let exhausted = false;
+  const matches = captureContextReuse(content, (amount) => {
+    const paid = charge(amount);
+    exhausted ||= !paid;
+    return paid;
+  });
+  if (matches === null) return exhausted ? null : undefined;
+  return { certificate: program.cycleStorage, association, matches, context };
+}
+
+/**
+ * Start one unpublished loop-analysis interval. The first use validates and
+ * captures complete dependencies and reserves their final validation; later
+ * loops share those context dependencies without repeating the full observation.
+ * @param program Exact placed input owned by this analysis.
+ * @param budgetIdentity Actual finite allowance, shared by every registration.
+ * @example beginLoopContextAnalysis(program, budget); // validate before publishing
+ */
+export function beginLoopContextAnalysis(program: MachineProgram, budgetIdentity: object): void {
+  loopAnalyses.set(budgetIdentity, { program, sources: new Map(), failed: false });
+}
+
+/**
+ * Validate shared mutable dependencies once at each result boundary, never for
+ * each loop, within the bound prepaid during capture. Failure invalidates every
+ * provisional reused proof. Later reads recheck; an earlier success cannot hide edits.
+ * @param budgetIdentity The same allowance used for the unpublished registrations.
+ * @returns Whether every shared proof still has its exact inputs and authority.
+ * @example if (!validateLoopContextAnalysis(budget)) discardAllProvisionalResults();
+ */
+export function validateLoopContextAnalysis(budgetIdentity: object): boolean {
+  const analysis = loopAnalyses.get(budgetIdentity);
+  if (analysis === undefined) return true;
+  if (analysis.finalized === false) return false;
+  let valid = !analysis.failed;
+  for (const [source, entry] of analysis.sources) {
+    if (!valid) break;
+    const cached = entry.cached;
+    if (cached === undefined) continue;
+    // This bounded validation was paid when the snapshot was retained. Each
+    // public read rechecks that snapshot within the same finite bound; it must
+    // not borrow from an allowance that later loop proofs may have exhausted.
+    let remaining = 1 + cached.matches.work;
+    const charge = (amount: number) => {
+      remaining -= amount;
+      return remaining >= 0;
+    };
+    valid =
+      charge(1) &&
+      analysis.program.cycleStorage === cached.certificate &&
+      resultBackingCertificateIdentity(cached.certificate, source) === cached.association &&
+      cached.matches(charge);
+  }
+  analysis.failed = !valid;
+  analysis.finalized = valid;
+  return valid;
 }

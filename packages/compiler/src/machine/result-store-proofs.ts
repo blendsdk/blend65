@@ -49,6 +49,8 @@ export interface ResultStoreRegion {
 
 /** A public replacement formation cannot select or rewrite its privately captured region. */
 const regions = new WeakMap<readonly MachineInstruction[], ResultStoreRegion>();
+/** Whole-body regions behind cached-address stores, the only kind cleanup may re-capture. */
+const cachedRegions = new WeakSet<ResultStoreRegion>();
 /** Removing or replacing a region must not downgrade its stores to a one-instruction recipe. */
 const regionRanges = new WeakSet<NonNullable<MachineStoreLabel["range"]>>();
 
@@ -338,6 +340,22 @@ export function labelCachedStoreRegions(fn: MachineFunction): MachineFunction {
     );
   };
   if (!fn.blocks.some((block) => block.instructions.some(cached))) return fn;
+  for (const block of fn.blocks)
+    for (const instruction of block.instructions)
+      if (cached(instruction)) regionRanges.add(instruction.storeLabel!.range!);
+  return withCachedRegion(fn, cached);
+}
+
+/**
+ * Capture one function body as the region of its selected cached-address stores.
+ * Each selected store receives a fresh one-step formation bound to that region,
+ * so a consumer can only use the region together with this exact body.
+ * @param selected Chooses a store by the instruction and the label of its block.
+ */
+function withCachedRegion(
+  fn: MachineFunction,
+  selected: (instruction: MachineInstruction, block: string) => boolean,
+): MachineFunction {
   const region: ResultStoreRegion = Object.freeze({
     blocks: Object.freeze(
       fn.blocks.map((block) =>
@@ -351,6 +369,7 @@ export function labelCachedStoreRegions(fn: MachineFunction): MachineFunction {
     restoration: Object.freeze([]),
     updates: Object.freeze([]),
   });
+  cachedRegions.add(region);
   return Object.freeze({
     ...fn,
     blocks: Object.freeze(
@@ -359,8 +378,7 @@ export function labelCachedStoreRegions(fn: MachineFunction): MachineFunction {
           ...block,
           instructions: Object.freeze(
             block.instructions.map((instruction) => {
-              if (!cached(instruction)) return instruction;
-              regionRanges.add(instruction.storeLabel!.range!);
+              if (!selected(instruction, block.label)) return instruction;
               const formation = Object.freeze([plainInstruction(instruction)]);
               regions.set(formation, region);
               return Object.freeze({
@@ -373,4 +391,112 @@ export function labelCachedStoreRegions(fn: MachineFunction): MachineFunction {
       ),
     ),
   });
+}
+
+/** Compare the encoded step and its source, ignoring evidence metadata such as labels. */
+function sameEncodedStep(left: MachineInstruction, right: MachineInstruction): boolean {
+  return (
+    left.opcode === right.opcode &&
+    left.mode === right.mode &&
+    left.source === right.source &&
+    JSON.stringify(left.operand) === JSON.stringify(right.operand)
+  );
+}
+
+/** Whether a captured region is exactly this function body, block for block. */
+function regionIsBody(region: ResultStoreRegion, fn: MachineFunction): boolean {
+  return (
+    region.continuation === fn.id &&
+    region.blocks.length === fn.blocks.length &&
+    region.blocks.every((captured, index) => {
+      const block = fn.blocks[index]!;
+      return (
+        captured.label === block.label &&
+        JSON.stringify(captured.terminator) === JSON.stringify(block.terminator) &&
+        captured.instructions.length === block.instructions.length &&
+        captured.instructions.every((step, at) => sameEncodedStep(step, block.instructions[at]!))
+      );
+    })
+  );
+}
+
+/**
+ * Keep cached-address store regions current across proved cleanup of their body.
+ *
+ * A cached-address store reuses a pointer formed earlier in its function, so its
+ * region is the complete function body it was lowered in. Cleanup rules such as
+ * register forwarding and dead private-store removal change that body.
+ * Left alone, the stale capture names removed instructions and homes, so binding
+ * withdraws the store's object envelope and every cost that depends on it.
+ *
+ * This moves trust. The refresh runs once, after the whole cleanup chain, and
+ * compares nothing rule by rule: it trusts every rule in that chain, whichever
+ * ones actually changed the body, to keep the source store, the address it
+ * writes and every other observable write. The final check then compares placed
+ * code with the cleaned body rather than the lowered one. A cleanup rule that
+ * moved or retargeted a kept store would therefore be trusted here; the refresh
+ * of composed store recipes already relies on the same soundness.
+ *
+ * Only an authentic capture qualifies: the store keeps the same label identity
+ * in a block with the same label, its region was captured by the cached-store
+ * producer, and that region is exactly the body supplied to cleanup. Only that
+ * exact label and block pair is re-captured; another occurrence of the same label
+ * object elsewhere keeps its stale capture. The new region is the cleaned body.
+ * Final consumers still compare it with the placed instructions, so any later
+ * unproved change continues to withdraw the envelope.
+ * @param before The function supplied to the cleanup rules.
+ * @param after Those rules' proved output for the same function, before binding.
+ * @returns The cleaned function, re-captured where an authentic region qualified.
+ * @example const current = refreshCachedStoreRegions(lowered, cleaned);
+ */
+export function refreshCachedStoreRegions(
+  before: MachineFunction,
+  after: MachineFunction,
+): MachineFunction {
+  if (before.id !== after.id) return after;
+  const placements = labelPlacements(before);
+  const authentic = new Map<MachineStoreLabel, Set<string>>();
+  for (const block of after.blocks)
+    for (const instruction of block.instructions) {
+      const label = instruction.storeLabel;
+      const region = label?.formation === undefined ? undefined : regions.get(label.formation);
+      if (
+        label === undefined ||
+        region === undefined ||
+        !cachedRegions.has(region) ||
+        label.range === undefined ||
+        !regionRanges.has(label.range) ||
+        label.result !== undefined ||
+        instruction.opcode !== "sta" ||
+        instruction.mode !== "indirect-indexed-y" ||
+        placements.get(label)?.has(block.label) !== true ||
+        !regionIsBody(region, before) ||
+        regionIsBody(region, after)
+      )
+        continue;
+      const blocks = authentic.get(label) ?? new Set<string>();
+      blocks.add(block.label);
+      authentic.set(label, blocks);
+    }
+  if (authentic.size === 0) return after;
+  return withCachedRegion(
+    after,
+    (instruction, block) =>
+      instruction.storeLabel !== undefined &&
+      authentic.get(instruction.storeLabel)?.has(block) === true,
+  );
+}
+
+/** Every block label holding each store label object, keyed by label identity. */
+function labelPlacements(fn: MachineFunction): ReadonlyMap<MachineStoreLabel, ReadonlySet<string>> {
+  const placements = new Map<MachineStoreLabel, Set<string>>();
+  for (const block of fn.blocks)
+    for (const instruction of block.instructions) {
+      const label = instruction.storeLabel;
+      if (label === undefined) continue;
+      const blocks = placements.get(label) ?? new Set<string>();
+      blocks.add(block.label);
+      placements.set(label, blocks);
+    }
+  return placements;
 }

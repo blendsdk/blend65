@@ -99,17 +99,24 @@ export function deriveProgramPathCycles(
 /**
  * Recover validated counted-control summaries without exposing the walker's mutable state.
  * @param program Complete placed program with source loop evidence.
- * @returns Control-only costs; unproved or transformed-away loops have no entry.
+ * @returns Control-only costs, or undefined for failed analysis. An empty map means no controls.
  * @example const controls = deriveCountedCycleControls(layout.program);
  */
 export function deriveCountedCycleControls(
   program: MachineProgram,
-): ReadonlyMap<string, CountedCycleControl> {
+): ReadonlyMap<string, CountedCycleControl> | undefined {
   return new EntryPathAnalysis(program, program.cycleRegions?.loops).controls();
 }
 
-/** Return the absolute walker's actual counted, steady and countdown entry boundaries. */
-export function deriveCycleLoopBoundaries(program: MachineProgram): ReadonlySet<string> {
+/**
+ * Return the absolute walker's actual repeated-entry boundaries.
+ * @param program Complete placed program with source loop evidence.
+ * @returns Boundaries, including an empty set when there are none; undefined refuses failed analysis.
+ * @example const boundaries = deriveCycleLoopBoundaries(layout.program);
+ */
+export function deriveCycleLoopBoundaries(
+  program: MachineProgram,
+): ReadonlySet<string> | undefined {
   return new EntryPathAnalysis(program, program.cycleRegions?.loops).boundaries();
 }
 

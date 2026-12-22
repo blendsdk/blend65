@@ -266,6 +266,7 @@ export function guardedLoopWrites(
     for (const fact of program.cycleLoops ?? []) {
       if (!charge(1)) return null;
       if (fact.function.id !== fn.sourceFunction) continue;
+      if ((fact.step ?? 1) < 0) continue;
       const headers = labels(fact.header.id);
       if (headers.length !== 1) continue;
       const header = blocks.get(headers[0]!);

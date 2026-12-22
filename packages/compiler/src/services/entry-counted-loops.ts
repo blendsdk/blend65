@@ -203,7 +203,7 @@ export function sourceLoop(
     fact.bound < 0 ||
     fact.bound > 65535 ||
     !Number.isInteger(step) ||
-    step <= 0 ||
+    step === 0 ||
     (proof !== undefined && (step !== 1 || fact.bound > 256 || update.size !== 1)) ||
     initial.minimum < 0 ||
     (bottom && !trips) ||

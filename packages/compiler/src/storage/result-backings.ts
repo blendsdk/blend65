@@ -19,6 +19,7 @@ const certificates = new WeakMap<
   {
     readonly source: WholeProgram;
     readonly content: MachineContentObservation;
+    readonly identity: object;
   }
 >();
 
@@ -291,8 +292,26 @@ export function retainResultBackingCertificate(
     certificates.set(certificate, {
       source,
       content: storageProofContent(certificate, source),
+      identity: Object.freeze({}),
     });
   return certificate;
+}
+
+/**
+ * Identify the current private certificate/source association without exposing it.
+ * This token does not validate content. A consumer may retain it only after the
+ * full validator succeeds, and must independently revalidate every mutable edge.
+ * Re-associating even the same certificate and source produces a different token.
+ * @param certificate Actual closure-owned certificate.
+ * @param source Exact source associated with the certificate.
+ * @returns Its opaque association identity, or no matching producer association.
+ */
+export function resultBackingCertificateIdentity(
+  certificate: StorageClosureCertificate,
+  source: WholeProgram,
+): object | undefined {
+  const original = certificates.get(certificate);
+  return original?.source === source ? original.identity : undefined;
 }
 
 /**

@@ -5,6 +5,7 @@ import type { LoopControlRegion } from "../src/services/entry-loop-cycles.js";
 
 /**
  * Lower and place a real loop, without a public build or assembler invocation.
+ * @param step Signed nonzero recurrence stride; a negative value selects a countdown.
  * @param body Statements emitted in the loop, including their authentic raw-write associations.
  * @example const result = placedLoopFixture(254, 257).evaluate().result;
  */
@@ -19,7 +20,7 @@ export function placedLoopFixture(
   const input = effectFixture(
     `module Game;
 function main(): void {
-  for(let i: ${type} = ${start}; i < ${bound}; i += ${step}) { ${body} }
+  for(let i: ${type} = ${start}; i ${step < 0 ? ">" : "<"} ${bound}; i ${step < 0 ? "-=" : "+="} ${Math.abs(step)}) { ${body} }
 }`,
     mode,
     false,

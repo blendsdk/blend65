@@ -133,15 +133,15 @@ export interface FixedLoopFacts {
   readonly header: SemanticBlock;
   /** First block entered when the comparison succeeds. */
   readonly body: SemanticBlock;
-  /** Unique canonical increment/backedge block. */
+  /** Unique canonical counter-update/backedge block. */
   readonly update: SemanticBlock;
   /** Original false-condition exit. */
   readonly exit: SemanticBlock;
   /** Exact initialization store after its RHS was evaluated. */
   readonly initialization: StoreOperation;
-  /** Original less-than comparison. */
+  /** Original strict comparison; costing also admits a descending greater-than test. */
   readonly comparison: BinaryOperation;
-  /** Original addition and final update store. */
+  /** Original counter arithmetic, which is subtraction for a countdown. */
   readonly increment: BinaryOperation;
   /** Actual store which advances the source counter. */
   readonly updateStore: StoreOperation;
@@ -149,7 +149,7 @@ export interface FixedLoopFacts {
   readonly initial: FixedLoopInitial;
   /** Invariant exclusive literal bound; the query selects its permitted range. */
   readonly bound: number;
-  /** Positive source stride. Absent on older unit-step facts, where it means one. */
+  /** Signed nonzero source stride. Absent on older ascending facts, where it means one. */
   readonly step?: number;
   /** Body and update block identities, excluding this loop's header and exit. */
   readonly members: ReadonlySet<BlockId>;
@@ -237,7 +237,7 @@ function boundedLiteral(value: bigint | undefined, maximum: number): number | un
   return value !== undefined && value >= 0n && value <= BigInt(maximum) ? Number(value) : undefined;
 }
 
-/** Recover a canonical addition; only costing may admit a positive non-unit stride. */
+/** Recover canonical counter arithmetic; subtraction and non-unit strides are costing-only. */
 function unitUpdate(
   block: SemanticBlock,
   counter: BindingId,
@@ -256,7 +256,7 @@ function unitUpdate(
   const addition = definitions.get(store.value);
   if (
     addition?.kind !== "binary" ||
-    addition.operator !== "+" ||
+    (addition.operator !== "+" && !(cycleAccounting && addition.operator === "-")) ||
     addition.integer?.width !== width ||
     addition.integer.signed
   )
@@ -267,7 +267,9 @@ function unitUpdate(
   const step =
     left !== undefined && bindingIdentityKey(left.place.root) === bindingIdentityKey(counter)
       ? literal(addition.right)
-      : right !== undefined && bindingIdentityKey(right.place.root) === bindingIdentityKey(counter)
+      : addition.operator === "+" &&
+          right !== undefined &&
+          bindingIdentityKey(right.place.root) === bindingIdentityKey(counter)
         ? literal(addition.left)
         : undefined;
   if (
@@ -288,7 +290,7 @@ function unitUpdate(
       ))
   )
     return undefined;
-  return { store, addition, step: Number(step) };
+  return { store, addition, step: Number(step) * (addition.operator === "-" ? -1 : 1) };
 }
 
 /** Collect the exact body subgraph, stopping at this loop's own header and exit. */
@@ -340,7 +342,9 @@ function loopCandidates(
     const comparison = definitions.get(header.terminator.condition);
     if (
       comparison?.kind !== "binary" ||
-      (comparison.operator !== "<" && !(unchangedRawLoops && comparison.operator === "<="))
+      (comparison.operator !== "<" &&
+        !(cycleAccounting && comparison.operator === ">") &&
+        !(unchangedRawLoops && comparison.operator === "<="))
     )
       continue;
     const counterLoad = wordLoad(definitions.get(comparison.left), cycleAccounting);
@@ -350,7 +354,7 @@ function loopCandidates(
     if (bound > maximum) continue;
     const width = counterLoad.type.kind === "scalar" && counterLoad.type.name === "byte" ? 8 : 16;
     const counterMaximum = 2 ** width - 1;
-    if (cycleAccounting && (comparison.operator !== "<" || bound > counterMaximum)) continue;
+    if (cycleAccounting && (comparison.operator === "<=" || bound > counterMaximum)) continue;
     if (borrowedFill && (bound < 256 || bound % 256 === 0)) continue;
     const counter = counterLoad.place.root;
     const key = bindingIdentityKey(counter);
@@ -378,7 +382,9 @@ function loopCandidates(
         cycleAccounting,
         width,
       );
-      return update === undefined ? [] : [{ block, ...update }];
+      return update === undefined || update.step < 0 !== (comparison.operator === ">")
+        ? []
+        : [{ block, ...update }];
     });
     if (updates.length !== 1) continue;
     const update = updates[0]!;
@@ -398,7 +404,7 @@ function loopCandidates(
       literal(initialization.value),
       cycleAccounting ? counterMaximum : maximum,
     );
-    if (initial === undefined && !unchangedRawLoops) {
+    if (initial === undefined && !unchangedRawLoops && update.step > 0) {
       const value = definitions.get(initialization.value);
       if (
         value?.kind === "binary" &&
@@ -511,7 +517,12 @@ function counterBounds(
         bindingIdentityKey(operation.place.root) !== key
       )
         continue;
-      if (block === candidate.header)
+      if (
+        candidate.step < 0 &&
+        (block === candidate.header || (active && candidate.members.has(block.id)))
+      )
+        bounds.set(operation.result, BigInt(initial.maximum));
+      else if (block === candidate.header)
         bounds.set(
           operation.result,
           BigInt(
@@ -566,8 +577,8 @@ function counterBounds(
  * granting a lowering recipe. The final observer must still check both materialized loops,
  * every device access and alias freedom before using these bounds. The borrowed-fill query
  * uses the ordinary structural checks with the full word range instead of the small-loop limit.
- * The cycle-accounting query additionally admits unsigned byte counters and positive
- * literal strides, but supplies no transformation eligibility to other consumers.
+ * The cycle-accounting query additionally admits unsigned byte counters and signed
+ * literal strides with strict directional tests, but grants no transformation eligibility.
  * @returns Source-associated canonical loops; unsupported shapes keep ordinary lowering.
  * @throws {Error} If supplied nesting belongs to another source program or function.
  */
@@ -653,19 +664,35 @@ export function deriveFixedLoopFacts(
           }),
         };
       }
-      const active = initial.domain.minimum < candidate.bound;
+      const descending = candidate.step < 0;
+      const active = descending
+        ? initial.domain.maximum > candidate.bound
+        : initial.domain.minimum < candidate.bound;
       const bodyDomain = active
-        ? Object.freeze({ minimum: initial.domain.minimum, maximum: candidate.bound - 1 })
+        ? Object.freeze(
+            descending
+              ? { minimum: candidate.bound + 1, maximum: initial.domain.maximum }
+              : { minimum: initial.domain.minimum, maximum: candidate.bound - 1 },
+          )
         : null;
       const abrupt = candidate.exits.some(
         (exit) => exit.kind === "break" || exit.kind === "return",
       );
       const minimum = abrupt
         ? 0
-        : Math.max(0, Math.ceil((candidate.bound - initial.domain.maximum) / candidate.step));
+        : Math.max(
+            0,
+            Math.ceil(
+              (candidate.bound - (descending ? initial.domain.minimum : initial.domain.maximum)) /
+                candidate.step,
+            ),
+          );
       const maximum = Math.max(
         0,
-        Math.ceil((candidate.bound - initial.domain.minimum) / candidate.step),
+        Math.ceil(
+          (candidate.bound - (descending ? initial.domain.maximum : initial.domain.minimum)) /
+            candidate.step,
+        ),
       );
       // Only visited updates can wrap. A stride may land exactly on the type's
       // maximum even though the unused bound-1 value would overshoot it.
@@ -673,7 +700,8 @@ export function deriveFixedLoopFacts(
         candidate.type.kind === "scalar" && candidate.type.name === "byte" ? 255 : 65535;
       if (
         unchangedRawLoops === "cycle-accounting" &&
-        initial.domain.maximum + maximum * candidate.step > counterMaximum
+        (initial.domain.maximum + maximum * candidate.step > counterMaximum ||
+          initial.domain.minimum + maximum * candidate.step < 0)
       )
         continue;
       const ordinary = candidate.function.blocks.flatMap((block) => block.operations);

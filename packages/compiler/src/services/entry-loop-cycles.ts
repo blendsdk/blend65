@@ -12,7 +12,7 @@ import {
   preheaderState,
 } from "./entry-loop-state.js";
 import type { LoopMachineState } from "./entry-loop-state.js";
-import { closedExecutionContext } from "./entry-execution-context.js";
+import { closedLoopExecutionContext } from "./entry-execution-context.js";
 import type { LoopWriteRange } from "./entry-loop-memory.js";
 import { cycleWritePreservesByte } from "./entry-write-address.js";
 
@@ -274,9 +274,10 @@ export function evaluateLoopRecurrence(
   const step = fact.step ?? 1;
   if (
     !Number.isInteger(step) ||
-    step <= 0 ||
+    step === 0 ||
     initial < 0 ||
     initial + region.trips * step > (width === 1 ? 255 : 65535) ||
+    initial + region.trips * step < 0 ||
     region.trips !== Math.max(0, Math.ceil((fact.bound - initial) / step)) ||
     !spend(budget, seed.instructions.length)
   )
@@ -358,7 +359,7 @@ export function evaluateLoopControl(
   budget: LoopEvaluationBudget,
 ): LoopControlCycles | null {
   if (!binary || fact.initial.kind !== "constant") return null;
-  const context = closedExecutionContext(
+  const context = closedLoopExecutionContext(
     program,
     (amount) => spend(budget, amount),
     fact.program,
@@ -377,7 +378,10 @@ export function evaluateLoopControl(
   // A writer outside the loop can itself be patched into a loop-code writer.
   // Close over all encoded bytes, while keeping entry and fetch-visibility
   // requirements limited to the actual loop and its setup dependencies.
-  const immutableCode = [...code, ...encodedCode];
+  // Complete context closure already proves every writer disjoint from all
+  // encoded code. Repeating that global cross-product adds no loop premise.
+  // If that stronger proof is unavailable, keep the original per-loop check.
+  const immutableCode = context.codeStable ? [] : [...code, ...encodedCode];
   if (
     !closedEntries(region, blocks, program, budget, immutableCode, forbiddenEntries, guarded.writes)
   )
@@ -404,8 +408,9 @@ export function evaluateLoopControl(
   const maximum = width === 1 ? 255 : 65535;
   if (
     !Number.isInteger(step) ||
-    step <= 0 ||
+    step === 0 ||
     initial + region.trips * step > maximum ||
+    initial + region.trips * step < 0 ||
     initial < 0 ||
     initial > maximum ||
     region.trips !== Math.max(0, Math.ceil((fact.bound - initial) / step))
@@ -442,7 +447,7 @@ export function evaluateLoopControl(
         program,
         low,
         width,
-        fact.bound,
+        step < 0 ? (fact.bodyDomain?.maximum ?? initial) + 1 : fact.bound,
         [...immutableCode, ...LOOP_INTERRUPT_VECTORS],
         undefined,
         mapping,

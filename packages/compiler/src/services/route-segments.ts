@@ -231,6 +231,9 @@ export function collectRouteSegments(program: MachineProgram): RouteSegmentTable
     if (entries.size !== 1 || endpoint === undefined || !entries.has(endpoint)) return undefined;
   }
   const entries = new Map([...functions.keys()].map((id) => [id, blocks.get(id)!] as const));
+  const controls = deriveCountedCycleControls(program);
+  const loopBoundaries = deriveCycleLoopBoundaries(program);
+  if (controls === undefined || loopBoundaries === undefined) return undefined;
   return {
     inputs: createRouteValueFacts(),
     program,
@@ -239,9 +242,9 @@ export function collectRouteSegments(program: MachineProgram): RouteSegmentTable
     segments,
     functions,
     entries,
-    controls: deriveCountedCycleControls(program),
+    controls,
     incoming: internalIncoming,
-    loopBoundaries: deriveCycleLoopBoundaries(program),
+    loopBoundaries,
   };
 }
 

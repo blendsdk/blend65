@@ -10,7 +10,11 @@ import type { FixedLoopFacts } from "../semantic/fixed-loop-facts.js";
 import { placedEdges, reservePlacedCycleBlock, zeroClockEndpoint } from "./entry-cycle-edges.js";
 import { constantBranchEdges } from "./entry-constant-branch.js";
 import { steadyCallTransfer } from "./entry-steady-call.js";
-import { closedExecutionContext } from "./entry-execution-context.js";
+import {
+  beginLoopContextAnalysis,
+  closedExecutionContext,
+  validateLoopContextAnalysis,
+} from "./entry-execution-context.js";
 import { closedDecimal } from "./entry-loop-memory.js";
 import type { LoopEvaluationBudget } from "./entry-loop-cycles.js";
 import { withCycleCallSite } from "./entry-cycle-differences.js";
@@ -51,6 +55,7 @@ export class EntryPathAnalysis {
     fallbackLoops: readonly FixedLoopFacts[] = [],
     private readonly differences?: EntryCycleDifferences,
   ) {
+    beginLoopContextAnalysis(program, this.controlBudget);
     const functions = [program.startup, ...program.functions];
     // Reset history does not prove D clear on NMOS. The actual startup must
     // establish it before any call or outgoing edge can reach a loop.
@@ -142,6 +147,7 @@ export class EntryPathAnalysis {
     const entry = this.program.startup.blocks[0];
     const cost =
       entry && !this.invalid ? this.walk(entry.label, undefined, 0)?.returned : undefined;
+    if (!this.closeContextInputs()) return Object.freeze({ kind: "unknown" });
     this.measuredDifferences.set("program.entry-to-return", cost?.difference);
     if (!cost || !Number.isSafeInteger(cost.maximum)) return Object.freeze({ kind: "unknown" });
     return cost.minimum === cost.maximum
@@ -205,6 +211,7 @@ export class EntryPathAnalysis {
     };
     const startupPaths = this.walk(entry.label, steady, 0);
     const iterationPaths = this.walkBlock(block, steady, 0);
+    if (!this.closeContextInputs()) return [unknown, unknown];
     const catalogue = this.program.cycleRegions;
     if (catalogue !== undefined) {
       this.measuredDifferences.set(catalogue.startupPathId, startupPaths?.repeat?.difference);
@@ -215,8 +222,9 @@ export class EntryPathAnalysis {
     return [startup, iteration];
   }
 
-  /** Snapshot already validated control costs, keyed by their actual header labels. */
-  controls(): ReadonlyMap<string, CountedCycleControl> {
+  /** Snapshot validated control costs; undefined refuses a failed analysis, unlike an empty map. */
+  controls(): ReadonlyMap<string, CountedCycleControl> | undefined {
+    if (!this.closeContextInputs()) return undefined;
     return new Map(
       [...this.loops.values()].flatMap((loop) =>
         loop.control === undefined
@@ -226,8 +234,9 @@ export class EntryPathAnalysis {
     );
   }
 
-  /** Physical repeated-entry boundaries cannot be charged inside a preceding straight-line slice. */
-  boundaries(): ReadonlySet<string> {
+  /** Physical repeated-entry boundaries, or refusal when their owning analysis failed. */
+  boundaries(): ReadonlySet<string> | undefined {
+    if (!this.closeContextInputs()) return undefined;
     return new Set([
       ...this.loops.keys(),
       ...[...this.loops.values()].map((loop) => loop.header),
@@ -267,11 +276,13 @@ export class EntryPathAnalysis {
       trips: 0,
     };
     const cost = this.walk(first.label, boundary, 0)?.repeat;
+    if (!this.closeContextInputs()) return undefined;
     return cost && Number.isSafeInteger(cost.maximum) ? cost : undefined;
   }
 
   /** Read differences only after the same walk has proved its absolute path finite. */
   routeRecord(): RouteProofRecord | undefined {
+    if (!this.closeContextInputs()) return undefined;
     const paths = [];
     for (const [pathId, difference] of this.measuredDifferences) {
       if (
@@ -285,6 +296,18 @@ export class EntryPathAnalysis {
       paths.push({ pathId, maxDelta: difference.maximum, leaves: difference.leaves });
     }
     return paths.length === 0 ? undefined : { inputModel: "per-input-value", paths };
+  }
+
+  /** No counted or relative result may escape a failed final input check. */
+  private closeContextInputs(): boolean {
+    if (this.invalid || !validateLoopContextAnalysis(this.controlBudget)) {
+      this.invalid = true;
+      this.loops.clear();
+      this.memo.clear();
+      this.measuredDifferences.clear();
+      return false;
+    }
+    return true;
   }
 
   /** Only the actual preheader can start a counted execution. */

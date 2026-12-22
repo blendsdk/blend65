@@ -6,7 +6,6 @@ import type {
   MachineProgram,
 } from "../machine/machine-types.js";
 import type { SemanticOperation } from "../semantic/operations.js";
-import { storedCounterMinimum } from "../machine/typed-store-range.js";
 import type { ExternalStoredWrites } from "./entry-firmware-writes.js";
 import { externalStoredByte } from "./entry-firmware-writes.js";
 import type { LoopBorrow } from "./entry-loop-borrows.js";
@@ -199,22 +198,26 @@ export function storedPrefixEvaluator(round: StoredRound): StoredPrefix {
     state: StoredByteState,
   ): boolean => {
     for (const guard of guards) {
+      if (guard.bodyDomain === null) continue;
       if (!charge((program.certifiedStorage?.length ?? 0) + 1)) return false;
       const request = bodyStorageRequest(program, fn, guard.counter);
       const home = program.cycleStorage?.homes.find((home) => home.requestId === request?.id);
-      const maximum = guard.bound - 1;
-      const minimum = storedCounterMinimum(guard);
+      const { minimum, maximum } = guard.bodyDomain;
       if (
         !home ||
         home.bytes < 1 ||
         home.bytes > 2 ||
-        maximum < 0 ||
+        !Number.isSafeInteger(minimum) ||
+        !Number.isSafeInteger(maximum) ||
+        minimum < 0 ||
+        maximum < minimum ||
         maximum >= 2 ** (home.bytes * 8)
       )
         continue;
       const onePage = Math.floor(minimum / 256) === Math.floor(maximum / 256);
       state.memory.set(home.address, {
-        minimum: minimum % 256,
+        // Independent byte intervals lose low-byte correlation across pages.
+        minimum: onePage ? minimum % 256 : 0,
         maximum: onePage ? maximum % 256 : 255,
       });
       if (home.bytes === 2)
