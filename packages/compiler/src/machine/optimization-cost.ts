@@ -127,10 +127,20 @@ function compareMeasurement(
   return null;
 }
 
-/** Compare path-cycle vectors after checking that both cover the same semantic paths. */
+/**
+ * Compare path-cycle vectors after checking that both cover the same semantic paths.
+ *
+ * With `comparableOnly` (the speed rule), a path unknown on both sides is not
+ * comparable and leaves the vector: it is neither a win nor a loss for either side.
+ * When no path is left at all, the pair has no timing evidence and stays
+ * incomparable; a resource or byte difference never stands in for speed. A path
+ * unknown on one side only still blocks the comparison, because the unmeasured
+ * side may be slower. Without the option, any unknown path blocks the comparison.
+ */
 function compareCycles(
   left: OptimizationCostVector,
   right: OptimizationCostVector,
+  comparableOnly = false,
 ): CostComparison {
   const leftPaths = new Map(left.pathCycles.map(({ pathId, cycles }) => [pathId, cycles]));
   const rightPaths = new Map(right.pathCycles.map(({ pathId, cycles }) => [pathId, cycles]));
@@ -142,6 +152,19 @@ function compareCycles(
   ) {
     const ids = [...new Set([...leftPaths.keys(), ...rightPaths.keys()])].sort();
     return { kind: "incomparable", components: ids.map((pathId) => `T:${pathId}`) };
+  }
+  if (comparableOnly) {
+    const unmeasuredOnBoth = [...leftPaths.keys()]
+      .filter(
+        (id) => leftPaths.get(id)!.kind === "unknown" && rightPaths.get(id)!.kind === "unknown",
+      )
+      .sort();
+    for (const id of unmeasuredOnBoth) {
+      leftPaths.delete(id);
+      rightPaths.delete(id);
+    }
+    if (leftPaths.size === 0 && unmeasuredOnBoth.length > 0)
+      return { kind: "incomparable", components: unmeasuredOnBoth.map((pathId) => `T:${pathId}`) };
   }
   // A known difference on one path cannot decide while another path is
   // unmeasured: the unmeasured one may have become slower.
@@ -220,7 +243,7 @@ export function compareOptimizationCosts(
     if (resources.kind !== "equal") return resources;
     return compareCycles(left, right);
   }
-  const cycles = compareCycles(left, right);
+  const cycles = compareCycles(left, right, true);
   if (cycles.kind !== "equal") return cycles;
   const resources = compareResources(left, right);
   if (resources.kind !== "equal") return resources;

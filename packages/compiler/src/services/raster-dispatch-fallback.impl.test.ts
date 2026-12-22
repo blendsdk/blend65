@@ -5,12 +5,21 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it, vi } from "vitest";
 import * as serializer from "../artifacts/acme-serializer.js";
+import * as costs from "../machine/optimization-cost.js";
 import * as acme from "../tools/acme.js";
+import { canonicalSelection } from "./boing-ball-output-test-support.js";
 import { buildProject } from "./services.js";
 
 it("keeps the accepted raster order if the optional layout fails a late serialization check", async () => {
   const root = await mkdtemp(join(process.env.CODEOPS_TMPDIR ?? tmpdir(), "raster-fallback-"));
   const serialize = serializer.serializeAcme;
+  // Size may publish the unoptimized build, which has no raster alternate. Force
+  // the optimized canonical construction so the late refusal is exercised.
+  // Capture the real rule before the spy replaces the export it is read from.
+  const rule = costs.selectOptimizationCandidate;
+  const select = vi
+    .spyOn(costs, "selectOptimizationCandidate")
+    .mockImplementation(canonicalSelection(rule));
   const run = vi.spyOn(acme, "runAcme");
   let baselineSource: string | undefined;
   let refused = 0;
@@ -58,6 +67,7 @@ it("keeps the accepted raster order if the optional layout fails a late serializ
   } finally {
     check.mockRestore();
     run.mockRestore();
+    select.mockRestore();
     await rm(root, { recursive: true, force: true });
   }
 }, 120_000);

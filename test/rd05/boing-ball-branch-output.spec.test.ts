@@ -10,6 +10,7 @@ import {
   profileRecords,
   readProfileArtifacts,
 } from "./profile-fixture.js";
+import { unoptimizedPublished } from "./selection-evidence.js";
 
 const TARGET = "c64-pal-prg-kernal-6581";
 const OPTIMIZED = ["size", "speed"] as const;
@@ -106,6 +107,12 @@ it.each(OPTIMIZED)(
   async (mode) => {
     const artifacts = await build(mode);
     const { prg } = artifacts;
+    if (unoptimizedPublished(artifacts.costs, mode)) {
+      // The mode's own rule ranks the unoptimized build ahead: it ties on bytes
+      // (padding before the fixed $2000 asset), uses less zero page and starts faster.
+      expect(createHash("sha256").update(prg).digest("hex")).toBe(NONE_PRG_SHA256);
+      return;
+    }
     const entries = profileRecords(artifacts.costs.entries);
     const code = entries.filter(({ component }) => component === "code");
     const resources = profileRecords(

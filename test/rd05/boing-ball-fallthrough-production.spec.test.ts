@@ -6,6 +6,7 @@ import { buildProject } from "@blend65/compiler";
 import { expect, it } from "vitest";
 import { BOING_BALL_DIR } from "./boing-ball-fixture.js";
 import { profileRecord, profileRecords, readProfileArtifacts } from "./profile-fixture.js";
+import { unoptimizedPublished } from "./selection-evidence.js";
 
 const GUARDED_PRG_SHA256 = "02dcc5d489f0f4623f63b9886a12f010b63f674fbc85856623546a353ae6860a";
 
@@ -38,6 +39,24 @@ async function buildBoingBall(
   }
 }
 
+/**
+ * When the mode's own rule publishes the unoptimized build, the output must be
+ * exactly the unoptimized build of the same bounds-check setting.
+ */
+async function expectUnoptimizedOutput(
+  artifacts: Awaited<ReturnType<typeof readProfileArtifacts>>,
+  mode: "size" | "speed",
+  boundsCheck: boolean,
+): Promise<boolean> {
+  if (!unoptimizedPublished(artifacts.costs, mode)) return false;
+  const unoptimized = await buildBoingBall("none", boundsCheck);
+  expect(artifacts.prg.equals(unoptimized.prg), "unoptimized PRG bytes").toBe(true);
+  expect(profileRecord(artifacts.debug.safety).boundsCheck, "reported bounds-check setting").toBe(
+    boundsCheck,
+  );
+  return true;
+}
+
 /** Check the exact output and the explicit bounds-check setting recorded by the build. */
 function expectBoingBallOutput(
   { costs, prg, debug }: Awaited<ReturnType<typeof readProfileArtifacts>>,
@@ -61,6 +80,7 @@ function expectBoingBallOutput(
 
 it("matches the independently assembled Boing Ball program in a size-optimized production build", async () => {
   const artifacts = await buildBoingBall("size", false);
+  if (await expectUnoptimizedOutput(artifacts, "size", false)) return;
   // The fallthrough saves code bytes and must match the independently assembled program.
   expectBoingBallOutput(
     artifacts,
@@ -105,6 +125,11 @@ it.each([
   "preserves the Boing Ball output for $optimization with boundsCheck=$boundsCheck",
   async ({ optimization, boundsCheck, codeBytes, sha256 }) => {
     const artifacts = await buildBoingBall(optimization, boundsCheck);
+    if (
+      (optimization === "size" || optimization === "speed") &&
+      (await expectUnoptimizedOutput(artifacts, optimization, boundsCheck))
+    )
+      return;
     expectBoingBallOutput(artifacts, codeBytes, sha256, boundsCheck);
   },
   120_000,

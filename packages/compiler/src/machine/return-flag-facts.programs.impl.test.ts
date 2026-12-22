@@ -1,8 +1,10 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { optimizedSelection } from "../services/boing-ball-output-test-support.js";
 import { buildProject } from "../services/services.js";
+import * as costs from "./optimization-cost.js";
 
 /** The caller branches on a returned byte and records which arm ran. */
 const CALLER = (call: string) => `function main(): void {
@@ -126,7 +128,6 @@ function restated(between: readonly string[]): boolean {
 const OPTIMIZED: readonly (readonly [string, string, Mode])[] = [
   [TAIL_SHIFT, "h", "speed"],
   [TAIL_SHIFT, "h", "size"],
-  [FORWARDED_SHIFT, "k", "size"],
 ];
 
 describe("a caller branching on a returned shift", () => {
@@ -154,6 +155,26 @@ describe("a caller branching on a returned shift", () => {
       expect(beforeBranch(await assembly(source, mode), callee)).toEqual(["tax"]);
     },
   );
+
+  // The unoptimized build of the forwarded shift is smaller (711 bytes against
+  // 715), uses no zero page and is faster, so size publishes it with its plain
+  // store and reload; the optimized cleanup has nothing to restate there.
+  it("keeps the unoptimized restatement where size publishes the unoptimized build", async () => {
+    expect(beforeBranch(await assembly(FORWARDED_SHIFT, "size"), "k")).toEqual(["sta", "lda"]);
+  });
+
+  // The optimized size construction still runs the cleanup pass, so publish it
+  // on purpose and hold it to the same single transfer.
+  it("restates with one transfer and no temporary on the optimized size build of a forwarded shift", async () => {
+    // Capture the real rule before the spy replaces the export it is read from.
+    const select = costs.selectOptimizationCandidate;
+    vi.spyOn(costs, "selectOptimizationCandidate").mockImplementation(optimizedSelection(select));
+    try {
+      expect(beforeBranch(await assembly(FORWARDED_SHIFT, "size"), "k")).toEqual(["tax"]);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
 
   // Positive control: the multiply's exits load the product byte, so the size
   // build still branches straight on the flags the call left.

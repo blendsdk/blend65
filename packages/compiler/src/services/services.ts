@@ -9,11 +9,7 @@ import { comparisonTailReturnSchedule } from "../machine/comparison-tail-return.
 import { asynchronousWritersPossible } from "../machine/fixed-loop-selection.js";
 import { inputGuardShape } from "../machine/input-guard-shape.js";
 import { deriveOptimizationFacts } from "../machine/optimization-facts.js";
-import {
-  compareOptimizationCosts,
-  selectFeasibleBalancedCandidate,
-  selectOptimizationCandidate,
-} from "../machine/optimization-cost.js";
+import { compareOptimizationCosts } from "../machine/optimization-cost.js";
 import type { RouteAdmissionProver } from "../machine/route-proof.js";
 import { analyzeProjectWithAssets } from "../frontend/service.js";
 import type { C64KernalProfileId } from "../profile/c64-kernal.js";
@@ -49,12 +45,14 @@ import {
   trySharedRasterPalette,
 } from "./shared-storage.js";
 import { tryRetainedAddressFallback } from "./size-fallback-address.js";
-import { knownYSelection, tryKnownYCandidate } from "./size-known-y.js";
+import { tryKnownYCandidate } from "./size-known-y.js";
+import { ruleWinnerIds } from "./size-rule-winners.js";
 import { proveRouteAdmission } from "./route-admission.js";
 import { tryActorPublicationCandidates } from "./size-actor-publication.js";
 import { tryByteUnitUpdateCandidates } from "./size-byte-unit-updates.js";
 import { tryFrameDeliveryCandidates } from "./size-frame-delivery.js";
-import { collapseInactiveStartups } from "./size-startup-alias.js";
+import { inactiveStartupAliases, sameClosedBuild } from "./size-startup-alias.js";
+import { selectWholeProgram } from "./whole-program-selection.js";
 import type {
   SizeCostSourceSite,
   SizeCostVector,
@@ -468,14 +466,26 @@ function tryRasterDispatchPublication(
   return { layout: palette.layout, serialization: packed };
 }
 
-/** Price the final predicate-return image as a separate entrant in the existing size decision. */
-function tryPredicateReturnPublication(
-  pipeline: CanonicalPipeline,
-  shared: ClosedSizeCandidate["shared"],
-  decision: SizeEvidenceDecision,
-) {
-  const { program, profile } = pipeline;
-  const { layout: incumbent, certificate } = shared;
+/**
+ * Price the predicate-return image of one feasible build as a separate entrant.
+ *
+ * The image is offered only when it keeps every byte and improves the remaining
+ * size-quality components; the mode's own rule then decides whether it wins.
+ */
+function predicateReturnEntrant(base: {
+  readonly pipeline: CanonicalPipeline;
+  readonly shared: ClosedSizeCandidate["shared"];
+  readonly diagnostics: readonly ProjectDiagnostic[];
+}):
+  | { readonly kind: "failure"; readonly failure: ServiceFailure }
+  | {
+      readonly kind: "entrant";
+      readonly shared: ClosedSizeCandidate["shared"];
+      readonly cost: SizeCostVector;
+    }
+  | undefined {
+  const { program, profile } = base.pipeline;
+  const { layout: incumbent, certificate } = base.shared;
   if (profile.id !== "c64-pal-prg-kernal-6581") return;
   const layout = tryC64PredicateReturn(incumbent, program);
   if (layout === incumbent) return;
@@ -486,56 +496,14 @@ function tryPredicateReturnPublication(
     compareOptimizationCosts("size", before, after).kind !== "greater"
   )
     return;
-
-  const id = `${decision.selectedCandidateId}:predicate-return`;
-  const prior = decision.candidates.flatMap(({ id, feasibility }) =>
-    feasibility.kind === "feasible" && id !== decision.selectedCandidateId
-      ? [{ id, cost: feasibility.vector }]
-      : [],
-  );
-  const selected = selectOptimizationCandidate(
-    "size",
-    { id: decision.selectedCandidateId, cost: before },
-    [...prior, { id, cost: after }],
-  );
-  if (selected.kind !== "selected" || selected.candidateId !== id || selected.tieBreak !== "none")
-    return;
   const proof = validateFinalRepresentation(program, profile, layout, certificate);
   if (proof.kind === "invariant")
     return {
-      kind: "failure" as const,
+      kind: "failure",
       failure: failure("compiler", [serviceDiagnostic("COMPILER_LAYOUT", proof.reason)]),
     };
   if (proof.kind !== "valid") return;
-  const serialization = serializeAcme({ layout, certificate: certificate.certificate, profile });
-  if (serialization.kind !== "complete")
-    return {
-      kind: "failure" as const,
-      failure: failure("compiler", [
-        serviceDiagnostic("COMPILER_SERIALIZATION", serialization.diagnostic),
-      ]),
-    };
-
-  const entrant: SizeEvidenceCandidate = {
-    id,
-    feasibility: { kind: "feasible", vector: after },
-  };
-  return {
-    kind: "complete" as const,
-    layout,
-    serialization,
-    decision: Object.freeze({
-      ...decision,
-      selectedCandidateId: id,
-      candidates: Object.freeze(
-        [...decision.candidates, entrant].sort((a, b) =>
-          Buffer.compare(Buffer.from(a.id), Buffer.from(b.id)),
-        ),
-      ),
-      incomparableComponents: Object.freeze([]),
-      tieBreak: Object.freeze({ kind: "none" as const }),
-    }),
-  };
+  return { kind: "entrant", shared: { ...base.shared, layout }, cost: after };
 }
 
 /** Find ordinary lexical-loop-free owners without a reachable status observer. */
@@ -656,10 +624,9 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
   if (source.kind === "failure") return source;
   const { snapshot, profile } = source.value;
   const mode = snapshot.manifest.optimization;
-  let direct =
-    mode === "none" || mode === "balanced" || mode === "speed"
-      ? closeDirectBuild(source.value, options.signal)
-      : undefined;
+  // Every mode builds the published none program: it is a candidate in each
+  // optimized mode's frontier as well as the balanced baseline.
+  let direct: ReturnType<typeof closeDirectBuild> = closeDirectBuild(source.value, options.signal);
   if (direct?.kind === "failure") return direct;
   if (mode === "none" && direct?.kind === "resource-rejected")
     return { kind: "failure", failure: direct.failure };
@@ -670,18 +637,6 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
     if (selected.kind === "failure") return selected;
     direct = selected;
   }
-  // Speed must be able to keep a priced direct build that beats the optimized
-  // frontier. An unpriced or infeasible direct build does not replace the
-  // existing size-quality fallback for genuinely unknown timing.
-  if (
-    mode === "speed" &&
-    (direct?.kind === "resource-rejected" ||
-      (direct?.kind === "feasible" &&
-        sizeCostVector(direct.shared.layout, direct.shared.certificate.certificate).pathCycles.some(
-          ({ cycles }) => cycles.kind === "unknown",
-        )))
-  )
-    direct = undefined;
   // The cleaned reference proves changes in optimized constructions. It does
   // not decide which complete representation is the balanced fallback.
   const optimizationFacts =
@@ -1090,7 +1045,10 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
           }
         : undefined;
     if (feasible.size === 0 && directEntry === undefined) {
-      if (direct?.kind === "resource-rejected") return { kind: "failure", failure: direct.failure };
+      // Only balanced is anchored to the direct build; the other modes keep
+      // reporting the optimized reference's own refusal.
+      if (mode === "balanced" && direct?.kind === "resource-rejected")
+        return { kind: "failure", failure: direct.failure };
       if (reference.kind === "resource-rejected")
         return { kind: "failure", failure: reference.failure };
       return { kind: "failure", failure: incompleteStage("size cost selection") };
@@ -1188,7 +1146,9 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
         }
       }
     }
-    if (mode === "size") {
+    // These follow-up constructions start from the mode-independent size-quality
+    // incumbent and run in every mode, so each mode discovers the same candidates.
+    {
       const rowIncumbent = feasible.get(sizeWinnerId)!;
       let heldRowWinner: ClosedSizeCandidate | undefined;
       let savedGuardWinner: ClosedSizeCandidate | undefined;
@@ -1384,64 +1344,15 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
     } else if (direct?.kind === "resource-rejected") {
       evidenceCandidates.push(referenceRejection(direct, directId));
     }
-    const selectionBaselineId =
-      mode === "balanced" && directEntry
-        ? directId
-        : mode === "size"
-          ? collapseInactiveStartups(feasible, evidenceCandidates, baselineId)
-          : sizeWinnerId;
-    const baselineEntry = feasible.get(selectionBaselineId)!;
-    // A faster startup can sample a different byte across a returning NMI.
-    // Check the actual size-quality incumbent before comparing cycle costs,
-    // and remove refused recipes from both ranking and tie participation.
-    const startupBaseline = baselineEntry.shared.layout;
-    if (mode === "speed" && hasReturningStartupLoops(startupBaseline, source.value.profile)) {
-      for (const [index, row] of evidenceCandidates.entries()) {
-        if (row.id === selectionBaselineId || row.feasibility.kind !== "feasible") continue;
-        const challenger = feasible.get(row.id);
-        if (!challenger) return { kind: "failure", failure: incompleteStage("startup selection") };
-        if (
-          sameWrappingClearStartup(startupBaseline, challenger.shared.layout, source.value.profile)
-        )
-          continue;
-        feasible.delete(row.id);
-        evidenceCandidates[index] = {
-          id: row.id,
-          feasibility: {
-            kind: "rejected",
-            reasons: [
-              {
-                kind: "semantics",
-                detail: "Startup capture and restoration equivalence is unproved",
-                sourceSites: costSourceSites(source.value.program.semantic.main.span),
-              },
-            ],
-          },
-        };
-      }
-    }
-    // Evidence names the direct baseline even when that build cannot fit and
-    // only the remaining feasible competitors participate in selection.
-    const recordedBaselineId =
-      mode === "balanced"
-        ? directId
-        : mode === "size" && reference.kind === "resource-rejected"
-          ? "reference"
-          : selectionBaselineId;
-    const selectionBaseline = { id: selectionBaselineId, cost: baselineEntry.cost };
-    const competitors = [...feasible.entries()]
-      .filter(([id]) => id !== selectionBaselineId)
-      .map(([id, value]) => ({ id, cost: value.cost }));
-    // The sibling is not in the published inventory until its complete rerun
-    // wins. The same relation still needs its actual final layout during that
-    // rerun, rather than borrowing the original winner's proof.
-    let routeSibling: ClosedSizeCandidate | null = null;
+    // A byte-identical looped spelling is removed in every mode before any rule
+    // winner is taken, so discovery starts from the same distinct frontier.
+    const aliases = inactiveStartupAliases(feasible, evidenceCandidates);
+    sizeWinnerId = aliases.get(sizeWinnerId) ?? sizeWinnerId;
+    const sizeBaselineId = aliases.get(baselineId) ?? baselineId;
+    /** Balanced admission against the direct build may use the relative route proof. */
     const proveRoutes: RouteAdmissionProver = (candidate, baseline) => {
-      if (mode !== "balanced" || directEntry === undefined || baseline.id !== directId)
-        return undefined;
-      const challenger =
-        feasible.get(candidate.id) ??
-        (routeSibling?.plan.id === candidate.id ? routeSibling : undefined);
+      if (directEntry === undefined || baseline.id !== directId) return undefined;
+      const challenger = feasible.get(candidate.id);
       if (challenger === undefined) return undefined;
       const record = proveRouteAdmission(
         directEntry.shared.layout.program,
@@ -1449,139 +1360,101 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
       );
       return record === undefined
         ? undefined
-        : {
-            baselineCandidateId: directId,
-            candidateId: candidate.id,
-            record,
-          };
+        : { baselineCandidateId: directId, candidateId: candidate.id, record };
     };
-    // A rejected direct build supplies no comparison vector. Its feasible
-    // surrogate is an ordinary entrant, not a new admission threshold.
-    const selection =
-      mode === "balanced" && directEntry === undefined
-        ? selectFeasibleBalancedCandidate([selectionBaseline, ...competitors])
-        : selectOptimizationCandidate(mode, selectionBaseline, competitors, proveRoutes);
-    if (selection.kind === "none" && direct?.kind === "resource-rejected") {
-      const components = selection.incomparableComponents.map(tradeoffComponent).join(", ");
+    // A known-Y rebuild and a predicate-return image start from the winner of every
+    // mode's rule, not only this mode's, so each mode discovers and reports the
+    // same inventory. Both then enter the frontier as ordinary entrants.
+    const seeds = ruleWinnerIds(
+      [...feasible.entries()].map(([id, value]) => ({ id, cost: value.cost })),
+      directEntry === undefined ? undefined : directId,
+      sizeWinnerId,
+      proveRoutes,
+    );
+    for (const id of seeds) {
+      const candidate = feasible.get(id)?.candidate;
+      const input = candidate === undefined ? undefined : closedInputs.get(candidate);
+      const sibling = input === undefined ? null : tryKnownYCandidate(input);
+      if (sibling?.kind === "failure") return { kind: "failure", failure: sibling.failure };
+      if (sibling?.kind === "rejected") recordCandidate(sibling);
+      if (sibling?.kind !== "complete" || feasible.has(sibling.value.plan.id)) continue;
+      // A rebuild that reused nothing is the seed under a second name. With an
+      // unknown path the two could never be ordered, and an exact copy would
+      // block a decision the seed alone settles, so it is not an entrant.
+      if (candidate !== undefined && sameClosedBuild(sibling.value, candidate)) continue;
+      const { plan, pipeline, shared, cost } = sibling.value;
+      feasible.set(plan.id, {
+        pipeline,
+        shared,
+        diagnostics: pipeline.diagnostics,
+        cost,
+        candidate: sibling.value,
+      });
+      evidenceCandidates.push({ id: plan.id, feasibility: { kind: "feasible", vector: cost } });
+    }
+    for (const id of seeds) {
+      const base = feasible.get(id);
+      const entrant = base === undefined ? undefined : predicateReturnEntrant(base);
+      if (entrant?.kind === "failure") return entrant;
+      if (base === undefined || entrant === undefined) continue;
+      const entrantId = `${id}:predicate-return`;
+      feasible.set(entrantId, {
+        pipeline: base.pipeline,
+        shared: entrant.shared,
+        diagnostics: base.diagnostics,
+        cost: entrant.cost,
+      });
+      evidenceCandidates.push({
+        id: entrantId,
+        feasibility: { kind: "feasible", vector: entrant.cost },
+      });
+    }
+    const main = source.value.program.semantic.main;
+    const startupProfile = source.value.profile;
+    const outcome = selectWholeProgram({
+      mode,
+      feasible,
+      evidence: evidenceCandidates,
+      directId,
+      directFeasible: directEntry !== undefined,
+      referenceRejected: reference.kind === "resource-rejected",
+      sizeBaselineId,
+      sizeWinnerId,
+      proveRoutes,
+      startupGuard: ({ shared: { layout: before } }) =>
+        hasReturningStartupLoops(before, startupProfile)
+          ? ({ shared: { layout: after } }) =>
+              !sameWrappingClearStartup(before, after, startupProfile)
+          : undefined,
+      startupRefusal: {
+        kind: "semantics",
+        detail: "Startup capture and restoration equivalence is unproved",
+        sourceSites: costSourceSites(main.span),
+      },
+      scope: `${main.span.sourceId}::main`,
+      sourceSites: costSourceSites(main.span),
+    });
+    if (outcome.kind === "incomplete")
+      return { kind: "failure", failure: incompleteStage("startup selection") };
+    if (mode === "balanced" && !outcome.resolved && direct?.kind === "resource-rejected") {
+      const components = outcome.unresolvedComponents.map(tradeoffComponent).join(", ");
       return {
         kind: "failure",
         failure: failure(direct.failure.category, [
           projectDiagnostic(
             "COMPILER_BALANCED_TRADEOFF",
             `Direct lowering does not fit, and the feasible alternatives trade off ${components}; choose --optimization speed or --optimization size`,
-            source.value.program.semantic.main.span,
+            main.span,
           ),
           ...direct.failure.diagnostics,
         ]),
       };
     }
-    const selectedEntry =
-      selection.kind === "selected" ? feasible.get(selection.candidateId) : undefined;
-    const selectedOrBaseline =
-      selection.kind === "selected" && selectedEntry !== undefined
-        ? ([selection.candidateId, selectedEntry] as const)
-        : ([selectionBaselineId, baselineEntry] as const);
-    // One rebuild of a selected winner may reuse known Y indexes. It is
-    // published only when it is strictly cheaper and the mode's own selection
-    // over every competitor picks it; an unresolved choice is never decided here.
-    let chosen: readonly [string, (typeof selectedOrBaseline)[1]] = selectedOrBaseline;
-    const winnerInput =
-      selection.kind !== "selected" || selectedOrBaseline[1].candidate === undefined
-        ? undefined
-        : closedInputs.get(selectedOrBaseline[1].candidate);
-    const sibling = winnerInput === undefined ? null : tryKnownYCandidate(winnerInput);
-    if (sibling?.kind === "failure") return { kind: "failure", failure: sibling.failure };
-    if (sibling?.kind === "rejected") recordCandidate(sibling);
-    const admissible =
-      sibling?.kind === "complete" &&
-      !(
-        mode === "speed" &&
-        hasReturningStartupLoops(startupBaseline, source.value.profile) &&
-        !sameWrappingClearStartup(
-          startupBaseline,
-          sibling.value.shared.layout,
-          source.value.profile,
-        )
-      )
-        ? sibling.value
-        : null;
-    routeSibling = admissible;
-    const published = knownYSelection(
-      mode,
-      { id: selectionBaselineId, cost: baselineEntry.cost },
-      [...feasible.entries()]
-        .filter(([id]) => id !== selectionBaselineId)
-        .map(([id, value]) => ({ id, cost: value.cost })),
-      selection,
-      admissible === null ? null : { id: admissible.plan.id, cost: admissible.cost },
-      directEntry !== undefined,
-      proveRoutes,
-    );
-    if (published !== selection && sibling?.kind === "complete") {
-      recordCandidate(sibling);
-      const entry = feasible.get(sibling.value.plan.id);
-      if (entry === undefined)
-        return { kind: "failure", failure: incompleteStage("known-Y selection") };
-      chosen = [sibling.value.plan.id, entry];
-    }
-    const incomparableComponents =
-      published.kind === "selected" ? [] : published.incomparableComponents;
-    /** Equal aggregate vectors do not admit an unsafe route into the recorded tie. */
-    const admittedTie = (id: string, cost: SizeCostVector): boolean => {
-      if (
-        mode !== "balanced" ||
-        published.kind !== "selected" ||
-        published.routeProof === undefined
-      )
-        return true;
-      if (id === selectionBaselineId) return false;
-      const admitted = selectOptimizationCandidate(
-        "balanced",
-        selectionBaseline,
-        [{ id, cost }],
-        proveRoutes,
-      );
-      return admitted.kind === "selected" && admitted.candidateId === id;
-    };
-    const tiedIds =
-      published.kind === "selected" && published.tieBreak === "stableId"
-        ? [...feasible.entries()]
-            .filter(
-              ([id, value]) =>
-                compareOptimizationCosts(mode, chosen[1].cost, value.cost).kind === "equal" &&
-                admittedTie(id, value.cost),
-            )
-            .map(([id]) => id)
-            .sort((left, right) => Buffer.compare(Buffer.from(left), Buffer.from(right)))
-        : [];
-    const main = source.value.program.semantic.main;
-    sizeDecision = Object.freeze({
-      id: `${mode}.whole-program`,
-      scope: `${main.span.sourceId}::main`,
-      mode,
-      sourceSites: costSourceSites(main.span),
-      closurePoint: "postLayout",
-      baselineCandidateId: recordedBaselineId,
-      selectedCandidateId: chosen[0],
-      candidates: Object.freeze(
-        evidenceCandidates.sort((left, right) =>
-          Buffer.compare(Buffer.from(left.id), Buffer.from(right.id)),
-        ),
-      ),
-      incomparableComponents: Object.freeze(
-        [...incomparableComponents].sort((left, right) => left.localeCompare(right)),
-      ),
-      tieBreak:
-        tiedIds.length > 1
-          ? Object.freeze({ kind: "stableId" as const, candidateIds: Object.freeze([...tiedIds]) })
-          : Object.freeze({ kind: "none" as const }),
-      ...(published.kind !== "selected" || published.routeProof === undefined
-        ? {}
-        : { routeProof: published.routeProof }),
-    });
-    selectedPipeline = chosen[1].pipeline;
-    selectedShared = chosen[1].shared;
-    selectedDiagnostics = chosen[1].diagnostics;
+    sizeDecision = outcome.decision;
+    const chosen = feasible.get(outcome.decision.selectedCandidateId)!;
+    selectedPipeline = chosen.pipeline;
+    selectedShared = chosen.shared;
+    selectedDiagnostics = chosen.diagnostics;
     // Only the selected tuple is published; release every losing tree before
     // artifact assembly and evidence preparation begin.
     feasible.clear();
@@ -1620,14 +1493,7 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
       ]),
     };
   }
-  const predicate =
-    mode === "size" && sizeDecision !== undefined
-      ? tryPredicateReturnPublication(selectedPipeline, selectedShared, sizeDecision)
-      : undefined;
-  if (predicate?.kind === "failure") return predicate;
-  if (predicate !== undefined) sizeDecision = predicate.decision;
   const raster =
-    predicate === undefined &&
     mode === "size" &&
     !snapshot.manifest.boundsCheck &&
     publishedCanonical !== undefined &&
@@ -1636,8 +1502,10 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
       ? tryRasterDispatchPublication(source.value, publishedCanonical, baselineSerialization)
       : undefined;
   if (raster !== undefined && "kind" in raster) return raster;
-  const { layout, serialization } = predicate ??
-    raster ?? { layout: baselineLayout, serialization: baselineSerialization };
+  const { layout, serialization } = raster ?? {
+    layout: baselineLayout,
+    serialization: baselineSerialization,
+  };
   const diagnostics = Object.freeze([
     ...selectedDiagnostics,
     ...rawWriteOwnershipWarnings(selectedPipeline.program, profile, layout),

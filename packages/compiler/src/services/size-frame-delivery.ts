@@ -853,8 +853,6 @@ export function tryFrameDeliveryCandidates(
   if (
     winner?.kind !== "complete" ||
     checked.profile.id !== "c64-pal-prg-kernal-6581" ||
-    checked.snapshot.manifest.optimization !== "size" ||
-    optimizationFacts.mode !== "size" ||
     optimizationFacts.hasSourceStatusSave
   )
     return priorFrames;

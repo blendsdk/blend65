@@ -201,11 +201,10 @@ describe("unused parameter entry locations", () => {
             expect(debug.ranges[integer(rangeIndex)]).toMatchObject({ contextIndex });
           }
           const span = record(record(symbol.origin).span);
-          // Only return shaping erases the declaration point and needs the entry fallback.
-          if (
-            (optimization === "size" || optimization === "speed") &&
-            span.startByte === SOURCE.indexOf("unused:byte")
-          ) {
+          // Only return shaping erases the declaration point and needs the entry
+          // fallback. Size publishes the smaller unoptimized build here (104 bytes
+          // against 111), which keeps the declaration point.
+          if (optimization === "speed" && span.startByte === SOURCE.indexOf("unused:byte")) {
             expect(ranges).toHaveLength(1);
             const variants = debug.functions[functionIndex]!.entryVariants;
             if (!Array.isArray(variants)) throw new TypeError("Expected actual entry variants");

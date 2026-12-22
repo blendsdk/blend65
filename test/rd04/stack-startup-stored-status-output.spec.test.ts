@@ -177,8 +177,11 @@ describe("stored-status startup whole-artifact resource bounds", () => {
         for (const candidate of optimizedCandidates) {
           expect(typeof candidate.id).toBe("string");
           if (typeof candidate.id !== "string") throw new TypeError("Missing candidate ID.");
-          expect(candidate.id.endsWith(":compact-stored")).toBe(false);
-          expect(candidate.id).toMatch(/:(?:none|full|compact-unrolled|compact-looped)$/u);
+          // Every mode reports the same rebuilds of each rule's winner (a known-Y or
+          // predicate-return image); the recipe they rebuild must still qualify.
+          const recipe = candidate.id.replace(/:(?:known-y|predicate-return)$/u, "");
+          expect(recipe.endsWith(":compact-stored")).toBe(false);
+          expect(recipe).toMatch(/:(?:none|full|compact-unrolled|compact-looped)$/u);
         }
         if (mode !== "balanced" || selectedCandidateId !== decision.baselineCandidateId) {
           expect(selectedCandidateId.endsWith(":compact-stored")).toBe(false);

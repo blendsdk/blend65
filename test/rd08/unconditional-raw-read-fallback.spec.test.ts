@@ -7,6 +7,7 @@ import {
   readProfileArtifacts,
   withProfileProject,
 } from "../rd05/profile-fixture.js";
+import { unoptimizedPublished } from "../rd05/selection-evidence.js";
 
 const target = "c64-pal-prg-kernal-6581";
 const optimization = "size";
@@ -152,6 +153,14 @@ for (const variation of variations) {
       const optimized = await buildArtifacts(project, optimization);
       const { decision, selectedCandidateId } = wholeProgramDecision(optimized.costs);
 
+      // The safe construction is the canonical reuse or, where size's own rule
+      // ranks it ahead, the unoptimized build itself; never a transformation.
+      if (unoptimizedPublished(optimized.costs, optimization)) {
+        const unoptimized = await buildArtifacts(project, "none");
+        expect.soft(optimized.prg.equals(unoptimized.prg), "unoptimized PRG bytes").toBe(true);
+        expectFullRejection(decision, reason);
+        return;
+      }
       expect.soft(selectedCandidateId.endsWith(":canonical"), selectedCandidateId).toBe(true);
 
       if ("optimizedBaseline" in variation) {

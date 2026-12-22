@@ -58,16 +58,16 @@ describe("authenticated canonical fallback", () => {
       const feasible = candidates
         .map(record)
         .filter((candidate) => record(candidate.feasibility).kind === "feasible");
-      expect(feasible).toHaveLength(mode === "speed" ? 2 : 1);
+      // The unoptimized build is a candidate in both modes; it ties the
+      // canonical reuse exactly, so the smaller stable identity is published.
+      expect(feasible).toHaveLength(2);
       expect(feasible[0]?.id).toBe(selected.selectedCandidateId);
       expect(selected.baselineCandidateId).toBe(selected.selectedCandidateId);
       expect(record(feasible[0]?.feasibility).vector).toBeDefined();
-      if (mode === "speed") {
-        expect(feasible[1]?.id).toMatch(/:none$/u);
-        expect(record(feasible[1]?.feasibility).vector).toEqual(
-          record(feasible[0]?.feasibility).vector,
-        );
-      }
+      expect(feasible[1]?.id).toMatch(/:none$/u);
+      expect(record(feasible[1]?.feasibility).vector).toEqual(
+        record(feasible[0]?.feasibility).vector,
+      );
     },
     30_000,
   );

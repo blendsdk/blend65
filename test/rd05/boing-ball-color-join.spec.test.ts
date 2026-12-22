@@ -5,6 +5,7 @@ import { buildProject } from "@blend65/compiler";
 import { beforeAll, describe, expect, it } from "vitest";
 import { BOING_BALL_DIR } from "./boing-ball-fixture.js";
 import { profileRecord, profileRecords, readProfileArtifacts } from "./profile-fixture.js";
+import { unoptimizedPublished } from "./selection-evidence.js";
 
 const PROFILE = "c64-pal-prg-kernal-6581";
 const MAIN = "src/main.blend::Main.main";
@@ -141,7 +142,7 @@ function expectPaletteBody(
 }
 
 /** Copy only the committed build inputs and leave the manifest itself unchanged. */
-async function buildBoingBall() {
+async function buildBoingBall(optimization: "size" | "none" = "size") {
   const root = await mkdtemp(join(process.env.CODEOPS_TMPDIR ?? tmpdir(), "blend65-color-join-"));
   try {
     await mkdir(join(root, "src"));
@@ -152,7 +153,7 @@ async function buildBoingBall() {
     const built = await buildProject({
       project: join(root, "blend65.json"),
       target: PROFILE,
-      optimization: "size",
+      optimization,
       boundsCheck: false,
     });
     if (built.kind !== "success") throw new Error(JSON.stringify(built.diagnostics));
@@ -169,9 +170,14 @@ describe("Boing Ball palette join in the PAL size build", () => {
   let artifacts: Awaited<ReturnType<typeof buildBoingBall>>;
   let cpu: Record<string, unknown>[];
   let code: Record<string, unknown>[];
+  // The palette join, executable budget and startup size describe the optimized
+  // build. They apply whenever size publishes one; when size's own rule publishes
+  // the unoptimized build, the output must be exactly that build.
+  let unoptimized = false;
 
   beforeAll(async () => {
     artifacts = await buildBoingBall();
+    unoptimized = unoptimizedPublished(artifacts.costs, "size");
     expect(artifacts.memory).toMatchObject({ profileId: PROFILE, acmeReconciled: true });
     cpu = profileRecords(artifacts.memory.intervals).filter(
       (interval) => interval.addressSpaceId === "cpu16",
@@ -179,7 +185,14 @@ describe("Boing Ball palette join in the PAL size build", () => {
     code = cpu.filter((interval) => interval.kind === "code");
   }, 30_000);
 
+  it("publishes exactly the unoptimized build only where size's own rule selects it", async () => {
+    if (!unoptimized) return;
+    const direct = await buildBoingBall("none");
+    expect(artifacts.prg.equals(direct.prg), "unoptimized PRG bytes").toBe(true);
+  }, 60_000);
+
   it("publishes one ordered rotation palette body apart from the one-time init body", () => {
+    if (unoptimized) return;
     const main = code
       .filter((interval) => {
         const owner = profileRecord(interval.owner);
@@ -204,6 +217,7 @@ describe("Boing Ball palette join in the PAL size build", () => {
   });
 
   it("fits the executable budget without charging the loader stub or startup to the game", () => {
+    if (unoptimized) return;
     const application = code
       .filter(
         ({ id }) =>
@@ -226,7 +240,7 @@ describe("Boing Ball palette join in the PAL size build", () => {
     expect(cpu.some(({ id }) => id === "code.startup.restore")).toBe(false);
     const startup = code.filter(({ id }) => id === "code.startup.entry").map(codeRange);
     expect(startup).toHaveLength(1);
-    expect(startup[0]!.end - startup[0]!.start).toBe(366);
+    if (!unoptimized) expect(startup[0]!.end - startup[0]!.start).toBe(366);
 
     expect(artifacts.prg.length).toBe(7_169);
     expect(cpu.filter(({ kind }) => kind === "asset")).toMatchObject([

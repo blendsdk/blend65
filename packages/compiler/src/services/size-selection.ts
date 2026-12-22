@@ -1411,10 +1411,9 @@ export function tryWrappingResultClearCandidate(
   incumbent: ClosedSizeCandidate,
 ): SizeCandidateResult | null {
   const { checked, plan } = input;
-  const { optimization, boundsCheck } = checked.snapshot.manifest;
+  const { boundsCheck } = checked.snapshot.manifest;
   const [route] = checked.program.interruptRoutes ?? [];
   if (
-    optimization !== "size" ||
     boundsCheck ||
     checked.profile.id !== "c64-pal-prg-kernal-6581" ||
     plan.nonLoopBundle !== "closed" ||

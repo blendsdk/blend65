@@ -11,7 +11,7 @@ import {
   sizeSelectionPlans,
 } from "./size-selection.js";
 import type { ClosedSizeCandidate } from "./size-selection.js";
-import { collapseInactiveStartups } from "./size-startup-alias.js";
+import { inactiveStartupAliases, sameClosedBuild } from "./size-startup-alias.js";
 
 const indexed = `module Game;
 let seed: byte = 3;
@@ -64,7 +64,7 @@ function rank(pair: ClosedSizeCandidate[], baseline: string) {
     id: plan.id,
     feasibility: { kind: "feasible", vector: cost },
   }));
-  const id = collapseInactiveStartups(feasible, rows, baseline);
+  const id = inactiveStartupAliases(feasible, rows).get(baseline) ?? baseline;
   expect(rows.map((row) => row.id)).toEqual([...feasible.keys()]);
   const selected = selectOptimizationCandidate(
     "size",
@@ -136,5 +136,34 @@ describe("final compact startup admission", () => {
       ids: [looped.plan.id, straight.plan.id],
       selected: { kind: "none", incomparableComponents: ["T:program.entry-to-return"] },
     });
+  });
+});
+
+describe("one build under two names", () => {
+  it("treats a renamed copy of a closed build as the same build", () => {
+    const { straight } = compactPair(indexed, "closed");
+    const renamed = { ...straight, plan: { ...straight.plan, id: `${straight.plan.id}:known-y` } };
+    expect(sameClosedBuild(renamed, straight)).toBe(true);
+  });
+
+  it("keeps a build with an equal cost but a different program distinct", () => {
+    const { straight } = compactPair(indexed, "closed");
+    const { layout } = straight.shared;
+    const program = {
+      ...layout.program,
+      startup: { ...layout.program.startup, blocks: [...layout.program.startup.blocks].reverse() },
+    };
+    const changed = { ...straight, shared: { ...straight.shared, layout: { ...layout, program } } };
+    expect(changed.cost).toEqual(straight.cost);
+    expect(sameClosedBuild(changed, straight)).toBe(false);
+  });
+
+  it("keeps a build with the same program but a different cost distinct", () => {
+    const { straight } = compactPair(indexed, "closed");
+    const costlier = {
+      ...straight,
+      cost: { ...straight.cost, programBytes: straight.cost.programBytes + 1 },
+    };
+    expect(sameClosedBuild(costlier, straight)).toBe(false);
   });
 });
