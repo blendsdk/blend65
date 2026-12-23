@@ -16,9 +16,23 @@ Loop bodies follow the tail and are entered by `bcs; jmp`.
 
 ### Proposed Changes
 
+> Revised 2026-12-23: item 1 is one general rule, "deliver a value to its only destination", inside the
+> existing copy forwarding on the symbolic program, for locals, record fields, results, operands and
+> parameters. It replaces a separate argument mechanism at lowering. See task 3.2.
+
 1. **Direct operands.** Lower a binary operation whose operands are side-effect-free reads (fixed
    addresses, homes, constants) straight from the sources, without parking them; argument values go
    straight into the callee's parameter homes when no later argument evaluation can clobber them.
+   Storage conditions (SFA design check 2026-12-22, SF-321..SF-323). An argument may be written early only
+   when its parameter storage is protected from the first byte written until the call:
+   - the store uses the storage copy that the consuming call selects, also per interrupt root and depth;
+   - the callee keeps owning the parameter; the caller adds an occupancy for it that names the call, the
+     bytes, the writes and the region, and that survives and is validated in every storage closure;
+   - conflicts cover the operation's own operands, other pending arguments, other caller storage used in the
+     region, and everything reachable from calls in it, helpers included;
+   - a call that reaches the same callee, a join or back-edge inside the region, and a multi-target indirect
+     call keep the temporary;
+   - the closed result is compared by the mode's rule, and the version with temporaries stays available.
 2. **Allocation-aware cleanup (AR-11).** One step after binding and before final layout removes
    self-copies and dead store/reload pairs, with explicit A/X/Y/N/Z/C/V liveness, volatile and
    interrupt preconditions. It only removes instructions; layout, branch costs and proofs are

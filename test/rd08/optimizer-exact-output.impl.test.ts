@@ -49,7 +49,7 @@ describe("measured optimizer output identity", () => {
       sourceFile: "input-caller.blend",
       balancedBytes: 2303,
       balancedSha256: "f23ca207ae33f3ab98e5ba79535db179ccd1be636ac27912822bf9d6fa3e3714",
-      speedBytes: 928,
+      speedBytes: 922,
     },
   ])(
     "keeps the direct fallback and speed output for $label",
@@ -67,9 +67,9 @@ describe("measured optimizer output identity", () => {
   it("pins the acquisition size artifact byte-for-byte", async () => {
     const source = await fixture("input-caller.blend");
     const size = await buildProfileSource(source, PROFILE, "size");
-    expect(size.prg.length - 2, "acquisition size payload").toBe(881);
+    expect(size.prg.length - 2, "acquisition size payload").toBe(875);
     expect(digest(size.prg), "acquisition size PRG").toBe(
-      "cb8bf53a02af50e4d9dd86f8dbbe683e9498ed9ff712ef69061ed43f1981304b",
+      "572cd40016e4b681c2396bbf8f5a4e179a6ae8495035315d6c582b4a70b0336c",
     );
   }, 180_000);
 });

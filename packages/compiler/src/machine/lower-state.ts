@@ -231,6 +231,11 @@ export interface FunctionLoweringState {
    * the store reads it back: the store drops its move exactly when the arithmetic performed it.
    */
   readonly forwardedWordResults: Set<string>;
+  /**
+   * Single-use volatile byte reads loaded straight into X as the count of the
+   * next variable shift, each with the value that shift moves.
+   */
+  readonly shiftCountsInX: ReadonlyMap<string, string>;
   /** Exact sole adjacent indexed additions selected from that access's unsigned proof. */
   readonly byteOrdinalAdditions?: ReadonlySet<string>;
   /** Proved `constant + byte index` raw-read addresses; absent without size observers. */

@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { buildProject } from "@blend65/compiler";
 import { expect, it } from "vitest";
 import {
@@ -56,7 +55,6 @@ const variations = [
     original: "peekw($3200)",
     replacement: "peekw($3200 + word(peek($3300)))",
     reason: unprovedObservation,
-    optimizedBaseline: "6ebe7962bfcd7c977f887838f9b7a47273ca2b1041d7c5d42577fac56f755ddd",
   },
   {
     name: "the loop also writes to the raw word",
@@ -140,14 +138,31 @@ function expectFullRejection(decision: Record<string, unknown>, expectedDetail: 
   );
 }
 
-/** Hash the full serialized PRG, including the two-byte load address. */
-function prgHash(prg: Buffer): string {
-  return createHash("sha256").update(prg).digest("hex");
+/** Fixed raw addresses the variations read or write; homes and data never use these. */
+const rawAccess = /^\s+([a-z]{3})\S*\s+\$(3200|3201|d020|d021)\b/iu;
+/** A transfer to the entry of a user routine; jumps between blocks are layout, not calls. */
+const routineCall = /^\s*(?:jsr|jmp)\S*\s+b65_Game_([A-Za-z]+)_(?!block_)/u;
+
+/**
+ * Raw accesses and calls in the user routines, in emitted order. Equal lists
+ * mean the raw word is read the same number of times, in the same order,
+ * against the same calls, whatever happens to the code around it. Startup is
+ * skipped because it saves and restores `$D020` itself.
+ */
+function rawAccessOrder(assembly: string): string[] {
+  let user = false;
+  return assembly.split("\n").flatMap((line) => {
+    if (line.startsWith('; routine "')) user = line.startsWith('; routine "Game.');
+    if (!user) return [];
+    const raw = rawAccess.exec(line);
+    if (raw !== null) return [`${raw[1]!.toLowerCase()} $${raw[2]!.toLowerCase()}`];
+    const call = routineCall.exec(line);
+    return call === null ? [] : [`call ${call[1]}`];
+  });
 }
 
 // Unknown control, non-RAM effects and other occupants keep the safe construction.
-for (const variation of variations) {
-  const { name, original, replacement, reason } = variation;
+for (const { name, original, replacement, reason } of variations) {
   it(`retains canonical output when ${name}`, async () => {
     await withProfileProject(varySource(original, replacement), target, async (project) => {
       const optimized = await buildArtifacts(project, optimization);
@@ -163,15 +178,21 @@ for (const variation of variations) {
       }
       expect.soft(selectedCandidateId.endsWith(":canonical"), selectedCandidateId).toBe(true);
 
-      if ("optimizedBaseline" in variation) {
-        // Canonical optimized lowering already differs from none for this address.
-        expect
-          .soft(prgHash(optimized.prg), "canonical optimized PRG SHA-256")
-          .toBe(variation.optimizedBaseline);
-      } else {
-        const unoptimized = await buildArtifacts(project, "none");
-        expect.soft(optimized.prg.equals(unoptimized.prg), "serialized PRG bytes").toBe(true);
-      }
+      // The canonical build may tidy its own temporaries, but it must access the raw
+      // word exactly as the unoptimized build does: same accesses, same order, same
+      // calls around them. Caching, moving or dropping a read changes this list.
+      const unoptimized = await buildArtifacts(project, "none");
+      const expected = rawAccessOrder(unoptimized.assembly);
+      expect(
+        expected.filter((step) => step.includes("$")).length,
+        "raw accesses in the unoptimized build",
+      ).toBeGreaterThan(1);
+      expect
+        .soft(rawAccessOrder(optimized.assembly), "raw accesses and calls, in order")
+        .toEqual(expected);
+      expect
+        .soft(optimized.prg.length, "canonical PRG no larger than unoptimized")
+        .toBeLessThanOrEqual(unoptimized.prg.length);
 
       expectFullRejection(decision, reason);
     });

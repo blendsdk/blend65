@@ -59,7 +59,10 @@ differential runs are supporting evidence only.
 | ST-9 | `temporary-storage-values.spec` (existing, RED) | GREEN: ≤ two intermediates in `size` |
 | ST-10 | `borrowed-field-values.spec` (existing, RED) | GREEN: matching expert budgets in `size` |
 | ST-11 | `sink(left + right)` on `word` variables, a constant operand, a widened byte, two arguments; a volatile shift count (#270). Corrected 2026-12-22: the earlier `peekw(a) + peekw(b)` example interleaved two volatile reads, which Ch 12 §3.1 forbids; `peekw` stays as a read-order control | `size` and `speed` emit `LDA l; CLC; ADC r; STA p; LDA l+1; ADC r+1; STA p+1; JSR` or better, no temporary written and read back; values right when a later argument changes a source or calls the same function |
+| ST-11b | The same with operands in the caller's own frame: locals, own parameters, a widened local, `pair(a + b, a + 1)`, `pair(a + b, bump())` | Same expert sequence and no temporary written and read back in `size` and `speed`, measured from the last call before the case; values right in all modes when frames share storage, including helpers, loops and conditional arguments |
+| ST-11c | Any value with one destination: record field to a module variable, `x & $FFF8`, record from volatile reads, word call result, computed words, BCD byte | Expert sequence in `size` and `speed`, no temporary written and read back once; values right in all modes when the source changes in between, in swaps, chains, borrows, `poke` and with an interrupt writer; volatile reads keep count and order |
 | ST-12 | Counted and conditional loops | Body on the fall-through path; no `bcs; jmp` pair; zero-trip loop skips the body |
+| ST-12b | A hot loop behind a function whose size varies over a whole page | No loop branch crosses a page when another order of the functions avoids it; no padding; a body longer than a page still builds and runs correctly |
 
 ### Structs and loops (03-04)
 
@@ -69,6 +72,7 @@ differential runs are supporting evidence only.
 | ST-14 | Swap-shaped aggregate assignment; field expression reading the destination | Staged construction kept; values correct in VICE |
 | ST-15 | Word-counter fill crossing 255/256, nonzero base, `break`, zero trips | Pointer induction used; values and exit state correct |
 | ST-16 | Two fills, one ineligible | The eligible one still gets the fast form |
+| ST-15/16, cost | Fills of 8,000, 300 (parameter), 256 and 100 bytes, a `word` array, and an eligible fill next to a hardware-register loop | Bytes and cycles per byte within a hand-assembled expert form that stores upward; hardware registers and interrupt-shared arrays are never turned into a fill |
 | ST-24 | A placed `byte[513]` at `$C140` filled through an array parameter by an ascending `word` loop; controls: the helper called with two different arrays, and a body with a second effect | All modes write exactly the array and leave both guards; `size` and `speed` form the address without copying the index or rebuilding the fixed base (at most 22 bytes and 32 cycles per stored byte, counted from the MOS tables) |
 
 ### Arithmetic (03-05)

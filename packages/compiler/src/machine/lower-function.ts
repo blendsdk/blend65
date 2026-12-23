@@ -68,7 +68,7 @@ import { constantValue } from "../semantic/raw-write-kills.js";
 import { vicFieldAcceptsModuleStorage, vicFieldTransformOf } from "../target/vic-fetch.js";
 import type { VicFieldAddressRefusal } from "./vic-fields.js";
 import { semanticTypeSize } from "../frontend/semantic-type-relations.js";
-import { lowerVariableShift } from "./lower-variable-shift.js";
+import { lowerVariableShift, selectShiftCountsInX } from "./lower-variable-shift.js";
 import { selectGuardedShiftCount } from "./lower-guarded-shift.js";
 import { hasByteReturnArms, selectTerminalByteLeaves } from "./lower-terminal-byte.js";
 import { selectRetainedByteCapture } from "./lower-retained-byte.js";
@@ -611,6 +611,11 @@ export function lowerFunction(
       narrowableCounters(input, sourceFunction, sourceFacts?.loops),
     ),
     forwardedWordResults: new Set<string>(),
+    shiftCountsInX: selectShiftCountsInX(
+      blocks,
+      singleUseValues,
+      input.optimizationFacts !== undefined,
+    ),
     byteOrdinalAdditions,
     ...(input.observerEvidence === true && input.optimizationFacts !== undefined
       ? { ordinalRawReads, ordinalRawWrites }

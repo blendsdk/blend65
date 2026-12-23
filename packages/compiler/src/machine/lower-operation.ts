@@ -47,6 +47,7 @@ import {
   type FunctionLoweringState,
   typeBytes,
 } from "./lower-state.js";
+import { xMayBeHeld } from "./lower-variable-shift.js";
 
 import { potentialValueInputs } from "../semantic/value-lifetimes.js";
 import { lowerDirectCall } from "./lower-call.js";
@@ -995,12 +996,14 @@ export function lowerOperation(
       state.values.set(operation.result, lowered.result);
       return lowered.instructions;
     }
+    const shifted = state.shiftCountsInX.get(operation.result);
+    const countInX = shifted !== undefined && !xMayBeHeld(state, shifted);
     const instructions = lowerMemoryRead(operation, {
       observerEvidence: state.input.observerEvidence === true,
       cpu: state.input.profile.cpu,
       owner: state.owner,
       values: state.values,
-      byteRegister: state.subtractRightInX.has(operation.result) ? "x" : "a",
+      byteRegister: state.subtractRightInX.has(operation.result) || countInX ? "x" : "a",
       pointerRequest: (source) =>
         requestStorage(
           state,
@@ -1030,6 +1033,19 @@ export function lowerOperation(
         ).id;
       },
     });
+    if (countInX) {
+      // The next operation is the shift that consumes X; nothing may stage it.
+      state.values.set(
+        operation.result,
+        Object.freeze({
+          kind: "register",
+          registers: "x",
+          bytes: 1,
+          signed: operation.integer?.signed ?? false,
+        }),
+      );
+      return instructions;
+    }
     const retained = retainMachineValue(
       operation.result,
       Object.freeze({

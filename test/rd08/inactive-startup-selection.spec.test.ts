@@ -29,7 +29,7 @@ it("ranks inactive compact startup once without tying on unknown timing", async 
     });
   expect(variants("compact-looped")).toEqual([]);
   expect(variants("full")).toMatchObject([
-    { feasibility: { kind: "feasible", vector: { programBytes: 727 } } },
+    { feasibility: { kind: "feasible", vector: { programBytes: 709 } } },
   ]);
   const compact = variants("compact-unrolled");
   expect(compact).toMatchObject([
@@ -37,11 +37,11 @@ it("ranks inactive compact startup once without tying on unknown timing", async 
       feasibility: {
         kind: "feasible",
         vector: {
-          programBytes: 189,
+          programBytes: 171,
           pathCycles: [{ cycles: { kind: "unknown" } }],
           resources: expect.arrayContaining([
             expect.objectContaining({ id: "zeroPage", value: 0 }),
-            expect.objectContaining({ id: "residentRam", value: 226 }),
+            expect.objectContaining({ id: "residentRam", value: 207 }),
             expect.objectContaining({ id: "hardwareStack", value: 3 }),
             expect.objectContaining({ id: "scratch", value: 0 }),
           ]),
@@ -55,6 +55,6 @@ it("ranks inactive compact startup once without tying on unknown timing", async 
     incomparableComponents: [],
   });
   expect(createHash("sha256").update(prg).digest("hex")).toBe(
-    "6982671aafcd12e297c2129b2e22806742cdb0a78671960b4e5275ef80a224b3",
+    "8fc9dff27cee312efe70a7a0e474437de76604eb241b22a11c086a2280095aa7",
   );
 });

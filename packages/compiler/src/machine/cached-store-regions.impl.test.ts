@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { effectFixture } from "../../test-support/size-observer-effects-fixture.js";
-import type { MachineBlock, MachineFunction, MachineInstruction } from "./machine-types.js";
+import type {
+  MachineBlock,
+  MachineFunction,
+  MachineInstruction,
+  MachineProgram,
+} from "./machine-types.js";
 import { applyFoundationCleanup } from "./optimization-cleanup.js";
 import { deriveOptimizationFacts } from "./optimization-facts.js";
 import {
@@ -91,6 +96,36 @@ function describes(region: ReturnType<typeof boundRegion>, fn: MachineFunction):
   );
 }
 
+/**
+ * The program as adjacent forwarding alone used to leave it: each reload that
+ * directly follows its own store is gone, so the store is unread and only a
+ * dead-store rule can remove it. Copy forwarding now removes both at once, so
+ * this is the input on which the dead-store rules still do their own work.
+ */
+function preForwarded(program: MachineProgram): MachineProgram {
+  const body = owner(program.functions);
+  const same = (store: MachineInstruction, reload: MachineInstruction | undefined) =>
+    store.opcode === "sta" &&
+    reload?.opcode === "lda" &&
+    store.operand?.kind === "storage" &&
+    reload.operand?.kind === "storage" &&
+    store.operand.requestId === reload.operand.requestId &&
+    (store.operand.offset ?? 0) === (reload.operand.offset ?? 0);
+  const blocks = body.blocks.map((block) => ({
+    ...block,
+    instructions: block.instructions.filter(
+      (instruction, index) => index === 0 || !same(block.instructions[index - 1]!, instruction),
+    ),
+  }));
+  expect(encoded(blocks)).not.toEqual(encoded(body.blocks));
+  // Refresh the capture as cleanup does, so the input is a consistent body.
+  const changed = refreshCachedStoreRegions(body, { ...body, blocks });
+  return {
+    ...program,
+    functions: program.functions.map((fn) => (fn === body ? changed : fn)),
+  };
+}
+
 describe("cached-address store regions across proved cleanup", () => {
   it.each([
     [
@@ -99,17 +134,27 @@ describe("cached-address store regions across proved cleanup", () => {
       { ...facts, unreadBytes: new Set<string>() },
       ["cleanup.copy-forward"],
     ],
+    // Copy forwarding removes each parked store with its reload, so the
+    // dead-store rules find nothing left on these two inputs.
     [
-      "copy forwarding and dead byte-store removal",
+      "copy forwarding with dead byte-store removal enabled",
       draft,
       facts,
-      ["cleanup.copy-forward", "cleanup.dead-byte-store"],
+      ["cleanup.copy-forward"],
     ],
     [
-      "copy forwarding and dead stage-store removal",
+      "copy forwarding with dead stage-store removal enabled",
       closed.candidate.lowered.program,
       closedFacts,
-      ["cleanup.copy-forward", "cleanup.dead-stage-store"],
+      ["cleanup.copy-forward"],
+    ],
+    ["dead byte-store removal", preForwarded(draft), facts, ["cleanup.dead-byte-store"]],
+    [
+      "dead stage-store removal",
+      preForwarded(closed.candidate.lowered.program),
+      // Byte-level removal runs first; without it the stage rule does the work.
+      { ...closedFacts, unreadBytes: new Set<string>() },
+      ["cleanup.dead-stage-store"],
     ],
   ] as const)("should keep the store's region after %s", (_name, lowered, ruleFacts, rules) => {
     const before = owner(lowered.functions);

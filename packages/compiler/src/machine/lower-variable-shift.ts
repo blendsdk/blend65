@@ -1,4 +1,4 @@
-import type { BinaryOperation } from "../semantic/operations.js";
+import type { BinaryOperation, SemanticBlock, SemanticOperation } from "../semantic/operations.js";
 import {
   machineCost,
   machineInstruction,
@@ -211,6 +211,10 @@ export function lowerVariableShift(
         ),
       );
       appendLoadA(lowInstructions, left, 0, state, source);
+    } else if (countLow.kind === "register" && countLow.registers === "x") {
+      // The count was read straight into X at its own source position. Every
+      // zero test below compares X explicitly, so only the value load remains.
+      appendLoadA(entryInstructions, left, 0, state, source);
     } else {
       if (freshCountZero) appendLoadA(entryInstructions, left, 0, state, source);
       const countLoad = machineInstruction(
@@ -501,4 +505,98 @@ export function lowerVariableShift(
     continuation,
     continuationInstructions: Object.freeze([]),
   });
+}
+
+/** The parts of the lowering context through which X can already be in use. */
+export interface XOccupancy {
+  /** X holds a stack-pointer copy for stack-retained locals. */
+  readonly stackXValid: boolean;
+  /** Pushed bytes that later stack accesses address through X. */
+  readonly stackDepth: number;
+  /** Every value lowered so far and where it is held. */
+  readonly values: ReadonlyMap<string, LoweredValue>;
+}
+
+/** Whether a lowered value is held, wholly or in part, in X. */
+function heldInX(value: LoweredValue): boolean {
+  if (value.kind === "zero-extended") return heldInX(value.low);
+  return value.kind === "register" && value.registers.includes("x");
+}
+
+/**
+ * Whether loading the count into X at its read would destroy something the shift needs.
+ *
+ * Every variable byte shift loads its count into X and counts it down, so no
+ * value held in X survives the shift on either path. Loading the count at its
+ * read only moves that X write ahead of the load of the shifted value. That is
+ * unsafe when the shifted value itself sits in X, when it is unknown here, or
+ * when stack-retained locals address the stack through X. Each keeps the
+ * ordinary path, which reads the count through A. A loop counter kept in X
+ * needs no test here: the loop's own check rejects any instruction inside the
+ * loop that writes X, and both paths write it.
+ * @param state The parts of the lowering context that can hold X.
+ * @param shifted The semantic value the shift moves.
+ * @returns True when the count must not be loaded straight into X.
+ * @example if (shifted !== undefined && !xMayBeHeld(state, shifted)) { ... }
+ */
+export function xMayBeHeld(state: XOccupancy, shifted: string): boolean {
+  if (state.stackXValid || state.stackDepth > 0) return true;
+  const value = state.values.get(shifted);
+  return value === undefined || heldInX(value);
+}
+
+/**
+ * Select volatile byte reads that load straight into X as the count of the next variable shift.
+ *
+ * A byte shift keeps its count in X. A count read from a fixed address would
+ * otherwise go through A into a private home and back into X. Reading it with
+ * one LDX at its own source position keeps the single bus access exactly where
+ * the source performs it, leaves A untouched, and needs no home. Only constants
+ * may stand between the read and the shift, because they emit no code and so
+ * cannot disturb X.
+ * @param blocks Original blocks of the body being lowered.
+ * @param singleUseValues Values read by exactly one operation.
+ * @param optimized Whether this is an optimized build; the unoptimized build keeps its form.
+ * @returns Each memory-read result to load into X, with the value its shift moves.
+ * @example
+ * // In `poke($C10A, value << peek($C101))` the read of $C101 becomes `LDX $C101`.
+ * const counts = selectShiftCountsInX(main.blocks, singleUse, true);
+ */
+export function selectShiftCountsInX(
+  blocks: readonly SemanticBlock[],
+  singleUseValues: ReadonlySet<string>,
+  optimized: boolean,
+): ReadonlyMap<string, string> {
+  const selected = new Map<string, string>();
+  if (!optimized) return selected;
+  const definitions = new Map<string, SemanticOperation>();
+  for (const block of blocks)
+    for (const operation of block.operations)
+      if ("result" in operation && operation.result !== null)
+        definitions.set(operation.result, operation);
+  const emitsNothing = (operation: SemanticOperation): boolean =>
+    operation.kind === "constant" ||
+    (operation.kind === "convert" && definitions.get(operation.operand)?.kind === "constant");
+  for (const block of blocks)
+    for (const [index, read] of block.operations.entries()) {
+      if (
+        read.kind !== "memory-read" ||
+        read.width !== 1 ||
+        !singleUseValues.has(read.result) ||
+        definitions.get(read.address)?.kind !== "constant"
+      )
+        continue;
+      let next = index + 1;
+      while (block.operations[next] !== undefined && emitsNothing(block.operations[next]!))
+        next += 1;
+      const shift = block.operations[next];
+      if (
+        shift?.kind === "binary" &&
+        (shift.operator === "<<" || shift.operator === ">>") &&
+        shift.right === read.result &&
+        typeBytes(shift.type) === 1
+      )
+        selected.set(read.result, shift.left);
+    }
+  return selected;
 }

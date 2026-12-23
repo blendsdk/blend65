@@ -88,7 +88,10 @@ describe("an index computed into A reaching a known array", () => {
       const body = await routine(source, mode);
       const store = body.findIndex((line) => line === "sta b65_Game_data_,y");
       expect(store).toBeGreaterThan(0);
-      expect(body[store - 2]).toMatch(/^ldy /u);
+      // The loaded value stays in A while Y is reloaded from the index's home:
+      // `lda data,y; ldy home; sta data,y`, with no parked copy of the value.
+      expect(body[store - 1]).toMatch(/^ldy /u);
+      expect(body[store - 2]).toBe("lda b65_Game_data_,y");
       expect(body.filter((line) => line === "tay")).toHaveLength(1);
     },
     180_000,
@@ -135,7 +138,7 @@ function main(): void {
         return;
       }
       expect(selected).toEqual(["closed:original:compact-unrolled"]);
-      expect(artifacts.prg.length).toBe(191);
+      expect(artifacts.prg.length).toBe(173);
       expect(routineBody(artifacts.assembly, "row")).toContain("lda b65_Game_rows_,y");
     },
     180_000,

@@ -11,11 +11,15 @@ import type { OptimizationFacts } from "./optimization-facts.js";
 import { deadByteStore } from "./dead-byte-store.js";
 import { argumentDelivery } from "./optimization-argument-delivery.js";
 import { copyParameterLocals } from "./optimization-copy-propagation.js";
+import {
+  markEmptiedTemporaries,
+  soleTemporaryBytes,
+  sourceReads,
+} from "./copy-forward-source-reads.js";
 import type { AppliedRule, RuleObligation, RuleSite } from "./optimization-rules.js";
 import { matchedStatusRestore } from "./status-save-window.js";
 import { decimalClearBefore, returnSettlesFlags } from "./return-flag-facts.js";
 import { cheapestFlagSettle } from "./returned-flag-settle.js";
-import type { CpuFacts } from "../target/nmos6510.js";
 import { soleContinuation } from "./sole-continuation.js";
 import { tailTransfer } from "./tail-transfer.js";
 import { refreshStoreFormations } from "./store-formation-cleanup.js";
@@ -292,6 +296,12 @@ interface AcrossBodies {
   readonly bodies: ReadonlyMap<string, MachineFunction>;
   /** Whether every caller leaves the still-live flags unobserved after the return. */
   readonly onReturn: (live: ReadonlySet<string>) => boolean;
+  /**
+   * Reloads the same pass may remove. Like an adjacent redundant reload, such a
+   * load must not count as replacing the flags, or one removal could rest on
+   * another that is removed in the same pass.
+   */
+  readonly removable?: (block: LabelledBlock, at: number) => boolean;
 }
 
 /**
@@ -341,7 +351,7 @@ function flagsDead(
     if (instruction.uses.flags.some((flag) => remaining.has(flag))) return false;
     if (across !== undefined && instruction.opcode === "jsr")
       return calleeRewritesFlags(across.bodies, instruction);
-    if (!redundantReload(block, at))
+    if (!redundantReload(block, at) && across?.removable?.(block, at) !== true)
       for (const flag of instruction.defines.flags) remaining.delete(flag);
     if (remaining.size === 0) return true;
   }
@@ -375,12 +385,35 @@ function flagsDead(
  * callee leaves flags that do not describe the returned byte.
  */
 function copyForward(
-  cpu: CpuFacts,
+  facts: OptimizationFacts,
   program: MachineProgram,
-  items: readonly MachineFunction[],
+  parked: readonly MachineFunction[],
   semanticFor: (fn: MachineFunction) => SemanticFunction | undefined,
-): { readonly functions: readonly MachineFunction[]; readonly applied: readonly AppliedRule[] } {
-  const applied: AppliedRule[] = [];
+  initial: StorageInventory | undefined,
+): {
+  readonly functions: readonly MachineFunction[];
+  readonly applied: readonly AppliedRule[];
+  /** Temporaries that lost a store, each with the body that held it. */
+  readonly emptied: ReadonlyMap<string, string>;
+} {
+  const cpu = facts.profile.cpu;
+  // A value parked in a temporary and read once is first read where it lives;
+  // the adjacent pairs below then see the code that is left.
+  const requests = [...(initial?.requests ?? []), ...program.requiredStorage];
+  const reads = sourceReads(
+    {
+      cpu,
+      program,
+      source: facts.program,
+      requests,
+      lifetimes: (fn) => facts.functions.get(fn)?.lifetimes,
+      semanticFor,
+    },
+    parked,
+  );
+  const items = reads.functions;
+  const applied: AppliedRule[] = [...reads.applied];
+  const emptied = new Map(reads.parked);
   // Candidate layouts may forward a private source-local reload; the canonical
   // reference keeps it, which is the copy-free pair the byte-window proof expects.
   const policy = program.storageSelection?.sourceFacts.loopPolicy;
@@ -433,6 +466,51 @@ function copyForward(
     indexes.set(body.id, built);
     return built;
   };
+  const sole = soleTemporaryBytes(requests, bodies);
+  /**
+   * The store a reload repeats while its register still holds the stored byte,
+   * or -1. The temporary's byte must be touched by nothing but this store and
+   * this reload anywhere in the program, and no instruction between them may
+   * write the register or leave the block's straight-line code.
+   */
+  const heldStore = (block: LabelledBlock, at: number): number => {
+    const load = block.instructions[at]!;
+    const register = (Object.keys(LOAD_FOR) as StoredRegister[]).find(
+      (candidate) => LOAD_FOR[candidate] === load.opcode,
+    );
+    const home = storageOperand(load);
+    if (
+      register === undefined ||
+      home === undefined ||
+      load.mode !== "storage" ||
+      load.observerOrigins !== undefined ||
+      load.source === null ||
+      !sole.has(`${home.requestId}:${home.offset ?? 0}`)
+    )
+      return -1;
+    for (let before = at - 1; before >= 0; before -= 1) {
+      const instruction = block.instructions[before]!;
+      const stored = storageOperand(instruction);
+      if (
+        instruction.opcode === STORE_FOR[register] &&
+        stored !== undefined &&
+        stored.requestId === home.requestId &&
+        (stored.offset ?? 0) === (home.offset ?? 0)
+      )
+        return instruction.mode === "storage" &&
+          instruction.observerOrigins === undefined &&
+          instruction.source !== null
+          ? before
+          : -1;
+      if (
+        instruction.defines.registers.includes(register) ||
+        ["jsr", "jmp", "brk", "rti", "rts"].includes(instruction.opcode)
+      )
+        return -1;
+    }
+    return -1;
+  };
+  const removable = (block: LabelledBlock, at: number): boolean => heldStore(block, at) >= 0;
   /**
    * Whether every caller of one body leaves N and Z unobserved once it returns.
    *
@@ -461,18 +539,70 @@ function copyForward(
       flagsDead(blocksOf(site.caller), site.block, site.index + 1, live, new Set(), {
         bodies: byEntry,
         onReturn: (remaining) => callersIgnoreFlags(site.caller, remaining, nested),
+        removable,
       }),
     );
   };
-  const functions = items.map((fn) => {
+  /**
+   * Drop a reload whose register still holds the byte its store wrote, together
+   * with that store, when nothing reads the reload's N and Z. The reload then
+   * changes nothing observable, and the store has no other reader. This takes
+   * any producer, a decimal add closed by `CLD` included, and steps over
+   * instructions such as an index load that leave the register alone.
+   */
+  const heldReloads = (
+    fn: MachineFunction,
+  ): {
+    readonly fn: MachineFunction;
+    readonly sites: readonly RuleSite[];
+    readonly spans: readonly SourceSpan[];
+    readonly saved: number;
+  } => {
     const reachable = labelledBlocks(fn, program.startup);
     const across: AcrossBodies = {
       bodies: byEntry,
       onReturn: (live) => callersIgnoreFlags(fn, live, new Set()),
+      removable,
     };
     const sites: RuleSite[] = [];
     const spans: SourceSpan[] = [];
-    let savedBytes = 0;
+    let saved = 0;
+    const blocks = fn.blocks.map((block) => {
+      const remove = new Set<number>();
+      for (let at = 1; at < block.instructions.length; at += 1) {
+        const store = heldStore(block, at);
+        if (store < 0 || !flagsDead(reachable, block, at + 1, undefined, undefined, across))
+          continue;
+        const stored = block.instructions[store]!;
+        const reload = block.instructions[at]!;
+        remove.add(store).add(at);
+        emptied.set(storageOperand(stored)!.requestId, fn.id);
+        sites.push(Object.freeze({ block: block.label, index: at }));
+        spans.push(stored.source!, reload.source!);
+        saved += stored.cost.bytes + reload.cost.bytes;
+      }
+      if (remove.size === 0) return block;
+      return Object.freeze({
+        ...block,
+        instructions: Object.freeze(block.instructions.filter((_, at) => !remove.has(at))),
+      });
+    });
+    return sites.length === 0
+      ? { fn, sites, spans, saved }
+      : { fn: Object.freeze({ ...fn, blocks: Object.freeze(blocks) }), sites, spans, saved };
+  };
+  const functions = items.map((parkedFn) => {
+    const held = heldReloads(parkedFn);
+    const fn = held.fn;
+    const reachable = labelledBlocks(fn, program.startup);
+    const across: AcrossBodies = {
+      bodies: byEntry,
+      onReturn: (live) => callersIgnoreFlags(fn, live, new Set()),
+      removable,
+    };
+    const sites: RuleSite[] = [...held.sites];
+    const spans: SourceSpan[] = [...held.spans];
+    let savedBytes = held.saved;
     let settleBytes = 0;
     const blocks = fn.blocks.map((block) => {
       const kept: MachineInstruction[] = [];
@@ -597,7 +727,7 @@ function copyForward(
     );
     return Object.freeze({ ...fn, blocks: Object.freeze(blocks) });
   });
-  return { functions, applied };
+  return { functions, applied, emptied };
 }
 
 /**
@@ -1160,7 +1290,7 @@ export function applyFoundationCleanup(
   // result narrowed to its low byte stores a high byte nothing reads — and the
   // second removes stores the forwarding itself leaves unread.
   const unread = deadByteStore(program, entry.functions, semanticFor, facts.unreadBytes);
-  const forward = copyForward(facts.profile.cpu, program, unread.functions, semanticFor);
+  const forward = copyForward(facts, program, unread.functions, semanticFor, initial);
   const stages = deadStageStores(program, forward.functions, semanticFor);
   const stores = deadStore(facts, program, stages.functions, semanticFor);
   const bytes = deadByteStore(program, stores.functions, semanticFor, facts.unreadBytes);
@@ -1209,8 +1339,16 @@ export function applyFoundationCleanup(
           semanticFor,
         )
       : { functions: retained.functions, applied: [] };
+  const refreshed = refreshStoreFormations(eligible, indexed.functions);
+  const final = new Map(refreshed.map((fn) => [fn.id, fn] as const));
+  // Debug records must not describe an emptied temporary's home as holding its value.
   const selected = new Map(
-    refreshStoreFormations(eligible, indexed.functions).map((fn) => [fn.id, fn] as const),
+    markEmptiedTemporaries(
+      [...(initial?.requests ?? []), ...program.requiredStorage],
+      forward.emptied,
+      [program.startup, ...program.functions.map((fn) => final.get(fn.id) ?? fn)],
+      refreshed,
+    ).map((fn) => [fn.id, fn] as const),
   );
   return Object.freeze({
     functions: Object.freeze(program.functions.map((fn) => selected.get(fn.id) ?? fn)),
