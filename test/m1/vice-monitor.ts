@@ -210,7 +210,8 @@ async function attestSocketOwnership(
 ): Promise<void> {
   const monitor = monitorPort.toString(16).padStart(4, "0").toUpperCase();
   const client = clientPort.toString(16).padStart(4, "0").toUpperCase();
-  for (let attempt = 0; attempt < 50; attempt += 1) {
+  // A busy host can publish the connected peer late; waiting longer never accepts a foreign socket.
+  for (let attempt = 0; attempt < 500; attempt += 1) {
     const owned = await ownedSocketInodes(processId);
     const sockets = await tcpSocketRecords();
     const listener = sockets.some(

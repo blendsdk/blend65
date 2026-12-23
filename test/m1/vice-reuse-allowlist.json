@@ -5,19 +5,19 @@
       "file": "test/rd08/local-choice-retention-vice.spec.test.ts",
       "normalization": "unobserved-publication-and-measurements-v1",
       "reason": "Each parameterized test owns one fresh project and one emulator journey. Callbacks write fixed bytes and keep protocol handles local. Memory and trace results feed built-in assertions only; no custom predicates or writes to outer or module state. Compiler calls use observed public imports and captured harness readers. Publication locators and host measurements are not assertion or observation inputs.",
-      "reviewedClosure": "69f57a7c87432f52db297f716df39bbd2dcd2bb98bcb85749dbd5594f2d3a41b"
+      "reviewedClosure": "715378555b9e4c8f24b288d9799334129151993021d322ae4a612a02e3a3178a"
     },
     {
       "file": "test/rd08/nonreturning-loop-selection-vice.spec.test.ts",
       "normalization": "unobserved-publication-and-measurements-v1",
       "reason": "Each parameterized test owns one fresh project and one emulator journey. Iteration inputs come from a fixed table; emulator bytes and trace data are asserted, never exported or reused as inputs. Mutable state and protocol handles stay inside that journey; no custom predicates or shared callback writes. Compiler calls use observed public imports and captured harness readers. Publication locators and host measurements are not assertion or observation inputs.",
-      "reviewedClosure": "ec60286aba1d462b2cae8355a78cf50458dbac80aa8d52a3557b618afc529766"
+      "reviewedClosure": "f571c57f89ac073f40316b5fd399abe0d7da315d57c6a412347fe87fb04d5794"
     },
     {
       "file": "test/rd04/narrowed-call-storage.impl.test.ts",
       "normalization": "unobserved-publication-and-measurements-v1",
       "reason": "One fresh project and journey per test; callbacks read fixed SEEDS without mutating them, keep protocol handles local, and assert bytes with built-in matchers only. No shared callback writes, custom predicates, exported emulator data, or assertions on publication locators or host measurements.",
-      "reviewedClosure": "df33be0ecdeea365ca977280528c6dbb33ff764e7afe6550b678a902560b3334"
+      "reviewedClosure": "e7e5794a5cbb4d6d881ab75cec960ee9f6f8a1caa42fe39bc7f446cabc78fbca"
     }
   ]
 }
