@@ -49,7 +49,7 @@ differential runs are supporting evidence only.
 | ST | Input | Expected |
 |---|---|---|
 | ST-7 | The three shapes of `temporary-storage-lifetime.spec` | Storage does not grow from 2 to 8 repetitions in `size`, `speed`, `balanced` |
-| ST-8 | Any program | Optimized private storage ≤ `none` private storage |
+| ST-8 | Six varied programs | Optimized private RAM ≤ `none`; total with zero page ≤ `none` as well, unless the mode's first measure (bytes for `size`, worst-case cycles for `speed`) strictly improves |
 | ST-23 | Two byte locals each read once through `peek(&x)` right after their uses, the first dead before the second is defined; plus a variant that stores `&x` in a word and reads it after the second is defined | All modes: the first pair shares one home (debug homes equal, live ranges disjoint) and values are correct in VICE; the stored-address variant keeps separate homes |
 | ST-25 | Locals of one function with separate lifetimes: records used one after the other, consecutive loop counters, two live records beside a dead one; negative cases (later reuse, loop-carried value, record needed after a call, interrupt-visible value) and calls in between | Optimized modes: private storage at most the bytes alive at the same moment, derived by hand per case; values alive together never overlap; values correct in VICE in all modes |
 
