@@ -317,32 +317,49 @@ would judge it:
 
 ### 🔴 PRIME DIRECTIVE — learn from hand-written code (NON-NEGOTIABLE)
 
-**User direction, 2026-12-24.** Before designing a code-generation change, and after every new
-program or feature, ask whether an expert rewrite can show what the compiler misses. Use it when the
-emitted code matters for size, cycles or RAM and nobody has yet written that kind of code by hand.
-Skip it for work that does not change emitted code, or when an earlier trial already answers the
-question; name that trial.
+**User direction, 2026-12-24.** Hand-optimize our own compiled `.asm` files. Before designing a
+code-generation change, and after every new program or feature, ask whether an expert rewrite can
+show what the compiler misses. Use it when the emitted code matters for size, cycles, zero page or
+loaded bytes and nobody has yet written that kind of code by hand. Skip it for work that does not
+change emitted code, or when an earlier trial already answers the question; name that trial.
 
-1. **Rewrite.** An agent that does not work on the compiler rewrites the compiled routine in 6502 as
-   an expert would, with the same inputs, results, RAM limits, timing and hardware effects.
-2. **Verify.** Someone else runs both versions on random and edge states and compares every result,
-   RAM byte and hardware access, and the bytes and worst-case cycles. An unverified rewrite proves
-   nothing.
-3. **Explain.** List each saving with its bytes, its cycles and the fact that makes it safe.
-4. **Generalize.** Only a rule that the compiler can prove for every program enters the compiler, and
+1. **Rewrite.** An agent that does not work on the compiler starts from the listing our compiler
+   made and rewrites it in 6502 as an expert C64 programmer would. Inputs, results and hardware
+   effects stay the same.
+2. **Stay inside the C64 contract.** The rewrite uses only the zero page its profile allows, keeps
+   the memory map (BASIC and KERNAL ROM, I/O, screen, colour RAM, sprite data, the current VIC
+   bank), works with the KERNAL interrupts and its own raster interrupts, and keeps the order and
+   number of VIC, SID and CIA accesses.
+3. **Verify.** Someone else runs both versions on random and edge states. They compare results, all
+   memory that outlives the routine, hardware accesses and stack depth. They also compare code and
+   table bytes, zero page, other RAM and worst-case cycles, including page crossings. For code tied
+   to the raster, also compare the cycle budget per line or frame, with bad lines and sprite DMA.
+   A simulator is enough to test a step; the final version also runs in VICE. An unverified
+   rewrite proves nothing.
+4. **Explain.** List each saving with its bytes, its cycles, its zero-page cost and the fact that
+   makes it safe.
+5. **Generalize.** Only a rule that the compiler can prove for every program enters the compiler, and
    only when it helps at least two real programs. Never ship the hand-written code and never
    recognize one program.
-5. **Measure.** Rebuild the same routine and record how much of the gap is closed. What stays is the
+6. **Measure.** Rebuild the same routine and record how much of the gap is closed. What stays is the
    next work, or gets a stated reason.
 
-Output of another compiler may serve as a second example. It is verified the same way and never
-replaces the expert as the benchmark. Third-party compilers and programs are for internal use only:
-keep them in the git-ignored runtime directory and never change or redistribute them. Do not
-disassemble commercial games.
+**What is scarce on the C64, in this order:** cycles in raster and interrupt code, zero page, memory
+the VIC can see, then loaded bytes. Ordinary RAM is the cheapest: a table or an unrolled loop is a
+good trade in a hot path and a bad one in code that runs once. State for each rewrite whether it aims
+at `size` or at `speed`.
 
-Keep one program back that no rule was derived from, as a check against fitting the compiler to our
-own examples. Compiler authors do not open it. Method, results and the ranked list:
-[expert rewrite trials](codeops/techniques/expert-rewrite-trials.md).
+**Which programs.** Use programs whose source we have, so that their meaning is known: our own
+Blend65 programs first, then C games and tools built with a strong C64 compiler as a second example.
+Choose them so that together they cover raster interrupts, sprites and multiplexing, scrolling,
+character and bitmap graphics, SID music, joystick and keyboard input, and game logic. Another
+compiler's output is verified the same way and never replaces the expert as the benchmark.
+Third-party compilers and programs are for internal use only: keep them in the git-ignored runtime
+directory and never change or redistribute them.
+
+Keep one C64 program back that no rule was derived from, as a check against fitting the compiler to
+our own examples. It uses several of the areas above, and compiler authors do not open it. Method,
+results and the ranked list: [expert rewrite trials](codeops/techniques/expert-rewrite-trials.md).
 
 ### 🔴 PRIME DIRECTIVE — workflow, audience & decisions (NON-NEGOTIABLE)
 
