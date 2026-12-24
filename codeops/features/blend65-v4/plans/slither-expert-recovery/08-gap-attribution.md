@@ -123,3 +123,71 @@ directly but copies the word counter through two temporaries on every trip.
    arithmetic.
 3. Fix the `resetBoard` `size` regression inside 3.3 (counter copies) and check every routine for
    `size` > `none` at each phase exit.
+
+## Attribution with fills (2026-12-24)
+
+Machine-code audit of the Slither `size` listing with slice 1 of 4.4 (not committed yet): 1,419 code
+bytes, 40 homes, 6 zero page. Limit 790, so 629 bytes remain. The savings are hand-counted and do not
+overlap; none has been built.
+
+| Finding | Cause | Now → expert | Saves | Task |
+| --- | --- | ---: | ---: | --- |
+| MC-4501 | Border loops rebuild word addresses on every trip | 257 → 95 | 162 | 4.3 |
+| MC-4502 | Records built and returned through temporaries | 270 → 127 | 143 | 4.2, 4.2c |
+| MC-4503 | Pixel arithmetic, its arguments and result spills | 223 → 125 | 98 | 5.2, 5.3, 3.2 |
+| MC-4504 | A returned Boolean is turned into a Boolean again | 66 → 11 | 55 | 3.4 (own item), 5.3 |
+| MC-4505 | Zero loaded again for 22 high bytes although a register holds it | 44 → 0 | 44 | 3.3 |
+| MC-4506 | Decimal result stored and reloaded before a branch | 51 → 41 | 10 | 3.3 |
+| MC-4507 | Two one-store functions called, four unreachable bytes | 22 → 10 | 12 | 6.1b |
+| | **Total** | | **524** | |
+
+That leads to about 895 bytes. Where the last 105 can come from, compared with the reference in the
+frozen test:
+
+- The reference keeps row addresses (50 B), bit masks (8 B) and field tables (15 B) in 73 table bytes
+  outside the 790. The audit assumed no tables; task 5.3b covers them.
+- The reference draws each side with one shared 28-byte routine and one two-byte pointer, first one
+  side and then the other. The audit's version needs four zero-page bytes, but the limit is two. One
+  pointer can also reach both sides in the source's order, because they are 312 bytes apart (one page
+  and 56 bytes); that must be counted before 4.3 starts.
+- Sharing the two identical 24-byte bitmap clears saves another 17 bytes for 24 cycles (6.1b).
+- Fill set-up that keeps a known zero in A saves up to 4 bytes (4.4, overlaps MC-4505).
+
+Order: MC-4504 and MC-4505 first (small, local, general), then MC-4501 and MC-4502, then MC-4503 with
+tables. For `speed`, eight stores per trip bring the 8,000-byte clear from 88,303 to 67,303 cycles for
+21 more bytes (4.4 slice 2).
+
+## Comparison with Oscar64 (2026-12-24)
+
+A C port of the same program was compiled with Oscar64 1.32.273 (`external/ports/slither/` in the runtime
+folder) and run against our build in a 6502 simulator (`external/tools/sim6502.py`). For all 68 input sets
+`bitmap`, `observed` and `inputs` were identical. This is simulator evidence, not a VICE run.
+
+| Build | Code | Tables | Zero page written | RAM written | Average cycles after input |
+|---|---|---|---|---|---|
+| Blend65 `size` with fills (uncommitted) | 1,419 B | 0 | 6 | 33 | 120,293 |
+| Oscar64 `-Os` | 715 B | 57 B | 12 | 5 | 96,364 |
+| Oscar64 `-O3` | 682 B | 57 B | 8 | 5 | 96,128 |
+| Frozen limit | 790 B | 73 B | 2 | 18 homes in total | none |
+
+RAM excludes the three global arrays and the stack.
+
+So an automatic compiler can get below 790 bytes. Not everything carries over:
+
+- Oscar64 skips and reorders reads of `inputs`, although the port declares them volatile. Blend65 must read each
+  one once, in source order.
+- It groups the stores into `observed` by value, which changes the order of ordinary stores. Whether Blend65 may
+  do that is still an open question for the user.
+- It uses more zero page than the frozen limit allows.
+
+What it does that we do not, largest first:
+
+1. **It dissolves local records.** The round state never exists in memory. Its constant fields go straight into
+   the stores that use them, also across calls that were folded into the caller (MC-4502, MC-4505).
+2. **It folds in functions that are called once**, so arguments and results need no homes (MC-4507 and part of
+   MC-4502).
+3. **It computes the pixel address in 39 bytes**: `(y / 8) * 320` becomes `y / 8 * 5` in one byte, followed by a
+   16-bit shift, with one shared function for both callers and a table for the bit (MC-4503).
+4. **It keeps two border pointers and steps the band with one 16-bit add** (MC-4501, but with more zero page than
+   the limit allows).
+

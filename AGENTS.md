@@ -315,6 +315,35 @@ would judge it:
   this class; such gaps live in the expressiveness ledger
   (`codeops/features/blend65-conformance/`), never in the scoreboard.
 
+### 🔴 PRIME DIRECTIVE — learn from hand-written code (NON-NEGOTIABLE)
+
+**User direction, 2026-12-24.** Before designing a code-generation change, and after every new
+program or feature, ask whether an expert rewrite can show what the compiler misses. Use it when the
+emitted code matters for size, cycles or RAM and nobody has yet written that kind of code by hand.
+Skip it for work that does not change emitted code, or when an earlier trial already answers the
+question; name that trial.
+
+1. **Rewrite.** An agent that does not work on the compiler rewrites the compiled routine in 6502 as
+   an expert would, with the same inputs, results, RAM limits, timing and hardware effects.
+2. **Verify.** Someone else runs both versions on random and edge states and compares every result,
+   RAM byte and hardware access, and the bytes and worst-case cycles. An unverified rewrite proves
+   nothing.
+3. **Explain.** List each saving with its bytes, its cycles and the fact that makes it safe.
+4. **Generalize.** Only a rule that the compiler can prove for every program enters the compiler, and
+   only when it helps at least two real programs. Never ship the hand-written code and never
+   recognize one program.
+5. **Measure.** Rebuild the same routine and record how much of the gap is closed. What stays is the
+   next work, or gets a stated reason.
+
+Output of another compiler may serve as a second example. It is verified the same way and never
+replaces the expert as the benchmark. Third-party compilers and programs are for internal use only:
+keep them in the git-ignored runtime directory and never change or redistribute them. Do not
+disassemble commercial games.
+
+Keep one program back that no rule was derived from, as a check against fitting the compiler to our
+own examples. Compiler authors do not open it. Method, results and the ranked list:
+[expert rewrite trials](codeops/techniques/expert-rewrite-trials.md).
+
 ### 🔴 PRIME DIRECTIVE — workflow, audience & decisions (NON-NEGOTIABLE)
 
 These five hold with the same force as the parity directive above and **override any default
