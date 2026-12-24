@@ -2,7 +2,7 @@
 
 > **CodeOps Artifact Schema**: 1
 > **Feature**: blend65-v4 · **Created**: 2026-12-15 01:19
-> **Progress**: 50/82 tasks (61%)
+> **Progress**: 50/83 tasks (61%)
 > **Reasoning**: high — selection, storage and proof changes touch every optimized program.
 
 ## Overview
@@ -138,6 +138,7 @@ Exit reading (2026-12-21, measurement `phase1-exit/report.md`): branch 1 is out 
 
 - [ ] 6.1 Per-routine attribution of the remaining Slither gap (03-06 §1). Early pass done: `08-gap-attribution.md`. **Expert pilot (AR-34) started 2026-12-24:** an independent expert optimizes the Slither listing (1,419 B) by hand, step by step, tested against the original; working folder `expert-pilot/slither/` in the runtime folder, result `techniques.md`. It also has to show whether 790 bytes, 18 homes and 2 zero-page bytes can be reached from our code. **Pilot result 2026-12-24, verified independently:** starting from our own listing, all Slither limits are reachable in total without an input contract and without changing the order of array stores: 597 B with every function kept, 10 homes, 2 zero-page bytes. The biggest group is computing results straight into their final home (276 B). Explanation in `codeops/techniques/trials/slither-size.md`, ranked rules in `codeops/techniques/expert-rewrite-trials.md`. The per-routine limits have not been compared yet. Trials 2 and 3 (Boing Ball, Ledge Room) decide which rules help at least two programs.
 - [ ] 6.1b Outlining of repeated instruction sequences into one shared routine, including copies that differ only in an address or count (card `codeops/techniques/outlining.md`); spec witness first; byte/cycle frontier decides per site. Also owns (2026-12-22 audit, MC-2803) forming a compact indexed or table-driven copy loop from a run of straight-line copies: up to 79 bytes in Slither `main`, smaller but slower, so a `size` candidate only.
+- [ ] 6.1c Leave out the start-up saves that nothing restores when `main` never returns (AR-38; found by expert trials 2 and 3 in Boing Ball and Ledge Room). Same proof as the existing omission of the restoration; programs that can return stay byte-identical.
 - [ ] 6.2 Fix each attributable class spec-first; file any met-not-beaten gap as an issue.
 
 ## Phase 7: Requalification
