@@ -53,9 +53,11 @@ size is known (5,568 loaded bytes; only possible once the code is 685 B or less)
 
 ## What trial 2 showed about the compiler
 
-1. **Boing Ball gets the unoptimized build in every mode.** Two optimized candidates are refused by three separate
+1. **Boing Ball gets the unoptimized build in `size` and `speed`.** Two optimized candidates are refused by three separate
    checks: raw access in a loop without a proof, the sprite pointers at `$07F8`, and the address of the sprite data.
-2. **Admission alone would not help.** With the checks switched off in a scratch copy, the same build still wins.
+2. **Admission alone would not change the result.** With the checks switched off in a scratch copy, the same build
+   still wins: all candidates load 7,167 bytes, and the others need more RAM. Because of point 4 this does not show
+   how large their code is.
 3. **The basic rules are missing in ordinary code too.** In a small program that is accepted and optimized, the
    compiler still emits `lda y / sta $d001 / lda y / sta $d003`, and stores constants in RAM only to load them again.
 4. **`size` cannot see smaller code in front of aligned data.** It compares loaded bytes, and the filler before the
