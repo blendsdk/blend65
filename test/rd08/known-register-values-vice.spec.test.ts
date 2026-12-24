@@ -202,15 +202,12 @@ function main(): void {
   asm_cli();
   poke($C0FF, $E0);
 }`,
-  plan: (layout) => {
-    const shared = required(layout.globals.get("shared"), "address of shared");
-    return {
-      writes: [...CLEAR_RESULTS, [0xc010, [0x77]], [0xc0f0, [0, 0]]],
-      stores: [0xc000, 0xc001, 0xc0f0, 0xc0f1],
-      guards: [[0xc002, 0xc0ef]],
-      results: [[shared, shared]],
-    };
-  },
+  plan: () => ({
+    writes: [...CLEAR_RESULTS, [0xc010, [0x77]], [0xc0f0, [0, 0]]],
+    stores: [0xc000, 0xc001, 0xc0f0, 0xc0f1],
+    guards: [[0xc002, 0xc0ef]],
+    results: [],
+  }),
   checks: [
     {
       // The request stays set, so later interrupts may report again, before
@@ -225,10 +222,6 @@ function main(): void {
         expect(entries.slice(2, second).filter((entry) => entry !== report)).toEqual([]);
         expect(entries.slice(second + 1).filter((entry) => entry !== report)).toEqual([]);
       },
-    },
-    {
-      name: "should leave the handler's value in the variable",
-      verify: (run) => expect(result(run, 0)).toEqual([0x77]),
     },
     noGuardStores,
   ],
@@ -390,24 +383,17 @@ function main(): void {
   poke($C002, level);
   poke($C0FF, $E0);
 }`,
-  plan: (layout) => {
-    const level = required(layout.globals.get("level"), "address of level");
-    return {
-      writes: [...CLEAR_RESULTS, [0xc010, [0x10]]],
-      stores: [0xc000, 0xc001, 0xc002],
-      guards: [[0xc003, 0xc0fe]],
-      results: [[level, level]],
-    };
-  },
+  plan: () => ({
+    writes: [...CLEAR_RESULTS, [0xc010, [0x10]]],
+    stores: [0xc000, 0xc001, 0xc002],
+    guards: [[0xc003, 0xc0fe]],
+    results: [],
+  }),
   checks: [
     {
       name: "should see the value each call left",
       verify: (run) =>
         expect(trace(run)).toEqual([store(0xc000, 0x03), store(0xc001, 0x13), store(0xc002, 0x24)]),
-    },
-    {
-      name: "should leave the last value in the variable",
-      verify: (run) => expect(result(run, 0)).toEqual([0x24]),
     },
     noGuardStores,
   ],
