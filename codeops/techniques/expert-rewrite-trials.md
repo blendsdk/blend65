@@ -24,7 +24,7 @@ the author has verified the rewrite.
 |---|---|---|---|---|---|---|
 | 1 | Slither rules | uncommitted fill build on `ab04589b`, `size` | 1,419 B code, 40 B homes | 597 B, 10 B homes, 2 of them zero page (all functions kept, same store order); 400 B + 14 B table, 5 B homes (functions merged, same store order) | yes: second simulator, 100 other inputs; the 597 B version also in VICE by the author | [explained step by step](trials/slither-size.md) |
 | 1b | Slither rules, Oscar64 1.32.273 `-Os` as second example | same | 1,419 B code | 715 B code + 57 B tables | 68 inputs in a simulator: same results | results in `08-gap-attribution.md` of the plan `slither-expert-recovery` |
-| 2 | Boing Ball (sprites, frame timing) | `ab04589b`, `size` | 1,100 B code | in progress | not yet | running |
+| 2 | Boing Ball (sprites, frame timing) | `ab04589b`, `size` | 774 B application code (1,100 B with start-up), 473 cycles in the worst frame, 7,167 B loaded | `size`: 177 B + 5 B table, 1,601 B file; `speed`: 115 cycles with 2,340 B of tables, or 199 without | yes: separate harness, 18,900 frames; not in VICE | [explained step by step](trials/boing-ball.md) |
 | 3 | Ledge Room (game logic, joystick, sprites, tables) | `ab04589b`, `size` | 914 B code | in progress | not yet | running |
 
 Trial 1b is not a like-for-like target: Oscar64 skips and reorders volatile reads, reorders ordinary stores and
@@ -32,21 +32,35 @@ uses more zero page than the Slither limit allows.
 
 ## Ranked rules
 
-Provisional, from trial 1 only. "Programs" is filled in after trials 2 and 3; a rule with fewer than two stays
-out. The numbers are the bytes saved in trial 1, in the order the steps were taken, so they depend on each other.
+Provisional until trial 3. "Programs" names the trials that show the rule; a rule with fewer than two stays out.
+The bytes are those saved in trial 1, in the order the steps were taken, so they depend on each other.
 
 | Rule | Steps | Bytes | Programs | Plan |
 |---|---|---|---|---|
-| Compute a result straight into its final home; do not reload what a register still holds; build an address in the pointer itself, with the base folded in | 2, 7, 8 | 276 | open | 3.2, 3.3, 5.2 |
-| Turn repeated code into one function or a loop, also when it differs by one constant or a fixed distance (`size` only) | 9, 10, 18 to 22 | 262 | open | 6.1, 6.1b |
-| Choose the loop form per loop: test at the bottom, the pointer as loop variable, `abs,x` for a fixed base | 12, 13, 14 | 97 | open | 3.4, 4.3 |
-| Keep a Boolean as a condition until somebody needs 0 or 1 | 3, 4 | 79 | open | 3.4 (MC-4504) |
-| Know what A, X, Y and the flags hold, also across calls | 5, 11, 37 | 47 | open | 3.3 (MC-4505) |
+| Compute a result straight into its final home; do not reload what a register still holds; build an address in the pointer itself, with the base folded in | 2, 7, 8 | 276 | 1 (276 B), 2 (steps 03, 11: 82 B) | 3.2, 3.3, 5.2 |
+| Turn repeated code into one function or a loop, also when it differs by one constant or a fixed distance (`size` only) | 9, 10, 18 to 22 | 262 | 1 (262 B), 2 (steps 07, 13, 16: 65 B) | 6.1, 6.1b |
+| Choose the loop form per loop: test at the bottom, the pointer as loop variable, `abs,x` for a fixed base | 12, 13, 14 | 97 | 1; 2 has no counted loops | 3.4, 4.3 |
+| Keep a Boolean as a condition until somebody needs 0 or 1 | 3, 4 | 79 | 1 only so far | 3.4 (MC-4504) |
+| Know what A, X, Y and the flags hold, also across calls | 5, 11, 37 | 47 | 1 (47 B), 2 (steps 04, 18, 20: 124 B) | 3.3 (MC-4505) |
 | Merge a function with one call into its caller | 25 | 27 | open | 4.2 |
 | Let the addressing mode do part of the sum; memory as second operand | 15, 16 | 25 | open | 5.2 |
-| A record with only known values needs no memory | 26 | 16 | open | 4.2 (MC-4502) |
+| A record with only known values needs no memory | 26 | 16 | 1 (16 B), 2 as plain variables (step 02: 115 B) | 4.2 (MC-4502) |
 | Use value ranges, such as `x & 7 < 8` | 6 | 16 | open | 5.3 |
-| Share memory between values that are not alive together | 23 | 0 (13 B RAM) | open | 2.2 |
+| Share memory between values that are not alive together | 23 | 0 (13 B RAM) | 1; 2 uses zero page for variables (step 06: 47 B) | 2.2 |
+
+From trial 2, not seen in trial 1: straighter branches and joined ends (71 B), and placing aligned data after the code
+size is known (5,568 loaded bytes; only possible once the code is 685 B or less).
+
+## What trial 2 showed about the compiler
+
+1. **Boing Ball gets the unoptimized build in every mode.** Two optimized candidates are refused by three separate
+   checks: raw access in a loop without a proof, the sprite pointers at `$07F8`, and the address of the sprite data.
+2. **Admission alone would not help.** With the checks switched off in a scratch copy, the same build still wins.
+3. **The basic rules are missing in ordinary code too.** In a small program that is accepted and optimized, the
+   compiler still emits `lda y / sta $d001 / lda y / sta $d003`, and stores constants in RAM only to load them again.
+4. **`size` cannot see smaller code in front of aligned data.** It compares loaded bytes, and the filler before the
+   sprite data takes up whatever the code gives back. Smaller code therefore looks like no gain until the data can
+   move, and the step-by-step search never gets there.
 
 Not to be built: end tests that work for one address only, a register value that happens to be left by the
 previous loop, the decimal carry without a proof of valid digits, and removing a store that is cleared later.
