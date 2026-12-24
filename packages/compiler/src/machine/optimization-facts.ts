@@ -49,6 +49,13 @@ export interface OptimizationFacts {
    * its own reads.
    */
   readonly unreadBytes?: ReadonlySet<string>;
+  /**
+   * Compute a parked value straight into its variable only where that keeps
+   * the order of every store a read of a run-time address is compared against.
+   * A reference built this way, and the candidates proved against it, keep
+   * the source's order of those stores.
+   */
+  readonly keepDestinationOrder?: true;
 }
 
 /** Per-function facts assembled from existing pure queries only. */

@@ -1,4 +1,5 @@
 import { continuationCall } from "./size-observer-continuation.js";
+import { sameSpan } from "./debug-machine-ranges.js";
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import type {
   MachineBlock,
@@ -686,7 +687,14 @@ function loopRepresentation(
                   )
                     return failure(
                       "rejected",
-                      "An intervening machine write can change the Original counter",
+                      // A write still labelled as the loop's own initialization
+                      // but selected at another source position is that
+                      // initialization moved, not an unrelated write.
+                      instruction.storeLabel !== undefined &&
+                        sameSpan(instruction.storeLabel.span, loop.initialization.span) &&
+                        !sameSpan(instruction.source, loop.initialization.span)
+                        ? "The counter's initialization was moved"
+                        : "An intervening machine write can change the Original counter",
                       instruction.source,
                       home.requestId,
                     );

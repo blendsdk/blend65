@@ -35,9 +35,11 @@ function main(): void { setNMI(&handler); scan(0); restoreNMI(); }
     expect(scan, "the index is loaded into Y on its own").toMatch(/^\s+ldy\s/mu);
   }, 180_000);
 
-  it("stages a module word computed from a different module word", async () => {
-    // Only the destination itself or a constant may feed a forwarded module
-    // update; any other operand keeps the scratch copy.
+  it("computes a module word from a different module word straight into it", async () => {
+    // The in-place update forwarding admits only the destination itself or a
+    // constant as an operand. A sum of another variable is instead computed
+    // into its destination byte by byte: nothing between the two stores reads
+    // or writes `total`, and no interrupt handler can see it half written.
     const source = `module Game;
 let total: word = 0;
 let other: word = 5;
@@ -51,9 +53,12 @@ function main(): void { touch(); }
     // returning. Only the stores before that boundary belong to the update.
     const restoration = Buffer.from("startup.restore").toString("hex");
     const end = touch.search(new RegExp(`^\\s+rts\\s*$|_${restoration}:`, "mu"));
-    const stores = storedOperands(touch.slice(0, end));
-    expect(stores, "two scratch stores, then the two destination stores").toHaveLength(4);
-    expect(stores.slice(2).every((operand) => operand.startsWith("b65_Game_total"))).toBe(true);
+    const body = touch.slice(0, end);
+    const stores = storedOperands(body);
+    expect(stores, "the two destination stores and no scratch").toHaveLength(2);
+    expect(stores[0]).toMatch(/^b65_Game_total_[0-9a-f]+$/u);
+    expect(stores[1]).toBe(`${stores[0]} + $0001`);
+    expect(body, "the sum reads only `other`").not.toMatch(/^\s+lda\S*\s+b65_Game_total/mu);
   }, 180_000);
 
   it("stages a module word update when an IRQ handler is installed", async () => {

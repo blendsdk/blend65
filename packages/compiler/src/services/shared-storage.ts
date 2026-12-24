@@ -5,6 +5,9 @@ import {
   shareC64RasterPalette,
   shortenC64RasterDispatch,
 } from "../layout/c64-layout.js";
+import { tryC64FunctionOrder } from "../layout/c64-function-order.js";
+import type { OptimizationCycleMeasurement } from "../machine/optimization-cost.js";
+import { deriveProgramPathCycles } from "./entry-path-cycles.js";
 import type { C64LayoutInput, C64LayoutResult } from "../layout/c64-layout.js";
 import { functionBytes } from "../layout/c64-layout-objects.js";
 import { bindMachineProgram } from "../machine/bind.js";
@@ -757,4 +760,69 @@ function attestRasterAlternate(
   const evidence = new SharedEvidence(SHARED_MINT, result, symbolic, binder, profile, storage);
   Object.defineProperty(result, SHARED_EVIDENCE, { value: evidence });
   return Object.freeze(result);
+}
+
+/**
+ * Keep each already published timing path no worse, without treating Unknown as
+ * a bound or accepting a different symbolic formula as an equal measurement.
+ * @param before Incumbent named measurements.
+ * @param after Proposed named measurements.
+ * @returns Whether every known endpoint is preserved or improved and unknowns stay unknown.
+ * @example functionOrderTimingSafe(incumbentPaths, proposedPaths);
+ */
+export function functionOrderTimingSafe(
+  before: readonly { readonly pathId: string; readonly cycles: OptimizationCycleMeasurement }[],
+  after: readonly { readonly pathId: string; readonly cycles: OptimizationCycleMeasurement }[],
+): boolean {
+  const proposed = new Map(after.map((path) => [path.pathId, path.cycles]));
+  if (
+    proposed.size !== after.length ||
+    proposed.size !== before.length ||
+    new Set(before.map((path) => path.pathId)).size !== before.length
+  )
+    return false;
+  return before.every(({ pathId, cycles: a }) => {
+    const b = proposed.get(pathId);
+    if (b === undefined) return false;
+    if (a.kind === "unknown") return b.kind === "unknown";
+    if (a.kind === "symbolic") return JSON.stringify(a) === JSON.stringify(b);
+    if (b.kind === "unknown" || b.kind === "symbolic") return false;
+    const oldMinimum = a.kind === "exact" ? a.value : a.minimum;
+    const oldMaximum = a.kind === "exact" ? a.value : a.maximum;
+    const newMinimum = b.kind === "exact" ? b.value : b.minimum;
+    const newMaximum = b.kind === "exact" ? b.value : b.maximum;
+    return newMinimum <= oldMinimum && newMaximum <= oldMaximum;
+  });
+}
+
+/**
+ * Attest one pointwise-improving placement without changing final storage.
+ * @param original Actual accepted tuple, never an externally replaced layout.
+ * @param symbolic Its original lowering producer.
+ * @param binder The same storage binding inputs.
+ * @param profile Selected target facts.
+ * @param accept Existing source observers and final-address checks.
+ * @returns A fully checked alternate and its exact local explanation, or no change.
+ * @example const placed = tryPlacedFunctionOrder(shared, lowered, binder, profile, accept);
+ */
+export function tryPlacedFunctionOrder(
+  original: CompleteSharedStorage,
+  symbolic: MachineProgram,
+  binder: StorageBinder,
+  profile: TargetProfile,
+  accept: (candidate: CompleteSharedStorage) => boolean,
+) {
+  const trial = tryC64FunctionOrder(original.layout, profile);
+  if (trial === undefined) return;
+  const alternate = attestRasterAlternate(original, trial.layout, symbolic, binder, profile);
+  if (
+    alternate === original ||
+    !functionOrderTimingSafe(
+      deriveProgramPathCycles(original.layout.program),
+      deriveProgramPathCycles(alternate.layout.program),
+    ) ||
+    !accept(alternate)
+  )
+    return;
+  return Object.freeze({ shared: alternate, proof: trial.proof });
 }

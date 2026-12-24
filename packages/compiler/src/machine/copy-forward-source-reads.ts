@@ -97,7 +97,7 @@ function singleByteUse(instruction: MachineInstruction): boolean {
 }
 
 /** The load that fills the register each store spells. */
-const LOAD_FOR_STORE: Readonly<Record<string, string>> = Object.freeze({
+export const LOAD_FOR_STORE: Readonly<Record<string, string>> = Object.freeze({
   sta: "lda",
   stx: "ldx",
   sty: "ldy",
@@ -119,7 +119,7 @@ type Source =
   | { readonly kind: "module"; readonly label: string };
 
 /** Program-wide reference facts gathered once per pass. */
-interface ReferenceIndex {
+export interface ReferenceIndex {
   /** Instructions naming each `request:offset` byte, by operand or memory effect. */
   readonly bytes: ReadonlyMap<string, number>;
   /** Requests named by any memory effect, which a byte count cannot see exactly. */
@@ -161,7 +161,7 @@ function mainlineBody(fn: MachineFunction): boolean {
 }
 
 /** Index every program-wide fact a candidate needs, in one scan. */
-function referenceIndex(bodies: readonly MachineFunction[]): ReferenceIndex {
+export function referenceIndex(bodies: readonly MachineFunction[]): ReferenceIndex {
   const bytes = new Map<string, number>();
   const effectRequests = new Set<string>();
   const addressed = new Set<string>();
@@ -218,7 +218,7 @@ function referenceIndex(bodies: readonly MachineFunction[]): ReferenceIndex {
  * callee that addresses its caller's record directly is not excused: its write
  * lands while the caller is suspended at the call.
  */
-function privateHome(index: ReferenceIndex, request: StorageRequest, self: string): boolean {
+export function privateHome(index: ReferenceIndex, request: StorageRequest, self: string): boolean {
   for (const body of index.requestBodies.get(request.id) ?? []) {
     if (body === self) continue;
     if (request.storageClass !== "parameter") return false;
@@ -582,7 +582,7 @@ export function soleTemporaryBytes(
  * cost those proofs, and with them whole optimized candidates or known cycle
  * counts, for the few bytes the copy takes.
  */
-function privateTemporary(requests: readonly StorageRequest[], requestId: string): boolean {
+export function privateTemporary(requests: readonly StorageRequest[], requestId: string): boolean {
   const request = requests.find(({ id }) => id === requestId);
   return (
     request !== undefined &&

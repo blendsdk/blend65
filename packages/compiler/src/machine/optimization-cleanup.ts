@@ -11,10 +11,17 @@ import type { OptimizationFacts } from "./optimization-facts.js";
 import { deadByteStore } from "./dead-byte-store.js";
 import { argumentDelivery } from "./optimization-argument-delivery.js";
 import { copyParameterLocals } from "./optimization-copy-propagation.js";
+import { destinationWrites, type DestinationMoves } from "./copy-forward-destinations.js";
+import { addressFormedBindings } from "../storage/run-time-read-protection.js";
+import { loopCounterBindings } from "./loop-counter-bindings.js";
+import type { EarlyWriteObligation } from "../storage/early-write-occupancy.js";
+import { asynchronousWritersPossible } from "./fixed-loop-selection.js";
 import {
   markEmptiedTemporaries,
+  referenceIndex,
   soleTemporaryBytes,
   sourceReads,
+  type SourceReadContext,
 } from "./copy-forward-source-reads.js";
 import type { AppliedRule, RuleObligation, RuleSite } from "./optimization-rules.js";
 import { matchedStatusRestore } from "./status-save-window.js";
@@ -126,6 +133,10 @@ export interface FoundationCleanup {
   readonly applied: readonly AppliedRule[];
   /** A fixed argument relies on the final startup image ending before its read. */
   readonly reliedOnSeparation?: true;
+  /** Records of stores moved beyond their home's sealed occupancy, for storage to check. */
+  readonly earlyWrites?: readonly EarlyWriteObligation[];
+  /** Values computed straight into their variable, present only when there was one. */
+  readonly destinationMoves?: DestinationMoves;
 }
 
 /** Return the one direct home addressed by an instruction, rejecting any volatile effect. */
@@ -395,25 +406,28 @@ function copyForward(
   readonly applied: readonly AppliedRule[];
   /** Temporaries that lost a store, each with the body that held it. */
   readonly emptied: ReadonlyMap<string, string>;
+  /** Records of stores moved beyond their home's sealed occupancy. */
+  readonly earlyWrites: readonly EarlyWriteObligation[];
+  /** How many values were computed straight into their variable, and how many changed order. */
+  readonly destinationMoves: DestinationMoves;
 } {
   const cpu = facts.profile.cpu;
   // A value parked in a temporary and read once is first read where it lives;
   // the adjacent pairs below then see the code that is left.
   const requests = [...(initial?.requests ?? []), ...program.requiredStorage];
-  const reads = sourceReads(
-    {
-      cpu,
-      program,
-      source: facts.program,
-      requests,
-      lifetimes: (fn) => facts.functions.get(fn)?.lifetimes,
-      semanticFor,
-    },
-    parked,
-  );
+  const context: SourceReadContext = {
+    cpu,
+    program,
+    source: facts.program,
+    requests,
+    lifetimes: (fn) => facts.functions.get(fn)?.lifetimes,
+    semanticFor,
+  };
+  const reads = sourceReads(context, parked);
   const items = reads.functions;
   const applied: AppliedRule[] = [...reads.applied];
   const emptied = new Map(reads.parked);
+  const earlyWrites: EarlyWriteObligation[] = [];
   // Candidate layouts may forward a private source-local reload; the canonical
   // reference keeps it, which is the copy-free pair the byte-window proof expects.
   const policy = program.storageSelection?.sourceFacts.loopPolicy;
@@ -452,6 +466,13 @@ function copyForward(
         ),
     );
   const localForwarding = policy === "mixed";
+  const order = {
+    formed: addressFormedBindings(facts.program.semantic),
+    globals: new Set(facts.program.semantic.globals.map(({ id }) => bindingIdentityKey(id))),
+    keep: facts.keepDestinationOrder === true,
+  };
+  let moved = 0;
+  let crossings = 0;
   // Every body at the state this pass sees, which is what the program will emit:
   // the passes that still run after it only drop a write the next instruction
   // already overwrites, so a flag-death conclusion drawn here keeps holding.
@@ -467,6 +488,8 @@ function copyForward(
     return built;
   };
   const sole = soleTemporaryBytes(requests, bodies);
+  const references = referenceIndex(bodies);
+  const asynchronous = asynchronousWritersPossible(facts.program);
   /**
    * The store a reload repeats while its register still holds the stored byte,
    * or -1. The temporary's byte must be touched by nothing but this store and
@@ -593,16 +616,41 @@ function copyForward(
   };
   const functions = items.map((parkedFn) => {
     const held = heldReloads(parkedFn);
-    const fn = held.fn;
+    // A value parked only to be copied into its variable is computed straight
+    // into that variable. This runs on the body the held-reload rule left.
+    const heldBlocks = labelledBlocks(held.fn, program.startup);
+    const heldAcross: AcrossBodies = {
+      bodies: byEntry,
+      onReturn: (live) => callersIgnoreFlags(held.fn, live, new Set()),
+      removable,
+    };
+    const delivered = destinationWrites(
+      {
+        context,
+        index: references,
+        asynchronous,
+        bodies: byEntry,
+        flagsDeadAt: (block, start) =>
+          flagsDead(heldBlocks, block, start, undefined, undefined, heldAcross),
+        loopCounters: loopCounterBindings(facts),
+        order,
+      },
+      held.fn,
+    );
+    moved += delivered.sites.length;
+    crossings += delivered.crossings;
+    for (const [requestId, bodyId] of delivered.emptied) emptied.set(requestId, bodyId);
+    earlyWrites.push(...delivered.obligations);
+    const fn = delivered.fn;
     const reachable = labelledBlocks(fn, program.startup);
     const across: AcrossBodies = {
       bodies: byEntry,
       onReturn: (live) => callersIgnoreFlags(fn, live, new Set()),
       removable,
     };
-    const sites: RuleSite[] = [...held.sites];
-    const spans: SourceSpan[] = [...held.spans];
-    let savedBytes = held.saved;
+    const sites: RuleSite[] = [...held.sites, ...delivered.sites];
+    const spans: SourceSpan[] = [...held.spans, ...delivered.spans];
+    let savedBytes = held.saved + delivered.saved;
     let settleBytes = 0;
     const blocks = fn.blocks.map((block) => {
       const kept: MachineInstruction[] = [];
@@ -727,7 +775,7 @@ function copyForward(
     );
     return Object.freeze({ ...fn, blocks: Object.freeze(blocks) });
   });
-  return { functions, applied, emptied };
+  return { functions, applied, emptied, earlyWrites, destinationMoves: { moved, crossings } };
 }
 
 /**
@@ -1353,6 +1401,12 @@ export function applyFoundationCleanup(
   return Object.freeze({
     functions: Object.freeze(program.functions.map((fn) => selected.get(fn.id) ?? fn)),
     ...(delivery.reliedOnSeparation ? { reliedOnSeparation: true as const } : {}),
+    ...(forward.earlyWrites.length === 0
+      ? {}
+      : { earlyWrites: Object.freeze([...forward.earlyWrites]) }),
+    ...(forward.destinationMoves.moved === 0
+      ? {}
+      : { destinationMoves: Object.freeze({ ...forward.destinationMoves }) }),
     applied: mergeAppliedRules([
       ...reloads.applied,
       ...delivery.applied,

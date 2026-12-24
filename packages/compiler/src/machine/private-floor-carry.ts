@@ -3,6 +3,7 @@ import type { WholeProgram } from "../semantic/whole-program.js";
 import type { CpuFacts } from "../target/nmos6510.js";
 import { plainImmediate } from "./block-tightening.js";
 import { directCallSites } from "./call-site-facts.js";
+import { bindingRequestId } from "../storage/inventory.js";
 import { asynchronousWritersPossible } from "./fixed-loop-selection.js";
 import { guardedSupportShape } from "./guarded-support.js";
 import { inputGuardShape } from "./input-guard-shape.js";
@@ -116,6 +117,22 @@ function branch(
 }
 
 /**
+ * Whether the leaf receives its two byte parameters in registers: both of its
+ * parameter homes were left unmaterialized. Any other home another rewrite left
+ * unmaterialized, such as an emptied temporary, says nothing about how the
+ * arguments arrive and is ignored.
+ */
+function registerParameters(leaf: MachineFunction, source: SemanticFunction): boolean {
+  const homes = new Set(leaf.unmaterializedHomes ?? []);
+  return (
+    source.parameters.length === 2 &&
+    source.parameters.every((parameter) =>
+      homes.has(bindingRequestId(source.id, "parameter", parameter.id)),
+    )
+  );
+}
+
+/**
  * Use C set for `feet < floor`, with C clear meaning equality under the
  * proved resident row bound. No other callers see this register contract.
  * The linked observer checks both continuations and any other changed state.
@@ -149,7 +166,8 @@ export function selectPrivateFloorCarry(
     otherLeaves.length !== 0 ||
     !ordinaryBody(body) ||
     !ordinaryBody(leaf) ||
-    leaf.unmaterializedHomes?.length !== 2 ||
+    sourceLeaf === undefined ||
+    !registerParameters(leaf, sourceLeaf) ||
     sourceLeaf?.exported !== false ||
     sourceLeaf.entryKind !== "ordinary" ||
     sourceLeaf.result.kind !== "scalar" ||

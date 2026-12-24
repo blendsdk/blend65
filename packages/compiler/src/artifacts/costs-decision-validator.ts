@@ -7,6 +7,7 @@ import {
   isEvidenceOrdered,
   isEvidenceRecord,
   isEvidenceText,
+  isEvidenceCount,
 } from "./evidence-validation.js";
 
 const REJECTION_KINDS = new Set([
@@ -144,6 +145,89 @@ function routeProof(
   return ids.size === 0;
 }
 
+/** Validate a placement explanation without converting it into an absolute timing bound. */
+function functionOrder(value: unknown): boolean {
+  if (
+    !isEvidenceRecord(value) ||
+    !hasExactEvidenceKeys(value, [
+      "beforeOrder",
+      "afterOrder",
+      "branchesChecked",
+      "fasterBranches",
+    ]) ||
+    !Array.isArray(value.beforeOrder) ||
+    !Array.isArray(value.afterOrder)
+  )
+    return false;
+  const beforeOrder = value.beforeOrder,
+    afterOrder = value.afterOrder;
+  if (
+    !beforeOrder.every((id) => isEvidenceText(id)) ||
+    !afterOrder.every((id) => isEvidenceText(id)) ||
+    new Set(beforeOrder).size !== beforeOrder.length ||
+    new Set(afterOrder).size !== afterOrder.length ||
+    beforeOrder.length !== afterOrder.length ||
+    afterOrder.some((id) => !beforeOrder.includes(id)) ||
+    canonicalEvidenceJson(value.beforeOrder) === canonicalEvidenceJson(value.afterOrder) ||
+    !isEvidenceCount(value.branchesChecked) ||
+    !Array.isArray(value.fasterBranches) ||
+    value.fasterBranches.length === 0 ||
+    value.fasterBranches.length > Number(value.branchesChecked)
+  )
+    return false;
+  const sites = new Set<string>();
+  const displacements = new Map<string, number>();
+  return value.fasterBranches.every((edge) => {
+    if (
+      !isEvidenceRecord(edge) ||
+      !hasExactEvidenceKeys(edge, [
+        "functionId",
+        "blockLabel",
+        "instructionIndex",
+        "opcode",
+        "outcome",
+        "beforeAddress",
+        "afterAddress",
+        "beforeTarget",
+        "afterTarget",
+        "beforeCycles",
+        "afterCycles",
+      ]) ||
+      !isEvidenceText(edge.functionId) ||
+      !beforeOrder.includes(edge.functionId) ||
+      !isEvidenceText(edge.blockLabel) ||
+      !isEvidenceCount(edge.instructionIndex) ||
+      edge.outcome !== "taken" ||
+      !["bcc", "bcs", "beq", "bne", "bpl", "bmi", "bvc", "bvs"].includes(String(edge.opcode)) ||
+      ![edge.beforeAddress, edge.afterAddress, edge.beforeTarget, edge.afterTarget].every(
+        (at) => typeof at === "number" && Number.isSafeInteger(at) && at >= 0 && at <= 0xffff,
+      ) ||
+      edge.beforeCycles !== 4 ||
+      edge.afterCycles !== 3
+    )
+      return false;
+    const key = `${String(edge.functionId)}\0${String(edge.blockLabel)}\0${String(edge.instructionIndex)}`;
+    if (sites.has(key)) return false;
+    sites.add(key);
+    const displacement = Number(edge.afterAddress) - Number(edge.beforeAddress);
+    const previous = displacements.get(String(edge.functionId));
+    if (previous !== undefined && previous !== displacement) return false;
+    displacements.set(String(edge.functionId), displacement);
+    const oldPc = Number(edge.beforeAddress) + 2,
+      nextPc = Number(edge.afterAddress) + 2;
+    return (
+      oldPc <= 0xffff &&
+      nextPc <= 0xffff &&
+      Number(edge.beforeTarget) - oldPc >= -128 &&
+      Number(edge.beforeTarget) - oldPc <= 127 &&
+      Number(edge.afterTarget) - nextPc >= -128 &&
+      Number(edge.afterTarget) - nextPc <= 127 &&
+      oldPc >>> 8 !== Number(edge.beforeTarget) >>> 8 &&
+      nextPc >>> 8 === Number(edge.afterTarget) >>> 8
+    );
+  });
+}
+
 /** Validate one exact optimizer decision and all local references. */
 export function decision(value: unknown, invalid?: EvidenceFieldFailure): boolean {
   if (
@@ -162,7 +246,7 @@ export function decision(value: unknown, invalid?: EvidenceFieldFailure): boolea
         "incomparableComponents",
         "tieBreak",
       ],
-      ["routeProof"],
+      ["routeProof", "functionOrder"],
     ) ||
     !isEvidenceText(value.id, invalid, ["id"]) ||
     !isEvidenceText(value.scope, invalid, ["scope"]) ||
@@ -188,6 +272,7 @@ export function decision(value: unknown, invalid?: EvidenceFieldFailure): boolea
   ) {
     return false;
   }
+  if (value.functionOrder !== undefined && !functionOrder(value.functionOrder)) return false;
   const candidates = value.candidates as Record<string, unknown>[];
   const byId = new Map(candidates.map((item) => [String(item.id), item]));
   const feasible = new Map(
@@ -199,6 +284,26 @@ export function decision(value: unknown, invalid?: EvidenceFieldFailure): boolea
   const selectedFeasible = feasible.get(String(value.selectedCandidateId));
   if (baselineCandidate === undefined || selectedFeasible === undefined) {
     return false;
+  }
+  if (value.functionOrder !== undefined) {
+    const selectedId = String(value.selectedCandidateId);
+    const suffix = ":function-order";
+    const incumbent = feasible.get(selectedId.slice(0, -suffix.length));
+    if (
+      value.closurePoint !== "postLayout" ||
+      value.baselineCandidateId === value.selectedCandidateId ||
+      value.tieBreak.kind !== "none" ||
+      !selectedId.endsWith(suffix) ||
+      incumbent === undefined
+    )
+      return false;
+    const before = incumbent.vector as Record<string, unknown>;
+    const after = selectedFeasible.vector as Record<string, unknown>;
+    if (
+      before.programBytes !== after.programBytes ||
+      canonicalEvidenceJson(before.resources) !== canonicalEvidenceJson(after.resources)
+    )
+      return false;
   }
   const baselineFeasibility = baselineCandidate.feasibility as Record<string, unknown>;
   if (baselineFeasibility.kind === "rejected") {

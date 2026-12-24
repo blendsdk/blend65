@@ -4,7 +4,9 @@ import type { SourceSpan } from "../project/types.js";
 import type { ExecutionDomain } from "../semantic/interrupt-domains.js";
 import type { FixedLoopFacts } from "../semantic/fixed-loop-facts.js";
 import type { SemanticFunction } from "../semantic/operations.js";
+import type { EarlyWriteObligation } from "../storage/early-write-occupancy.js";
 import type { StorageInventory, StorageRange } from "../storage/storage-types.js";
+import type { DestinationMoves } from "./copy-forward-destinations.js";
 import type { MachineProgram } from "./machine-types.js";
 import type { OptimizationFacts } from "./optimization-facts.js";
 import { applyFoundationCleanup, cleanupObligations } from "./optimization-cleanup.js";
@@ -58,6 +60,10 @@ export type RulePipelineResult =
       readonly program: MachineProgram;
       /** Delivery relied on the unplaced startup footprint, even if it kept every stage. */
       readonly reliedOnSeparation?: true;
+      /** Records of stores moved beyond their home's sealed occupancy, for storage to check. */
+      readonly earlyWrites?: readonly EarlyWriteObligation[];
+      /** Values computed straight into their variable, present only when there was one. */
+      readonly destinationMoves?: DestinationMoves;
       readonly applied: readonly AppliedRule[];
       readonly obligations: readonly RuleObligation[];
     }
@@ -159,6 +165,10 @@ export function applyOptimizationRules(
         ? program
         : Object.freeze({ ...program, functions: cleanup.functions }),
     ...(cleanup.reliedOnSeparation ? { reliedOnSeparation: true as const } : {}),
+    ...(cleanup.earlyWrites === undefined ? {} : { earlyWrites: cleanup.earlyWrites }),
+    ...(cleanup.destinationMoves === undefined
+      ? {}
+      : { destinationMoves: cleanup.destinationMoves }),
     applied: cleanup.applied,
     obligations: cleanupObligations(cleanup.applied),
   });

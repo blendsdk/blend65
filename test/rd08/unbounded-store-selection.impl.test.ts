@@ -34,22 +34,36 @@ async function build(source: string, optimization: "none" | "speed") {
   });
 }
 
-it("should keep the faster published none build in speed's priced frontier", async () => {
+/** The one exact entry-to-return cycle count of a build's totals. */
+function exactCycles(totals: unknown): number {
+  const [path] = profileRecords(profileRecord(totals).pathCycles);
+  const cycles = profileRecord(path!.cycles);
+  expect(cycles.kind).toBe("exact");
+  if (typeof cycles.value !== "number") throw new TypeError("Missing exact cycle count");
+  return cycles.value;
+}
+
+it("should price the published none build in speed's frontier and publish nothing slower", async () => {
   const none = await build(INPUT_STORE, "none");
   const speed = await build(INPUT_STORE, "speed");
   expect(profileRecord(none.costs.totals).pathCycles).toEqual([
     { pathId: "program.entry-to-return", cycles: { kind: "exact", value: 1117 } },
   ]);
-  expect(speed.costs.totals).toEqual(none.costs.totals);
-  expect(speed.prg).toEqual(none.prg);
   const decision = profileRecords(speed.costs.decisions).find(
     (row) => row.id === "speed.whole-program",
   )!;
-  expect(decision.selectedCandidateId).toMatch(/:none$/u);
-  const candidate = profileRecords(decision.candidates).find(
+  // The none build stays a priced contender with exactly its published costs.
+  const fallback = profileRecords(decision.candidates).find((row) =>
+    String(row.id).endsWith(":none"),
+  )!;
+  expect(fallback.feasibility).toEqual({ kind: "feasible", vector: none.costs.totals });
+  // Speed publishes the none build or a build that is no slower and no larger.
+  const selected = profileRecords(decision.candidates).find(
     (row) => row.id === decision.selectedCandidateId,
   )!;
-  expect(candidate.feasibility).toEqual({ kind: "feasible", vector: none.costs.totals });
+  expect(selected.feasibility).toEqual({ kind: "feasible", vector: speed.costs.totals });
+  expect(exactCycles(speed.costs.totals)).toBeLessThanOrEqual(1117);
+  expect(speed.prg.length).toBeLessThanOrEqual(none.prg.length);
 }, 120_000);
 
 it("should disclose distinct raw sites on every known path and group a word store's bytes", async () => {

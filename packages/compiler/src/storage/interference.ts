@@ -112,12 +112,14 @@ export function sourceAccessPositions(
  * @param facts Validated original source packets; placed globals do not replace that source.
  * @param requests Complete retained selected declarations and machine demand.
  * @param accesses Actual startup/body/helper operand and memory-effect references.
+ * @param extend Occupancy the selected code needs beyond the sealed occupancy.
  * @returns Original requests or covered binding copies, preserving every other constraint.
  */
 export function coveredBindingRequests(
   facts: MachineSourceFacts,
   requests: readonly StorageRequest[],
   accesses: ReadonlyMap<string, readonly MachineStorageAccess[]>,
+  extend?: OccupancyExtension,
 ): readonly StorageRequest[] {
   if (facts.nonLoopBundle !== "closed") return requests;
   const byOwner = new Map(
@@ -133,6 +135,7 @@ export function coveredBindingRequests(
     },
     requests,
     accesses,
+    extend,
   );
 }
 
@@ -174,6 +177,18 @@ export function executesAt(
   return label !== undefined && semanticBlockOwner(label, fn.blocks)?.id === block;
 }
 
+/**
+ * Occupancy the selected code needs beyond a binding's sealed occupancy.
+ * Returns the sealed lifetime when nothing extends it, a new lifetime when the
+ * code needs more, or null when the extension cannot be proved; null keeps the
+ * request's declared lifetime.
+ */
+export type OccupancyExtension = (
+  request: StorageRequest,
+  lifetime: ValueLifetime,
+  fn: SemanticFunction,
+) => ValueLifetime | null;
+
 /** Source function and sealed binding occupancy available for one owner. */
 export interface BindingOccupancy {
   /** Checked source function owning the bindings. */
@@ -190,6 +205,8 @@ export interface BindingOccupancy {
  * @param occupancy Source function and binding occupancy for one owner key.
  * @param requests Complete retained declarations and machine demand.
  * @param accesses Actual startup/body/helper operand and memory-effect references.
+ * @param extend Occupancy the selected code needs beyond the sealed occupancy;
+ *   the sealed occupancy itself is still validated before any extension.
  * @returns Original requests or covered binding copies, preserving every other constraint.
  * @example narrowBindingRequests(program, (owner) => occupancyFor(owner), requests, accesses)
  */
@@ -198,6 +215,7 @@ export function narrowBindingRequests(
   occupancy: (owner: string) => BindingOccupancy | undefined,
   requests: readonly StorageRequest[],
   accesses: ReadonlyMap<string, readonly MachineStorageAccess[]>,
+  extend?: OccupancyExtension,
 ): readonly StorageRequest[] {
   const sites = new Map<string, ReadonlyMap<string, readonly AccessPosition[]>>();
   const excluded = new Set(
@@ -221,16 +239,18 @@ export function narrowBindingRequests(
       (entry) => bindingIdentityKey(entry.function) === owner,
     )?.domains;
     const key = bindingIdentityKey(request.binding);
-    const lifetime = packet?.lifetime(key);
+    const sealed = packet?.lifetime(key);
     if (
       packet === undefined ||
       excluded.has(owner) ||
       domains === undefined ||
       domains.some((domain) => domain !== "main") ||
-      lifetime === undefined ||
-      !validLocalStorageLifetime(program, key, lifetime)
+      sealed === undefined ||
+      !validLocalStorageLifetime(program, key, sealed)
     )
       return request;
+    const lifetime = extend === undefined ? sealed : extend(request, sealed, packet.function);
+    if (lifetime === null) return request;
     if (!sites.has(owner)) sites.set(owner, sourceAccessPositions(packet.function));
     const occupied = new Set(lifetime.liveAt.map(positionKey));
     for (const access of accesses.get(request.id) ?? []) {

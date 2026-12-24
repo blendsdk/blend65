@@ -40,6 +40,7 @@ import type { BooleanCallProof } from "./lower-call.js";
 import type { ByteComplementFacts, ByteComplementProof } from "./byte-value-availability.js";
 import type { OptimizationFacts } from "./optimization-facts.js";
 import type { RetainedIndexLocal } from "./retained-index-local.js";
+import type { DestinationMoves } from "./copy-forward-destinations.js";
 import type { PrivateFrameWinProof } from "./private-frame-win.js";
 
 /** One masked-value comparison selected for an inline expert branch. */
@@ -484,6 +485,22 @@ export interface MachineObserverOrigin {
   readonly addressInput?: LoweredValue;
 }
 
+/**
+ * A store into a frame home that a cleanup moved earlier than lowering wrote it.
+ *
+ * The home now receives its value at the moved store, before the operations
+ * that ran between the two stores, so its occupancy must start there. Storage
+ * extends the home's occupancy from the moved store's position through the
+ * position of the store it replaced, after checking that every instruction
+ * between the moved store and the home's next access is attributed to a
+ * position where the home is then occupied. A home whose check fails keeps the
+ * occupancy it was declared with.
+ */
+export interface MachineEarlyWrite {
+  /** Source span of the store this one replaced; its position ends the extension. */
+  readonly through: SourceSpan;
+}
+
 /** Operand of one structured machine instruction before or after resource binding. */
 export type MachineOperand =
   | { readonly kind: "register"; readonly register: MachineRegister }
@@ -629,6 +646,8 @@ export interface MachineInstruction {
    * here; moving the transfer earlier would let an intervening value load own Z.
    */
   readonly noReloadFold?: true;
+  /** This store writes a frame home earlier than lowering placed its store. */
+  readonly earlyWrite?: MachineEarlyWrite;
 }
 
 /** Unconditional transfer to another structured block. */
@@ -995,6 +1014,8 @@ export type MachineLoweringResult =
       readonly inventory: StorageInventory;
       /** One selected frame predicate and reversal, pending exact linked validation. */
       readonly privateFrameWin?: PrivateFrameWinProof;
+      /** Values the cleanup computed straight into their variable, when there was one. */
+      readonly destinationMoves?: DestinationMoves;
       readonly program: MachineProgram;
       readonly binder: StorageBinder;
       /** Warnings that depend on the machine sequence actually selected. */

@@ -106,8 +106,17 @@ export function privateOwnerKey(
   return `${key}${domain === "irq" ? "@irq" : domain === "nmi" ? "@nmi" : ""}${activationRoot === undefined ? "" : `@${activationRoot}`}`;
 }
 
-/** Stable request identity for a source binding. */
-function bindingRequestId(
+/**
+ * Stable request identity for a source binding.
+ * @param owner Function owning the binding's storage.
+ * @param storageClass Class of the binding's home.
+ * @param binding The source binding.
+ * @param domain Execution domain of a specialized copy, if any.
+ * @param activationRoot Activation root of a specialized copy, if any.
+ * @returns The identity the inventory declares the home under.
+ * @example bindingRequestId(fn.id, "parameter", fn.parameters[0]!.id)
+ */
+export function bindingRequestId(
   owner: BindingId,
   storageClass: StorageClass,
   binding: BindingId,

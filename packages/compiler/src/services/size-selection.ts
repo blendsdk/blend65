@@ -20,6 +20,8 @@ import { bindingLabel, machineSuccessors } from "../machine/lower-control.js";
 import { lowerMachineProgram } from "../machine/lower.js";
 import { unreadTemporaryBytes } from "../machine/dead-byte-store.js";
 import { deadTemporaryHomes } from "../machine/optimization-cleanup.js";
+import type { DestinationMoves } from "../machine/copy-forward-destinations.js";
+import { PROTECTED_ORDER_REFUSAL } from "./size-observer-protected-writes.js";
 import type {
   FixedLoopPolicy,
   MachineInstruction,
@@ -173,9 +175,32 @@ export type CanonicalReferenceOutcome =
       readonly shared: Extract<SharedStorageResult, { readonly kind: "complete" }>;
       /** Original diagnostic order, including final resource advisories. */
       readonly diagnostics: readonly ProjectDiagnostic[];
+      /**
+       * The same reference built keeping the order of stores a read of a
+       * run-time address is compared against, closed on first use and then
+       * reused; absent on that reference itself.
+       */
+      readonly keptOrder?: () => KeptOrderOutcome;
+      /** Set on the reference that kept the order itself. */
+      readonly ordersKept?: true;
     }
   | CanonicalResourceRejection
   | { readonly kind: "failure"; readonly failure: ServiceFailure };
+
+/** A feasible reference that kept the order, with nothing left to build. */
+export type KeptOrderReference = Omit<
+  Extract<CanonicalReferenceOutcome, { readonly kind: "feasible" }>,
+  "keptOrder"
+> & { readonly ordersKept: true };
+
+/**
+ * The reference that kept the order, its resource refusal, or the internal
+ * failure that stopped it. Only a resource refusal means there is no such
+ * reference; an internal failure stops the build, as it does for the first.
+ */
+export type KeptOrderOutcome =
+  | KeptOrderReference
+  | Exclude<CanonicalReferenceOutcome, { readonly kind: "feasible" }>;
 
 /** Input for the finite whole-program construction frontier. */
 export interface SizeSelectionInput {
@@ -1013,12 +1038,235 @@ function candidateRejected(
 }
 
 /**
+ * Give a feasible reference its kept-order twin, closed on first use and then
+ * reused for every recipe of the program. The twin is a complete reference of
+ * its own: the same storage closure, layout and checks, with nothing taken over.
+ * @param reference The program's reference.
+ * @param close Closes the same reference keeping the order of protected stores.
+ * @returns The reference, with the twin attached when the reference is feasible.
+ * @example const reference = withKeptOrder(closeReference(facts), () => closeReference(kept));
+ */
+export function withKeptOrder(
+  reference: CanonicalReferenceOutcome,
+  close: () => CanonicalReferenceOutcome,
+): CanonicalReferenceOutcome {
+  if (reference.kind !== "feasible") return reference;
+  let closed: KeptOrderOutcome | undefined;
+  const keptOrder = (): KeptOrderOutcome => {
+    if (closed === undefined) {
+      const twin = close();
+      if (twin.kind === "feasible") {
+        const { keptOrder: _nested, ...own } = twin;
+        closed = Object.freeze({ ...own, ordersKept: true as const });
+      } else closed = twin;
+    }
+    return closed;
+  };
+  return Object.freeze({ ...reference, keptOrder });
+}
+
+/** Plan identity segment of a recipe proved against the reference that kept the order. */
+export const KEPT_ORDER_SEGMENT = "ordered-reference";
+
+/** Segments of a plan identity before any construction suffix: source, profile and three axes. */
+const PLAN_AXIS_SEGMENTS = 5;
+
+/**
+ * Whether a recipe is proved against the reference that kept the order. Its
+ * identity carries the mark right after the base recipe, so every
+ * construction derived from it carries the mark too.
+ * @param plan Admitted recipe.
+ * @returns Whether the plan identity carries the mark.
+ * @example const kept = keptOrderPlan(candidate.plan);
+ */
+export function keptOrderPlan(plan: SizeSelectionPlan): boolean {
+  return plan.id.split(":")[PLAN_AXIS_SEGMENTS] === KEPT_ORDER_SEGMENT;
+}
+
+/** The same recipe, marked as proved against the reference that kept the order. */
+function markKeptOrder(plan: SizeSelectionPlan): SizeSelectionPlan {
+  const segments = plan.id.split(":");
+  segments.splice(PLAN_AXIS_SEGMENTS, 0, KEPT_ORDER_SEGMENT);
+  return Object.freeze({ ...plan, id: segments.join(":") });
+}
+
+/** Refusal of a marked recipe when the reference that kept the order is not there. */
+export const KEPT_ORDER_UNAVAILABLE = "kept-order reference unavailable";
+
+/** The reference a recipe is proved against, or why it has none. */
+export type ProofReference =
+  | { readonly kind: "reference"; readonly reference: SizeCandidateInput["reference"] }
+  | { readonly kind: "unavailable" }
+  | { readonly kind: "failure"; readonly failure: ServiceFailure };
+
+/**
+ * The reference a recipe is proved against: the one that kept the order for a
+ * marked recipe, the given one otherwise. A marked recipe is never proved
+ * against the first reference instead: without the one that kept the order it
+ * has no reference, and an internal failure while closing that one is passed on.
+ * @param plan Admitted recipe, possibly marked.
+ * @param reference The program's reference, or already the one that kept the order.
+ * @returns The reference that belongs with the recipe, or why there is none.
+ * @example const proof = proofReference(chosen.plan, reference);
+ */
+export function proofReference(
+  plan: SizeSelectionPlan,
+  reference: SizeCandidateInput["reference"],
+): ProofReference {
+  if (!keptOrderPlan(plan) || (reference.kind === "feasible" && reference.ordersKept === true))
+    return Object.freeze({ kind: "reference", reference });
+  if (reference.kind !== "feasible" || reference.keptOrder === undefined)
+    return Object.freeze({ kind: "unavailable" });
+  const kept = reference.keptOrder();
+  if (kept.kind === "failure") return Object.freeze({ kind: "failure", failure: kept.failure });
+  if (kept.kind !== "feasible") return Object.freeze({ kind: "unavailable" });
+  return Object.freeze({ kind: "reference", reference: kept });
+}
+
+/**
+ * The refusal of a marked recipe that has no reference that kept the order.
+ * @param plan The marked recipe.
+ * @param checked Its checked source.
+ * @returns The recipe's rejection.
+ * @example recordCandidate(keptOrderUnavailable(plan, checked));
+ */
+export function keptOrderUnavailable(
+  plan: SizeSelectionPlan,
+  checked: CheckedSourceInput,
+): Extract<SizeCandidateResult, { readonly kind: "rejected" }> {
+  return Object.freeze({
+    kind: "rejected",
+    plan,
+    rejectionKind: "layout",
+    reason: KEPT_ORDER_UNAVAILABLE,
+    source: checked.program.semantic.main.span,
+    objectId: null,
+  });
+}
+
+/** A recipe paired with its own reference, or why it cannot be. */
+type PairedInput =
+  | { readonly kind: "paired"; readonly input: SizeCandidateInput }
+  | Exclude<SizeCandidateResult, { readonly kind: "complete" }>;
+
+/**
+ * Give a recipe the reference it is proved against, with the facts every
+ * recipe takes from that reference: its dead homes, its unread bytes and its
+ * order of protected stores. A recipe that is not marked, or whose reference
+ * already is the one that kept the order, is returned unchanged. A marked
+ * recipe without that reference, or without facts to extend, is refused.
+ * @param input One recipe with the program's reference.
+ * @returns The same recipe paired with its own reference, its refusal, or an internal failure.
+ * @example const paired = pairedInput({ ...input, plan: derived });
+ */
+function pairedInput(input: SizeCandidateInput): PairedInput {
+  const proof = proofReference(input.plan, input.reference);
+  if (proof.kind === "failure")
+    return Object.freeze({ kind: "failure", plan: input.plan, failure: proof.failure });
+  if (proof.kind === "reference" && proof.reference === input.reference)
+    return Object.freeze({ kind: "paired", input });
+  const facts = input.optimizationFacts;
+  if (proof.kind === "unavailable" || proof.reference.kind !== "feasible" || facts === undefined)
+    return keptOrderUnavailable(input.plan, input.checked);
+  const kept = proof.reference;
+  // Nothing the first reference decided carries over: its dead homes and
+  // unread bytes are replaced by the kept-order reference's own.
+  const { deadHomes: _deadHomes, unreadBytes: _unreadBytes, ...own } = facts;
+  return Object.freeze({
+    kind: "paired",
+    input: Object.freeze({
+      ...input,
+      reference: kept,
+      optimizationFacts: Object.freeze({
+        ...own,
+        keepDestinationOrder: true as const,
+        ...(kept.checked.deadHomes === undefined ? {} : { deadHomes: kept.checked.deadHomes }),
+        unreadBytes: kept.checked.unreadBytes ?? new Set<string>(),
+      }),
+    }),
+  });
+}
+
+/**
+ * A construction that builds on an incumbent is proved against the
+ * incumbent's reference: an incumbent proved against the reference that kept
+ * the order passes its mark to the recipe.
+ */
+function followIncumbent(
+  input: SizeCandidateInput,
+  incumbent: ClosedSizeCandidate,
+): SizeCandidateInput {
+  return keptOrderPlan(incumbent.plan) && !keptOrderPlan(input.plan)
+    ? Object.freeze({ ...input, plan: markKeptOrder(input.plan) })
+    : input;
+}
+
+/** Values a build computed straight into protected variables ahead of compared accesses. */
+function crossingsOf(lowered: { readonly destinationMoves?: DestinationMoves }): number {
+  return lowered.destinationMoves?.crossings ?? 0;
+}
+
+/**
  * Build and close one admitted recipe through the existing storage, layout and observer
  * owners. No cost is guessed and no rejected tuple is repaired into another representation.
+ *
+ * The cleanup computes a parked value straight into the variable that receives
+ * it wherever that is proved, even when this moves a store to protected memory
+ * ahead of an access that a read of a run-time address is compared against.
+ * The reference does the same, so such a move is harmless when both sides make
+ * it. When the order check refuses the pair and either side made such a move,
+ * the recipe is built once more, marked, against the reference that kept the
+ * order; that reference is closed once per program. The marked recipe keeps the
+ * order too, and is refused for good if that fails as well. A marked recipe is
+ * always built against that reference and never retried. When that reference
+ * is refused for resources the first refusal stands; an internal failure while
+ * closing it stops the build.
  * @param input Checked source, canonical reference and one admitted plan.
  * @returns The complete closed candidate, one whole-tuple rejection, or a terminal failure.
+ * @example const candidate = closeSizeCandidate({ checked, reference, plan });
  */
 export function closeSizeCandidate(input: SizeCandidateInput): SizeCandidateResult {
+  if (keptOrderPlan(input.plan)) {
+    const paired = pairedInput(input);
+    return paired.kind === "paired" ? closeSizeCandidateOnce(paired.input).result : paired;
+  }
+  const first = closeSizeCandidateOnce(input);
+  const reference = input.reference;
+  if (
+    first.result.kind !== "rejected" ||
+    first.result.reason !== PROTECTED_ORDER_REFUSAL ||
+    reference.kind !== "feasible" ||
+    reference.keptOrder === undefined ||
+    (first.crossings === 0 && crossingsOf(reference.checked.lowered) === 0)
+  )
+    return first.result;
+  const retry = pairedInput({ ...input, plan: markKeptOrder(input.plan) });
+  if (retry.kind === "failure") return retry;
+  return retry.kind === "paired" ? closeSizeCandidateOnce(retry.input).result : first.result;
+}
+
+/**
+ * Build and close one recipe exactly as given.
+ * @param input Checked source, canonical reference and one admitted plan.
+ * @returns The result, with the lowering's count of values it computed straight into a
+ *   protected variable ahead of a compared access.
+ */
+function closeSizeCandidateOnce(input: SizeCandidateInput): {
+  readonly result: SizeCandidateResult;
+  readonly crossings: number;
+} {
+  let crossings = 0;
+  const result = closeLoweredCandidate(input, (count) => {
+    crossings = count;
+  });
+  return { result, crossings };
+}
+
+/** Build and close one recipe, reporting its crossing count once lowering is complete. */
+function closeLoweredCandidate(
+  input: SizeCandidateInput,
+  report: (crossings: number) => void,
+): SizeCandidateResult {
   const { checked, plan } = input;
   const zeroPageOverflow = sourceZeroPageOverflow(
     checked.program,
@@ -1106,6 +1354,7 @@ export function closeSizeCandidate(input: SizeCandidateInput): SizeCandidateResu
       });
     return candidateRejected(plan, "semantics", lowered.reason, lowered.source);
   }
+  report(crossingsOf(lowered));
   if (
     plan.sourceFacts.omitDeadRestore === true &&
     lowered.program.c64Startup?.restoreRequired !== false
@@ -1198,14 +1447,15 @@ export function closeSizeCandidate(input: SizeCandidateInput): SizeCandidateResu
  * Close one earlier placement of the already proved Direct/full sprite image.
  * The incumbent remains a cost entrant. This reuses its lowering and exact
  * source reference; only the layout and dependent storage evidence are rebuilt.
- * @param input Exact checked source and canonical comparison for the incumbent.
+ * @param given Exact checked source and canonical comparison for the incumbent.
  * @param incumbent Completed placement from the original recipe.
  * @returns One separately identified trial, or null when no earlier placement is proposed.
  */
 export function tryEarlierSpriteCandidate(
-  input: SizeCandidateInput,
+  given: SizeCandidateInput,
   incumbent: ClosedSizeCandidate,
 ): SizeCandidateResult | null {
+  const input = followIncumbent(given, incumbent);
   const { plan, checked } = input;
   if (
     plan.nonLoopBundle !== "direct" ||
@@ -1257,18 +1507,19 @@ function sameApplicationOrigins(
  * Close one separate art reservation before an unpinned helper. The exact
  * prefix and every pinned body retain their origins; only the movable suffix
  * can be placed around the sheet by the existing layout transaction.
- * @param input Exact source and canonical comparison for this recipe.
+ * @param given Exact source and canonical comparison for this recipe.
  * @param incumbent Completed unshifted version of the same lowering.
  * @param reservation Earlier art origin derived from the absolute-indexed layout.
  * @param suffixId First function whose origin may change.
  * @returns Final cost entrant, classified refusal, or terminal compiler failure.
  */
 export function trySuffixSpriteCandidate(
-  input: SizeCandidateInput,
+  given: SizeCandidateInput,
   incumbent: ClosedSizeCandidate,
   reservation: SpriteReservation,
   suffixId: string,
 ): SizeCandidateResult {
+  const input = followIncumbent(given, incumbent);
   const plan = Object.freeze({ ...input.plan, id: `${input.plan.id}:sprite-before-suffix` });
   const pipeline = incumbent.pipeline;
   const placed = closeCanonicalReference(pipeline, true, undefined, reservation);
@@ -1319,16 +1570,17 @@ export function trySuffixSpriteCandidate(
  * new aligned address and the rest follow it. Lowering is reused unchanged.
  * Every body keeps its own size and internal block offsets, and `main` and
  * every fixed body keep their origins; only whole bodies move.
- * @param input Exact source and canonical comparison for this recipe.
+ * @param given Exact source and canonical comparison for this recipe.
  * @param incumbent Completed placement of the same lowering.
  * @param reservation Sheet origin and the bodies offered the space before it.
  * @returns Final cost entrant, classified refusal, or terminal compiler failure.
  */
 export function tryBodySpriteCandidate(
-  input: SizeCandidateInput,
+  given: SizeCandidateInput,
   incumbent: ClosedSizeCandidate,
   reservation: SpriteReservation,
 ): SizeCandidateResult {
+  const input = followIncumbent(given, incumbent);
   const plan = Object.freeze({ ...input.plan, id: `${input.plan.id}:sprite-between-bodies` });
   const pipeline = incumbent.pipeline;
   const placed = closeCanonicalReference(pipeline, true, undefined, reservation);
@@ -1363,14 +1615,15 @@ export function tryBodySpriteCandidate(
 /**
  * Rerun one admitted full-entry recipe with its independently proved dead
  * restore edge removed. The full incumbent remains feasible and selectable.
- * @param input Exact source and canonical reference already used for the incumbent.
+ * @param given Exact source and canonical reference already used for the incumbent.
  * @param incumbent Final optimized tuple with its normal restore intact.
  * @returns The distinct closed trial or its proof or resource refusal.
  */
 export function tryDeadRestoreCandidate(
-  input: SizeCandidateInput,
+  given: SizeCandidateInput,
   incumbent: ClosedSizeCandidate,
 ): SizeCandidateResult {
+  const input = followIncumbent(given, incumbent);
   const plan = Object.freeze({
     ...input.plan,
     id: `${input.plan.id}:dead-restore`,
@@ -1411,9 +1664,10 @@ export function tryDeadRestoreCandidate(
  * the incumbent. Its canonical reference still owns the composed-counter proof.
  */
 export function tryWrappingResultClearCandidate(
-  input: SizeCandidateInput,
+  given: SizeCandidateInput,
   incumbent: ClosedSizeCandidate,
 ): SizeCandidateResult | null {
+  const input = followIncumbent(given, incumbent);
   const { checked, plan } = input;
   const { boundsCheck } = checked.snapshot.manifest;
   const [route] = checked.program.interruptRoutes ?? [];
@@ -1719,11 +1973,15 @@ export function validateApplicationCandidateStartup(
 
 /** Apply the same diagnostics, final observers and cost closure to either placement. */
 function finishSizeCandidate(
-  input: SizeCandidateInput,
+  given: SizeCandidateInput,
   pipeline: CanonicalPipeline,
   reference: CanonicalReferenceOutcome,
   packedObservers?: ClosedSizeCandidate["observers"],
 ): SizeCandidateResult {
+  // A marked recipe reused with a new placement keeps the reference it was proved against.
+  const paired = pairedInput(given);
+  if (paired.kind !== "paired") return paired;
+  const input = paired.input;
   const { checked, plan } = input;
   if (reference.kind === "failure")
     return Object.freeze({ kind: "failure", plan, failure: reference.failure });

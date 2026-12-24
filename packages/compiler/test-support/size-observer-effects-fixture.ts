@@ -12,12 +12,17 @@ import {
 } from "../src/semantic/fixed-loop-facts.js";
 import { deriveByteComplementFacts } from "../src/machine/byte-value-availability.js";
 import { lowerMachineProgram } from "../src/machine/lower.js";
+import { deriveOptimizationFacts } from "../src/machine/optimization-facts.js";
 import { selectClosedObjectStorage } from "../src/storage/selection.js";
 import { inventoryStorage } from "../src/storage/inventory.js";
 import { closeStorage } from "../src/storage/closure.js";
 import { closeSharedStorage } from "../src/services/shared-storage.js";
 import type { ProjectSnapshot } from "../src/project/types.js";
-import type { MachineFunctionSourceFacts, FixedLoopPolicy } from "../src/machine/machine-types.js";
+import type {
+  FixedLoopPolicy,
+  MachineFunctionSourceFacts,
+  MachineLoweringInput,
+} from "../src/machine/machine-types.js";
 import { selectTargetProfile } from "../src/target/profile.js";
 import { resourceSourceSpans } from "../src/services/resource-diagnostics.js";
 import { closeCanonicalReference, closeCanonicalStorage } from "../src/services/size-selection.js";
@@ -30,6 +35,7 @@ import type { CheckedSourceInput } from "../src/services/size-selection.js";
  * @param boundsCheck Preserve the caller's configured source bounds policy.
  * @param loopPolicy Optional independently lowered Closed candidate, not reference reuse.
  * @param target Exact selected profile; omitted callers retain the cooperative C64 fixture.
+ * @param optimize Also run the size optimizer's machine rules and cleanup on the Closed candidate.
  * @returns Checked source, real feasible reference and the independently closed candidate.
  * @throws {Error} If any actual source, lowering, storage or layout stage fails.
  * @example const input = effectFixture(source, "size", true, "original");
@@ -40,6 +46,7 @@ export function effectFixture(
   boundsCheck = true,
   loopPolicy?: FixedLoopPolicy,
   target = "c64-pal-prg-kernal-6581",
+  optimize = false,
 ) {
   const sha256 = createHash("sha256").update(text).digest("hex");
   const snapshot: ProjectSnapshot = {
@@ -116,6 +123,7 @@ export function effectFixture(
   const reference = closeCanonicalReference(storage.value);
   if (reference.kind !== "feasible") throw new Error(JSON.stringify(reference));
   let candidate = { lowered: storage.value.lowered, shared: reference.shared };
+  let loweringInput: MachineLoweringInput | undefined;
   if (loopPolicy !== undefined) {
     const program = checked.program;
     const loops = deriveFixedLoopFacts(
@@ -153,16 +161,28 @@ export function effectFixture(
       ...selected.profile,
       storage: { ...allocatedStorage, profileId: selected.profile.id },
     };
-    const lowered = lowerMachineProgram({
+    loweringInput = {
       program: storage.value.program,
       profile,
       logicalStorage: inventoryStorage(storage.value.program),
       observerEvidence: true,
       sourceFacts: { program, functions, nonLoopBundle: "closed", loopPolicy },
+      ...(optimize
+        ? {
+            optimizationFacts: deriveOptimizationFacts({
+              checked: {
+                ...checked,
+                loopNesting: collectSourceLoopNesting(program, analysis.program),
+              },
+              mode: "size",
+            }),
+          }
+        : {}),
       bindingNames: checked.bindingNames,
       boundsCheck,
       divisionZeroCheck: true,
-    });
+    };
+    const lowered = lowerMachineProgram(loweringInput);
     if (lowered.kind !== "complete") throw new Error(lowered.reason);
     const closed = closeStorage(lowered.inventory, profile.storage, lowered.binder);
     if (closed.kind !== "complete") throw new Error(JSON.stringify(closed));
@@ -170,5 +190,5 @@ export function effectFixture(
     if (shared.kind !== "complete") throw new Error(JSON.stringify(shared));
     candidate = { lowered, shared };
   }
-  return { checked, reference, candidate };
+  return { checked, reference, candidate, loweringInput };
 }

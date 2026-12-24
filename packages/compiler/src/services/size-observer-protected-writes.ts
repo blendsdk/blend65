@@ -9,6 +9,13 @@ import type {
 import { bindingLabel } from "../machine/lower-state.js";
 import { instructionAccessEnvelope } from "../machine/nmos6510-access.js";
 import type { SemanticOperation, SemanticPlace } from "../semantic/operations.js";
+import {
+  addressFormedBindings,
+  CONTROL_OPCODES,
+  isExposed,
+  isProtectedPlace,
+  STORE_OPCODES,
+} from "../storage/run-time-read-protection.js";
 import type { StorageRange } from "../storage/storage-types.js";
 import { failure } from "./size-observer-raw-layout.js";
 import type { ResidualFailure } from "./size-observer-raw-layout.js";
@@ -18,52 +25,17 @@ import type { FinalObserverInput } from "./size-observers.js";
 type FinalShared = FinalObserverInput["candidate"]["shared"];
 
 /**
- * Opcodes that can store to memory in a non-accumulator form. When the
- * decoder cannot bound one of them, the store may reach protected data.
+ * The refusal of a candidate whose stores to protected memory, raw accesses,
+ * CPU-state changes or calls differ in order from the reference's. A build
+ * that moved a store to protected memory past such an access on either side
+ * rebuilds the pair keeping that order when it sees exactly this refusal.
  */
-const STORE_OPCODES = new Set([
-  "sta",
-  "stx",
-  "sty",
-  "inc",
-  "dec",
-  "asl",
-  "lsr",
-  "rol",
-  "ror",
-  "sax",
-  "dcp",
-  "isc",
-  "slo",
-  "rla",
-  "sre",
-  "rra",
-  "shx",
-  "shy",
-  "sha",
-  "tas",
-]);
+export const PROTECTED_ORDER_REFUSAL =
+  "A run-time-address read could observe protected memory the candidate changes";
 
 /** Render a source span as a stable key shared by both layouts. */
 function spanKey(span: SourceSpan | null): string {
   return span === null ? "-" : `${span.sourceId}:${span.start}:${span.end}`;
-}
-
-/** Bindings whose address the program forms anywhere: their homes are protected. */
-function addressFormedBindings(input: FinalObserverInput): ReadonlySet<string> {
-  const semantic = input.checked.program.semantic;
-  const formed = new Set<string>();
-  for (const fn of semantic.functions)
-    for (const block of fn.blocks)
-      for (const operation of block.operations)
-        if (operation.kind === "place-address")
-          formed.add(bindingIdentityKey(operation.place.root));
-  for (const global of semantic.globals)
-    for (const block of global.blocks)
-      for (const operation of block.operations)
-        if (operation.kind === "place-address")
-          formed.add(bindingIdentityKey(operation.place.root));
-  return formed;
 }
 
 /** Where one final layout put compiler-owned and declared objects. */
@@ -101,16 +73,8 @@ function protectedLayout(
     const request = requests.get(home.requestId);
     if (request === undefined) continue;
     const range = { start: home.address, end: home.address + home.bytes - 1 };
-    // An aggregate local's home is the aggregate's own bytes; any other
-    // aggregate request holds a pointer to storage protected where it lives.
-    // A scalar home holds its value, exposed once its address is formed.
     const aggregate = request.type?.kind === "array" || request.type?.kind === "struct";
-    const exposed =
-      request.binding !== null &&
-      (aggregate
-        ? request.storageClass === "local"
-        : formed.has(bindingIdentityKey(request.binding)));
-    (exposed ? protectedHomes : privateHomes).push(range);
+    (isExposed(request, formed) ? protectedHomes : privateHomes).push(range);
     // A non-local aggregate home (a by-reference parameter) holds a pointer,
     // not the object, so a direct store into it never writes the object.
     if (request.binding !== null && (!aggregate || request.storageClass === "local")) {
@@ -268,12 +232,6 @@ function finalLabels(shared: FinalShared): ReadonlyMap<string, number> {
 }
 
 /**
- * CPU-state changes that an access or a decimal region must not move across.
- * A source `asm_nop()` is an ordered timing barrier as well and is kept too.
- */
-const CONTROL_OPCODES = new Set(["sei", "cli", "php", "plp", "sed", "cld"]);
-
-/**
  * List, per machine block, the ordered events an access of an unproved
  * address could distinguish. Every store that can reach protected memory is
  * identified by the label its lowering recorded: the source operation and the
@@ -304,11 +262,7 @@ function blockEvents(
   );
   // Declared data, aggregates (reachable through a borrow) and scalars whose
   // address is formed are what a run-time-address read may find.
-  const isProtectedPlace = (place: SemanticPlace) => {
-    const root = bindingIdentityKey(place.root);
-    const aggregate = place.rootType?.kind === "array" || place.rootType?.kind === "struct";
-    return aggregate || globals.has(root) || formed.has(root);
-  };
+  const protectedPlace = (place: SemanticPlace) => isProtectedPlace(place, globals, formed);
   const cpu = input.checked.profile.cpu;
   const events = new Map<string, string[]>();
   const unidentified = (detail: string, site: SourceSpan | null): BlockEvents => ({
@@ -342,7 +296,7 @@ function blockEvents(
           // A store to a private object writes nothing a read can see, as long
           // as it stays in private memory; one with no place is a construction
           // into a compiler temporary or through the caller's result pointer.
-          const exposed = identified.place === null ? reaches : isProtectedPlace(identified.place);
+          const exposed = identified.place === null ? reaches : protectedPlace(identified.place);
           if (exposed || reaches) {
             // The label vouches for where a pointer store lands, never for
             // whether the instruction stores at all.
@@ -491,7 +445,7 @@ export function protectedWriteFailure(
   const site = read?.span ?? null;
   if (input.reference.kind !== "feasible")
     return failure("rejected", "A run-time-address read needs both actual layouts", site);
-  const formed = addressFormedBindings(input);
+  const formed = addressFormedBindings(input.checked.program.semantic);
   const reference = blockEvents(input, input.reference.shared, formed, unknownReads);
   const candidate = blockEvents(input, input.candidate.shared, formed, unknownReads);
   if (reference === null || candidate === null)
@@ -505,11 +459,7 @@ export function protectedWriteFailure(
     const expected = before.get(key) ?? [];
     const actual = after.get(key) ?? [];
     if (expected.length !== actual.length || expected.some((event, i) => event !== actual[i])) {
-      return failure(
-        "rejected",
-        "A run-time-address read could observe protected memory the candidate changes",
-        site,
-      );
+      return failure("rejected", PROTECTED_ORDER_REFUSAL, site);
     }
   }
   // Only declared data and assets are protected; startup save areas, load

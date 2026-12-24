@@ -35,6 +35,13 @@ import type { FixedLoopFacts } from "../semantic/fixed-loop-facts.js";
 import { validFixedLoopFacts } from "../semantic/aggregate-place-proof.js";
 import { machineStorageAccesses, coveredBindingRequests } from "./interference.js";
 import { coveredLocalRequests, valueScopedTemporaries } from "./lifetime-narrowing.js";
+import {
+  earlyWriteObligations,
+  earlyWriteOccupancy,
+  earlyWriteSites,
+} from "./early-write-occupancy.js";
+import type { EarlyWriteObligation } from "./early-write-occupancy.js";
+import type { OccupancyExtension } from "./interference.js";
 import type { MachineFunction, MachineLoweringInput } from "../machine/machine-types.js";
 import { retainedIndexSource } from "../machine/retained-index-local.js";
 import { releasableHomes } from "./released-homes.js";
@@ -549,6 +556,7 @@ function fixedResultLocation(
  * @param late Machine-discovered requests, before any omission or allocation.
  * @param floorPredicate Exact private floor result, only when its two calls were rewritten.
  * @param framePredicate Exact private frame result, only when its sole consumer was rewritten.
+ * @param earlyWrites The cleanup's records of stores moved beyond their home's sealed occupancy.
  * @returns One complete inventory and matching late discovery, or an invalid backing error.
  */
 export function projectMachineStorage(
@@ -559,6 +567,7 @@ export function projectMachineStorage(
   late: readonly StorageRequest[],
   floorPredicate?: FunctionResultLocation,
   framePredicate?: FunctionResultLocation,
+  earlyWrites: readonly EarlyWriteObligation[] = [],
 ): MachineStorageProjection {
   const requests = Object.freeze(
     [...canonical.requests, ...late].sort((left, right) =>
@@ -568,6 +577,21 @@ export function projectMachineStorage(
   const originalInventory = Object.freeze({ ...canonical, requests });
   const facts = input.sourceFacts;
   const accesses = machineStorageAccesses([startup, ...functions]);
+  // A home a cleanup writes early is occupied from that write on. The sealed
+  // occupancy is unchanged; each narrowing below extends it for the selected
+  // code. The cleanup's records arrive apart from the instruction markers, so
+  // a home whose record no longer finds its marked store, or whose early
+  // writes no longer check out, keeps its declared lifetime.
+  const early = earlyWriteSites(functions);
+  const records = earlyWriteObligations(earlyWrites);
+  const extend: OccupancyExtension = (request, lifetime, fn) =>
+    earlyWriteOccupancy(
+      request,
+      fn,
+      early.get(request.id) ?? [],
+      lifetime,
+      records.get(request.id) ?? [],
+    );
   if (input.logicalStorage === undefined || facts === undefined) {
     // A published build keeps a local or a temporary only as long as the values
     // it holds; each narrowing still requires every actual access to fall inside
@@ -577,7 +601,7 @@ export function projectMachineStorage(
       input.narrowLifetimes === true
         ? valueScopedTemporaries(
             input.program,
-            coveredLocalRequests(input.program, requests, accesses),
+            coveredLocalRequests(input.program, requests, accesses, extend),
             accesses,
           )
         : requests;
@@ -827,6 +851,7 @@ export function projectMachineStorage(
           facts,
           requests.filter((request) => !removed.has(request.id)),
           accesses,
+          extend,
         ),
         accesses,
       ).filter(

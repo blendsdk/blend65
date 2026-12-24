@@ -28,6 +28,8 @@ import type {
   StorageRequest,
   SelectedHelperUse,
 } from "../storage/storage-types.js";
+import type { EarlyWriteObligation } from "../storage/early-write-occupancy.js";
+import type { DestinationMoves } from "./copy-forward-destinations.js";
 import { helperLiveRequestQuery } from "../storage/interference.js";
 import { storageInventoryHash } from "../storage/closure.js";
 import { foldShiftHome } from "./optimization-shift-home.js";
@@ -677,6 +679,10 @@ function lowerMachineProgramBody(input: MachineLoweringInput): MachineLoweringRe
     // before storage projection. Direct none lowering passes no facts and stays inert.
     let optimizedFunctions: readonly MachineFunction[] = [...startupFunctions, ...startupEntries];
     let reliedOnSeparation = false;
+    // Stores the cleanup moved beyond their home's sealed occupancy; storage
+    // checks each record against the code it finally receives.
+    let earlyWrites: readonly EarlyWriteObligation[] = [];
+    let destinationMoves: DestinationMoves | undefined;
     if (input.optimizationFacts !== undefined) {
       const draft: MachineProgram = Object.freeze({
         ...(input.sourceFacts === undefined
@@ -703,6 +709,8 @@ function lowerMachineProgramBody(input: MachineLoweringInput): MachineLoweringRe
       if (validation.kind === "error") throw loweringFailure(validation.reason, validation.source);
       optimizedFunctions = [...rules.program.functions, ...startupEntries];
       reliedOnSeparation = rules.reliedOnSeparation === true;
+      earlyWrites = rules.earlyWrites ?? [];
+      destinationMoves = rules.destinationMoves;
     }
     // A byte `home = home << 1` becomes one memory read-modify-write in every
     // size layout, so the canonical reference and the candidate stay identical.
@@ -940,6 +948,7 @@ function lowerMachineProgramBody(input: MachineLoweringInput): MachineLoweringRe
       requests,
       floorCarry?.result,
       frameWin?.result,
+      earlyWrites,
     );
     if (storage.kind === "error") throw loweringFailure(storage.reason, storage.source);
     requests.length = 0;
@@ -1009,6 +1018,7 @@ function lowerMachineProgramBody(input: MachineLoweringInput): MachineLoweringRe
       kind: "complete",
       inventory: storage.inventory,
       ...(frameWin === undefined ? {} : { privateFrameWin: frameWin }),
+      ...(destinationMoves === undefined ? {} : { destinationMoves }),
       program: Object.freeze({
         ...(storage.evidence === undefined ? {} : { storageSelection: storage.evidence }),
         functions: Object.freeze(optimizedFunctions),

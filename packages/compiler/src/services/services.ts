@@ -29,7 +29,7 @@ import { runAcme } from "../tools/acme.js";
 import { discoverAcme } from "../tools/discovery.js";
 import { artifactEvidenceDiagnostic } from "./artifact-evidence-diagnostic.js";
 import { tryBorrowedFill } from "./borrowed-fill-selection.js";
-import { prepareEvidence, sizeCostVector } from "./evidence.js";
+import { placedFunctionOrderDecision, prepareEvidence, sizeCostVector } from "./evidence.js";
 import {
   provedRawWrites,
   rawWriteOwnershipWarnings,
@@ -43,6 +43,7 @@ import {
   suffixSpriteReservation,
   tryShorterRasterDispatch,
   trySharedRasterPalette,
+  tryPlacedFunctionOrder,
 } from "./shared-storage.js";
 import { tryRetainedAddressFallback } from "./size-fallback-address.js";
 import { tryKnownYCandidate } from "./size-known-y.js";
@@ -77,6 +78,8 @@ import {
   closeCanonicalReference,
   closeCanonicalStorage,
   closeSizeCandidate,
+  keptOrderUnavailable,
+  proofReference,
   hasReturningStartupLoops,
   sameWrappingClearStartup,
   sizeSelectionPlans,
@@ -85,6 +88,7 @@ import {
   trySuffixSpriteCandidate,
   tryWrappingResultClearCandidate,
   validateApplicationCandidateStartup,
+  withKeptOrder,
 } from "./size-selection.js";
 import type {
   CanonicalPipeline,
@@ -413,7 +417,7 @@ function tryRasterDispatchPublication(
 ) {
   const { profile, lowered, program } = reference.checked;
   const original = reference.shared;
-  const fallback = { layout: original.layout, serialization };
+  const fallback = { layout: original.layout, serialization, shared: original };
   const alternate = tryShorterRasterDispatch(original, lowered.program, lowered.binder, profile);
   if (alternate === original) return fallback;
   const { layout, certificate } = alternate;
@@ -433,7 +437,7 @@ function tryRasterDispatchPublication(
   const encoded = serializeAcme({ layout, certificate: certificate.certificate, profile });
   if (encoded.kind !== "complete") return fallback;
 
-  const accepted = { layout, serialization: encoded };
+  const accepted = { layout, serialization: encoded, shared: alternate };
   // Compare the shared writes with the accepted dispatch image. A comparison
   // between two views of the new layout would never see the removed stores.
   const palette = trySharedRasterPalette(alternate, lowered.program, lowered.binder, profile);
@@ -463,7 +467,7 @@ function tryRasterDispatchPublication(
         serviceDiagnostic("COMPILER_SERIALIZATION", packed.diagnostic),
       ]),
     };
-  return { layout: palette.layout, serialization: packed };
+  return { layout: palette.layout, serialization: packed, shared: palette };
 }
 
 /**
@@ -644,7 +648,13 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
   const reference =
     optimizationFacts === undefined
       ? undefined
-      : closeBuildReference(source.value, options.signal, optimizationFacts);
+      : withKeptOrder(closeBuildReference(source.value, options.signal, optimizationFacts), () =>
+          closeBuildReference(
+            source.value,
+            options.signal,
+            Object.freeze({ ...optimizationFacts, keepDestinationOrder: true as const }),
+          ),
+        );
   if (reference?.kind === "failure") return reference;
   let selectedPipeline = direct?.kind === "feasible" ? direct.checked : null;
   let selectedShared = direct?.kind === "feasible" ? direct.shared : null;
@@ -652,6 +662,9 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
   let sizeDecision: SizeEvidenceDecision | undefined;
   // The canonical form published by the empty-frontier fallback, when it ran.
   let publishedCanonical: FeasibleReference | undefined;
+  // The reference the selected build was proved against; later placement
+  // steps prove the published build against the same one.
+  let selectedReference: SizeCandidateInput["reference"] | undefined = reference;
   if (mode !== "none" && reference !== undefined) {
     const evidenceCandidates: SizeEvidenceCandidate[] = [];
     const feasible = new Map<
@@ -662,6 +675,8 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
         readonly diagnostics: readonly ProjectDiagnostic[];
         readonly cost: SizeCostVector;
         readonly candidate?: ClosedSizeCandidate;
+        /** Reference the build was proved against, when it is not the program's. */
+        readonly proof?: SizeCandidateInput["reference"];
       }
     >();
     if (reference.kind !== "feasible") evidenceCandidates.push(referenceRejection(reference));
@@ -733,11 +748,23 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
     const closedInputs = new WeakMap<ClosedSizeCandidate, SizeCandidateInput>();
     const closeRebuildable = (input: SizeCandidateInput): SizeCandidateResult => {
       const result = closeSizeCandidate(input);
-      if (result.kind === "complete") closedInputs.set(result.value, input);
+      // A recipe retried against the reference that kept the order comes back
+      // marked; a rebuild starts from that marked recipe and so keeps its pair.
+      if (result.kind === "complete")
+        closedInputs.set(result.value, Object.freeze({ ...input, plan: result.value.plan }));
       return result;
     };
     /** Retain one closed cost or refusal under the exact recipe reported by its owner. */
-    const recordCandidate = (candidate: Exclude<SizeCandidateResult, { kind: "failure" }>) => {
+    const recordCandidate = (given: Exclude<SizeCandidateResult, { kind: "failure" }>) => {
+      // A marked build was closed against the reference that kept the order,
+      // which is closed once and kept, so its proof is always there. Should it
+      // not be, the build is refused rather than proved against the first one.
+      const proved =
+        given.kind === "complete" ? proofReference(given.value.plan, reference) : undefined;
+      const candidate =
+        given.kind === "complete" && proved?.kind !== "reference"
+          ? keptOrderUnavailable(given.value.plan, source.value)
+          : given;
       if (candidate.kind === "complete") {
         const { plan } = candidate.value;
         if (
@@ -757,12 +784,14 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
             }),
           }),
         );
+        const proof = proved?.kind === "reference" ? proved.reference : reference;
         feasible.set(plan.id, {
           pipeline: candidate.value.pipeline,
           shared: candidate.value.shared,
           diagnostics: candidate.value.pipeline.diagnostics,
           cost: candidate.value.cost,
           candidate: candidate.value,
+          ...(proof === reference ? {} : { proof }),
         });
         if (
           plan.nonLoopBundle === "closed" &&
@@ -855,14 +884,13 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
       if (alternate.kind === "failure") return { kind: "failure", failure: alternate.failure };
       recordCandidate(alternate);
     }
-    // Close the coordinate-only comparison before testing pointer delivery
-    // against the best available sprite construction.
-    for (const [eligible, kind, suffix] of [
-      [considerSpriteCoordinates, "spriteCoordinates", "sprite-coordinates"],
-      [considerSpritePointers, "spritePointers", "sprite-pointers"],
-    ] as const) {
-      const base = fullTrial?.plan ?? fullFallback;
-      if (!eligible || base === undefined || reference.kind !== "feasible") continue;
+    /** Close and record one sprite construction on top of a full-entry recipe. */
+    const projectSprite = (
+      base: SizeCandidateInput["plan"],
+      suffix: string,
+      steps: { readonly spriteCoordinates?: true; readonly spritePointers?: true },
+    ): { readonly kind: "failure"; readonly failure: ServiceFailure } | undefined => {
+      if (reference.kind !== "feasible") return undefined;
       if (isCancelled(options.signal)) return { kind: "failure", failure: cancelled() };
       const projected = closeRebuildable({
         checked: source.value,
@@ -870,12 +898,48 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
         optimizationFacts: sizeFacts,
         plan: Object.freeze({
           ...base,
-          id: `${base.id}:${suffix}`,
-          sourceFacts: Object.freeze({ ...base.sourceFacts, [kind]: true }),
+          id: `${base.id}${suffix}`,
+          sourceFacts: Object.freeze({ ...base.sourceFacts, ...steps }),
         }),
       });
       if (projected.kind === "failure") return { kind: "failure", failure: projected.failure };
       recordCandidate(projected);
+      return undefined;
+    };
+    // Close the coordinate-only comparison before testing pointer delivery
+    // against the best available sprite construction.
+    for (const [eligible, kind, suffix] of [
+      [considerSpriteCoordinates, "spriteCoordinates", ":sprite-coordinates"],
+      [considerSpritePointers, "spritePointers", ":sprite-pointers"],
+    ] as const) {
+      const base = fullTrial?.plan ?? fullFallback;
+      if (!eligible || base === undefined) continue;
+      const failed = projectSprite(base, suffix, { [kind]: true });
+      if (failed !== undefined) return failed;
+    }
+    // A step is kept only when it alone makes the program smaller, but the two
+    // sprite steps can save together what neither saves alone: their combined
+    // code reduction can remove a whole alignment gap in front of the sprite
+    // data. When the coordinate step was not kept, pointer delivery was priced
+    // without it and the two were never built together, so offer that one pair
+    // too. The pair goes through the same closure and observer checks as each
+    // step, and the ordinary cost rule decides whether it is kept.
+    const spriteBase = fullTrial?.plan ?? fullFallback;
+    if (
+      considerSpriteCoordinates &&
+      considerSpritePointers &&
+      spriteBase !== undefined &&
+      spriteBase.sourceFacts.spriteCoordinates !== true
+    ) {
+      // A base that already kept pointer delivery only needs the coordinates.
+      const failed = projectSprite(
+        spriteBase,
+        spriteBase.sourceFacts.spritePointers === true
+          ? ":sprite-coordinates"
+          : ":sprite-coordinates:sprite-pointers",
+        { spriteCoordinates: true, spritePointers: true },
+      );
+      if (failed !== undefined) return failed;
     }
     const rowBase = fullTrial?.plan ?? fullFallback;
     let fillBase = rowBase;
@@ -1383,12 +1447,19 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
       // block a decision the seed alone settles, so it is not an entrant.
       if (candidate !== undefined && sameClosedBuild(sibling.value, candidate)) continue;
       const { plan, pipeline, shared, cost } = sibling.value;
+      const proved = proofReference(plan, reference);
+      if (proved.kind !== "reference") {
+        recordCandidate(keptOrderUnavailable(plan, source.value));
+        continue;
+      }
+      const proof = proved.reference;
       feasible.set(plan.id, {
         pipeline,
         shared,
         diagnostics: pipeline.diagnostics,
         cost,
         candidate: sibling.value,
+        ...(proof === reference ? {} : { proof }),
       });
       evidenceCandidates.push({ id: plan.id, feasibility: { kind: "feasible", vector: cost } });
     }
@@ -1403,6 +1474,7 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
         shared: entrant.shared,
         diagnostics: base.diagnostics,
         cost: entrant.cost,
+        ...(base.proof === undefined ? {} : { proof: base.proof }),
       });
       evidenceCandidates.push({
         id: entrantId,
@@ -1452,6 +1524,7 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
     }
     sizeDecision = outcome.decision;
     const chosen = feasible.get(outcome.decision.selectedCandidateId)!;
+    selectedReference = chosen.proof ?? reference;
     selectedPipeline = chosen.pipeline;
     selectedShared = chosen.shared;
     selectedDiagnostics = chosen.diagnostics;
@@ -1502,10 +1575,90 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
       ? tryRasterDispatchPublication(source.value, publishedCanonical, baselineSerialization)
       : undefined;
   if (raster !== undefined && "kind" in raster) return raster;
-  const { layout, serialization } = raster ?? {
+  let placementPublication = raster ?? {
     layout: baselineLayout,
     serialization: baselineSerialization,
+    shared: selectedShared,
   };
+  // This is the last optional placement step, after every size-changing image.
+  // The accepted construction stays available if any local or source proof fails.
+  // Only a source-associated construction can replay the representation observers.
+  // One that changes object storage alone was proved against its own direct
+  // reference, so replaying it against the optimized one could fail a valid build.
+  const placementFacts = selectedPipeline.lowered.program.storageSelection?.sourceFacts;
+  if (
+    mode !== "none" &&
+    selectedReference !== undefined &&
+    placementFacts !== undefined &&
+    placementFacts.objectOnly !== true
+  ) {
+    const placementReference = selectedReference;
+    const before = sizeCostVector(placementPublication.layout, certificate.certificate);
+    let placementFailure: ServiceFailure | undefined;
+    const ordered = tryPlacedFunctionOrder(
+      placementPublication.shared,
+      selectedPipeline.lowered.program,
+      selectedPipeline.lowered.binder,
+      profile,
+      (candidate) => {
+        const observer = validateSizeObservers({
+          checked: source.value,
+          reference: placementReference,
+          candidate: { lowered: selectedPipeline.lowered, shared: candidate },
+        });
+        if (observer.kind === "error") {
+          placementFailure = failure("compiler", [
+            serviceDiagnostic("COMPILER_LAYOUT", observer.reason),
+          ]);
+          return false;
+        }
+        if (observer.kind !== "complete") return false;
+        const proof = validateFinalRepresentation(
+          selectedPipeline.program,
+          profile,
+          candidate.layout,
+          certificate,
+        );
+        if (proof.kind === "invariant") {
+          placementFailure = failure("compiler", [
+            serviceDiagnostic("COMPILER_LAYOUT", proof.reason),
+          ]);
+          return false;
+        }
+        return proof.kind === "valid" && startupVisibilityFailure(candidate, profile) === null;
+      },
+    );
+    if (placementFailure !== undefined) return { kind: "failure", failure: placementFailure };
+    if (ordered !== undefined && sizeDecision !== undefined) {
+      const after = sizeCostVector(ordered.shared.layout, certificate.certificate);
+      const sameResources =
+        before.programBytes === after.programBytes &&
+        JSON.stringify(before.resources) === JSON.stringify(after.resources);
+      const routeProof =
+        sizeDecision.routeProof === undefined
+          ? undefined
+          : direct?.kind === "feasible"
+            ? proveRouteAdmission(direct.shared.layout.program, ordered.shared.layout.program)
+            : undefined;
+      const encoded =
+        sameResources && (sizeDecision.routeProof === undefined || routeProof !== undefined)
+          ? serializeAcme({
+              layout: ordered.shared.layout,
+              certificate: certificate.certificate,
+              profile,
+            })
+          : undefined;
+      if (encoded?.kind === "complete") {
+        placementPublication = {
+          layout: ordered.shared.layout,
+          serialization: encoded,
+          shared: ordered.shared,
+        };
+        sizeDecision = placedFunctionOrderDecision(sizeDecision, after, ordered.proof, routeProof);
+      }
+    }
+  }
+  const { layout, serialization } = placementPublication;
   const diagnostics = Object.freeze([
     ...selectedDiagnostics,
     ...rawWriteOwnershipWarnings(selectedPipeline.program, profile, layout),

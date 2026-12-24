@@ -642,12 +642,15 @@ function main(): void { called(); }`;
   /**
    * Where the high byte of a masked word copy is loaded, relative to the store
    * of the result's low byte: "before" in source order, "after" when the load
-   * was moved to the delayed read. No call sits in the window.
+   * was moved to the delayed read. No call sits in the window. The result is a
+   * placed variable, so the copy is never computed straight into it and only
+   * the read can move.
    */
   function highByteLoad(declaration: string): "before" | "after" {
     const { checked, program } = lowered(`${PRELUDE}
 ${declaration}
-function called(): void { result = sprite & $FFF8; }
+place(at: $C200) let out: word;
+function called(): void { out = sprite & $FFF8; }
 function main(): void { called(); }`);
     const global = checked.program.semantic.globals.find(
       (entry) =>
@@ -996,14 +999,14 @@ function main(): void { fieldCopy(); }`;
       ),
     );
 
-  it("should record the emptied temporary as unmaterialized, and only that one", () => {
+  it("should record every emptied temporary as unmaterialized, and only those", () => {
     const parked = draft(source);
     const { program } = lowered(source);
     const before = namedBy(body(parked.program, "fieldCopy"));
     const after = body(program, "fieldCopy");
     const emptied = [...before].filter((id) => !namedBy(after).has(id));
-    expect(emptied).toHaveLength(1);
-    expect(after.unmaterializedHomes).toEqual(emptied);
+    expect(emptied).toHaveLength(3);
+    expect([...(after.unmaterializedHomes ?? [])].sort()).toEqual(emptied.sort());
   });
 
   it("should not mark a temporary that any body still names", () => {

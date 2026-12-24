@@ -24,6 +24,7 @@ import type { PublishedFileExpectation } from "../publication/publication.js";
 import type { ServiceMeasurements } from "./types.js";
 import type { OptimizationCycleMeasurement } from "../machine/optimization-cost.js";
 import type { RouteProofRecord } from "../machine/route-proof.js";
+import type { C64FunctionOrderProof } from "../layout/c64-function-order.js";
 import { deriveProgramPathCycles } from "./entry-path-cycles.js";
 import { cycleWriteAssumptions } from "./entry-cycle-assumptions.js";
 import { assetSymbolName, deriveDebugRecords } from "./evidence-records.js";
@@ -117,6 +118,44 @@ export interface SizeEvidenceDecision {
     | { readonly kind: "stableId"; readonly candidateIds: readonly string[] };
   /** Present only when relative route timing admitted the selected balanced construction. */
   readonly routeProof?: RouteProofRecord;
+  /** Exact final relocation explanation; unknown absolute costs remain unknown. */
+  readonly functionOrder?: C64FunctionOrderProof;
+}
+
+/**
+ * Name the final placement separately so the real incumbent remains available.
+ * A strict local branch improvement is not an exact-vector stable-ID tie,
+ * especially when both whole-program measurements remain unknown.
+ * @param incumbent Decision before the optional final relocation.
+ * @param vector Actual relocated image costs.
+ * @param proof Exact unchanged-code, pointwise branch improvement.
+ * @param routeProof Refreshed relative admission proof when the incumbent required one.
+ * @returns A new selected candidate without overwriting the incumbent or baseline.
+ * @example const finalDecision = placedFunctionOrderDecision(decision, costs, proof);
+ */
+export function placedFunctionOrderDecision(
+  incumbent: SizeEvidenceDecision,
+  vector: SizeCostVector,
+  proof: C64FunctionOrderProof,
+  routeProof?: RouteProofRecord,
+): SizeEvidenceDecision {
+  const id = `${incumbent.selectedCandidateId}:function-order`;
+  const candidate: SizeEvidenceCandidate = Object.freeze({
+    id,
+    feasibility: Object.freeze({ kind: "feasible", vector }),
+  });
+  return Object.freeze({
+    ...incumbent,
+    selectedCandidateId: id,
+    candidates: Object.freeze(
+      [...incumbent.candidates, candidate].sort((a, b) =>
+        Buffer.compare(Buffer.from(a.id), Buffer.from(b.id)),
+      ),
+    ),
+    functionOrder: proof,
+    tieBreak: Object.freeze({ kind: "none" }),
+    ...(routeProof === undefined ? {} : { routeProof }),
+  });
 }
 
 import { paddedD64Name } from "../packaging/d64/index.js";

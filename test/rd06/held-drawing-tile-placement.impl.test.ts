@@ -35,6 +35,14 @@ async function placementEvidence(edit?: { from: string; to: string }): Promise<u
   }
 }
 
+/**
+ * The same identity, also when function placement adds its own last step. That
+ * step reorders bodies and is selected only when it costs no more.
+ */
+function orPlaced(id: RegExp): RegExp {
+  return new RegExp(id.source.replace(/\$$/u, "(?::function-order)?$"), "u");
+}
+
 /** Cost evidence measures loaded bytes; the complete PRG adds the two-byte header. */
 function feasible(id: RegExp, programBytes: number) {
   return expect.objectContaining({
@@ -84,8 +92,27 @@ it("keeps the previous placement selected when the rows write different tiles", 
     to: "poke(SCREEN + LEDGE * SCREEN_WIDTH + column, 161);",
   });
   expect(evidence).toMatchObject({
-    selectedCandidateId: expect.stringMatching(incumbent),
+    selectedCandidateId: expect.stringMatching(orPlaced(incumbent)),
     candidates: expect.arrayContaining([feasible(incumbent, 1209)]),
   });
+  // The published build is the incumbent's size, placed or not.
+  if (
+    typeof evidence !== "object" ||
+    evidence === null ||
+    !("selectedCandidateId" in evidence) ||
+    !("candidates" in evidence) ||
+    !Array.isArray(evidence.candidates)
+  )
+    throw new TypeError("Missing size placement decision");
+  const { selectedCandidateId, candidates } = evidence;
+  expect(
+    candidates.find(
+      (candidate: unknown) =>
+        typeof candidate === "object" &&
+        candidate !== null &&
+        "id" in candidate &&
+        candidate.id === selectedCandidateId,
+    ),
+  ).toEqual(feasible(orPlaced(incumbent), 1209));
   expect(JSON.stringify(evidence)).not.toContain(":held-drawing-tile:");
 }, 120_000);

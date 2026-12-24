@@ -155,3 +155,29 @@ it("refuses an extra decrement that breaks the row-to-count induction", () => {
   );
   expect(proofFor({ ...machine, functions })).toBeUndefined();
 });
+
+/** The selected program with the floor leaf's unmaterialized homes replaced. */
+function withLeafHomes(change: (homes: readonly string[]) => readonly string[]): MachineProgram {
+  const { machine, proof } = fixture;
+  return {
+    ...machine,
+    functions: machine.functions.map((fn) =>
+      fn.id === proof.leaf
+        ? { ...fn, unmaterializedHomes: change(fn.unmaterializedHomes ?? []) }
+        : fn,
+    ),
+  };
+}
+
+it("names the leaf's two parameter homes rather than counting unmaterialized homes", () => {
+  const leaf = fixture.machine.functions.find(({ id }) => id === fixture.proof.leaf);
+  expect(leaf?.unmaterializedHomes?.map((id) => id.split(":")[3])).toEqual([
+    "parameter",
+    "parameter",
+  ]);
+  // A third home some other rewrite emptied says nothing about the arguments.
+  const unrelated = "machine:src/game.blend:1:2:retained-value:function:src/game.blend:1:2:v1";
+  expect(fixture.proofFor(withLeafHomes((homes) => [...homes, unrelated]))).toBeDefined();
+  // Without one of the two parameter homes, the leaf does not take both in registers.
+  expect(fixture.proofFor(withLeafHomes((homes) => [homes[0]!, unrelated]))).toBeUndefined();
+});

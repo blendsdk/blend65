@@ -1,4 +1,9 @@
-import type { MachineBlock, MachineFunction, MachineInstruction } from "./machine-types.js";
+import type {
+  MachineBlock,
+  MachineFunction,
+  MachineInstruction,
+  MachineRegister,
+} from "./machine-types.js";
 
 /**
  * One plain direct call into a body: the caller, the block holding the call, and
@@ -199,4 +204,38 @@ export function calleeRewritesFlags(
     !opening.uses.flags.includes("n") &&
     !opening.uses.flags.includes("z")
   );
+}
+
+/**
+ * Whether a called body's first instruction replaces one register before reading it.
+ *
+ * A register-death walk that meets a call cannot read the answer off the call,
+ * whose encoding names no register: the body behind it decides. One opening
+ * instruction that writes the register and does not read it settles it, because
+ * nothing the body runs afterwards can see the caller's value. Anything less
+ * refuses, including a call whose target is not a known body. An opening that
+ * is itself a plain call asks the same question one level down, and a chain that
+ * comes back to a body already on it refuses, as in {@link calleeRewritesFlags}.
+ * @param bodies Every body in the program, indexed by the entry label a call names.
+ * @param call The call instruction the walk is about to step over.
+ * @param register The register whose death is being proved.
+ * @param walked Entry labels already on the chain, which the cycle refusal uses.
+ * @returns Whether the register's value is certainly dead once the call begins.
+ * @example
+ * // `touch` opens with `lda $c1f0`, which writes A and does not read it.
+ * calleeRewritesRegister(bodies, jsrTouch, "a"); // true
+ */
+export function calleeRewritesRegister(
+  bodies: ReadonlyMap<string, MachineFunction>,
+  call: MachineInstruction,
+  register: MachineRegister,
+  walked: ReadonlySet<string> = new Set(),
+): boolean {
+  const label = plainEntryLabel(call);
+  if (label === undefined || walked.has(label)) return false;
+  const opening = bodies.get(label)?.blocks[0]?.instructions[0];
+  if (opening === undefined) return false;
+  if (opening.opcode === "jsr")
+    return calleeRewritesRegister(bodies, opening, register, new Set(walked).add(label));
+  return opening.defines.registers.includes(register) && !opening.uses.registers.includes(register);
 }

@@ -9,7 +9,7 @@ import {
   positionKey,
   sourceAccessPositions,
 } from "./interference.js";
-import type { MachineStorageAccess } from "./interference.js";
+import type { MachineStorageAccess, OccupancyExtension } from "./interference.js";
 import type { StorageRequest } from "./storage-types.js";
 
 /** Machine request classes that hold one operation's value or its private scratch. */
@@ -216,6 +216,7 @@ export function valueScopedTemporaries(
  * @param program Checked program; its sealed binding lifetimes are derived here.
  * @param requests Complete declarations, including machine-discovered demand.
  * @param accesses Every actual operand and memory-effect reference after cleanup.
+ * @param extend Occupancy the selected code needs beyond the sealed occupancy.
  * @returns The same requests, with covered bindings carrying their occupancy.
  * @example const narrowed = coveredLocalRequests(program, requests, accesses);
  */
@@ -223,6 +224,7 @@ export function coveredLocalRequests(
   program: WholeProgram,
   requests: readonly StorageRequest[],
   accesses: ReadonlyMap<string, readonly MachineStorageAccess[]>,
+  extend?: OccupancyExtension,
 ): readonly StorageRequest[] {
   const lifetimes = deriveLocalStorageLifetimes(program);
   const owners = ordinaryOwners(program);
@@ -244,6 +246,7 @@ export function coveredLocalRequests(
     },
     requests,
     accesses,
+    extend,
   );
   return covered.map((request, index) => {
     if (request === requests[index] || request.binding === null) return request;
