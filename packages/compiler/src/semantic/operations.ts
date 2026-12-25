@@ -157,6 +157,12 @@ export interface BinaryOperation extends ValueOperation {
   readonly left: ValueId;
   /** Right operand evaluated after the left operand. */
   readonly right: ValueId;
+  /**
+   * For a comparison of integers, whether their common source type is signed.
+   * Lowered values do not carry that type reliably: `sword(b)` of a byte is a
+   * zero-extended value whose bytes look unsigned, yet it compares as signed.
+   */
+  readonly ordering?: "signed" | "unsigned";
   /** Exact right-hand source expression, when available for user-facing diagnostics. */
   readonly rightSpan?: SourceSpan;
 }

@@ -223,7 +223,8 @@ export function composedTypedStore(
 function byteInA(
   value: LoweredValue | undefined,
 ): Extract<LoweredValue, { readonly kind: "register" }> | null {
-  const byte = value?.kind === "zero-extended" && value.signed !== true ? value.low : value;
+  // Its zero high byte is what lets the low byte stand for the whole ordinal.
+  const byte = value?.kind === "zero-extended" ? value.low : value;
   return byte?.kind === "register" &&
     byte.registers === "a" &&
     byte.bytes === 1 &&
@@ -396,7 +397,7 @@ export function directAggregateAccess(
     narrowable !== undefined &&
     (!narrowable.has(indexRoot) || plainConstruction);
   const index =
-    retained?.kind === "zero-extended" && !retained.signed
+    retained?.kind === "zero-extended"
       ? retained.low.kind === "storage" && retained.low.bytes === 1 && retained.low.signed !== true
         ? retained.low
         : counter?.home === retained.low

@@ -40,13 +40,16 @@ export function lowerComparison(
   rightInput: LoweredValue,
   state: FunctionLoweringState,
 ): { readonly instructions: readonly MachineInstruction[]; readonly result: LoweredValue } {
+  // The source type decides signedness. Only an operation built without source
+  // lowering, which records no ordering, falls back to its operands' flags.
+  const recorded = operation.ordering;
   const byteSignTest =
     leftInput.kind === "storage" &&
     leftInput.bytes === 1 &&
-    !leftInput.signed &&
+    (recorded === undefined ? !leftInput.signed : recorded === "unsigned") &&
     rightInput.kind === "constant" &&
     rightInput.bytes === 1 &&
-    !rightInput.signed &&
+    (recorded === undefined ? !rightInput.signed : recorded === "unsigned") &&
     ((rightInput.value === 128 && ["<", ">="].includes(operation.operator)) ||
       (rightInput.value === 127 && [">", "<="].includes(operation.operator))) &&
     state.branchConditions.has(operation.result) &&
@@ -72,7 +75,12 @@ export function lowerComparison(
     [left, right] = [right, left];
     operator = operator === ">" ? "<" : ">=";
   }
-  const signed = left.kind === "condition" ? false : (left.signed ?? false);
+  const signed =
+    recorded !== undefined
+      ? recorded === "signed"
+      : left.kind === "condition"
+        ? false
+        : (left.signed ?? false);
   const width = Math.max(
     left.kind === "condition" ? 1 : left.bytes,
     right.kind === "condition" ? 1 : right.bytes,

@@ -338,7 +338,7 @@ export function lowerFixedCounterRead(
     kind: "zero-extended",
     low,
     bytes: 2,
-    signed: false,
+    signed: isSignedType(operation.type),
   });
   if (!staged) {
     state.values.set(operation.result, value);

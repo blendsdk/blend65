@@ -25,6 +25,7 @@ import {
   machineCost,
   machineInstruction,
   machineState,
+  mayBeNegative,
   type LoweredValue,
 } from "./lower-control.js";
 import type {
@@ -855,7 +856,7 @@ function dynamicIndices(
     } else if (
       value.kind !== "constant" &&
       !state.fixedLoops?.indexViews.has(component.value) &&
-      !provedInBounds(state, component.value, value.signed === true, current.length)
+      !provedInBounds(state, component.value, mayBeNegative(value), current.length)
     ) {
       indices.push({ value: component.value, extent: current.length });
     }
@@ -922,7 +923,7 @@ export function lowerBoundsGuards(
         offset: 2,
         bytes: 2,
       });
-      if (value.signed) {
+      if (mayBeNegative(value)) {
         load(selected.value, value.bytes - 1);
         const nonnegative = nextLabel(index, "nonnegative");
         emit(branch("bmi", stopLabel, nonnegative), nonnegative);
@@ -990,7 +991,7 @@ export function lowerBoundsGuards(
       continue;
     }
     if (value.bytes !== 2) throw loweringFailure("Array ordinal exceeds word width", source);
-    if (value.signed && extent >= 32768) {
+    if (mayBeNegative(value) && extent >= 32768) {
       load(selected.value, 1);
       emit(branch("bmi", stopLabel, pass), pass);
       continue;

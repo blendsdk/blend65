@@ -163,6 +163,17 @@ export function isSignedType(type: SemanticType): boolean {
   return type.kind === "scalar" && (type.name === "sbyte" || type.name === "sword");
 }
 
+/**
+ * Whether a lowered integer can hold a negative number. A byte widened with a
+ * zero high byte cannot, even when its type is signed, as in `sword(b)`.
+ *
+ * @example
+ * mayBeNegative({ kind: "zero-extended", low, bytes: 2, signed: true }); // false
+ */
+export function mayBeNegative(value: LoweredValue): boolean {
+  return value.kind !== "condition" && value.kind !== "zero-extended" && value.signed === true;
+}
+
 /** Convert a source binding into the stable generated label used by layout and serialization. */
 export function bindingLabel(prefix: string, binding: BindingId): string {
   return `${prefix}.${bindingIdentityKey(binding)}`;

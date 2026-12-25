@@ -271,6 +271,37 @@ describe("semantic CFG implementation", () => {
     expect(extraction).toMatchObject({ kind: "unary", operator: "hi" });
   });
 
+  it("records each integer comparison's ordering from its operands' converted type", () => {
+    const program = lower(`module Game;
+function compare(b: byte, c: byte, s: sword, sb: sbyte, w: word): void {
+  if (sword(b) < s) { poke($C000, 1); }
+  if (s > sword(b)) { poke($C000, 2); }
+  if (b < c) { poke($C000, 3); }
+  if (word(sb) <= w) { poke($C000, 4); }
+  if (sb != sbyte(c)) { poke($C000, 5); }
+  if (b == 7) { poke($C000, 6); }
+}
+function main(): void {}`);
+    const orderings = program.functions
+      .flatMap(({ blocks }) => blocks)
+      .flatMap(({ operations }) => operations)
+      .flatMap((operation) =>
+        operation.kind === "binary" &&
+        ["<", "<=", ">", ">=", "==", "!="].includes(operation.operator)
+          ? [`${operation.operator} ${operation.ordering}`]
+          : [],
+      );
+
+    expect(orderings).toEqual([
+      "< signed",
+      "> signed",
+      "< unsigned",
+      "<= unsigned",
+      "!= signed",
+      "== unsigned",
+    ]);
+  });
+
   it("retains each lowered place root's declared packed type", () => {
     const program = lower(
       [

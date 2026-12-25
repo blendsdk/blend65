@@ -117,7 +117,7 @@ export function lowerConversion(
         kind: "zero-extended" as const,
         low: operand,
         bytes: 2 as const,
-        signed: false,
+        signed,
       }),
     );
     return Object.freeze([]);
@@ -140,7 +140,9 @@ export function lowerConversion(
   if (operation.conversion === "zero-extend") {
     return retainConvertedValue(
       operation,
-      Object.freeze({ kind: "zero-extended", low, bytes: 2, signed: false }),
+      // The flag follows the result type, `word` or `sword`; the zero high byte
+      // is what the kind itself records.
+      Object.freeze({ kind: "zero-extended", low, bytes: 2, signed }),
       instructions,
       state,
     );

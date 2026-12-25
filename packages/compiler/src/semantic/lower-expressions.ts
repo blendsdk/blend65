@@ -1,4 +1,5 @@
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
+import { integerFacts } from "../frontend/constants.js";
 import type { EmbeddedValue } from "../assets/asset-types.js";
 import type {
   ConversionKind,
@@ -21,6 +22,11 @@ import type {
   SemanticPlacePath,
   ValueId,
 } from "./operations.js";
+
+/** Operators whose result compares two integers. */
+const COMPARISONS: ReadonlySet<string> = new Set(["<", "<=", ">", ">=", "==", "!="]);
+/** Comparisons that exist only for integers, so they always need a recorded ordering. */
+const ORDERED: ReadonlySet<string> = new Set(["<", "<=", ">", ">="]);
 
 /** Narrow the overloaded typed-expression value field to an expression child. */
 function expressionValue(expression: TypedExpr): TypedExpr {
@@ -367,7 +373,8 @@ export class ExpressionLowerer {
 
   /** Lower an ordinary left-to-right binary expression. */
   private lowerBinary(expression: TypedExpr, type: SemanticType): ValueId {
-    const left = this.lower(required(expression.left, "binary left operand"));
+    const leftExpression = required(expression.left, "binary left operand");
+    const left = this.lower(leftExpression);
     const rightExpression = required(expression.right, "binary right operand");
     const right = this.lower(rightExpression);
     if (left === null || right === null) throw new Error("Completed binary operand has no value");
@@ -377,14 +384,23 @@ export class ExpressionLowerer {
       return this.emitConstant(expression.constant, type, expression.span, expression.integer);
     }
     const result = this.builder.nextValue();
+    const operator = required(expression.operator, "binary operator");
+    // Both operands already share one converted integer type, so the left one
+    // tells whether the comparison is signed.
+    const operands = COMPARISONS.has(operator) ? integerFacts(leftExpression.type, false) : null;
+    // Typing refuses ordered comparisons of anything but integers. Stop here
+    // rather than let machine lowering guess the signedness from operand flags.
+    if (operands === null && ORDERED.has(operator))
+      throw new Error(`Ordered comparison '${operator}' has no integer operand type`);
     this.builder.emit(
       Object.freeze({
         kind: "binary",
         result,
-        operator: required(expression.operator, "binary operator"),
+        operator,
         left,
         right,
         rightSpan: rightExpression.span,
+        ...(operands === null ? {} : { ordering: operands.signed ? "signed" : "unsigned" }),
         type,
         integer: expression.integer,
         span: expression.span,
