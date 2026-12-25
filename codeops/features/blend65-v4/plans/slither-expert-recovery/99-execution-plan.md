@@ -37,6 +37,15 @@ Task numbers and phase ownership stay as they are; only the order changes.
    earlier if 3.3 needs their homes. Then 3.3 and the remaining tasks in phase order. The 2026-12-22 audit accounts for all 1,287 excess
    code bytes (`08-gap-attribution.md`) and forecasts 1,230–1,450 at the checkpoint.
 
+## Scope freeze (2026-12-25)
+
+Between 2026-12-17 and 2026-12-25 the checklist grew from 44 to 72 numbered tasks while the finished ones went from 10 to 38, and none closed after 2026-12-23. From now on:
+
+- No new tasks enter this plan. New findings get one line in `notes/after-slither.md`. Only a wrong result, or a valid program that stops building because of our own change, goes ahead of the planned work.
+- A task closes when its main goal is committed and verified. Leftovers move to the notes and do not keep it open.
+- The joint run contains only the comparison repair, the two small repairs, memory sharing and the layout repair (A-30). The fallback for layout errors and the price of borrowed zero page wait.
+- After the start-up patches are in, the open tasks are ordered by what they bring for Slither, and tasks that bring little are proposed to the user for removal.
+
 ## Phase 1: Optimizer foundation
 
 - [x] 1.1 Spec author: ST-1..ST-6 witnesses; record RED. ✅ (completed: 2026-12-15 15:05)
