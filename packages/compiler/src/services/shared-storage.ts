@@ -206,10 +206,17 @@ export function validSharedStorageProvenance(
   }
 }
 
-/** Subtract platform-owned BSS from the suffix left after the contiguous emitted image. */
+/**
+ * Subtract platform-owned BSS from the suffix left after the contiguous emitted image.
+ *
+ * The suffix starts after the image as placed, not as compacted. The final
+ * layout places code at its uncompacted size before it compacts, so a byte
+ * that compaction freed at the end of the image is still code at that point.
+ * Handing it to function storage would push that code behind the storage.
+ */
 function trailingRanges(layout: CompleteLayout, profile: TargetProfile): readonly StorageRange[] {
   const ranges: StorageRange[] = [];
-  let cursor = layout.loadRange.end + 1;
+  let cursor = Math.max(layout.loadRange.end, layout.placedLoadEnd) + 1;
   for (const interval of layout.intervals) {
     if (interval.end < cursor) continue;
     if (interval.start > cursor) ranges.push({ start: cursor, end: interval.start - 1 });

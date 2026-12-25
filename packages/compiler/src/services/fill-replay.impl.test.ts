@@ -447,11 +447,11 @@ describe("choosing a measured fill in speed", () => {
       const whole = record(decisions[0]);
       expect(whole.selectedCandidateId).toMatch(/:fill$/u);
       // The loop it replaces takes 16,364 to 16,366 cycles in 148 bytes.
-      expect(record(costs.totals).programBytes).toBe(100);
+      expect(record(costs.totals).programBytes).toBe(97);
       expect(record(costs.totals).pathCycles).toEqual([
         {
           pathId: "program.entry-to-return",
-          cycles: { kind: "range", minimum: 3118, maximum: 3120 },
+          cycles: { kind: "range", minimum: 3115, maximum: 3117 },
         },
       ]);
     } finally {

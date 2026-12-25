@@ -168,6 +168,7 @@ export function orderFixture(
     program,
     spriteBlocks: [],
     loadRange: { start: 0x080d, end: at - 1 },
+    placedLoadEnd: at - 1,
     intervals: [
       {
         id: "program.code",

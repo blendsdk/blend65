@@ -18,7 +18,7 @@ describe("measured optimizer output identity", () => {
   it("pins the saved size and direct-lowering artifacts byte-for-byte", async () => {
     const source = await fixture("input-saved-caller.blend");
     const size = await buildProfileSource(source, PROFILE, "size");
-    expect(size.prg.length - 2, "saved size payload").toBe(701);
+    expect(size.prg.length - 2, "saved size payload").toBe(698);
     // The optimized baseline is a validated candidate recipe, never the raw
     // canonical reference that bypasses the final-observer gate.
     const decision = (size.costs.decisions as readonly Record<string, unknown>[])[0]!;
@@ -27,7 +27,7 @@ describe("measured optimizer output identity", () => {
     const baseline = candidates.find((candidate) => candidate.id === decision.baselineCandidateId)!;
     expect((baseline.feasibility as Record<string, unknown>).kind).toBe("feasible");
     expect(digest(size.prg), "saved size PRG").toBe(
-      "bf0700569e4069a69f2b4e63fe9afcf0bc6403844c6d0e3bf8965abc4b375257",
+      "54649039aed0780a695e974005b531b0c156eff0118bf2fe03f662bf5eef2b81",
     );
     const none = await buildProfileSource(source, PROFILE, "none");
     expect(none.prg.length - 2, "saved none payload").toBe(2056);
@@ -42,7 +42,7 @@ describe("measured optimizer output identity", () => {
       sourceFile: "input-saved-caller.blend",
       balancedBytes: 2056,
       balancedSha256: "0bcc0dd25d5d7a6a333007ec38cb3e7afa528e12132ea5b7bade755910f4600f",
-      speedBytes: 701,
+      speedBytes: 698,
     },
     {
       label: "acquisition",

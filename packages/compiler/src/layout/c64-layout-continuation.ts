@@ -1,4 +1,5 @@
-import type { MachineFunction } from "../machine/machine-types.js";
+import { machineSuccessors } from "../machine/lower-control.js";
+import type { MachineBlock, MachineCost, MachineFunction } from "../machine/machine-types.js";
 
 /**
  * The body a placed function continues into from its physically last block.
@@ -48,6 +49,110 @@ export function fallIntoNext(fn: MachineFunction): MachineFunction {
       }),
     ]),
   });
+}
+
+/**
+ * Give a body that falls into another one its closing continuation jump back.
+ *
+ * This undoes the fall-through: the body may then shrink, and its target
+ * stays at the address it already has, reached by the jump instead.
+ * @param fn A placed function whose last block falls into another body.
+ * @param cost The selected CPU's cost of an absolute `jmp`.
+ * @returns The same function ending in a continuation jump; unchanged otherwise.
+ * @example
+ * const rejoined = jumpIntoNext(main, machineCost(cpu, "jmp", "absolute"));
+ */
+export function jumpIntoNext(fn: MachineFunction, cost: MachineCost): MachineFunction {
+  const last = fn.blocks.at(-1);
+  const edge = last?.terminator;
+  if (last === undefined || edge?.kind !== "fallthrough" || !fallsIntoAnotherBody(fn)) return fn;
+  return Object.freeze({
+    ...fn,
+    blocks: Object.freeze([
+      ...fn.blocks.slice(0, -1),
+      Object.freeze({
+        ...last,
+        terminator: Object.freeze({
+          kind: "jump" as const,
+          opcode: "jmp" as const,
+          target: edge.target,
+          cost,
+          continuation: true as const,
+          ...(edge.source === undefined ? {} : { source: edge.source }),
+        }),
+      }),
+    ]),
+  });
+}
+
+/**
+ * The fewest cycles a shrunk body saves on any route from its entry to its
+ * last block.
+ *
+ * A jump put back at the end of the last block runs on every route that
+ * reaches it, while a removed instruction saves only on the routes through its
+ * block. So the jump is free only when even the cheapest route saves at least
+ * what the jump costs. Each block's saving is what its own instructions lost.
+ * Branch changes are left out: a long branch that becomes short saves more,
+ * but a branch that moves can also start crossing a page and take one cycle
+ * more, which this figure does not count.
+ *
+ * Any route this cannot see makes the answer unknown: a branch inside a
+ * block, or a block other than the entry that something outside the body
+ * names and might enter by.
+ * @param before The body as placed, blocks in placed order.
+ * @param after The same blocks after removing and folding instructions.
+ * @param named Every label an instruction anywhere, or another body's edge, names.
+ * @returns The least saving in cycles, or `undefined` when a route is unknown.
+ * @example
+ * leastSavingToEnd(main, folded, named); // 4 after `clc / adc #1` is folded
+ */
+export function leastSavingToEnd(
+  before: MachineFunction,
+  after: readonly MachineBlock[],
+  named: ReadonlySet<string>,
+): number | undefined {
+  const blocks = before.blocks;
+  const entry = blocks[0];
+  const end = blocks.at(-1);
+  if (entry === undefined || end === undefined || after.length !== blocks.length) return undefined;
+  const cycles = (block: MachineBlock) =>
+    block.instructions.reduce((sum, instruction) => sum + instruction.cost.minCycles, 0);
+  const saving = new Map<string, number>();
+  for (const [index, block] of blocks.entries()) {
+    const next = after[index]!;
+    const saved = cycles(block) - cycles(next);
+    if (
+      next.label !== block.label ||
+      saved < 0 ||
+      block.instructions.some(({ mode }) => mode === "relative") ||
+      (index > 0 && named.has(block.label))
+    )
+      return undefined;
+    saving.set(block.label, saved);
+  }
+  // Savings are never negative, so the cheapest route is found by always
+  // extending the cheapest one reached so far.
+  const byLabel = new Map(blocks.map((block) => [block.label, block] as const));
+  const best = new Map([[entry.label, saving.get(entry.label)!]]);
+  const settled = new Set<string>();
+  for (;;) {
+    let current: string | undefined;
+    let least = Number.POSITIVE_INFINITY;
+    for (const [label, value] of best)
+      if (!settled.has(label) && value < least) {
+        current = label;
+        least = value;
+      }
+    if (current === undefined) return undefined;
+    if (current === end.label) return least;
+    settled.add(current);
+    for (const label of machineSuccessors(byLabel.get(current)!)) {
+      const step = saving.get(label);
+      if (step !== undefined && least + step < (best.get(label) ?? Number.POSITIVE_INFINITY))
+        best.set(label, least + step);
+    }
+  }
 }
 
 /**

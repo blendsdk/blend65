@@ -45,13 +45,51 @@ async function decision(source: string, optimization: "size" | "balanced" | "spe
   }
 }
 
+/** Every feasible candidate a decision reports. */
+function feasibleCandidates(selected: Record<string, unknown>): Record<string, unknown>[] {
+  const candidates = selected.candidates;
+  if (!Array.isArray(candidates)) throw new Error("Expected candidate evidence");
+  return candidates
+    .map(record)
+    .filter((candidate) => record(candidate.feasibility).kind === "feasible");
+}
+
+/** A cost vector without its size, path cycles and resident RAM, which a dropped jump all lowers. */
+function otherComponents(vector: Record<string, unknown>): Record<string, unknown> {
+  if (!Array.isArray(vector.resources)) throw new Error("Expected resources");
+  return {
+    ...Object.fromEntries(
+      Object.entries(vector).filter(([key]) => key !== "programBytes" && key !== "pathCycles"),
+    ),
+    resources: vector.resources.map(record).filter(({ id }) => id !== "residentRam"),
+  };
+}
+
+/** The resident RAM a cost vector reports. */
+function residentRam(vector: Record<string, unknown>): number {
+  if (!Array.isArray(vector.resources)) throw new Error("Expected resources");
+  const ram = vector.resources.map(record).find(({ id }) => id === "residentRam");
+  if (typeof ram?.value !== "number") throw new Error("Expected resident RAM");
+  return ram.value;
+}
+
+/** The exact cycles of each path in a cost vector. */
+function pathCycles(vector: Record<string, unknown>): number[] {
+  if (!Array.isArray(vector.pathCycles)) throw new Error("Expected path cycles");
+  return vector.pathCycles.map((path) => Number(record(record(path).cycles).value));
+}
+
 describe("authenticated canonical fallback", () => {
   const indirectStore = "module Game;function main():void{poke(peekw($C110),42);}";
+  // At a fixed address main starts no layout chain, so no build lets its jump
+  // fall into the start-up restoration, and the canonical reuse and the
+  // unoptimized build tie exactly.
+  const fixedStore = "module Game;place(at: $3000) function main():void{poke(peekw($C110),42);}";
 
   it.each(["size", "speed"] as const)(
     "should publish exact canonical reuse only after every transformed %s recipe rejects",
     async (mode) => {
-      const selected = await decision(indirectStore, mode);
+      const selected = await decision(fixedStore, mode);
       expect(selected.selectedCandidateId).toMatch(/:canonical$/u);
       const candidates = selected.candidates;
       if (!Array.isArray(candidates)) throw new Error("Expected candidate evidence");
@@ -73,7 +111,7 @@ describe("authenticated canonical fallback", () => {
   );
 
   it("should keep the direct baseline when authenticated canonical reuse only ties it", async () => {
-    const selected = await decision(indirectStore, "balanced");
+    const selected = await decision(fixedStore, "balanced");
     expect(selected.baselineCandidateId).toMatch(/:none$/u);
     expect(selected.selectedCandidateId).toBe(selected.baselineCandidateId);
     const candidates = selected.candidates;
@@ -91,6 +129,31 @@ describe("authenticated canonical fallback", () => {
     expect(selected.incomparableComponents).toEqual([]);
     expect(selected.tieBreak).toEqual({ kind: "none" });
   });
+
+  // Where main may fall into the restoration, the canonical reuse drops the
+  // three-byte jump the unoptimized build keeps, and wins in every mode.
+  it.each(["size", "speed", "balanced"] as const)(
+    "should publish canonical reuse, 3 bytes and 3 cycles below the unoptimized build, in %s",
+    async (mode) => {
+      const selected = await decision(indirectStore, mode);
+      expect(selected.selectedCandidateId).toMatch(/:canonical$/u);
+      expect(selected.baselineCandidateId).toMatch(
+        mode === "balanced" ? /:none$/u : /:canonical$/u,
+      );
+      const feasible = feasibleCandidates(selected);
+      expect(feasible.map(({ id }) => String(id).split(":").at(-1))).toEqual(["canonical", "none"]);
+      const [canonical, none] = feasible.map((candidate) =>
+        record(record(candidate.feasibility).vector),
+      );
+      expect(canonical!.programBytes).toBe(Number(none!.programBytes) - 3);
+      expect(pathCycles(canonical!)).toEqual(pathCycles(none!).map((cycles) => cycles - 3));
+      // The three bytes leave the loaded program, so resident RAM falls with them.
+      expect(residentRam(canonical!)).toBe(residentRam(none!) - 3);
+      expect(otherComponents(canonical!)).toEqual(otherComponents(none!));
+      expect(selected.tieBreak).toEqual({ kind: "none" });
+    },
+    180_000,
+  );
 
   it("should not admit a canonical fallback when a transformed recipe is feasible", async () => {
     const selected = await decision("module Game;function main():void{}", "size");

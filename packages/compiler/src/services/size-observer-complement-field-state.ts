@@ -1,4 +1,8 @@
-import { BYTE_WINDOW_CHANGED, machineSuccessors } from "../machine/lower-control.js";
+import {
+  BYTE_WINDOW_CHANGED,
+  entersRestoration,
+  machineSuccessors,
+} from "../machine/lower-control.js";
 import type { MachineFunction, MachineInstruction } from "../machine/machine-types.js";
 import type { Body, Item } from "./size-observer-complement-field-layout.js";
 
@@ -71,11 +75,7 @@ const analyzer = (pair: Body) => {
       }
       if (live === 0) continue;
       const term = body.terminator;
-      if (
-        term.kind === "return" ||
-        (restore !== undefined && term.kind === "jump" && term.target === restore.label)
-      )
-        continue;
+      if (term.kind === "return" || (restore !== undefined && entersRestoration(term))) continue;
       if ((term.kind === "branch" || term.kind === "long-branch") && (mask(term.uses) & live) !== 0)
         return true;
       for (const successor of machineSuccessors(body)) pending.push({ block: successor, start: 0 });

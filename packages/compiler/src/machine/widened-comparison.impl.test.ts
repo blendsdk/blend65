@@ -216,6 +216,12 @@ function inOtherContexts(): Program {
     "for limit sword(i) < s",
     ({ s }) => clamp(s, 5),
   );
+  const counter = `n${checks.lines.length}`;
+  checks.custom(
+    `let ${counter}: byte = 0; for (let j: sword = 0; j < 3; j += 1) { if (j < s) { ${counter} += 1; } } poke(${checks.address}, ${counter});`,
+    "sword counter j < s",
+    ({ s }) => clamp(s, 3),
+  );
   checks.custom(
     `poke(${checks.address}, byte(sword(b) >> 1));`,
     "sword(b) >> 1",
@@ -240,14 +246,6 @@ function inOtherContexts(): Program {
     `poke(${checks.address}, byte(larger(s, sword(b)) >> 8));`,
     "larger(s, sword(b)) high",
     ({ b, s }) => (Math.max(b, s) >> 8) & 0xff,
-  );
-  // Last on purpose: the optimizing modes do not yet build a function with a
-  // `sword` loop counter when a call to another function follows it.
-  const counter = `n${checks.lines.length}`;
-  checks.custom(
-    `let ${counter}: byte = 0; for (let j: sword = 0; j < 3; j += 1) { if (j < s) { ${counter} += 1; } } poke(${checks.address}, ${counter});`,
-    "sword counter j < s",
-    ({ s }) => clamp(s, 3),
   );
   return program(
     "a stored boolean, a loop condition or arithmetic",

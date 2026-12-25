@@ -86,12 +86,17 @@ function continuationCallee(
  * can be reached any other way than by this call, when it leaves by any means
  * but one structured return, when it does not run in the ordinary program
  * context, and when it is placed at a fixed address.
+ *
+ * The entry's own closing jump into the restoration is reported separately,
+ * without being changed: marking it is a permission for layout to let it fall
+ * through, not a code change, and is left to the optimized build.
  * @param cpu Selected CPU, which prices the jumps.
  * @param bodies Every body in the program, startup included.
  * @param items Functions this rule may change.
  * @param mainline Whether a function runs only in the ordinary program context.
  * @param semanticFor Source function owning a machine function, if any.
- * @returns The changed functions and one applied-rule record per changed function.
+ * @returns The changed functions, one applied-rule record per changed function and
+ * the entry whose closing jump may fall into the restoration, if any.
  * @example
  * // `main: jsr work / jmp restore` and `work: … rts` become
  * // `main: jmp work` and `work: … jmp restore`.
@@ -103,7 +108,11 @@ export function soleContinuation(
   items: readonly MachineFunction[],
   mainline: (fn: MachineFunction) => boolean,
   semanticFor: (fn: MachineFunction) => SemanticFunction | undefined,
-): { readonly functions: readonly MachineFunction[]; readonly applied: readonly AppliedRule[] } {
+): {
+  readonly functions: readonly MachineFunction[];
+  readonly applied: readonly AppliedRule[];
+  readonly fallsIntoRestoration?: string;
+} {
   const changeable = new Set(items.map(({ id }) => id));
   const current = new Map(bodies.map((body) => [body.id, body] as const));
   for (const item of items) current.set(item.id, item);
@@ -217,6 +226,16 @@ export function soleContinuation(
       pending.push(callee.id);
     }
   }
+  // The entry's own closing jump into the restoration may continue there as
+  // well. That changes no code here, so it is no applied rule: it only allows
+  // layout to place the restoration right after the jump and drop it.
+  const [only] = entries.length === 1 ? entries : [];
+  const body = only && current.get(only.id);
+  const exit = body?.blocks.at(-1)?.terminator;
+  const fallsIntoRestoration =
+    body !== undefined && exit?.kind === "jump" && exit.target === RESTORATION
+      ? body.id
+      : undefined;
 
   const applied: AppliedRule[] = [];
   const functions = items.map((fn) => {
@@ -242,5 +261,30 @@ export function soleContinuation(
     );
     return latest;
   });
-  return { functions, applied };
+  return {
+    functions,
+    applied,
+    ...(fallsIntoRestoration === undefined ? {} : { fallsIntoRestoration }),
+  };
+}
+
+/**
+ * Mark a body's closing jump into the restoration as a continuation.
+ *
+ * Layout then places the restoration right after it when it fits exactly
+ * there, and the jump disappears; anywhere else, the jump stays.
+ * @param fn The program entry whose last block jumps to the restoration.
+ * @returns The same body with that jump marked; unchanged for any other ending.
+ * @example
+ * const permitted = continueIntoRestoration(main); // `jmp restore` may fall through
+ */
+export function continueIntoRestoration(fn: MachineFunction): MachineFunction {
+  const closing = fn.blocks.at(-1);
+  const exit = closing?.terminator;
+  if (closing === undefined || exit?.kind !== "jump" || exit.target !== RESTORATION) return fn;
+  const terminator = Object.freeze({ ...exit, continuation: true as const });
+  return Object.freeze({
+    ...fn,
+    blocks: Object.freeze([...fn.blocks.slice(0, -1), Object.freeze({ ...closing, terminator })]),
+  });
 }

@@ -23,9 +23,16 @@ ${functions}
 function main(): void { item = f71(); }`;
 }
 
-/** The indirect store gives a real direct/canonical tie; the return chain rejects direct storage. */
+/**
+ * The indirect store gives a real direct/canonical tie when main sits at a fixed
+ * address, where no build lets its jump fall into the start-up restoration; the
+ * return chain rejects direct storage.
+ */
 const BASELINES = [
-  { baseline: "feasible", source: "module Game;function main():void{poke(peekw($C110),42);}" },
+  {
+    baseline: "feasible",
+    source: "module Game;place(at: $3000) function main():void{poke(peekw($C110),42);}",
+  },
   { baseline: "infeasible", source: returnedChain() },
 ] as const;
 
@@ -210,3 +217,42 @@ it.each(BASELINES)(
   },
   120_000,
 );
+
+// Where main may fall into the restoration, canonical reuse drops the jump the
+// direct build keeps, so the balanced rule takes it over the feasible baseline.
+it("should publish smaller canonical reuse over a feasible direct baseline", async () => {
+  const filtered = vi.spyOn(costs, "selectOptimizationCandidate");
+  await withProject(
+    "module Game;function main():void{poke(peekw($C110),42);}",
+    async (project, root) => {
+      const { decision, totals } = await publishedSelection(project, root);
+      const candidates = feasibleCandidates(decision.candidates);
+      expect(decision.baselineCandidateId).toMatch(/:none$/u);
+      expect(decision.selectedCandidateId).toMatch(/:canonical$/u);
+      const direct = candidates.find(({ id }) => id === decision.baselineCandidateId);
+      const winner = candidates.find(({ id }) => id === decision.selectedCandidateId);
+      expect(winner?.cost).toEqual(totals);
+      const cost = (candidate: typeof direct) => record(candidate?.cost);
+      expect(cost(winner).programBytes).toBe(Number(cost(direct).programBytes) - 3);
+      const cycles = (candidate: typeof direct) => {
+        const paths = cost(candidate).pathCycles;
+        if (!Array.isArray(paths)) throw new Error("Expected path cycles");
+        return paths.map((path) => Number(record(record(path).cycles).value));
+      };
+      expect(cycles(winner)).toEqual(cycles(direct).map((value) => value - 3));
+      const { result } = filtered.mock.calls
+        .map((call, index) => ({ call, result: filtered.mock.results[index] }))
+        .filter(({ call }) => call[0] === "balanced")
+        .at(-1)!;
+      expect(result).toEqual({
+        type: "return",
+        value: {
+          kind: "selected",
+          candidateId: decision.selectedCandidateId,
+          tieBreak: "none",
+          incomparableComponents: [],
+        },
+      });
+    },
+  );
+}, 720_000);

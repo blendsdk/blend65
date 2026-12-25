@@ -102,6 +102,7 @@ function fixture(reverse: boolean): AcmeSerializationInput {
       ],
       spriteBlocks: [],
       loadRange: { start: 0x0801, end: 0x0813 },
+      placedLoadEnd: 0x0813,
       program: {
         startup: {
           id: "startup",

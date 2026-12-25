@@ -471,5 +471,33 @@ describe("Original outside-loop call correspondence", () => {
         expect(local(changed, side)).toMatchObject({ kind: "rejected" });
       },
     );
+
+    it.each(["reference", "candidate"] as const)(
+      "accepts a kept continuation into the start-up restoration in the %s",
+      (side) => {
+        // When the restoration does not fit right after main, layout keeps the
+        // marked jump. It stands for main's return and consumes no source call.
+        const prefix = SOURCES.find(([name]) => name === "prefix")![1];
+        const input = effectFixture(prefix, "size", false, "original");
+        const { fn } = owner(input, side);
+        let kept = 0;
+        const changed = alter(input, side, (actual) =>
+          actual !== fn
+            ? actual
+            : {
+                ...actual,
+                blocks: actual.blocks.map((block) => {
+                  const edge = block.terminator;
+                  if (edge.kind !== "jump" && edge.kind !== "fallthrough") return block;
+                  if (edge.target !== "startup.restore") return block;
+                  kept += 1;
+                  return { ...block, terminator: jump(edge.target, edge.source ?? null) };
+                }),
+              },
+        );
+        expect(kept).toBe(1);
+        expect(local(changed, side)).toBeNull();
+      },
+    );
   });
 });

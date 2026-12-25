@@ -196,6 +196,21 @@ export function machineSuccessors(block: MachineBlock): readonly string[] {
   return edge.kind === "jump" || edge.kind === "fallthrough" ? [edge.target] : [];
 }
 
+/**
+ * Whether a block hands control to the start-up restoration, which stands for
+ * the entry function's return. Layout turns the closing jump into a
+ * fall-through when it places the restoration right after the block, so both
+ * forms mean the same.
+ * @param edge The block's terminator.
+ * @returns True for a jump or fall-through into the restoration.
+ * @example entersRestoration(exit.terminator) === true;
+ */
+export function entersRestoration(
+  edge: MachineBlock["terminator"],
+): edge is Extract<MachineBlock["terminator"], { readonly kind: "jump" | "fallthrough" }> {
+  return (edge.kind === "jump" || edge.kind === "fallthrough") && edge.target === "startup.restore";
+}
+
 /** Bounded prefix differences; physical/asynchronous observations remain separate obligations. */
 export const BYTE_WINDOW_CHANGED = Object.freeze({ a: 1, n: 2, c: 4, x: 8, z: 16, v: 32, y: 64 });
 

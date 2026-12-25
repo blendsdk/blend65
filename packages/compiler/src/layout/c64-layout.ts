@@ -72,6 +72,12 @@ export type C64LayoutResult =
       readonly intervals: readonly C64LayoutInterval[];
       readonly spriteBlocks: readonly number[];
       readonly loadRange: { readonly start: number; readonly end: number };
+      /**
+       * Last loaded address as placed, before folded code was compacted. Another
+       * layout of the same program places its code at that uncompacted size, so
+       * storage must not be handed bytes below this end that compaction freed.
+       */
+      readonly placedLoadEnd: number;
       readonly program: MachineProgram;
       /** Present when the usual BSS order could not satisfy the VIC fetches. */
       readonly bssOrder?: "vic-first";
@@ -1024,7 +1030,7 @@ export function layoutC64Program(input: C64LayoutInput): C64LayoutResult {
   ) {
     return Object.freeze({ kind: "error", reason: "placement-transform", objectId: null });
   }
-  const compacted = compactFoldedFunctions(resolved.program);
+  const compacted = compactFoldedFunctions(resolved.program, input.profile.cpu);
   if (compacted.storageInventoryHash !== undefined && !validateMachineProgram(compacted)) {
     return Object.freeze({ kind: "error", reason: "placement-transform", objectId: null });
   }
@@ -1041,6 +1047,7 @@ export function layoutC64Program(input: C64LayoutInput): C64LayoutResult {
       start: finalLoaded[0]!.start,
       end: finalLoaded.at(-1)!.end,
     }),
+    placedLoadEnd: loaded.at(-1)!.end,
     program: Object.freeze({
       ...compacted,
       cycleStorage: input.certificate,

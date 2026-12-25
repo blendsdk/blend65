@@ -1,5 +1,5 @@
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
-import { bindingLabel } from "../machine/lower-control.js";
+import { bindingLabel, entersRestoration } from "../machine/lower-control.js";
 import {
   instructionAccessEnvelope,
   operandAddress,
@@ -371,8 +371,7 @@ function orderedCaller(
     loop.terminator.opcode !== "jmp" ||
     loop.terminator.target !== loop.label ||
     exit.instructions.length !== 0 ||
-    (exit.terminator.kind !== "unreachable" &&
-      (exit.terminator.kind !== "jump" || exit.terminator.target !== "startup.restore")) ||
+    (exit.terminator.kind !== "unreachable" && !entersRestoration(exit.terminator)) ||
     result === null
   )
     return null;

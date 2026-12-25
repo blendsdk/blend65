@@ -4,6 +4,9 @@ import type { MachineBlock, MachineFunction } from "../machine/machine-types.js"
 import type { SourceSpan } from "../project/types.js";
 import type { FinalObserverInput } from "./size-observers.js";
 
+/** Startup code the program entry continues into in place of returning. */
+const RESTORATION = "startup.restore";
+
 /** One source call, as the observers know it from the checked program. */
 export interface ContinuedCall {
   /** Called source function. */
@@ -46,7 +49,8 @@ export function continuationCall(
       : edge.kind === "fallthrough" && functions.some(({ id }) => id === edge.target)
         ? edge.target
         : undefined;
-  if (target === undefined || target === caller.id) return "none";
+  // A continuation into the start-up restoration stands for the return, not a call.
+  if (target === undefined || target === caller.id || target === RESTORATION) return "none";
   if (edge.kind !== "jump" && edge.kind !== "fallthrough") return "none";
   const callee = functions.find(({ id }) => id === target);
   const source = edge.source;

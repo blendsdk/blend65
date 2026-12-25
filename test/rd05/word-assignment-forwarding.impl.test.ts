@@ -77,7 +77,7 @@ describe("whole-word assignment forwarding", () => {
       size: (await buildProfileSource(countedLoop, target, "size")).prg.length - 2,
     };
 
-    expect(payloads).toEqual({ none: 796, size: 751 });
+    expect(payloads).toEqual({ none: 796, size: 748 });
   }, 180_000);
 
   it("should leave a nested counted loop's output exactly where it was", async () => {
@@ -89,7 +89,7 @@ describe("whole-word assignment forwarding", () => {
       size: (await buildProfileSource(nestedCountedLoop, target, "size")).prg.length - 2,
     };
 
-    expect(payloads).toEqual({ none: 869, size: 824 });
+    expect(payloads).toEqual({ none: 869, size: 821 });
   }, 180_000);
 
   it("should still compute an ordinary position update in place", async () => {

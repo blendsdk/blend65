@@ -13,7 +13,7 @@ const PROGRAMS = [
     `module Game;
 ${OWNED}
 function main(): void { poke($C100, owned[0]); poke($C101, owned[6]); }`,
-    151,
+    148,
   ],
   [
     "returning NMI startup",

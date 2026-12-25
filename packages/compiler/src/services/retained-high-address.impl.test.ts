@@ -135,8 +135,11 @@ function operand(instruction: MachineInstruction, labels: ReadonlyMap<string, nu
   throw new Error("Expected a complete placed operand");
 }
 
-/** Decode the real caller with independent NMOS instruction sizes and nominal clocks. */
-function callerWindow(prg: Buffer, address: number) {
+/**
+ * Decode the real caller with independent NMOS instruction sizes and nominal
+ * clocks, up to the restoration, which must follow it directly.
+ */
+function callerWindow(prg: Buffer, address: number, end: number) {
   const formats = new Map<number, readonly [number, number]>([
     [0xa9, [2, 2]],
     [0xa2, [2, 2]],
@@ -146,12 +149,11 @@ function callerWindow(prg: Buffer, address: number) {
     [0x8d, [3, 4]],
     [0x8e, [3, 4]],
     [0x20, [3, 6]],
-    [0x4c, [3, 3]],
   ]);
   const instructions: [number, number][] = [];
   let bytes = 0;
   let cycles = 0;
-  while (bytes < 40) {
+  while (bytes < 40 && address + bytes < end) {
     const offset = 2 + address - prg.readUInt16LE(0) + bytes;
     const opcode = prg[offset]!;
     const format = formats.get(opcode);
@@ -160,9 +162,9 @@ function callerWindow(prg: Buffer, address: number) {
     instructions.push([opcode, prg[offset + 1]! + (width === 3 ? 256 * prg[offset + 2]! : 0)]);
     bytes += width;
     cycles += clocks;
-    if (opcode === 0x4c) return { instructions, bytes, cycles };
   }
-  throw new Error("Missing caller restoration jump");
+  if (address + bytes !== end) throw new Error("The restoration must follow the caller");
+  return { instructions, bytes, cycles };
 }
 
 /** Replace one test block without modifying any frozen producer-owned graph member. */
@@ -268,10 +270,15 @@ it.each(["size", "speed"] as const)(
           serialization.expectedLabels.map(({ id, address }) => [id, address]),
         );
         const block = main.blocks[0]!;
-        if (block.terminator.kind !== "jump") throw new Error("Expected restoration jump");
+        // Main falls into the restoration placed right after it, so its jump is gone.
+        expect(block.terminator).toMatchObject({ kind: "fallthrough", target: "startup.restore" });
         const caller = block.instructions.slice(2);
-        const { instructions, bytes, cycles } = callerWindow(prg, labels.get(main.id)! + 6);
-        expect({ bytes, cycles }).toEqual({ bytes: 38, cycles: 52 });
+        const { instructions, bytes, cycles } = callerWindow(
+          prg,
+          labels.get(main.id)! + 6,
+          labels.get("startup.restore")!,
+        );
+        expect({ bytes, cycles }).toEqual({ bytes: 35, cycles: 49 });
         expect(instructions).toEqual([
           [0xa9, local.address & 255],
           [0x85, 6],
@@ -287,7 +294,6 @@ it.each(["size", "speed"] as const)(
           [0x85, column.address],
           [0x20, labels.get(query.id)],
           [0x8d, 0x3301],
-          [0x4c, labels.get("startup.restore")],
         ]);
         expect(caller.filter(({ opcode }) => opcode === "ldx")).toHaveLength(1);
         expect(

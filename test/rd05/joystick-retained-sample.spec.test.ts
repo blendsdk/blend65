@@ -126,18 +126,22 @@ function controlEffects(bytes: Buffer): Array<readonly ["read" | "write", number
 
 describe("C64 retained joystick sample in size mode", () => {
   test.each(RETAINED_SAMPLE_CASES)(
-    "$target $read uses one read, two stores, and the restoration jump",
+    "$target $read uses one read and two stores, then runs into the restoration",
     async ({ target, read, register }) => {
       const artifacts = await buildProfileSource(gameSource(read), target, "size");
       const restore = restorationAddress(artifacts.labels);
-      // These four absolute instructions total 12 bytes and 15 nominal cycles.
+      // These three absolute instructions total 9 bytes and 12 nominal cycles.
       const expertBytes = [
         [0xad, register & 0xff, register >>> 8], // LDA the selected CIA1 port
         [0x8d, 0x00, 0x04], // STA $0400
         [0x8d, 0x01, 0x04], // STA $0401
-        [0x4c, restore & 0xff, restore >>> 8], // JMP to startup restoration
       ].flat();
-      expect([...assembledMain(artifacts)]).toEqual(expertBytes);
+      const main = assembledMain(artifacts);
+      expect([...main]).toEqual(expertBytes);
+      // Startup restoration starts at the next address, so main needs no jump to reach it.
+      const { prg } = artifacts;
+      const mainStart = prg.readUInt16LE(0) + main.byteOffset - prg.byteOffset - 2;
+      expect(restore).toBe(mainStart + main.length);
     },
   );
 

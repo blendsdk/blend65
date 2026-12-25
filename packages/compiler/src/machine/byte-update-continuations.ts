@@ -1,5 +1,5 @@
 import { directCallSites, plainEntryLabel } from "./call-site-facts.js";
-import { byteWindowStateMask, machineSuccessors } from "./lower-control.js";
+import { byteWindowStateMask, entersRestoration, machineSuccessors } from "./lower-control.js";
 import type { MachineBlock, MachineFunction, MachineProgram } from "./machine-types.js";
 
 /** Position immediately after a replacement and the state that can differ there. */
@@ -169,8 +169,7 @@ export function continuationsIgnoreState(
     if (successors.length === 0) return false;
     const exiting =
       options.programExit === true &&
-      edge.kind === "jump" &&
-      isRestoreLabel(edge.target) &&
+      entersRestoration(edge) &&
       owners.get(edge.target)?.body === program.startup;
     for (const label of successors) {
       const target = entries.get(label);

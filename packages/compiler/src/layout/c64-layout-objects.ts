@@ -1,8 +1,9 @@
-import { fallsIntoAnotherBody } from "./c64-layout-continuation.js";
+import { fallsIntoAnotherBody, jumpIntoNext, leastSavingToEnd } from "./c64-layout-continuation.js";
 import type { SourceSpan } from "../project/types.js";
 import type { StorageClosureCertificate } from "../storage/storage-types.js";
 import type { TargetProfile } from "../target/profile.js";
 import { repairMachineBranches } from "../machine/block-layout.js";
+import { machineCost, machineSuccessors } from "../machine/lower-control.js";
 import { foldedAddressOperand } from "../machine/bound-address-origins.js";
 import { transformCachedStoreRegions } from "../machine/result-store-proofs.js";
 import { vicConsumerAlignment, vicFieldFailure, vicFieldValue } from "../machine/vic-fields.js";
@@ -480,9 +481,20 @@ export function resolvePlacementTransforms(
  * The startup path keeps its identity form because its contiguous entry and
  * fallthrough relation is not moved by this residual slice. A function whose
  * repaired form would grow keeps the original identity form so a valid program
- * is never rejected for a two-byte code-payload win.
+ * is never rejected for a two-byte code-payload win. A function that falls into
+ * the body after it shrinks only when a jump to that body fits in what it frees;
+ * unless it is the program's entry falling back into the start-up code, no
+ * route to the jump may get slower either. The body after it never moves.
+ * @param program The placed program.
+ * @param cpu The selected CPU, which prices a jump put back at a body's end.
+ * @returns The program with every function that could shrink shrunk.
+ * @example
+ * const compacted = compactFoldedFunctions(placed, profile.cpu);
  */
-export function compactFoldedFunctions(program: MachineProgram): MachineProgram {
+export function compactFoldedFunctions(
+  program: MachineProgram,
+  cpu: TargetProfile["cpu"],
+): MachineProgram {
   const foldArithmetic = (blocks: readonly MachineBlock[]): readonly MachineBlock[] => {
     const byLabel = new Map(blocks.map((block) => [block.label, block] as const));
     const memo = new Map<string, boolean>();
@@ -589,12 +601,37 @@ export function compactFoldedFunctions(program: MachineProgram): MachineProgram 
       return Object.freeze({ ...block, instructions: Object.freeze(instructions) });
     });
   };
+  // Every label something can reach a block by from outside its own body:
+  // instruction operands and addresses anywhere, and the edges of other bodies.
+  const named = new Set<string>();
+  for (const fn of [program.startup, ...program.functions]) {
+    const own = new Set(fn.blocks.map(({ label }) => label));
+    for (const block of fn.blocks) {
+      for (const { operand, memory } of block.instructions) {
+        if (operand?.kind === "label") named.add(operand.label);
+        for (const { address } of memory) if (address.kind === "symbolic") named.add(address.label);
+      }
+      for (const label of machineSuccessors(block)) if (!own.has(label)) named.add(label);
+    }
+  }
+  // The body the start-up code passes control to, and whose last block falls
+  // back into the start-up code: the program's own exit, taken once. A body the
+  // entry continues into has taken that exit over and is not the entry.
+  const entered = new Set(program.startup.blocks.flatMap(machineSuccessors));
+  const startupLabels = new Set(program.startup.blocks.map(({ label }) => label));
+  const exitsFromEntry = (fn: MachineFunction): boolean => {
+    const end = fn.blocks.at(-1)?.terminator;
+    return (
+      (entered.has(fn.id) || entered.has(fn.blocks[0]?.label ?? fn.id)) &&
+      end?.kind === "fallthrough" &&
+      startupLabels.has(end.target)
+    );
+  };
+  const jump = machineCost(cpu, "jmp", "absolute");
   const compact = (fn: MachineFunction): MachineFunction => {
     if (
       fn.origin === undefined ||
       fn.nmiPublicationEntry === true ||
-      // A body that falls into the next one is bound to its length.
-      fallsIntoAnotherBody(fn) ||
       !fn.blocks.some((block) =>
         block.instructions.some(
           (instruction) =>
@@ -613,7 +650,18 @@ export function compactFoldedFunctions(program: MachineProgram): MachineProgram 
       }),
     );
     const blocks = foldArithmetic(stripped);
-    const repaired = repairMachineBranches(Object.freeze({ ...fn, blocks }), fn.origin);
+    // A body that falls into the next one must keep that one where it is. It
+    // can still shrink if it jumps there again, but the jump has to fit in the
+    // bytes it frees. A body other than the entry must also save on even its
+    // cheapest route at least what the jump costs, or the fall-through, which
+    // already saved a whole jump, stays. The entry's exit into the start-up
+    // code runs at most once per program, while a fold inside a loop saves on
+    // every turn, so a fitting jump is always the better trade there.
+    const falls = fallsIntoAnotherBody(fn);
+    if (falls && !exitsFromEntry(fn) && (leastSavingToEnd(fn, blocks, named) ?? 0) < jump.maxCycles)
+      return fn;
+    const shrunk = Object.freeze({ ...fn, blocks });
+    const repaired = repairMachineBranches(falls ? jumpIntoNext(shrunk, jump) : shrunk, fn.origin);
     if (repaired.kind === "error") return fn;
     const original = functionBytes(fn);
     if (original === null || repaired.byteLength > original) return fn;

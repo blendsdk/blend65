@@ -187,15 +187,14 @@ const FORMATS = new Map<number, readonly [bytes: number, cycles: number]>([
   [0x8d, [3, 4]],
   [0x8e, [3, 4]],
   [0x20, [3, 6]],
-  [0x4c, [3, 3]],
 ]);
 
-/** Decode the straight-line two-call window through its restoration jump. */
-function callerWindow(artifacts: LibraryArtifacts, start: number) {
+/** Decode the straight-line two-call window up to the restoration, which must follow it directly. */
+function callerWindow(artifacts: LibraryArtifacts, start: number, end: number) {
   const instructions: [opcode: number, operand: number][] = [];
   let bytes = 0;
   let cycles = 0;
-  while (bytes < 40) {
+  while (bytes < 40 && start + bytes < end) {
     const opcode = libraryBytes(artifacts, start + bytes, 1)[0]!;
     const format = FORMATS.get(opcode);
     if (!format) throw new Error(`Unexpected opcode $${opcode.toString(16)}`);
@@ -204,9 +203,9 @@ function callerWindow(artifacts: LibraryArtifacts, start: number) {
     instructions.push([opcode, low! + 256 * high]);
     bytes += width;
     cycles += cost;
-    if (opcode === 0x4c) return { instructions, bytes, cycles };
   }
-  throw new Error("Missing terminal jump in the two-call window");
+  if (start + bytes !== end) throw new Error("The restoration must follow the two-call window");
+  return { instructions, bytes, cycles };
 }
 
 /** Build through the public API and detach the artifact evidence from its fixture. */
@@ -238,8 +237,12 @@ it.each(["size", "speed"] as const)(
     const artifacts = await build(mode);
     const main = libraryEntry(artifacts, MAIN);
     expect(libraryBytes(artifacts, main, RAW_PREFIX.length)).toEqual(RAW_PREFIX);
-    const { instructions, bytes, cycles } = callerWindow(artifacts, main + RAW_PREFIX.length);
-    expect.soft({ bytes, cycles }).toEqual({ bytes: 22, cycles: 32 });
+    const { instructions, bytes, cycles } = callerWindow(
+      artifacts,
+      main + RAW_PREFIX.length,
+      libraryStartup(artifacts, "startup.restore"),
+    );
+    expect.soft({ bytes, cycles }).toEqual({ bytes: 19, cycles: 29 });
     expect.soft(artifacts.prg.length).toBeLessThanOrEqual(799);
     const snapshot = storageStart(artifacts, "let snapshot: Snapshot = sample();", "local", 11);
     // The record is constructed in its fixed home and the callee reads it by
@@ -271,7 +274,6 @@ it.each(["size", "speed"] as const)(
       [0x85, column],
       [0x20, libraryEntry(artifacts, QUERY)],
       [0x8d, 0x3301],
-      [0x4c, libraryStartup(artifacts, "startup.restore")],
     ]);
   },
   120_000,

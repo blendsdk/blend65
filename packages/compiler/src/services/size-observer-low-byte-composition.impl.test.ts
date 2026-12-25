@@ -1,9 +1,15 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { effectFixture } from "../../test-support/size-observer-effects-fixture.js";
-import type { MachineFunction, MachineInstruction } from "../machine/machine-types.js";
+import { BYTE_WINDOW_CHANGED } from "../machine/lower-control.js";
+import type {
+  MachineBlock,
+  MachineFunction,
+  MachineInstruction,
+} from "../machine/machine-types.js";
 import type { SemanticOperation } from "../semantic/operations.js";
 import { body, side } from "./size-observer-complement-field-layout.js";
+import { bitSafe } from "./size-observer-complement-field-state.js";
 import { validateComposedLowByte } from "./size-observer-low-byte-composition.js";
 import { matchLowByteOccurrences } from "./size-observer-low-byte-occurrences.js";
 import { validateResidualEffects } from "../../test-support/observer-fill-proofs.js";
@@ -372,4 +378,41 @@ describe("composed memory-counter observer closure", () => {
     const outcome = validateSizeObservers(input);
     expect(outcome.kind, outcome.kind === "complete" ? "" : outcome.reason).toBe("complete");
   });
+
+  it.each([false, true])(
+    "should end the held register's liveness where main falls into the restoration with bounds=%s",
+    (bounds) => {
+      // Layout replaces main's closing jump into the restoration with a
+      // fall-through when it places the restoration right after main. Both end
+      // the program the same way, so a register's liveness ends there too.
+      const input = effectFixture(savedSource, "size", bounds, "low-byte");
+      const semantic = input.checked.program.semantic;
+      const main = semantic.functions.find(({ id }) => id === semantic.main)!;
+      const pair = body(
+        side(input.reference.shared, input.reference.checked.lowered.program.functions),
+        main.id,
+        main,
+      );
+      if (pair === null) throw new Error("Expected the actual main body");
+      const closing = pair.actual.blocks.find(
+        ({ terminator }) => terminator.kind === "jump" && terminator.target === "startup.restore",
+      );
+      if (closing === undefined) throw new Error("Expected main's jump into the restoration");
+      const ending = (terminator: MachineBlock["terminator"]) => ({
+        ...pair,
+        actual: {
+          ...pair.actual,
+          blocks: pair.actual.blocks.map((block) =>
+            block === closing ? { ...block, terminator } : block,
+          ),
+        },
+      });
+      const end = closing.instructions.length;
+      const y = BYTE_WINDOW_CHANGED.y;
+      expect(bitSafe(ending(closing.terminator), closing.label, end, y)).toBe(true);
+      const fall = (target: string) => Object.freeze({ kind: "fallthrough" as const, target });
+      expect(bitSafe(ending(fall("startup.restore")), closing.label, end, y)).toBe(true);
+      expect(bitSafe(ending(fall("startup.elsewhere")), closing.label, end, y)).toBe(false);
+    },
+  );
 });

@@ -132,8 +132,9 @@ describe("published none baseline", () => {
         const balanced = await published(project, "balanced");
         const direct = baseline(balanced.costs);
         expect(direct.vector).toEqual(none.costs.totals);
-        expect(direct.decision.selectedCandidateId).toBe(direct.decision.baselineCandidateId);
-        expect(balanced.bytes).toEqual(none.bytes);
+        // Without the fill, balanced may still prefer a smaller ordinary build.
+        expect(direct.decision.selectedCandidateId).not.toMatch(/:fill/u);
+        expect(balanced.bytes.length).toBeLessThan(none.bytes.length);
       },
     );
   });

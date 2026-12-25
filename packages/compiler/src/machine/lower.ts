@@ -86,6 +86,8 @@ import type {
   ZeroPageResident,
 } from "./machine-types.js";
 import { applyOptimizationRules, validateRuleObligations } from "./optimization-rules.js";
+import { transformCachedStoreRegions } from "./result-store-proofs.js";
+import { continueIntoRestoration } from "./sole-continuation.js";
 import { pendingArgumentReads } from "./optimization-argument-delivery.js";
 import {
   loweringFailure,
@@ -707,7 +709,17 @@ function lowerMachineProgramBody(input: MachineLoweringInput): MachineLoweringRe
       if (rules.kind === "failure") throw loweringFailure(rules.reason, rules.source);
       const validation = validateRuleObligations(rules);
       if (validation.kind === "error") throw loweringFailure(validation.reason, validation.source);
-      optimizedFunctions = [...rules.program.functions, ...startupEntries];
+      // Only optimized builds may let the entry fall into the restoration;
+      // `none` keeps its jump. Authentic store regions follow the same mark.
+      const entry = rules.fallsIntoRestoration;
+      optimizedFunctions = [
+        ...rules.program.functions.map((fn) =>
+          fn.id === entry
+            ? transformCachedStoreRegions(fn, continueIntoRestoration(fn), continueIntoRestoration)
+            : fn,
+        ),
+        ...startupEntries,
+      ];
       reliedOnSeparation = rules.reliedOnSeparation === true;
       earlyWrites = rules.earlyWrites ?? [];
       destinationMoves = rules.destinationMoves;

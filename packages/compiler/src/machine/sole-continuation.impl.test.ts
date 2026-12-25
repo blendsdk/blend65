@@ -7,7 +7,7 @@ import {
   semanticBlock,
   semanticFunction,
 } from "./lowering-test-support.js";
-import { soleContinuation } from "./sole-continuation.js";
+import { continueIntoRestoration, soleContinuation } from "./sole-continuation.js";
 
 /** The single source function every machine body below is attributed to. */
 const SOURCE = semanticFunction(10, "caller", [], VOID, [
@@ -85,6 +85,20 @@ function run(bodies: readonly MachineFunction[]) {
   return soleContinuation(selectedProfile().cpu, bodies, bodies, mainline, () => SOURCE);
 }
 
+/** Bodies other than the entry that now continue into the restoration. */
+function continuedCallees(result: ReturnType<typeof run>): readonly string[] {
+  return result.functions
+    .filter(({ id, blocks }) => id !== "fn.main" && blocks.some(isRestoreContinuation))
+    .map(({ id }) => id);
+}
+
+/** Whether a block leaves by a continuation jump into the restoration. */
+function isRestoreContinuation({ terminator }: MachineBlock): boolean {
+  return (
+    terminator.kind === "jump" && terminator.target === RESTORE && terminator.continuation === true
+  );
+}
+
 /** A leaf that does one thing and returns. */
 const work = body("fn.work", [block("fn.work.0", [instruction()])]);
 
@@ -123,8 +137,8 @@ describe("sole continuation", () => {
       block("fn.main.0", [call("fn.work"), call("fn.work")], { terminator: jump(RESTORE) }),
     ]);
     const result = run([twice, work]);
-    expect(result.functions[0]).toBe(twice);
-    expect(result.applied).toEqual([]);
+    expect(result.functions[0]!.blocks[0]!.instructions).toEqual(twice.blocks[0]!.instructions);
+    expect(continuedCallees(result)).toEqual([]);
   });
 
   it("keeps the call to a body whose address is taken", () => {
@@ -133,8 +147,7 @@ describe("sole continuation", () => {
       mode: "immediate",
       operand: Object.freeze({ kind: "label" as const, label: "fn.work", addressByte: "low" }),
     });
-    const result = run([entry("fn.work", [taken]), work]);
-    expect(result.applied).toEqual([]);
+    expect(continuedCallees(run([entry("fn.work", [taken]), work]))).toEqual([]);
   });
 
   it("keeps the call to a body with more than one return, which a jump would make larger", () => {
@@ -152,27 +165,27 @@ describe("sole continuation", () => {
       block("fn.work.1", [instruction()]),
       block("fn.work.2", [instruction()]),
     ]);
-    expect(run([entry("fn.work"), branching]).applied).toEqual([]);
+    expect(continuedCallees(run([entry("fn.work"), branching]))).toEqual([]);
   });
 
   it("keeps the call to a body that leaves through another body", () => {
     // A transfer out of the callee would let a later return skip the restoration.
     const transfer = body("fn.work", [block("fn.work.0", [], { terminator: jump("fn.other") })]);
     const other = body("fn.other", [block("fn.other.0", [instruction()])]);
-    expect(run([entry("fn.work"), transfer, other]).applied).toEqual([]);
+    expect(continuedCallees(run([entry("fn.work"), transfer, other]))).toEqual([]);
   });
 
   it("keeps the call when anything reachable from the callee reads the stack pointer", () => {
     const reader = body("fn.reader", [block("fn.reader.0", [instruction({ opcode: "tsx" })])]);
     const calling = body("fn.work", [block("fn.work.0", [call("fn.reader"), instruction()])]);
-    expect(run([entry("fn.work"), calling, reader]).applied).toEqual([]);
+    expect(continuedCallees(run([entry("fn.work"), calling, reader]))).toEqual([]);
   });
 
   it("keeps the call to a body that runs in an interrupt context", () => {
     const handler = body("fn.work", work.blocks, {
       executionContext: Object.freeze({ domain: "irq" as const, irq: 1, nmi: 0 }),
     });
-    expect(run([entry("fn.work"), handler]).applied).toEqual([]);
+    expect(continuedCallees(run([entry("fn.work"), handler]))).toEqual([]);
   });
 
   it("leaves a body whose last block returns, rather than continuing into the restoration, alone", () => {
@@ -189,7 +202,7 @@ describe("sole continuation", () => {
       cost: Object.freeze({ bytes: 3, minCycles: 6, maxCycles: 6 }),
     });
     const calling = body("fn.work", [block("fn.work.0", [firmware])]);
-    expect(run([entry("fn.work"), calling]).applied).toEqual([]);
+    expect(continuedCallees(run([entry("fn.work"), calling]))).toEqual([]);
   });
 
   it("keeps the call to a body placed at a fixed address", () => {
@@ -198,6 +211,55 @@ describe("sole continuation", () => {
     const fixed = body("fn.work", work.blocks, {
       placement: Object.freeze({ at: 0xc000, align: 1, noCross: null, region: null }),
     });
-    expect(run([entry("fn.work"), fixed]).applied).toEqual([]);
+    expect(continuedCallees(run([entry("fn.work"), fixed]))).toEqual([]);
+  });
+
+  // Letting the jump fall through is layout's decision, so the rule changes no
+  // code and records nothing: it only names the entry that may.
+  it("reports the entry's own closing jump into the restoration without changing it", () => {
+    const main = body("fn.main", [
+      block("fn.main.0", [instruction()], { terminator: jump(RESTORE) }),
+    ]);
+    const result = run([main]);
+    expect(result.functions[0]).toBe(main);
+    expect(result.applied).toEqual([]);
+    expect(result.fallsIntoRestoration).toBe("fn.main");
+  });
+
+  it("marks that jump as a continuation when the optimized build applies the permission", () => {
+    const main = body("fn.main", [
+      block("fn.main.0", [instruction()], { terminator: jump(RESTORE) }),
+    ]);
+    const marked = continueIntoRestoration(main);
+    expect(isRestoreContinuation(marked.blocks[0]!)).toBe(true);
+    expect(marked.blocks[0]!.instructions).toEqual(main.blocks[0]!.instructions);
+    // Any other ending is left alone.
+    expect(continueIntoRestoration(work)).toBe(work);
+  });
+
+  it("permits only a closing jump in the entry's last block", () => {
+    const main = body("fn.main", [
+      block("fn.main.0", [instruction()], { terminator: jump(RESTORE) }),
+      block("fn.main.1", [instruction()], { terminator: jump("fn.main.0") }),
+    ]);
+    const result = run([main]);
+    expect(result.functions[0]).toBe(main);
+    expect(result.applied).toEqual([]);
+    expect(result.fallsIntoRestoration).toBeUndefined();
+  });
+
+  it("permits no jump when more than one body continues into the restoration", () => {
+    const main = body("fn.main", [block("fn.main.0", [], { terminator: jump(RESTORE) })]);
+    const other = body("fn.other", [block("fn.other.0", [], { terminator: jump(RESTORE) })]);
+    const result = run([main, other]);
+    expect(result.applied).toEqual([]);
+    expect(result.fallsIntoRestoration).toBeUndefined();
+  });
+
+  it("permits no jump to the restoration once the entry's call continued elsewhere", () => {
+    const result = run([entry("fn.work"), work]);
+    expect(isRestoreContinuation(result.functions[0]!.blocks[0]!)).toBe(false);
+    expect(result.fallsIntoRestoration).toBeUndefined();
+    expect(continuedCallees(result)).toEqual(["fn.work"]);
   });
 });

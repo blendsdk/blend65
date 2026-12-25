@@ -129,4 +129,45 @@ describe("a program exit through the startup's restoration", () => {
     const starts = [{ block: start, index: 0, changed }];
     expect(continuationsIgnoreState(program, starts, { programExit: true })).toBe(false);
   });
+
+  /**
+   * The same program after layout placed the restoration right after main:
+   * main's closing jump has become a fall-through to `target`.
+   */
+  function fallingInto(target: string, restore = [lda(1), plp], mask = changed) {
+    const { program, start } = exiting(...restore);
+    const fallen = { ...start, terminator: { kind: "fallthrough" as const, target } };
+    const other = {
+      label: "startup.other",
+      instructions: [],
+      terminator: { kind: "return" as const },
+    };
+    const startup = { ...program.startup, blocks: [...program.startup.blocks, other] };
+    const main = { ...program.functions[0]!, blocks: [fallen] };
+    return {
+      program: { startup, functions: [main] },
+      starts: [{ block: fallen, index: 0, changed: mask }],
+    };
+  }
+
+  it("should treat a fall-through into the restoration as the same program exit", () => {
+    const { program, starts } = fallingInto("startup.restore");
+    expect(continuationsIgnoreState(program, starts, { programExit: true })).toBe(true);
+    expect(continuationsIgnoreState(program, starts)).toBe(false);
+  });
+
+  it("should follow a fall-through into the restoration only for a program exit", () => {
+    // The restoration reloads Y as the real one does. Only a program exit may
+    // run it: elsewhere the fall-through leaves for another body and is refused.
+    const ldy = machineInstruction(NMOS_6510, "ldy", "immediate", { kind: "immediate", value: 0 });
+    const y = BYTE_WINDOW_CHANGED.y;
+    const { program, starts } = fallingInto("startup.restore", [ldy], y);
+    expect(continuationsIgnoreState(program, starts, { programExit: true })).toBe(true);
+    expect(continuationsIgnoreState(program, starts)).toBe(false);
+  });
+
+  it("should refuse a fall-through into any other startup block", () => {
+    const { program, starts } = fallingInto("startup.other");
+    expect(continuationsIgnoreState(program, starts, { programExit: true })).toBe(false);
+  });
 });

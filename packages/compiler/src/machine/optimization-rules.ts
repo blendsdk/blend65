@@ -64,6 +64,11 @@ export type RulePipelineResult =
       readonly earlyWrites?: readonly EarlyWriteObligation[];
       /** Values computed straight into their variable, present only when there was one. */
       readonly destinationMoves?: DestinationMoves;
+      /**
+       * The entry whose closing jump layout may let fall into the restoration.
+       * A permission for layout, not an applied rule: the code is unchanged.
+       */
+      readonly fallsIntoRestoration?: string;
       readonly applied: readonly AppliedRule[];
       readonly obligations: readonly RuleObligation[];
     }
@@ -169,6 +174,9 @@ export function applyOptimizationRules(
     ...(cleanup.destinationMoves === undefined
       ? {}
       : { destinationMoves: cleanup.destinationMoves }),
+    ...(cleanup.fallsIntoRestoration === undefined
+      ? {}
+      : { fallsIntoRestoration: cleanup.fallsIntoRestoration }),
     applied: cleanup.applied,
     obligations: cleanupObligations(cleanup.applied),
   });

@@ -99,21 +99,23 @@ const CASES = [
     cycles: 928,
     kept: true,
   },
+  // In this case and the next, main ends in its own jump to the start-up
+  // restoration rather than in a sole call, so that jump falls through.
   {
     name: "record passed before a pointer read",
     source: program(
       `let p:T={x:peek($C300),y:peek($C301)};show(p);${POINTER_READ}`,
       "function show(s:T):void{poke($C200,s.x+s.y);}",
     ),
-    bytes: 705,
-    cycles: 949,
+    bytes: 702,
+    cycles: 946,
     kept: true,
   },
   {
     name: "record passed twice after a pointer read",
     source: program(`let p:T={x:peek($C300),y:peek($C301)};${POINTER_READ}show(p);show(p);`),
-    bytes: 704,
-    cycles: 971,
+    bytes: 701,
+    cycles: 968,
     kept: true,
   },
   {

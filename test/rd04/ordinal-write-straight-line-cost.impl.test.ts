@@ -27,7 +27,7 @@ function main(): void {
 
 const cases = [
   { optimization: "none" as const, prgBytes: 677, programBytes: 675, codeBytes: 663, zeroPage: 2 },
-  { optimization: "size" as const, prgBytes: 641, programBytes: 639, codeBytes: 627, zeroPage: 1 },
+  { optimization: "size" as const, prgBytes: 638, programBytes: 636, codeBytes: 624, zeroPage: 1 },
 ];
 
 describe("straight-line ordinal write accepted output", () => {

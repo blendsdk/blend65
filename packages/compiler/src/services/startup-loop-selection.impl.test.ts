@@ -26,8 +26,8 @@ const PROGRAMS = [
     "ordinary",
     `module Game;\n${OWNED}
 function main(): void { poke($C100, owned[0]); poke($C101, owned[6]); }`,
-    151,
-    199,
+    148,
+    196,
   ],
   [
     "NMI",
@@ -39,6 +39,8 @@ function main(): void {
   setNMI(&hook); asm_nop(); restoreNMI();
   poke($C100, owned[0]); poke($C101, owned[6]);
 }`,
+    // Main falls into the restoration here too, but the NMI wrapper's fixed
+    // slot keeps the image's end, so the freed jump becomes fill.
     344,
     344,
   ],
@@ -80,10 +82,10 @@ describe("known generated startup timing", () => {
           if (name === "ordinary")
             expect(interval).toEqual(
               optimization === "size"
-                ? { minimum: 370, maximum: 386 }
-                : { minimum: 270, maximum: 272 },
+                ? { minimum: 367, maximum: 383 }
+                : { minimum: 267, maximum: 269 },
             );
-          else expect(interval).toEqual({ minimum: 330, maximum: 332 });
+          else expect(interval).toEqual({ minimum: 327, maximum: 329 });
           intervals.push(interval);
         }
         if (name === "ordinary") expect(intervals[1]!.maximum).toBeLessThan(intervals[0]!.minimum);

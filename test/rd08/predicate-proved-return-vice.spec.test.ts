@@ -14,8 +14,9 @@ const PROFILE = "c64-pal-prg-kernal-6581";
 const SOURCE =
   "module Game;let data:byte[8]=[;0];let seed:byte=1;let other:byte=3;let answer:byte=0;function work():byte{for(let i:word=0;i<8;i+=1){data[i]=byte(i);}if(other==0&&seed>=5){return 0;}if(seed==0){if(other>=5){return 0;}}else if(other!=0){return 2;}if(seed>=5){return 0;}return 2;}function main():void{answer=work();}";
 
-const PROVED_EDGE = 0x08cf;
-const SHARED_COMPARISON = 0x0894;
+// Distances from the start of work, so moving the whole routine changes nothing here.
+const PROVED_EDGE_OFFSET = 0x67;
+const SHARED_COMPARISON_OFFSET = 0x2c;
 const CASES = [
   { seed: 0, other: 3, answer: 2 },
   { seed: 0, other: 5, answer: 0 },
@@ -52,6 +53,9 @@ async function observe(
     if (built.kind !== "success") throw new Error(JSON.stringify(built.diagnostics));
     const artifacts = await readProfileArtifacts(built);
     const main = libraryEntry(artifacts, "src/game.blend::Game.main");
+    const work = libraryEntry(artifacts, "src/game.blend::Game.work");
+    const provedEdge = work + PROVED_EDGE_OFFSET;
+    const sharedComparison = work + SHARED_COMPARISON_OFFSET;
     const restore = libraryStartup(artifacts, "startup.restore");
     const sourcePath = "src/game.blend";
     const data = libraryGlobalAddress(artifacts, SOURCE, "let data:byte[8]=[;0];", 8, sourcePath);
@@ -74,7 +78,7 @@ async function observe(
     if (optimization === "size") {
       // Decode the placed window before setting its checkpoint. The original
       // absolute JMP and the direct return must both pass the behavior test.
-      const edge = libraryBytes(artifacts, PROVED_EDGE, 3);
+      const edge = libraryBytes(artifacts, provedEdge, 3);
       if (edge[0] !== 0x4c) expect(edge).toEqual([0xa9, 0x02, 0x60]);
     }
 
@@ -91,13 +95,13 @@ async function observe(
         const qualifies = seed === 0 && other < 5;
         // If another path enters the proved edge, the next expected stop fails.
         const forbiddenEdge =
-          placed && !qualifies ? await monitor.setExecuteCheckpoint(PROVED_EDGE) : undefined;
+          placed && !qualifies ? await monitor.setExecuteCheckpoint(provedEdge) : undefined;
         try {
           if (placed && qualifies) {
-            await stopAt(PROVED_EDGE);
+            await stopAt(provedEdge);
             await expectOrdinaryReturn(monitor, stopAt);
           }
-          if (placed && seed === 4 && other === 0) await stopAt(SHARED_COMPARISON);
+          if (placed && seed === 4 && other === 0) await stopAt(sharedComparison);
 
           await stopAt(restore);
           const ordinals = await monitor.readMemory(data, data + 7);

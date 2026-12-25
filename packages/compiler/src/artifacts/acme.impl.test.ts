@@ -29,6 +29,7 @@ function dataLayout(): CompleteC64Layout {
     ]),
     spriteBlocks: Object.freeze([]),
     loadRange: Object.freeze({ start: 0x0801, end: 0x0802 }),
+    placedLoadEnd: 0x0802,
     program: Object.freeze({
       startup: Object.freeze({ id: "startup", blocks: Object.freeze([]) }),
       functions: Object.freeze([]),
@@ -108,6 +109,7 @@ describe("ACME driver hardening", () => {
       ]),
       spriteBlocks: Object.freeze([]),
       loadRange: Object.freeze({ start: 0x0801, end: 0x0803 }),
+      placedLoadEnd: 0x0803,
       program: Object.freeze({
         startup: Object.freeze({
           id: "startup",

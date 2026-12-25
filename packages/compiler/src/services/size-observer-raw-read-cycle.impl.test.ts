@@ -145,6 +145,52 @@ describe.each(["reference", "candidate"] as const)("fixed raw-read %s layout", (
       "Fixed raw read has no exact returning machine cycle",
     );
   });
+
+  it.each([
+    ["a jump into the restoration", "jump", "startup.restore", true],
+    ["a fall-through into the restoration", "fallthrough", "startup.restore", true],
+    ["a fall-through anywhere else", "fallthrough", "startup.elsewhere", false],
+  ] as const)("accepts an exit that ends main with %s: %s", (_name, kind, target, accepted) => {
+    // Layout replaces main's closing jump into the restoration with a
+    // fall-through when the restoration is placed right after main.
+    const { input, cycle } = context();
+    const { shared } = input[side];
+    const symbolic =
+      side === "reference"
+        ? input.reference.checked.lowered.program
+        : input.candidate.lowered.program;
+    const { program } = shared.layout;
+    const main = program.functions.find(({ sourceFunction }) => sourceFunction === cycle.main.id);
+    const exitLabel = main?.observerBlocks?.find(([block]) => block === cycle.exit)?.[1][0];
+    if (main === undefined || exitLabel === undefined) throw new Error("Expected the exit");
+    const terminator: MachineBlock["terminator"] =
+      kind === "jump"
+        ? {
+            kind,
+            opcode: "jmp",
+            target,
+            cost: { bytes: 3, minCycles: 3, maxCycles: 3 },
+          }
+        : { kind, target };
+    const changedMain = {
+      ...main,
+      blocks: main.blocks.map((block) =>
+        block.label === exitLabel ? { ...block, terminator } : block,
+      ),
+    };
+    const changed = {
+      ...shared,
+      layout: {
+        ...shared.layout,
+        program: {
+          ...program,
+          functions: program.functions.map((fn) => (fn === main ? changedMain : fn)),
+        },
+      },
+    };
+    const rejection = validateRawReadCycleLayout(input, cycle, changed, symbolic);
+    expect(rejection === null).toBe(accepted);
+  });
 });
 
 /** Inject the same producer fault on both sides of the symbolic-to-final correspondence. */

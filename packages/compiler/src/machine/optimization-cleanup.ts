@@ -137,6 +137,8 @@ export interface FoundationCleanup {
   readonly earlyWrites?: readonly EarlyWriteObligation[];
   /** Values computed straight into their variable, present only when there was one. */
   readonly destinationMoves?: DestinationMoves;
+  /** The entry whose closing jump layout may let fall into the restoration. */
+  readonly fallsIntoRestoration?: string;
 }
 
 /** Return the one direct home addressed by an instruction, rejecting any volatile effect. */
@@ -1410,6 +1412,9 @@ export function applyFoundationCleanup(
     ...(forward.destinationMoves.moved === 0
       ? {}
       : { destinationMoves: Object.freeze({ ...forward.destinationMoves }) }),
+    ...(continued.fallsIntoRestoration === undefined
+      ? {}
+      : { fallsIntoRestoration: continued.fallsIntoRestoration }),
     applied: mergeAppliedRules([
       ...reloads.applied,
       ...delivery.applied,

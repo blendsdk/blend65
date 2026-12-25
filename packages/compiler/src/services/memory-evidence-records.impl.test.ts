@@ -48,6 +48,7 @@ function ledger(start: number, end: number) {
     kind: "complete",
     spriteBlocks: [],
     loadRange: { start: 0x801, end: 0x801 },
+    placedLoadEnd: 0x801,
     program: machine.program,
     intervals: [
       { id: `global.${bindingIdentityKey(global.id)}`, kind: "bss", start, end, bytes: null },

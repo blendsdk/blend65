@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { buildProfileSource } from "../rd05/profile-fixture.js";
-import { libraryBytes } from "../rd05/source-library-fixture.js";
+import { libraryBytes, libraryEntry } from "../rd05/source-library-fixture.js";
 
 const PROFILE = "c64-pal-prg-kernal-6581";
 const SOURCE =
@@ -11,9 +11,10 @@ const FALLTHROUGH_SOURCE =
 it("returns byte 2 directly from the placed seed-zero, other-below-five edge", async () => {
   const artifacts = await buildProfileSource(SOURCE, PROFILE, "size");
 
-  // This exact fixture places the qualifying edge at $08CF. A direct
+  // This exact fixture places the qualifying edge $67 bytes into the routine. A direct
   // LDA #$02; RTS occupies the same three bytes as the linked absolute JMP.
-  expect(libraryBytes(artifacts, 0x08cf, 3)).toEqual([0xa9, 0x02, 0x60]);
+  const work = libraryEntry(artifacts, "src/game.blend::Game.work");
+  expect(libraryBytes(artifacts, work + 0x67, 3)).toEqual([0xa9, 0x02, 0x60]);
 });
 
 it("does not grow the complete PRG when replacing the three-byte jump", async () => {
