@@ -168,39 +168,30 @@ export function lowerConversion(
   appendLoadA(instructions, low, 0, state, operation.span);
   instructions.push(storeA(result, 0, state, operation.span));
   instructions.push(
-    machineInstruction(
-      state.input.profile.cpu,
-      "cmp",
-      "immediate",
-      Object.freeze({ kind: "immediate", value: 0x80 }),
-      [],
-      operation.span,
-    ),
-    machineInstruction(
-      state.input.profile.cpu,
-      "lda",
-      "immediate",
-      Object.freeze({ kind: "immediate", value: 0 }),
-      [],
-      operation.span,
-    ),
-    machineInstruction(
-      state.input.profile.cpu,
-      "sbc",
-      "immediate",
-      Object.freeze({ kind: "immediate", value: 0 }),
-      [],
-      operation.span,
-    ),
-    machineInstruction(
-      state.input.profile.cpu,
-      "eor",
-      "immediate",
-      Object.freeze({ kind: "immediate", value: 0xff }),
-      [],
-      operation.span,
-    ),
+    ...signByteOfA(state, operation.span),
     storeA(result, 1, state, operation.span),
   );
   return retainConvertedValue(operation, result, instructions, state);
+}
+
+/**
+ * Replace the signed byte in A with its sign-extension byte: $FF when bit 7 is
+ * set, otherwise $00. CMP #$80 copies bit 7 into carry, and the subtraction
+ * turns that carry into $00 or $FF without a branch.
+ *
+ * @example
+ * instructions.push(...signByteOfA(state, span)); // cmp #$80 / lda #0 / sbc #0 / eor #$ff
+ */
+export function signByteOfA(
+  state: FunctionLoweringState,
+  span: ConvertOperation["span"],
+): readonly MachineInstruction[] {
+  const cpu = state.input.profile.cpu;
+  const immediate = (value: number) => Object.freeze({ kind: "immediate" as const, value });
+  return Object.freeze([
+    machineInstruction(cpu, "cmp", "immediate", immediate(0x80), [], span),
+    machineInstruction(cpu, "lda", "immediate", immediate(0), [], span),
+    machineInstruction(cpu, "sbc", "immediate", immediate(0), [], span),
+    machineInstruction(cpu, "eor", "immediate", immediate(0xff), [], span),
+  ]);
 }

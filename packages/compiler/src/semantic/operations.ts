@@ -145,6 +145,11 @@ export interface UnaryOperation extends ValueOperation {
   readonly operator: string;
   /** Evaluated operand. */
   readonly operand: ValueId;
+  /**
+   * How a one-byte operand of `lo` or `hi` widens to the word those built-ins
+   * take, decided by the operand's source type.
+   */
+  readonly widening?: "zero-extend" | "sign-extend";
 }
 
 /** One typed left-to-right binary value operation. */

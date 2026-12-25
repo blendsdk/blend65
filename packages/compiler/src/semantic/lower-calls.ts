@@ -1,6 +1,6 @@
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import { semanticTypeSize } from "../frontend/semantic-type-relations.js";
-import { SCALAR_TYPES } from "../frontend/constants.js";
+import { integerFacts, SCALAR_TYPES } from "../frontend/constants.js";
 import type { LoadUnitRecord } from "../frontend/load-units.js";
 import type { SemanticBinding, SemanticType, TypedExpr } from "../frontend/semantic-types.js";
 import type { ControlFlowBuilder } from "./cfg.js";
@@ -192,12 +192,17 @@ export class CallLowerer {
       }
       if ((callee.name === "lo" || callee.name === "hi") && arguments_.length === 1) {
         const result = this.builder.nextValue();
+        // A byte argument widens to the word parameter by its own source type;
+        // the lowered value's signedness is not a reliable record of that type.
+        const facts = integerFacts(expression.arguments![0]!.type, false);
+        const widening = facts?.width !== 8 ? null : facts.signed ? "sign-extend" : "zero-extend";
         this.builder.emit(
           Object.freeze({
             kind: "unary",
             result,
             operator: callee.name,
             operand: arguments_[0]!,
+            ...(widening === null ? {} : { widening }),
             type,
             integer: expression.integer,
             span: expression.span,

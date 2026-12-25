@@ -18,6 +18,7 @@ import {
   operandForValue,
   type LoweredValue,
 } from "./lower-control.js";
+import { signByteOfA } from "./lower-conversion.js";
 import type { FixedCounterRuntime, MachineInstruction } from "./machine-types.js";
 import {
   loweringFailure,
@@ -547,11 +548,24 @@ export function lowerUnary(
   }
   if (operation.operator === "lo" || operation.operator === "hi") {
     const offset = operation.operator === "lo" ? 0 : 1;
-    if (offset >= operand.bytes) {
+    const instructions: MachineInstruction[] = [];
+    if (offset < operand.bytes) {
+      appendLoadA(instructions, operand, offset, state, operation.span);
+    } else if (operation.widening === "zero-extend") {
+      // The high byte of a single byte: the byte widens first, so the result
+      // is zero, or the sign byte for a signed one. Whatever produced the byte,
+      // a hardware read included, has already run where it was lowered. The
+      // source type decides; the lowered value's own sign flag may not tell.
+      return Object.freeze({
+        instructions: Object.freeze([]),
+        result: Object.freeze({ kind: "constant", value: 0, bytes: 1, signed: false }),
+      });
+    } else if (operation.widening === "sign-extend") {
+      appendLoadA(instructions, operand, 0, state, operation.span);
+      instructions.push(...signByteOfA(state, operation.span));
+    } else {
       throw loweringFailure("Byte extraction exceeds its operand width", operation.span);
     }
-    const instructions: MachineInstruction[] = [];
-    appendLoadA(instructions, operand, offset, state, operation.span);
     return Object.freeze({
       instructions: Object.freeze(instructions),
       result: Object.freeze({ kind: "register", registers: "a", bytes: 1, signed: false }),
