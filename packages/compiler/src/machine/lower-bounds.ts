@@ -762,12 +762,18 @@ export function ordinalBoundsForFunction(
             if (literal(ordinal) !== undefined) continue;
             const definition = definitions.get(ordinal);
             const source = definition?.kind === "convert" ? definition.operand : ordinal;
-            const maximum =
-              (row?.index === ordinal ? row.maximum : undefined) ??
-              maximumAt(operation, source) ??
-              sourceBounds.get(source) ??
-              maximumAt(operation, ordinal) ??
-              sourceBounds.get(ordinal);
+            // These facts bound this use; an earlier loose fact must not hide a tighter one.
+            let maximum: bigint | undefined;
+            for (const candidate of [
+              row?.index === ordinal ? row.maximum : undefined,
+              guarded.get(operation)?.get(ordinal),
+              maximumAt(operation, source),
+              sourceBounds.get(source),
+              maximumAt(operation, ordinal),
+              sourceBounds.get(ordinal),
+            ])
+              if (candidate !== undefined && (maximum === undefined || candidate < maximum))
+                maximum = candidate;
             if (maximum !== undefined) {
               ordinals.set(ordinal, maximum);
               break;

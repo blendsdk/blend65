@@ -4,9 +4,9 @@ import { serializeAcme } from "../artifacts/acme-serializer.js";
 import { ordinalBoundsForFunction } from "../machine/lower-bounds.js";
 import { placeUses } from "../semantic/aggregate-place-proof.js";
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
-import { validateResidualEffects } from "./size-observer-effects.js";
+import { validateResidualEffects } from "../../test-support/observer-fill-proofs.js";
 import { validateSizeObservers } from "./size-observers.js";
-import { protectedWriteFailure } from "./size-observer-protected-writes.js";
+import { protectedWriteFailure } from "../../test-support/observer-fill-proofs.js";
 
 /** Each guarded index is a normal mutable local, not a compile-time input replacement. */
 const GUARDED = [

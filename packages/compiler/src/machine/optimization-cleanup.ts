@@ -839,6 +839,9 @@ function foldRegisterReloads(
             ? !terminatorFlags.some((flag) => flag === "n" || flag === "z")
             : after.defines.flags.includes("n") && after.defines.flags.includes("z");
         if (instructions[load]!.noReloadFold === true) continue;
+        // A numbered member of a raw or platform sequence, such as an indexed
+        // read's index load, must stay in place: its sequence would lose a position.
+        if (instructions[load]!.observerOrigins?.some(({ kind }) => kind !== "typed")) continue;
         if (!flagsDead || remove.has(load) || inserts.has(at)) continue;
         inserts.set(
           at,

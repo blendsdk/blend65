@@ -6,7 +6,7 @@ import type { SemanticOperation } from "../semantic/operations.js";
 import { body, side } from "./size-observer-complement-field-layout.js";
 import { validateComposedLowByte } from "./size-observer-low-byte-composition.js";
 import { matchLowByteOccurrences } from "./size-observer-low-byte-occurrences.js";
-import { validateResidualEffects } from "./size-observer-effects.js";
+import { validateResidualEffects } from "../../test-support/observer-fill-proofs.js";
 import { validateByteComplementObservers } from "./size-observer-byte-complements.js";
 import { validateFieldComplements } from "./size-observer-complement-fields.js";
 import { validateSizeObservers } from "./size-observers.js";

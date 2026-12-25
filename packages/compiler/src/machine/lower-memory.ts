@@ -12,6 +12,7 @@ import type {
   MachineInstruction,
   MachineMemoryAddress,
   MachineMemoryEffect,
+  MachineObserverOrigin,
   MachineOperand,
 } from "./machine-types.js";
 
@@ -139,6 +140,61 @@ function observeRawSequence(
         ]),
       });
     }),
+  );
+}
+
+/**
+ * Leave out the first instruction of a selected sequence, keeping the producer
+ * positions of the rest exact.
+ *
+ * Raw and platform sequences number every member, setup included, and the
+ * final check expects the members of one operation to read 0, 1, … up to its
+ * length. Dropping a setup load without renumbering leaves a gap that reads as
+ * a missing access. The remaining members of the same operation therefore move
+ * down by one and the length shrinks by one. A first instruction that performs
+ * a volatile access is never dropped: the access itself must happen.
+ * @param selected The selected sequence, first instruction to be left out.
+ * @returns The rest, renumbered; `selected` itself when its first member is an access or
+ *   when the rest does not hold every other member of its sequences.
+ * @example
+ * // lda $02 (0 of 2), sta $d020 (1 of 2)  ->  sta $d020 (0 of 1)
+ * instructions.push(...withoutLeadingMember(selected));
+ */
+export function withoutLeadingMember(
+  selected: readonly MachineInstruction[],
+): readonly MachineInstruction[] {
+  const [first, ...rest] = selected;
+  if (first === undefined) return selected;
+  // Typed associations count effective bytes only, so setup never shifts them.
+  const numbered = (first.observerOrigins ?? []).filter(({ kind }) => kind !== "typed");
+  if (first.memory.some(({ volatile }) => volatile) || numbered.some(({ byte }) => byte !== null))
+    return selected;
+  // Renumbering is only exact when every other member of each sequence is in
+  // `rest`; a member emitted elsewhere would keep the old length.
+  const whole = (d: MachineObserverOrigin) => {
+    const held = rest
+      .flatMap(({ observerOrigins }) => observerOrigins ?? [])
+      .filter(({ kind, operation }) => kind === d.kind && operation === d.operation)
+      .map(({ position }) => position)
+      .sort((left, right) => left - right);
+    return (
+      held.every((position, index) => position === index + (index < d.position ? 0 : 1)) &&
+      held.length === d.length - 1
+    );
+  };
+  if (!numbered.every(whole)) return selected;
+  const shift = (origin: MachineObserverOrigin): MachineObserverOrigin => {
+    const dropped = numbered.find(
+      (d) => d.kind === origin.kind && d.operation === origin.operation,
+    );
+    if (dropped === undefined) return origin;
+    const position = origin.position - (origin.position > dropped.position ? 1 : 0);
+    return Object.freeze({ ...origin, position, length: origin.length - 1 });
+  };
+  return rest.map((instruction) =>
+    numbered.length === 0 || instruction.observerOrigins === undefined
+      ? instruction
+      : Object.freeze({ ...instruction, observerOrigins: instruction.observerOrigins.map(shift) }),
   );
 }
 

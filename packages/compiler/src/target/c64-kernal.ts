@@ -60,6 +60,8 @@ export interface C64MachineFacts {
   readonly backgroundColor: 0xd021;
   /** First sprite color register. */
   readonly spriteColorBase: 0xd027;
+  /** Base of the canonical SID register block, excluding its mirrors. */
+  readonly sidBase: 0xd400;
   /** CIA1 port B: joystick port 1 and shared keyboard lines, read as actual pin levels. */
   readonly joystick1: 0xdc01;
   /** Joystick port 2 sample register. */
@@ -141,6 +143,7 @@ const COMMON_MACHINE: Omit<
   borderColor: 0xd020,
   backgroundColor: 0xd021,
   spriteColorBase: 0xd027,
+  sidBase: 0xd400,
   joystick1: 0xdc01,
   joystick2: 0xdc00,
   cia1Base: 0xdc00,

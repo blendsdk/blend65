@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { effectFixture } from "../../test-support/size-observer-effects-fixture.js";
 import { validateSizeObservers } from "./size-observers.js";
 import { validateByteComplementObservers } from "./size-observer-byte-complements.js";
-import { validateResidualEffects } from "./size-observer-effects.js";
+import { validateResidualEffects } from "../../test-support/observer-fill-proofs.js";
 import { machineInstruction } from "../machine/lower-control.js";
 import type { MachineFunction } from "../machine/machine-types.js";
 import type { ByteComplementProof } from "../machine/byte-value-availability.js";

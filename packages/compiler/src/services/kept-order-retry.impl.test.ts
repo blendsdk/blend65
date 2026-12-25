@@ -4,10 +4,8 @@ import { analyzeProject } from "../frontend/service.js";
 import { projectDiagnostic } from "../project/diagnostics.js";
 import { deriveOptimizationFacts } from "../machine/optimization-facts.js";
 import { collectSourceLoopNesting } from "../semantic/fixed-loop-facts.js";
-import {
-  PROTECTED_ORDER_REFUSAL,
-  protectedWriteFailure,
-} from "./size-observer-protected-writes.js";
+import { PROTECTED_ORDER_REFUSAL } from "./size-observer-protected-writes.js";
+import { protectedWriteFailure } from "../../test-support/observer-fill-proofs.js";
 import * as layout from "../layout/c64-layout.js";
 import * as observers from "./size-observers.js";
 import { validateSizeObservers } from "./size-observers.js";

@@ -4,7 +4,7 @@ import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import { deriveFixedLoopFacts } from "../semantic/fixed-loop-facts.js";
 import { heldRawRows, orderedScreenFills, rawOrdinalRows } from "../semantic/ordered-raw-writes.js";
 import { deriveDebugRecords } from "./evidence-records.js";
-import { validateResidualEffects } from "./size-observer-effects.js";
+import { validateResidualEffects } from "../../test-support/observer-fill-proofs.js";
 import { validateHeldRawRows } from "./size-observer-screen-fill.js";
 import { closeSizeCandidate, sizeSelectionPlans } from "./size-selection.js";
 

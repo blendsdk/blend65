@@ -35,7 +35,9 @@ import type {
   CheckedSourceInput,
 } from "./size-selection.js";
 import type { SharedStorageResult } from "./shared-storage.js";
-import { protectedWriteFailure } from "./size-observer-protected-writes.js";
+import { finalPrivacy, protectedWriteFailure } from "./size-observer-protected-writes.js";
+import { provedFillRegions } from "./size-observer-fill-events.js";
+import type { ProvedFills } from "./size-observer-fill-events.js";
 import type { SemanticOperation } from "../semantic/operations.js";
 
 /** Existing successful shared closure, not a provisional placement. */
@@ -352,6 +354,7 @@ function cpuControlAdmitted(input: FinalObserverInput): boolean {
 function typedSourceFailure(
   input: FinalObserverInput,
   effects: Extract<ResidualEffectsResult, { readonly kind: "complete" }>,
+  fills: ProvedFills,
 ): ObserverFailure | null {
   const program = input.checked.program;
   const facts = input.candidate.lowered.program.storageSelection?.sourceFacts;
@@ -479,7 +482,7 @@ function typedSourceFailure(
     }
   }
   if (unproved.size > 0) {
-    const changed = protectedWriteFailure(input, unproved);
+    const changed = protectedWriteFailure(input, unproved, fills);
     if (changed !== null)
       return observerFailure(changed.kind, changed.reason, changed.source, changed.objectId);
   }
@@ -691,6 +694,10 @@ export function validateSizeObservers(input: FinalObserverInput): ObserverValida
     const reference = input.reference;
     const placed = placedSourceFailure(input.candidate.shared, input.checked);
     if (placed !== null) return placed;
+    // Every fill is proved from the candidate's placed code, whether or not
+    // a run-time-address read later compares it with the reference loop.
+    const filled = provedFillRegions(input, finalPrivacy(input, input.candidate.shared));
+    if ("kind" in filled) return observerFailure("rejected", filled.detail, filled.site);
     if (reference.kind === "feasible") {
       if (
         reference.checked.snapshot !== input.checked.snapshot ||
@@ -708,9 +715,9 @@ export function validateSizeObservers(input: FinalObserverInput): ObserverValida
         input.checked.program.semantic.functions
     )
       return observerFailure("error", "Rejected reference facts belong to a different source");
-    const effects = validateResidualEffects(input);
+    const effects = validateResidualEffects(input, filled);
     if (effects.kind !== "complete") return effects;
-    const source = typedSourceFailure(input, effects);
+    const source = typedSourceFailure(input, effects, filled);
     if (source !== null) return source;
     if (!retainedIndexLocalsAdmitted(input))
       return observerFailure(

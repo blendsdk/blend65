@@ -9,6 +9,7 @@ import {
   type LoweredValue,
 } from "./lower-control.js";
 import type { MachineInstruction } from "./machine-types.js";
+import { withoutLeadingMember } from "./lower-memory.js";
 import {
   loweringFailure,
   appendLoadA,
@@ -217,7 +218,7 @@ export function appendScalarPrefix(
     producer.defines.flags.includes("n") &&
     producer.defines.flags.includes("z");
   instructions.push(
-    ...(samePrivateByte || repeatedSourceLoadOmitted ? selected.slice(1) : selected),
+    ...(samePrivateByte || repeatedSourceLoadOmitted ? withoutLeadingMember(selected) : selected),
   );
 }
 

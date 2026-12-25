@@ -49,6 +49,12 @@ export interface RawSite {
   readonly placed?: string;
 }
 
+/**
+ * Pending SID discarded-read positions, keyed by their actual source block.
+ * Neither layout is admitted until its ordered trace equals the other layout's.
+ */
+export type SidDiscardedReads = Map<SemanticBlock, string[]>;
+
 /** Internal residual check, not an atomic whole-program acceptance decision. */
 export type ResidualEffectsResult =
   | {
@@ -388,6 +394,15 @@ function layoutLabels(
   return labels;
 }
 
+/** Return the list one emitted copy keeps under a key, creating both when absent. */
+function copyEntries<K, V>(table: Map<string, Map<K, V[]>>, copy: string, key: K): V[] {
+  const entries = table.get(copy) ?? new Map<K, V[]>();
+  table.set(copy, entries);
+  const list = entries.get(key) ?? [];
+  entries.set(key, list);
+  return list;
+}
+
 /**
  * Validate one actual final raw sequence, never treating memory annotations as a bus oracle.
  * Setup may touch certified program data only. Effective accesses must match the source byte,
@@ -400,6 +415,7 @@ function layoutLabels(
  * @param sites Source-associated raw operations with complete conditional address envelopes.
  * @param covered Receives only actual instruction identities whose complete footprints close.
  * @param ownedWord Exact two-byte BSS ownership already checked in both layouts for this operation.
+ * @param sidDiscardedReads Optional pending trace; its caller must compare both layouts before accepting.
  * @returns Unsupported or inconsistent evidence, or null when these raw obligations close.
  */
 export function checkLayout(
@@ -410,6 +426,7 @@ export function checkLayout(
   covered: Set<MachineInstruction>,
   ownedWord?: { readonly operation: RawOperation; readonly id: string },
   pagedWrites: ReadonlySet<RawOperation> = new Set(),
+  sidDiscardedReads?: SidDiscardedReads,
 ): ResidualFailure | null {
   const program = shared.layout.program;
   const labels = layoutLabels(program, shared.layout.intervals);
@@ -438,15 +455,19 @@ export function checkLayout(
     sites.push({ ...site, ranges: [{ start, end: start }] });
   }
   const owners = new Map(sites.map((site) => [site.operation, site]));
+  const ordinals = new Map(sites.map((site, index) => [site.operation, index]));
   const expected = new Map<
     SemanticBlock,
     { readonly operation: RawOperation; readonly byte: number }[]
   >();
+  // A body reached from the main program and from an interrupt is emitted once
+  // per execution domain. Each emitted copy must perform its raw sequences by
+  // itself, so both tables are kept per copy, keyed by machine function.
   const actual = new Map<
-    SemanticBlock,
-    { readonly operation: RawOperation; readonly byte: number }[]
+    string,
+    Map<SemanticBlock, { readonly operation: RawOperation; readonly byte: number }[]>
   >();
-  const positions = new Map<RawOperation, number[]>();
+  const positions = new Map<string, Map<RawOperation, number[]>>();
   const lengths = new Map<RawOperation, number>();
   const templates = new Map<SemanticOperation, MachineInstruction[]>();
   /**
@@ -591,10 +612,6 @@ export function checkLayout(
             );
           const sourceLabels = fn.observerBlocks?.find(([source]) => source === site.block)?.[1];
           if (sourceLabels === undefined || !sourceLabels.includes(block.label)) {
-            if (process.env.BLEND65_DEBUG_RAWASSOC === "1")
-              process.stderr.write(
-                `RAWASSOC site=${site.block.id} sameId=${fn.observerBlocks?.find(([source]) => source.id === site.block.id) !== undefined} sameObj=${fn.observerBlocks?.find(([source]) => source.id === site.block.id)?.[0] === site.block} labels=${JSON.stringify(fn.observerBlocks?.find(([source]) => source.id === site.block.id)?.[1])} block=${block.label}\n`,
-              );
             return failure(
               "rejected",
               "Raw byte lacks its actual source-block association",
@@ -697,9 +714,7 @@ export function checkLayout(
               site.operation.span,
             );
           lengths.set(site.operation, origin.length);
-          const sequence = positions.get(site.operation) ?? [];
-          sequence.push(origin.position);
-          positions.set(site.operation, sequence);
+          copyEntries(positions, fn.id, site.operation).push(origin.position);
           // A read with no proved address range is admitted only through the
           // pointer form, after the protected-memory comparison of both builds.
           const unbounded = site.ranges.length === 0;
@@ -738,6 +753,36 @@ export function checkLayout(
               "Raw sequence contains an unsupported CPU footprint",
               site.operation.span,
             );
+          /**
+           * A device-page discarded read is observable even at a write-only
+           * SID register. Record its exact source position and address set;
+           * matching only the effective store would silently lose that read.
+           */
+          const sidRead = (access: (typeof accesses)[number]) =>
+            sidDiscardedReads !== undefined &&
+            site.operation.kind === "memory-write" &&
+            instruction.opcode === "sta" &&
+            access.kind === "read" &&
+            access.role === "dummy" &&
+            access.ranges.length > 0 &&
+            access.ranges.every(
+              ({ start, end }) =>
+                start >= input.checked.profile.machine.sidBase &&
+                end <= input.checked.profile.machine.sidBase + 0x1c,
+            );
+          if (sidDiscardedReads !== undefined)
+            for (const access of accesses.filter(sidRead)) {
+              const trace = sidDiscardedReads.get(site.block) ?? [];
+              trace.push(
+                JSON.stringify([
+                  ordinals.get(site.operation),
+                  origin.position,
+                  origin.byte,
+                  access.ranges,
+                ]),
+              );
+              sidDiscardedReads.set(site.block, trace);
+            }
           if (
             !accesses
               .filter(({ role }) => role !== "data")
@@ -748,6 +793,7 @@ export function checkLayout(
                   // make a discarded read there. Its instruction form is pinned
                   // equal in both builds, so that read is the same in both.
                   (unbounded && access.kind === "read" && access.role === "dummy") ||
+                  sidRead(access) ||
                   // A canonical STA (zp),Y with a verified zero Y reads the
                   // same Color RAM nibble that it writes. Do not extend this
                   // exception to an indexed dummy read at another location.
@@ -812,10 +858,7 @@ export function checkLayout(
                 "Actual raw instruction does not perform its associated source byte",
                 site.operation.span,
               );
-            const key = site.block;
-            const order = actual.get(key) ?? [];
-            order.push({ operation: site.operation, byte });
-            actual.set(key, order);
+            copyEntries(actual, fn.id, site.block).push({ operation: site.operation, byte });
           }
           covered.add(instruction);
         }
@@ -824,33 +867,43 @@ export function checkLayout(
     }
   for (const site of sites) {
     if (pagedWrites.has(site.operation)) continue;
-    const sequence = positions.get(site.operation);
-    if (sequence === undefined)
+    // Every copy that emits the source block owes the whole sequence.
+    const sequences = program.functions
+      .filter(({ observerBlocks }) => observerBlocks?.some(([source]) => source === site.block))
+      .map(({ id }) => positions.get(id)?.get(site.operation));
+    const complete = sequences.filter((sequence) => sequence !== undefined);
+    if (complete.length === 0 || complete.length !== sequences.length)
       return failure(
         "rejected",
         "Raw source operation has no complete emitted association",
         site.operation.span,
       );
-    if (
-      sequence.length !== lengths.get(site.operation) ||
-      sequence.some((position, index) => position !== index)
-    )
-      return failure(
-        "error",
-        "Raw producer sequence is missing, duplicated or reordered",
-        site.operation.span,
-      );
+    for (const sequence of complete)
+      if (
+        sequence.length !== lengths.get(site.operation) ||
+        sequence.some((position, index) => position !== index)
+      )
+        return failure(
+          "error",
+          "Raw producer sequence is missing, duplicated or reordered",
+          site.operation.span,
+        );
   }
   for (const [key, order] of expected) {
-    const emitted = actual.get(key) ?? [];
-    if (
-      emitted.length !== order.length ||
-      order.some(
-        (entry, index) =>
-          emitted[index]?.operation !== entry.operation || emitted[index]?.byte !== entry.byte,
+    // Every copy that emits the source block owes all of its bytes, in order.
+    // A block no copy emits was already refused by the sequence check above.
+    const copies = program.functions
+      .filter(({ observerBlocks }) => observerBlocks?.some(([source]) => source === key))
+      .map(({ id }) => actual.get(id)?.get(key) ?? []);
+    for (const emitted of copies)
+      if (
+        emitted.length !== order.length ||
+        order.some(
+          (entry, index) =>
+            emitted[index]?.operation !== entry.operation || emitted[index]?.byte !== entry.byte,
+        )
       )
-    )
-      return failure("error", "Raw source byte count or order changed");
+        return failure("error", "Raw source byte count or order changed");
   }
   return null;
 }

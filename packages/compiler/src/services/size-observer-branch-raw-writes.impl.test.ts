@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { effectFixture } from "../../test-support/size-observer-effects-fixture.js";
+import {
+  RAW_CONTROL_REFUSAL,
+  RAW_PRODUCER_REFUSAL,
+} from "../../test-support/unchanged-raw-fixture.js";
 import type { MachineFunction } from "../machine/machine-types.js";
-import { validateResidualEffects } from "./size-observer-effects.js";
+import { validateResidualEffects } from "../../test-support/observer-fill-proofs.js";
 import type { FinalObserverInput } from "./size-observers.js";
 import { validateSizeObservers } from "./size-observers.js";
 
@@ -27,6 +31,10 @@ function verdict(result: { readonly kind: string; readonly reason?: string }): s
 
 const ARMS =
   "function report(flag: byte): void { poke($C200, flag); if (flag == 0) { poke($C201, 17); } else { poke($C202, 34); } }";
+
+/** A sampled condition gives this loop no fixed source trip count. */
+const UNBOUNDED_LOOP =
+  "function report(flag: byte): void { while (peek($C300) != flag) { poke($C201, 17); } }";
 
 type Block = MachineFunction["blocks"][number];
 
@@ -130,14 +138,62 @@ describe("raw writes under loop-free branches", () => {
     expect(verdict(validateResidualEffects(changeReport(input, change)))).not.toBe("complete");
   });
 
-  it("should keep refusing a raw write inside a loop that has no proved bound", () => {
-    const result = observe(
-      "function report(flag: byte): void { while (peek($C300) != flag) { poke($C201, 17); } }",
-    );
-    expect(verdict(result)).toBe(
-      "Raw indirect calls, control flow, platform or asynchronous observations remain unproved",
-    );
+  it("should accept a raw write in a loop without a proved bound, when the whole function is unchanged", () => {
+    expect(verdict(observe(UNBOUNDED_LOOP))).toBe("complete");
   });
+
+  it.each(["moves the write out of the loop", "writes twice per trip"] as const)(
+    "should refuse the same unbounded loop when its candidate %s",
+    (fault) => {
+      const input = fixture(UNBOUNDED_LOOP);
+      expect(verdict(validateSizeObservers(input))).toBe("complete");
+      let changed = false;
+      const candidate = changeReport(input, (blocks) => {
+        const loop = blocks.find((block) => block.instructions.some(isThenStore));
+        if (loop === undefined || loop === blocks[0])
+          throw new Error("Missing the separate loop write block");
+        const index = loop.instructions.findIndex(isThenStore);
+        const store = loop.instructions[index]!;
+        const value = loop.instructions[index - 1];
+        if (
+          value?.opcode !== "lda" ||
+          value.operand?.kind !== "immediate" ||
+          value.operand.value !== 17
+        )
+          throw new Error("Missing the write's actual constant producer");
+        changed = true;
+        return blocks.map((block, ordinal) => {
+          if (fault === "moves the write out of the loop") {
+            if (ordinal === 0)
+              return { ...block, instructions: [...block.instructions, value, store] };
+            if (block === loop)
+              return {
+                ...block,
+                instructions: block.instructions.filter((item) => item !== value && item !== store),
+              };
+          } else if (block === loop)
+            return {
+              ...block,
+              instructions: [
+                ...block.instructions.slice(0, index + 1),
+                store,
+                ...block.instructions.slice(index + 1),
+              ],
+            };
+          return block;
+        });
+      });
+      expect(changed, "The fault must change the actual report body").toBe(true);
+      expect(validateSizeObservers(candidate)).toMatchObject({
+        kind: "error",
+        reason: RAW_PRODUCER_REFUSAL,
+      });
+      expect(validateResidualEffects(candidate)).toMatchObject({
+        kind: "rejected",
+        reason: RAW_CONTROL_REFUSAL,
+      });
+    },
+  );
 
   it("should refuse a branch write whose address is only known at run time", () => {
     const result = observe(

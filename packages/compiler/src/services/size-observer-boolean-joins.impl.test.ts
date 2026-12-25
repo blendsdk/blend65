@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { effectFixture } from "../../test-support/size-observer-effects-fixture.js";
 import type { MachineFunction } from "../machine/machine-types.js";
 import { validateByteWindowObservers } from "./size-observer-byte-windows.js";
-import { validateResidualEffects } from "./size-observer-effects.js";
+import { validateResidualEffects } from "../../test-support/observer-fill-proofs.js";
 import { validateSizeObservers } from "./size-observers.js";
 import type { FinalObserverInput } from "./size-observers.js";
 

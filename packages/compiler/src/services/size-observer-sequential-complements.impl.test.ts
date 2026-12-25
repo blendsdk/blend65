@@ -3,7 +3,7 @@ import { effectFixture } from "../../test-support/size-observer-effects-fixture.
 import { machineInstruction } from "../machine/lower-control.js";
 import type { MachineFunction } from "../machine/machine-types.js";
 import { validateByteComplementObservers } from "./size-observer-byte-complements.js";
-import { validateResidualEffects } from "./size-observer-effects.js";
+import { validateResidualEffects } from "../../test-support/observer-fill-proofs.js";
 import { validateSizeObservers } from "./size-observers.js";
 
 const SOURCE = `module Game;let sample:byte=7;let answers:byte[8];

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { effectFixture } from "../../test-support/size-observer-effects-fixture.js";
 import { validateSizeObservers } from "./size-observers.js";
 import { validateFieldComplements } from "./size-observer-complement-fields.js";
-import { validateResidualEffects } from "./size-observer-effects.js";
+import { validateResidualEffects } from "../../test-support/observer-fill-proofs.js";
 import { machineInstruction } from "../machine/lower-control.js";
 import { findNamedObjectBacking } from "./size-observer-backing.js";
 import type { BindingId } from "../frontend/semantic-types.js";

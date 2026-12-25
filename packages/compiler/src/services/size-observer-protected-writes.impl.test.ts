@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { effectFixture } from "../../test-support/size-observer-effects-fixture.js";
 import type { MachineFunction, MachineProgram } from "../machine/machine-types.js";
 import type { SemanticOperation } from "../semantic/operations.js";
-import { protectedWriteFailure } from "./size-observer-protected-writes.js";
+import { protectedWriteFailure } from "../../test-support/observer-fill-proofs.js";
 import type { FinalObserverInput } from "./size-observers.js";
 import { validateSizeObservers } from "./size-observers.js";
 import { bindingIdentityKey } from "../frontend/semantic-types.js";

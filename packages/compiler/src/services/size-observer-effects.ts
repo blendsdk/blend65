@@ -47,6 +47,7 @@ import type {
   RawSite,
   ResidualEffectsResult,
   ResidualFailure,
+  SidDiscardedReads,
 } from "./size-observer-raw-layout.js";
 import type { FinalObserverInput } from "./size-observers.js";
 import { validateNamedBorrows } from "./size-observer-borrows.js";
@@ -71,7 +72,10 @@ import {
   validateRawReadCycleLayout,
 } from "./size-observer-raw-read-cycle.js";
 import { protectedWriteFailure } from "./size-observer-protected-writes.js";
+import type { ProvedFills } from "./size-observer-fill-events.js";
 import { semanticTypeSize } from "../frontend/semantic-type-relations.js";
+import { unchangedRawBody } from "./size-observer-unchanged-raw.js";
+import { countedRawBounds } from "./size-observer-counted-ranges.js";
 
 export type { ResidualEffectsResult } from "./size-observer-raw-layout.js";
 
@@ -314,6 +318,18 @@ function loopRepresentation(
   const mapping = new Map(sourceBlocks);
   const actual = new Map(fn.blocks.map((block) => [block.label, block]));
   const seen = new Set<string>();
+  // A fill emits no code for its loop's body and update, so this block-by-block
+  // check cannot follow the function. Refusing at the fill's store leaves out
+  // that fill alone, and the next attempt checks the loop without it.
+  const fill = fn.constantFills?.find(
+    ({ loop: inner }) => !mapping.has(inner.body) || !mapping.has(inner.update),
+  );
+  if (fill !== undefined)
+    return failure(
+      "rejected",
+      "A fill leaves source blocks without code that the original induction check follows",
+      fill.store.span,
+    );
   if (mapping.size !== sourceBlocks.length || mapping.size !== loop.function.blocks.length)
     return failure(
       "error",
@@ -1296,6 +1312,57 @@ function declaredObjectAddress(
   return { id: bindingLabel("global", address.place.root), offset };
 }
 
+/** Conditional source ranges retain their exact semantic owner. */
+type RawBoundsByBody = ReadonlyMap<
+  SemanticFunction | SemanticGlobal,
+  ReturnType<typeof countedRawBounds>
+>;
+
+/** Weak program keys retain source hypotheses, never a candidate's final validity. */
+const countedPrograms = new WeakMap<
+  FinalObserverInput["checked"]["profile"],
+  WeakMap<FinalObserverInput["checked"]["program"], RawBoundsByBody>
+>();
+
+/**
+ * Reuse immutable source/profile queries across candidates of the same program.
+ * The caller has already checked reference availability and independent control.
+ * Every candidate still checks raw overlap, visibility and access order in both
+ * actual layouts; cached ranges do not discharge any of those obligations.
+ */
+function sourceCountedBounds(
+  checked: FinalObserverInput["checked"],
+  bodies: readonly (SemanticFunction | SemanticGlobal)[],
+): RawBoundsByBody {
+  const { program, profile } = checked;
+  const programs =
+    countedPrograms.get(profile) ??
+    new WeakMap<FinalObserverInput["checked"]["program"], RawBoundsByBody>();
+  const cached = programs.get(program);
+  if (cached !== undefined) return cached;
+  const loops = [
+    ...deriveFixedLoopFacts(program, undefined, true),
+    ...deriveFixedLoopFacts(program, undefined, "cycle-accounting"),
+  ].filter(
+    (loop) => loop.initial.kind === "constant" && initialized(loop, new Set<FixedLoopFacts>()),
+  );
+  const result = new Map(
+    bodies.map(
+      (body) =>
+        [
+          body,
+          countedRawBounds(
+            checked,
+            loops.filter((loop) => loop.function === body),
+          ),
+        ] as const,
+    ),
+  );
+  programs.set(program, result);
+  countedPrograms.set(profile, programs);
+  return result;
+}
+
 /**
  * Discharge fixed or source-bounded, template-checked ordinary-RAM accesses in both layouts.
  * A successful result covers these raw members and the specifically discharged Original
@@ -1303,10 +1370,14 @@ function declaredObjectAddress(
  * obligations. Conditional bounds never escape before both actual layouts pass the raw checks.
  * Other raw/platform classes remain whole-tuple rejections until their stronger proof closes.
  * @param input Authenticated original source and actual reference/candidate closure.
+ * @param provedFills The candidate's proved fills, passed on to the protected-write comparison.
  * @returns Tuple-scoped checked raw members, unsupported evidence, or an internal inconsistency.
- * @example const effects = validateResidualEffects(input);
+ * @example const effects = validateResidualEffects(input, fills);
  */
-export function validateResidualEffects(input: FinalObserverInput): ResidualEffectsResult {
+export function validateResidualEffects(
+  input: FinalObserverInput,
+  provedFills: ProvedFills,
+): ResidualEffectsResult {
   const program = input.checked.program;
   const reached = new Set(program.reachableFunctions.map(bindingIdentityKey));
   const bodies = [
@@ -1499,10 +1570,10 @@ export function validateResidualEffects(input: FinalObserverInput): ResidualEffe
       ] as const;
     }),
   );
-  // A body whose raw accesses are all reads with no proved range keeps its
-  // control flow: each such read must pass the protected-memory comparison of
-  // both builds, which is made block by block. Fixed-address reads and raw
-  // writes in such a body keep the narrower proofs below.
+  // A read-only body keeps the control admission it had before counted envelopes.
+  // Learning an address range cannot revoke it. Every access still passes its
+  // applicable physical or protected-memory comparison in both builds below.
+  // Fixed-address reads and raw writes retain their existing narrower proofs.
   const unboundedReadOwners = new Set(
     bodies
       .filter((body) => {
@@ -1533,14 +1604,18 @@ export function validateResidualEffects(input: FinalObserverInput): ResidualEffe
    * Vector-only platform controls change the CPU's interrupt entry, not data
    * visibility. Interrupt handlers are already covered by the asynchronous
    * borrow proof above, and their own raw operations join `sites` below. Other
-   * platform capabilities, indirect calls and unbounded raw control flow stay
-   * rejected.
+   * platform capabilities and indirect calls stay rejected. A cyclic raw
+   * body still needs the control premise below.
    *
    * A raw-owning body without a control-flow cycle, such as an `if`/`else`
    * that pokes different registers in each arm, needs no loop proof: each of
    * its blocks runs at most once per call, and every raw access still passes
    * the address, overlap and block-by-block order proofs below in both builds.
-   * Only a body that can repeat a block needs one of the loop proofs above.
+   * A repeated block needs one of the loop proofs above, or the complete
+   * raw-owning body must be unchanged. That preserves accesses and their order
+   * on an executed path, not sampling times or the resulting trip count.
+   * Address visibility, publication, byte/bus effects, overlap and the remaining
+   * whole-candidate checks still apply.
    */
   const vectorCapabilities = new Set([
     "c64.system.restoreIRQ",
@@ -1576,7 +1651,8 @@ export function validateResidualEffects(input: FinalObserverInput): ResidualEffe
               (operation) => operation.kind === "memory-read" || operation.kind === "memory-write",
             ),
           ) &&
-          (body.entry === null || hasReachableCycle(body.entry, body.blocks))) ||
+          (body.entry === null || hasReachableCycle(body.entry, body.blocks)) &&
+          !unchangedRawBody(input, body.id)) ||
         body.blocks.some((block) =>
           block.operations.some(
             (operation) =>
@@ -1594,6 +1670,7 @@ export function validateResidualEffects(input: FinalObserverInput): ResidualEffe
       "rejected",
       "Raw indirect calls, control flow, platform or asynchronous observations remain unproved",
     );
+  const counted = sourceCountedBounds(input.checked, bodies);
   const sites: RawSite[] = [];
   const ordinalRows = new Map(
     (facts?.rawOrdinalRows ?? []).flatMap((loop) =>
@@ -1680,8 +1757,13 @@ export function validateResidualEffects(input: FinalObserverInput): ResidualEffe
         range.end === range.start &&
         value === 0x14n
       );
+    // The canonical SID has 25 writable registers followed by four readable registers.
     if (!originalSpriteEffects)
-      return deviceWindows.some((window) => range.start >= window.start && range.end <= window.end);
+      return (
+        deviceWindows.some((window) => range.start >= window.start && range.end <= window.end) ||
+        (range.start >= machine.sidBase + (operation.kind === "memory-write" ? 0 : 0x19) &&
+          range.end <= machine.sidBase + (operation.kind === "memory-write" ? 0x18 : 0x1c))
+      );
     if (operation.kind !== "memory-write") return false;
     const address = range.start;
     // Keep the stock text screen and bank relation used by the selector proof.
@@ -1715,7 +1797,7 @@ export function validateResidualEffects(input: FinalObserverInput): ResidualEffe
       { ...operation, width: 1 },
       query.definitions,
       query.literal,
-      query.bound,
+      (value) => counted.get(body)?.get(operation)?.get(value) ?? query.bound(value),
     );
     // Compiler-private homes, generated code, the stack and unplaced data
     // addresses carry no guarantee towards a read whose address is known only
@@ -1842,6 +1924,10 @@ export function validateResidualEffects(input: FinalObserverInput): ResidualEffe
     cycle && candidateWord && candidateWord === originalWord
       ? { operation: cycle.operation, id: candidateWord }
       : undefined;
+  // The sprite-art routes retain their narrower, independently owned device rules.
+  const sidAfter: SidDiscardedReads | undefined =
+    originalSpriteEffects || fixedSpriteEffects ? undefined : new Map();
+  const sidBefore: SidDiscardedReads | undefined = sidAfter === undefined ? undefined : new Map();
   const after = checkLayout(
     input,
     input.candidate.shared,
@@ -1850,6 +1936,7 @@ export function validateResidualEffects(input: FinalObserverInput): ResidualEffe
     covered,
     ownedWord,
     replacedWrites,
+    sidAfter,
   );
   if (after !== null) return after;
   const before = checkLayout(
@@ -1859,10 +1946,18 @@ export function validateResidualEffects(input: FinalObserverInput): ResidualEffe
     sites,
     covered,
     ownedWord,
+    undefined,
+    sidBefore,
   );
   if (before !== null) return before;
+  for (const block of new Set([...(sidAfter?.keys() ?? []), ...(sidBefore?.keys() ?? [])]))
+    if (JSON.stringify(sidAfter?.get(block) ?? []) !== JSON.stringify(sidBefore?.get(block) ?? []))
+      return failure(
+        "rejected",
+        "SID discarded-read address, position or count differs between actual layouts",
+      );
   if (comparedReads.size > 0) {
-    const changed = protectedWriteFailure(input, comparedReads);
+    const changed = protectedWriteFailure(input, comparedReads, provedFills);
     if (changed !== null) return changed;
   }
   if (originalSpriteEffects || fixedSpriteEffects) {

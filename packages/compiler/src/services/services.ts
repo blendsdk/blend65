@@ -24,6 +24,8 @@ import { buildSemanticProgram } from "../semantic/lower.js";
 import { closeWholeProgram } from "../semantic/whole-program.js";
 import { collectSourceLoopNesting, deriveFixedLoopFacts } from "../semantic/fixed-loop-facts.js";
 import { heldRawRows, orderedScreenFills, rawOrdinalRows } from "../semantic/ordered-raw-writes.js";
+import { constantFillLoops } from "../semantic/constant-fill-loops.js";
+import { closeFillCandidate, gateFillCandidate } from "./size-fill-candidate.js";
 import { selectTargetProfile } from "../target/profile.js";
 import { runAcme } from "../tools/acme.js";
 import { discoverAcme } from "../tools/discovery.js";
@@ -806,6 +808,7 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
           plan.sourceFacts.actorPublication === undefined &&
           plan.sourceFacts.byteUnitUpdates === undefined &&
           plan.sourceFacts.orderedScreenFills === undefined &&
+          plan.sourceFacts.constantFills === undefined &&
           plan.sourceFacts.comparisonTailReturns === undefined
         )
           baselineRecipe = plan.id;
@@ -1022,6 +1025,34 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
             recordCandidate(packedPointers);
           }
         }
+      }
+    }
+    // Offer the fills of fixed arrays on top of the smallest candidate that can
+    // be rebuilt, so later steps such as known-Y reuse still apply to it. The
+    // reference keeps every loop, so a refused fill costs only this candidate.
+    const objects = [...sizeFacts.functions.values()][0]?.objects;
+    const constantFills =
+      reference.kind === "feasible" && objects !== undefined
+        ? constantFillLoops(source.value.program, objects)
+        : [];
+    if (constantFills.length > 0 && reference.kind === "feasible") {
+      const base = [...feasible.values()]
+        .flatMap(({ candidate }) =>
+          candidate === undefined || !closedInputs.has(candidate) ? [] : [candidate],
+        )
+        .sort(
+          (left, right) =>
+            left.cost.programBytes - right.cost.programBytes ||
+            Buffer.compare(Buffer.from(left.plan.id), Buffer.from(right.plan.id)),
+        )[0];
+      const baseInput = base === undefined ? undefined : closedInputs.get(base);
+      if (base !== undefined && baseInput !== undefined) {
+        const filled = closeFillCandidate(baseInput, constantFills, closeRebuildable, () =>
+          isCancelled(options.signal),
+        );
+        if (filled === "cancelled") return { kind: "failure", failure: cancelled() };
+        if (filled.kind === "failure") return { kind: "failure", failure: filled.failure };
+        recordCandidate(gateFillCandidate(mode, base.cost, filled));
       }
     }
     // An unsupported transformation must not reject otherwise legal source.

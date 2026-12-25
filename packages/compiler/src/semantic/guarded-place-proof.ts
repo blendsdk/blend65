@@ -296,7 +296,6 @@ export function guardedOrdinalBounds(
         // Ordinary instruction selection keeps its previous query. The eventual
         // writer still needs its authenticated complete emitted region.
         if (
-          recurrences !== undefined &&
           permittedGuards !== undefined &&
           (operation.kind === "memory-read" || operation.kind === "memory-write")
         ) {

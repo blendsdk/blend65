@@ -3,7 +3,7 @@ import { effectFixture } from "../../test-support/size-observer-effects-fixture.
 import { validateSizeObservers } from "./size-observers.js";
 import { ordinalBoundsForFunction } from "../machine/lower-bounds.js";
 import { placeUses } from "../semantic/aggregate-place-proof.js";
-import { validateResidualEffects } from "./size-observer-effects.js";
+import { validateResidualEffects } from "../../test-support/observer-fill-proofs.js";
 import type { FinalObserverInput } from "./size-observers.js";
 
 /** Maxima the accumulator proof publishes for every `answers[...]` index in `main`. */

@@ -17,6 +17,7 @@ import { storedValueWriteRanges } from "./entry-stored-write-ranges.js";
 import { bodyStorageRequest } from "./entry-storage-requests.js";
 import { storedCounterMinimum } from "../machine/typed-store-range.js";
 import { startupLoopRanges } from "../machine/startup-loop-ranges.js";
+import { fillWriteRanges } from "./fill-replay.js";
 
 /**
  * Tightened stride maxima and positive counter floors need the actual initializer
@@ -248,6 +249,11 @@ export function guardedLoopWrites(
     }
   for (const [writer, range] of startupLoopRanges(program, charge))
     if (occurrences.get(writer) === 1) writes.set(writer, range);
+  // A fill's stores are bounded by replaying the fill's own code.
+  const fills = fillWriteRanges(program, charge);
+  if (fills === null) return null;
+  for (const [writer, range] of fills)
+    if (occurrences.get(writer) === 1 && !writes.has(writer)) writes.set(writer, range);
   for (const fn of program.functions) {
     const borrowed = new Map(borrows.get(fn.id));
     const incomingResult = results.bodies.get(fn.id);

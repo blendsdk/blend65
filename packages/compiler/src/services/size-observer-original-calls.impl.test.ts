@@ -6,7 +6,7 @@ import type {
   MachineFunction,
   MachineInstruction,
 } from "../machine/machine-types.js";
-import { validateResidualEffects } from "./size-observer-effects.js";
+import { validateResidualEffects } from "../../test-support/observer-fill-proofs.js";
 import { validateOriginalCallSites } from "./size-observer-original-call-sites.js";
 import { validateSizeObservers } from "./size-observers.js";
 

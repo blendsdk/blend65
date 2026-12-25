@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { effectFixture } from "../../test-support/size-observer-effects-fixture.js";
 import type { MachineBlock, MachineFunction } from "../machine/machine-types.js";
-import { validateResidualEffects } from "./size-observer-effects.js";
+import { validateResidualEffects } from "../../test-support/observer-fill-proofs.js";
 import { validateSizeObservers } from "./size-observers.js";
 
 /** A literal left operand keeps the explicit count-zero comparison. */

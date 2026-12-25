@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { effectFixture } from "../../test-support/size-observer-effects-fixture.js";
 import type { MachineFunction } from "../machine/machine-types.js";
 import { sameSpan } from "./debug-machine-ranges.js";
-import { validateResidualEffects } from "./size-observer-effects.js";
+import { validateResidualEffects } from "../../test-support/observer-fill-proofs.js";
 
 const SOURCE = `module Game;let data:byte[8];function main():void{
 for(let i:word=0;i<8;i+=1){data[i]=byte(i);}}`;

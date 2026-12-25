@@ -23,6 +23,7 @@ import type {
   MachineFunctionSourceFacts,
   MachineLoweringInput,
 } from "../src/machine/machine-types.js";
+import { constantFillLoops } from "../src/semantic/constant-fill-loops.js";
 import { selectTargetProfile } from "../src/target/profile.js";
 import { resourceSourceSpans } from "../src/services/resource-diagnostics.js";
 import { closeCanonicalReference, closeCanonicalStorage } from "../src/services/size-selection.js";
@@ -36,6 +37,7 @@ import type { CheckedSourceInput } from "../src/services/size-selection.js";
  * @param loopPolicy Optional independently lowered Closed candidate, not reference reuse.
  * @param target Exact selected profile; omitted callers retain the cooperative C64 fixture.
  * @param optimize Also run the size optimizer's machine rules and cleanup on the Closed candidate.
+ * @param options Offer the recognized fills to the Closed candidate.
  * @returns Checked source, real feasible reference and the independently closed candidate.
  * @throws {Error} If any actual source, lowering, storage or layout stage fails.
  * @example const input = effectFixture(source, "size", true, "original");
@@ -47,6 +49,9 @@ export function effectFixture(
   loopPolicy?: FixedLoopPolicy,
   target = "c64-pal-prg-kernal-6581",
   optimize = false,
+  options: {
+    readonly constantFills?: boolean;
+  } = {},
 ) {
   const sha256 = createHash("sha256").update(text).digest("hex");
   const snapshot: ProjectSnapshot = {
@@ -166,7 +171,15 @@ export function effectFixture(
       profile,
       logicalStorage: inventoryStorage(storage.value.program),
       observerEvidence: true,
-      sourceFacts: { program, functions, nonLoopBundle: "closed", loopPolicy },
+      sourceFacts: {
+        program,
+        functions,
+        nonLoopBundle: "closed",
+        loopPolicy,
+        ...(options.constantFills === true
+          ? { constantFills: constantFillLoops(program, objects) }
+          : {}),
+      },
       ...(optimize
         ? {
             optimizationFacts: deriveOptimizationFacts({

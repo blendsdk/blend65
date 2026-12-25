@@ -22,6 +22,7 @@ import type {
   SemanticPlace,
   SemanticTerminator,
 } from "../semantic/operations.js";
+import { declaredStorage } from "../storage/selection.js";
 import type { StorageRequest } from "../storage/storage-types.js";
 import {
   bindingLabel,
@@ -79,6 +80,14 @@ import { labelRawStoreRange } from "./typed-store-range.js";
 import { boundsStopLabels, lowerSafetyStop } from "./safety-stop.js";
 import { lowerHeldRawRowBlock, lowerOrderedScreenFillBlock } from "./lower-ordered-screen-fill.js";
 import { lowerPointerScreenFillBlock } from "./lower-pointer-screen-fill.js";
+import {
+  fillExit,
+  followsDirectly,
+  lowerConstantFill,
+  selectConstantFills,
+  UNKNOWN_FILL_STATE,
+} from "./lower-constant-fill.js";
+import type { EmittedFill } from "./lower-constant-fill.js";
 import { lowerAggregateReturn, lowerAggregateReturnLoop } from "./lower-aggregate-return.js";
 import {
   hasLargeAggregateMember,
@@ -663,7 +672,25 @@ export function lowerFunction(
     aggregateInduction: null,
   };
   const sourceResult = sourceFunction?.result;
-  state.aggregateInduction = prepareAggregateInduction(blocks, state);
+  const constantFills =
+    interruptDepth.domain === "main"
+      ? selectConstantFills(
+          input.sourceFacts?.constantFills ?? [],
+          sourceFunction,
+          blocks,
+          state,
+          fixedLoops,
+          (input.sourceFacts?.heldRawRows ?? []).some((row) => row.function === sourceFunction) ||
+            input.sourceFacts?.frameDelivery === "register-state",
+        )
+      : [];
+  const skippedInitializations = new Set<SemanticOperation>(
+    constantFills.map(({ fill }) => fill.loop.initialization),
+  );
+  // Pointer induction only plans a function with a single back edge, which a
+  // selected fill already owns; the fill replaces that loop entirely.
+  state.aggregateInduction =
+    constantFills.length > 0 ? null : prepareAggregateInduction(blocks, state);
   prepareFixedCounterStorage(state, ordinalBounds);
   if (complements !== undefined && complementFree !== undefined)
     state.byteComplements = prepareByteComplements(complements, state, blocks, complementFree);
@@ -678,6 +705,10 @@ export function lowerFunction(
   // a constant may be produced in a different block from the arithmetic that consumes it.
   const unitStepDefinitions = valueDefinitions(blocks);
   const semanticExitLabels = new Map<string, string>();
+  // The last fill emitted, so a fill right after it can reuse its A and Y.
+  let previousFill: EmittedFill | undefined;
+  // Homes of counters an emitted fill replaced; the fill never writes them.
+  const fillCounterHomes: string[] = [];
   const aggregateAddressCacheAtExit = new Map<string, AggregateAddressCache | null>();
   const boundsStop = boundsStopLabels(blocks[0]?.id ?? id);
   let boundsStopSource: SourceSpan | null = null;
@@ -724,6 +755,50 @@ export function lowerFunction(
       state.aggregateAddressCache = state.aggregateInduction.cache;
     }
     let currentLabel = block.id;
+    // A fill replaces its loop's header; the body and update emit nothing.
+    const filled = constantFills.find(
+      ({ fill: { loop } }) =>
+        loop.header.id === block.id || loop.body.id === block.id || loop.update.id === block.id,
+    );
+    if (filled !== undefined) {
+      if (filled.fill.loop.header.id === block.id) {
+        const entry =
+          previousFill !== undefined &&
+          followsDirectly(previousFill, filled.fill, predecessors, loweredBlocks)
+            ? previousFill.exit
+            : UNKNOWN_FILL_STATE;
+        loweredBlocks.push(
+          ...lowerConstantFill(
+            filled.fill,
+            filled.form,
+            filled.target,
+            filled.pointer,
+            block.id,
+            filled.fill.loop.exit.id,
+            input.profile.cpu,
+            entry,
+          ),
+        );
+        previousFill = {
+          fill: filled.fill,
+          end: loweredBlocks.length,
+          exit: fillExit(filled.form, filled.fill.value),
+        };
+        semanticExitLabels.set(block.id, loweredBlocks.at(-1)!.label);
+        instructionSites?.add(filled.fill.store);
+        // The counter's start value and updates are gone, so debug records must
+        // not call its home available. Recognition already proved that nothing
+        // outside the loop touches the counter.
+        const counter = bindingIdentityKey(filled.fill.loop.counter);
+        const home = declaredStorage(input, (id) => id.endsWith(`:local:${counter}`));
+        if (home !== undefined) fillCounterHomes.push(home.id);
+        // The removed body and update own no machine block, so only the
+        // header is mapped to the blocks that replace the loop.
+        finishFixedLoopBlock(loweredBlocks, occurrenceStart, state);
+      }
+      aggregateAddressCacheAtExit.set(block.id, null);
+      continue;
+    }
     const row = heldRows.find(
       ({ preheader, header, body }) => preheader === block || header === block || body === block,
     );
@@ -780,6 +855,8 @@ export function lowerFunction(
     };
     for (let operationIndex = 0; operationIndex < block.operations.length; operationIndex += 1) {
       const operation = block.operations[operationIndex]!;
+      // A fill never reads its counter, so the counter's start value is dropped.
+      if (skippedInitializations.has(operation)) continue;
       const currentBounds = ordinalBounds.get(operation);
       if (currentBounds === undefined) delete state.ordinalBounds;
       else state.ordinalBounds = currentBounds;
@@ -1522,6 +1599,12 @@ export function lowerFunction(
           sourceFunction,
         ),
         ...(retainedCapture === null ? {} : { retainedByteCapture: retainedCapture.capture }),
+        ...(constantFills.length === 0
+          ? {}
+          : { constantFills: Object.freeze(constantFills.map(({ fill }) => fill)) }),
+        ...(fillCounterHomes.length === 0
+          ? {}
+          : { unmaterializedHomes: Object.freeze(fillCounterHomes) }),
         ...(sourceName === undefined ? {} : { sourceName }),
         ...(stackPlan !== null
           ? { stackBytes: stackPlan.total }

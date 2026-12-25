@@ -20,6 +20,8 @@ import type { StorageRange } from "../storage/storage-types.js";
 import { failure } from "./size-observer-raw-layout.js";
 import type { ResidualFailure } from "./size-observer-raw-layout.js";
 import type { FinalObserverInput } from "./size-observers.js";
+import { replaceFillEvents } from "./size-observer-fill-events.js";
+import type { ProvedFills } from "./size-observer-fill-events.js";
 
 /** One final layout as the observers see it. */
 type FinalShared = FinalObserverInput["candidate"]["shared"];
@@ -242,13 +244,15 @@ function finalLabels(shared: FinalShared): ReadonlyMap<string, number> {
  * fixed address outside every object (a hardware register) is identified by
  * that address. CPU-state changes and calls are kept as they occur. A store
  * that may reach protected memory and cannot be identified makes the
- * comparison impossible.
+ * comparison impossible. Blocks keyed in `skip` belong to a separately proved
+ * fill and are left out.
  */
 function blockEvents(
   input: FinalObserverInput,
   shared: FinalShared,
   formed: ReadonlySet<string>,
   observed: ReadonlySet<SemanticOperation>,
+  skip: ReadonlySet<string> = new Set(),
 ): BlockEvents | null {
   const program: MachineProgram = shared.layout.program;
   const labels = finalLabels(shared);
@@ -273,6 +277,7 @@ function blockEvents(
   for (const fn of [program.startup, ...program.functions])
     for (const block of fn.blocks) {
       if (block.origin === undefined) return null;
+      if (skip.has(`${fn.id}\0${block.label}`)) continue;
       // Generated startup code saves and restores the firmware state the
       // program borrows; the startup equivalence proof covers it. Its source
       // initializer accesses are still compared.
@@ -434,12 +439,14 @@ function dataWrites(
  * @param input Checked source with its feasible reference and final candidate.
  * @param unknownReads Raw reads with no proved address range, and typed loads or stores whose
  * index is not proved inside its object.
+ * @param fills The candidate's proved fills; their blocks are compared as fills.
  * @returns A rejection naming the first differing statement, or null when the proof closes.
- * @example const refused = protectedWriteFailure(input, new Set([read]));
+ * @example const refused = protectedWriteFailure(input, new Set([read]), fills);
  */
 export function protectedWriteFailure(
   input: FinalObserverInput,
   unknownReads: ReadonlySet<SemanticOperation>,
+  fills: ProvedFills,
 ): ResidualFailure | null {
   const [read] = unknownReads;
   const site = read?.span ?? null;
@@ -447,14 +454,21 @@ export function protectedWriteFailure(
     return failure("rejected", "A run-time-address read needs both actual layouts", site);
   const formed = addressFormedBindings(input.checked.program.semantic);
   const reference = blockEvents(input, input.reference.shared, formed, unknownReads);
-  const candidate = blockEvents(input, input.candidate.shared, formed, unknownReads);
+  const candidate = blockEvents(input, input.candidate.shared, formed, unknownReads, fills.claimed);
   if (reference === null || candidate === null)
     return failure("error", "Final block origin is missing for a run-time-address read", site);
   for (const listed of [reference, candidate])
     if (listed.kind === "unidentified") return failure("rejected", listed.detail, listed.site);
   if (reference.kind !== "events" || candidate.kind !== "events") return null;
-  const before = reference.events;
-  const after = candidate.events;
+  const replaced = replaceFillEvents(
+    input,
+    fills,
+    reference.events,
+    candidate.events,
+    unknownReads,
+  );
+  if ("kind" in replaced) return failure("rejected", replaced.detail, replaced.site);
+  const { before, after } = replaced;
   for (const key of new Set([...before.keys(), ...after.keys()])) {
     const expected = before.get(key) ?? [];
     const actual = after.get(key) ?? [];
@@ -487,4 +501,32 @@ export function protectedWriteFailure(
     }
   }
   return null;
+}
+
+/**
+ * Final origins of the candidate's code and data, and which of its ranges are
+ * compiler-private: what a fill proof needs to place and judge its writes.
+ * @param input Checked source with its reference and candidate.
+ * @param shared One final layout of that candidate or reference.
+ * @returns Final label origins and the private-range test of that layout.
+ * @example const privacy = finalPrivacy(input, input.candidate.shared);
+ */
+export function finalPrivacy(
+  input: FinalObserverInput,
+  shared: FinalShared,
+): {
+  readonly labels: ReadonlyMap<string, number>;
+  readonly isPrivate: (range: StorageRange) => boolean;
+} {
+  const declared = new Set(
+    input.checked.program.semantic.globals.map(({ id }) => bindingLabel("global", id)),
+  );
+  return {
+    labels: finalLabels(shared),
+    isPrivate: protectedLayout(
+      shared,
+      addressFormedBindings(input.checked.program.semantic),
+      declared,
+    ).isPrivate,
+  };
 }

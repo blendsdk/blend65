@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { effectFixture } from "../../test-support/size-observer-effects-fixture.js";
-import { validateResidualEffects } from "./size-observer-effects.js";
+import { validateResidualEffects } from "../../test-support/observer-fill-proofs.js";
 import { validateSizeObservers } from "./size-observers.js";
 import { serializeAcme } from "../artifacts/acme-serializer.js";
 import type { MachineFunction } from "../machine/machine-types.js";

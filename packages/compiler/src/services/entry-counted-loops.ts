@@ -175,7 +175,14 @@ export function sourceLoop(
   const exit = proof === undefined ? endpoint(rawExit) : rawExit;
   const body = proof === undefined ? endpoint(labels(fact.body.id)[0]) : labels(fact.body.id)[0];
   const update = new Set(labels(fact.update.id));
-  const members = new Set([...fact.members].flatMap(labels));
+  // A fill lowered inside this loop emits no code for its own body and update;
+  // the fill's blocks, mapped to its header, stand in for that inner loop.
+  const removed = new Set(
+    (fn.constantFills ?? []).flatMap(({ loop: inner }) => [inner.body.id, inner.update.id]),
+  );
+  const members = new Set(
+    [...fact.members].filter((id) => !removed.has(id) || mapped.has(id)).flatMap(labels),
+  );
   const bottom = proof?.firstTestElided === true;
   const initial = fact.initial.domain;
   // An abrupt path can lower tripDomain.minimum to zero even when a normal

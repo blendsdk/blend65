@@ -7,7 +7,7 @@ import { NMOS_6510 } from "../target/nmos6510.js";
 import { effectFixture } from "../../test-support/size-observer-effects-fixture.js";
 import { deriveFixedLoopFacts } from "../semantic/fixed-loop-facts.js";
 import { orderedScreenFills } from "../semantic/ordered-raw-writes.js";
-import { validateResidualEffects } from "./size-observer-effects.js";
+import { validateResidualEffects } from "../../test-support/observer-fill-proofs.js";
 import { counterHomeRequests, unmaterializedFillResets } from "./size-observer-screen-fill.js";
 import { closeSizeCandidate, sizeSelectionPlans } from "./size-selection.js";
 
@@ -16,8 +16,16 @@ const owner = { sourceId: "src/game.blend", span: span(10) };
 const counter = { sourceId: "src/game.blend", span: span(40) };
 const body = { id: "fill.body" };
 const reset = { id: "cell = 0" };
+/** Typed so a variant whose counter escapes can list the reset as an outside access. */
+const noOutsideAccesses: readonly (typeof reset)[] = [];
 const fill = {
-  loop: { counter, function: { id: owner }, body, outsideAccesses: [], initialization: reset },
+  loop: {
+    counter,
+    function: { id: owner },
+    body,
+    outsideAccesses: noOutsideAccesses,
+    initialization: reset,
+  },
 };
 
 const request: StorageRequest = {
@@ -30,6 +38,7 @@ const request: StorageRequest = {
   bytes: 2,
   alignment: 1,
   region: "ram",
+  reason: "Loop counter",
   lifetime: {
     function: owner,
     value: "cell",

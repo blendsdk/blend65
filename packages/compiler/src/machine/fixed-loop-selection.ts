@@ -890,13 +890,6 @@ export function finishFixedLoops(
     const roles = [loop.preheader.id, loop.header.id, loop.body.id, loop.update.id, loop.exit.id];
     const at = selected.blocks.findIndex((block) => block.label === roles[0]);
     if (at < 0 || !roles.every((id, index) => selected.blocks[at + index]?.label === id)) {
-      if (process.env.BLEND65_DEBUG_INNER2 === "1" && loop.comparison.span.start === 6929)
-        console.error(
-          "INNER-CONTIG",
-          at,
-          JSON.stringify(roles.map((id) => id.split(":").slice(-1)[0])),
-          JSON.stringify(selected.blocks.map((b) => b.label.split(":").slice(-1)[0])),
-        );
       continue;
     }
     const [preheader, header, body, update, exit] = roles.map((id) => byLabel.get(id)!);
@@ -928,16 +921,6 @@ export function finishFixedLoops(
       header.instructions.length > 2 ||
       header.instructions.slice(1).some((instruction) => instruction.opcode !== "clv")
     ) {
-      if (process.env.BLEND65_DEBUG_INNER2 === "1" && loop.comparison.span.start === 6929)
-        console.error(
-          "INNER-EDGE",
-          JSON.stringify({
-            pre: preheader.terminator,
-            up: update.terminator,
-            head: header.terminator,
-            n: header.instructions.length,
-          }),
-        );
       continue;
     }
     bottomTested.add(preheader.label);

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { effectFixture } from "../../test-support/size-observer-effects-fixture.js";
 import { serializeAcme } from "../artifacts/acme-serializer.js";
-import { validateResidualEffects } from "./size-observer-effects.js";
+import { validateResidualEffects } from "../../test-support/observer-fill-proofs.js";
 import { validateSizeObservers } from "./size-observers.js";
 import { validateFieldComplements } from "./size-observer-complement-fields.js";
 import type { MachineFunction, MachineInstruction } from "../machine/machine-types.js";

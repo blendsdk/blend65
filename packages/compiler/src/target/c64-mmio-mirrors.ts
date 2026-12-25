@@ -1,4 +1,11 @@
 /**
+ * The stock C64 I/O pages: VIC, SID, Color RAM, both CIAs and the two
+ * expansion I/O pages. Reading an address here can change a device.
+ * CBM-C64-PRG-1982, memory map.
+ */
+export const C64_IO_WINDOW = Object.freeze({ start: 0xd000, end: 0xdfff });
+
+/**
  * Register-select decoding within each stock C64 I/O window. Color RAM and
  * expansion I/O are not register mirrors of these devices.
  * CBM-C64-PRG-1982, I/O assignments; MOS-6526-1981, register selection.

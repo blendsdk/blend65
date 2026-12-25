@@ -8,6 +8,8 @@ import type {
 import type { OptimizationCycleMeasurement } from "../machine/optimization-cost.js";
 import type { FixedLoopFacts } from "../semantic/fixed-loop-facts.js";
 import { placedEdges, reservePlacedCycleBlock, zeroClockEndpoint } from "./entry-cycle-edges.js";
+import { fillEntries, replayChain } from "./fill-replay.js";
+import type { FillStart } from "./fill-replay.js";
 import { constantBranchEdges } from "./entry-constant-branch.js";
 import { steadyCallTransfer } from "./entry-steady-call.js";
 import {
@@ -42,6 +44,8 @@ export class EntryPathAnalysis {
   private readonly roots = new Set<string>();
   private readonly incoming = new Map<string, MachineBlock[]>();
   private readonly loops = new Map<string, Loop>();
+  /** Each lowered fill by its head label, with the function that runs it. */
+  private readonly fills = new Map<string, { fn: MachineFunction; entry: FillStart }>();
   private readonly memo = new Map<Loop | undefined, Map<string, Paths | null>>();
   private readonly occupied = new Set<number>();
   private states = 0;
@@ -109,6 +113,8 @@ export class EntryPathAnalysis {
       }
     }
     this.binary = binary;
+    for (const fn of functions)
+      for (const entry of fillEntries(fn).values()) this.fills.set(entry.head, { fn, entry });
     // Index incoming labels without pricing the instructions or descending into
     // unused functions. A later function can also jump into an earlier one.
     for (const fn of functions) {
@@ -418,10 +424,13 @@ export class EntryPathAnalysis {
     this.memo.set(loop, cache);
     cache.set(block.label, null);
     const nested = this.loops.get(block.label);
+    const fill = this.fills.get(block.label);
     const result =
-      nested && nested !== loop
-        ? this.walkLoop(nested, loop, depth)
-        : this.walkBlock(block, loop, depth);
+      fill !== undefined
+        ? this.walkFill(fill.fn, fill.entry, loop, depth)
+        : nested && nested !== loop
+          ? this.walkLoop(nested, loop, depth)
+          : this.walkBlock(block, loop, depth);
     cache.set(block.label, result);
     return result;
   }
@@ -528,6 +537,34 @@ export class EntryPathAnalysis {
       if (!rest) return null;
       append(result, add(cost, edge), rest);
     }
+    return result;
+  }
+
+  /**
+   * Price a fill by replaying its placed code, then resume at its continuation.
+   * A relative traversal has no correspondence for a fill's blocks, so it refuses.
+   */
+  private walkFill(
+    fn: MachineFunction,
+    start: FillStart,
+    loop: Loop | undefined,
+    depth: number,
+  ): Paths | null {
+    if (this.differences !== undefined) return null;
+    const chain = replayChain(
+      fn,
+      start,
+      new Map(this.program.cycleData ?? []),
+      this.blocks,
+      undefined,
+      (amount) => spendLoopEvaluationWork(this.controlBudget, amount),
+    );
+    const last = chain?.fills.at(-1);
+    if (chain?.cycles === undefined || last === undefined) return null;
+    const rest = this.follow(last.last, last.continuation, loop, depth);
+    if (!rest) return null;
+    const result: Paths = {};
+    append(result, exact(chain.cycles), rest);
     return result;
   }
 

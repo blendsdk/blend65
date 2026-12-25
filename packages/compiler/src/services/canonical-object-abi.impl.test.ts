@@ -13,7 +13,7 @@ import {
   closeCanonicalStorage,
 } from "./size-selection.js";
 import { validateSizeObservers } from "./size-observers.js";
-import { validateResidualEffects } from "./size-observer-effects.js";
+import { validateResidualEffects } from "../../test-support/observer-fill-proofs.js";
 import type { CheckedSourceInput } from "./size-selection.js";
 import { describe, expect, it } from "vitest";
 

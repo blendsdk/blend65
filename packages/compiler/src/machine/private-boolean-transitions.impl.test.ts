@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { beforeAll, expect, it } from "vitest";
 import { spriteSuffixCostFixture } from "../../test-support/sprite-suffix-cost-fixture.js";
-import { validateResidualEffects } from "../services/size-observer-effects.js";
+import { validateResidualEffects } from "../../test-support/observer-fill-proofs.js";
 import { privateFrameContinuationProgram } from "../services/size-private-frame-win.js";
 import { bindingLabel, machineInstruction } from "./lower-control.js";
 import type { MachineBlock, MachineFunction, MachineProgram } from "./machine-types.js";

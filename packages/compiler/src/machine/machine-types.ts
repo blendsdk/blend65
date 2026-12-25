@@ -25,6 +25,7 @@ import type { C64StartupInput, C64StartupPolicy } from "../layout/startup.js";
 import type { ClosedObjectFacts } from "../semantic/closed-object-facts.js";
 import type { FixedLoopFacts } from "../semantic/fixed-loop-facts.js";
 import type { OrderedScreenFill } from "../semantic/ordered-raw-writes.js";
+import type { ConstantFillLoop } from "../semantic/constant-fill-loops.js";
 import type {
   SemanticFunction,
   SemanticBlock,
@@ -191,6 +192,11 @@ export interface MachineSourceFacts {
   readonly orderedScreenFills?: readonly OrderedScreenFill[];
   /** Use two closed zero-page streams for the exact full clear in the composed trial. */
   readonly orderedScreenFillUsesPointers?: true;
+  /**
+   * Counted loops offered as fills of one fixed array. Each is lowered as a
+   * fill only where its function's lowering can prove it, loop by loop.
+   */
+  readonly constantFills?: readonly ConstantFillLoop[];
   /** Exact source functions offered the comparison-only short-circuit return selection. */
   readonly comparisonTailReturns?: readonly SemanticFunction[];
   /** Exact functions offered the paired sample and captured comparison delivery. */
@@ -855,6 +861,12 @@ export interface MachineFunction {
   readonly fixedLoopProofs?: readonly FixedLoopProof[];
   /** Pending original/new counter homes, word reconstruction and changed-state observations. */
   readonly fixedCounterProofs?: readonly FixedCounterProof[];
+  /**
+   * Source loops this body lowers as fills, by the loop's header block. The
+   * fill replaces the whole loop, so later loop passes must leave these
+   * labels alone.
+   */
+  readonly constantFills?: readonly ConstantFillLoop[];
   /** Optional source placement retained until final layout. */
   readonly placement?: PlacementConstraints;
   /** Qualified cooperative NMI entries must publish at the profile's common low byte. */

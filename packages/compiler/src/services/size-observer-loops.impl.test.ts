@@ -9,7 +9,7 @@ import { closeSharedStorage } from "./shared-storage.js";
 import { checkLayout } from "./size-observer-raw-layout.js";
 import type { RawSite } from "./size-observer-raw-layout.js";
 import type { MachineBlock } from "../machine/machine-types.js";
-import { validateResidualEffects } from "./size-observer-effects.js";
+import { validateResidualEffects } from "../../test-support/observer-fill-proofs.js";
 import { typeBytes } from "../machine/lower-control.js";
 
 /** Find the real loop and both certified counter homes using source bindings, not request names. */

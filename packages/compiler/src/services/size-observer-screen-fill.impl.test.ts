@@ -7,7 +7,7 @@ import type { MachineFunction } from "../machine/machine-types.js";
 import { deriveFixedLoopFacts } from "../semantic/fixed-loop-facts.js";
 import { orderedScreenFills, rawOrdinalRows } from "../semantic/ordered-raw-writes.js";
 import type { CpuFacts } from "../target/nmos6510.js";
-import { validateResidualEffects } from "./size-observer-effects.js";
+import { validateResidualEffects } from "../../test-support/observer-fill-proofs.js";
 import type { FinalObserverInput } from "./size-observers.js";
 import { closeSizeCandidate, sizeSelectionPlans } from "./size-selection.js";
 
