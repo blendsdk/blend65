@@ -18,6 +18,12 @@ import type { StorageRequest } from "./storage-types.js";
  */
 const SOURCE = `module Game;function main(): void { let first: word = peekw($C300) + 1; pokew($C200, first); pokew($C202, first); let second: word = peekw($C302) + 2; pokew($C204, second); pokew($C206, second); }`;
 
+/** Two records of one function, each built whole and finished before the next is built. */
+const RECORDS = `module Game;struct Sample { value: word; colour: byte; } function main(): void { let first: Sample = { value: peekw($C300), colour: peek($C302) }; pokew($C200, first.value + 1); poke($C202, first.colour + 1); let second: Sample = { value: peekw($C303), colour: peek($C305) }; pokew($C203, second.value + 2); poke($C205, second.colour + 2); }`;
+
+/** Two records of one function, each returned by a call that keeps a value of its own. */
+const RETURNED = `module Game;struct Sample { value: word; colour: byte; } function make(at: word): Sample { let base: word = peekw(at) + 1; pokew($C210, base); return { value: base + 2, colour: byte(base) }; } function main(): void { let first: Sample = make($C300); pokew($C200, first.value + 1); poke($C202, first.colour + 1); let second: Sample = make($C303); pokew($C203, second.value + 2); poke($C205, second.colour + 2); }`;
+
 type Accesses = ReadonlyMap<string, readonly MachineStorageAccess[]>;
 
 /** Two byte locals, each read in both arms of its own branch, with disjoint lifetimes. */
@@ -211,5 +217,50 @@ describe("time-shared homes in size candidates", () => {
       declared(input, left.id).lifetime,
     );
     expect(homesOverlap(input, faulty, left.id, right.id)).toBe(false);
+  });
+
+  it("should share bytes between records only while neither is accessed in the other's life", () => {
+    const input = effectFixture(RECORDS, "size", false, "original");
+    const facts = input.candidate.lowered.program.storageSelection?.sourceFacts;
+    if (facts === undefined) throw new Error("Expected size-candidate source facts");
+    const accesses = machineStorageAccesses(input.candidate.lowered.program.functions);
+    const pairs = sharingPairs(input, "local");
+    expect(pairs).toHaveLength(1);
+    const [left, right] = pairs[0]!;
+    expect([left.bytes, right.bytes]).toEqual([3, 3]);
+    expect([...positions(left)].filter((at) => positions(right).has(at))).toEqual([]);
+    expect(validateSizeObservers(input).kind).toBe("complete");
+
+    const requests = input.candidate.shared.certificate.inventory.requests.map((request) =>
+      request.id === left.id || request.id === right.id ? declared(input, request.id) : request,
+    );
+    const faulty = withForeignAccess(accesses, left.id, right.id);
+    const kept = coveredBindingRequests(facts, requests, faulty);
+    expect(homesOverlap(input, kept, left.id, right.id)).toBe(false);
+  });
+
+  it("should keep a returned record apart from the storage of the call that builds it", () => {
+    const input = effectFixture(RETURNED, "size", false, "original");
+    const { inventory, certificate } = input.candidate.shared.certificate;
+    const homes = new Map(certificate.homes.map((home) => [home.requestId, home]));
+    const make = input.checked.program.semantic.functions.find(({ name }) => name === "Game.make")!;
+    const callee = inventory.requests.filter(({ owner }) => owner === make.id);
+    expect(callee.some(({ storageClass }) => storageClass === "local")).toBe(true);
+
+    const records = sharingPairs(input, "local").find(([left, right]) =>
+      [left, right].every(({ owner, bytes }) => owner !== make.id && bytes === 3),
+    );
+    expect(records).toBeDefined();
+    for (const record of records!) {
+      expect(record.lifetime.callsCrossed).toHaveLength(1);
+      const { address, bytes } = homes.get(record.id)!;
+      for (const { id } of callee) {
+        const other = homes.get(id)!;
+        expect(address < other.address + other.bytes && other.address < address + bytes).toBe(
+          false,
+        );
+      }
+    }
+    expect(validateSizeObservers(input).kind).toBe("complete");
   });
 });

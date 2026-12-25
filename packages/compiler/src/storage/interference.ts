@@ -17,7 +17,11 @@ import {
   interruptRetainedBlocks,
 } from "../semantic/interrupt-context-facts.js";
 import type { WholeProgram, SemanticPosition, ValueLifetime } from "../semantic/whole-program.js";
-import { validLocalStorageLifetime } from "../semantic/local-storage-lifetimes.js";
+import {
+  shorterObjectLifetimes,
+  validLocalStorageLifetime,
+} from "../semantic/local-storage-lifetimes.js";
+import { machineSuccessors } from "../machine/lower-control.js";
 import type {
   MachineFunction,
   MachineInstruction,
@@ -25,6 +29,7 @@ import type {
 } from "../machine/machine-types.js";
 import { semanticBlockOwner } from "../machine/semantic-block-owner.js";
 import { hasHandlerSideIrqInstall } from "./inventory.js";
+import { addressFormedBindings, isExposed } from "./run-time-read-protection.js";
 import type {
   HelperCallDemand,
   InterferenceEdge,
@@ -177,16 +182,118 @@ export function executesAt(
   return label !== undefined && semanticBlockOwner(label, fn.blocks)?.id === block;
 }
 
+/** Instructions that replace a byte without reading it. */
+const STORES = new Set(["sta", "stx", "sty"]);
+
+/**
+ * The calls that give a home a complete new value, so that its old bytes need not last until then.
+ *
+ * Such a call returns a whole record or array into the home. Every path of the called function
+ * returns a complete one, and elements it never filled are unspecified, so nothing promises the
+ * old bytes. They could still be read through an address. So each byte of the home's address in
+ * this body must go into the result pointer of the next call and nowhere else: it is stored once,
+ * and then the accumulator is loaded again or the call follows, which takes no value in a
+ * register. Nor may this body use that pointer itself.
+ * @param fn One finished body of the home's owner.
+ * @param request The home.
+ * @returns Those calls, or none when the old value could be read in another way.
+ */
+function replacingCalls(
+  fn: MachineFunction,
+  { id, binding }: StorageRequest,
+): ReadonlySet<MachineInstruction> {
+  const calls = new Map<MachineInstruction, string>();
+  const used = new Set<string>();
+  for (const { instructions } of fn.blocks) {
+    let pointer: string | undefined;
+    for (const [at, instruction] of [...instructions.entries()].reverse()) {
+      const { opcode, operand, resultCalls = [] } = instruction;
+      if (opcode === "jsr") {
+        const relation = resultCalls.length === 1 ? resultCalls[0]!.relation : undefined;
+        const to = relation?.destination.kind === "place" ? relation.destination.place : undefined;
+        const same = binding && to && bindingIdentityKey(to.root) === bindingIdentityKey(binding);
+        pointer = same && to.path.length === 0 ? relation?.pointerRequestId : undefined;
+        if (pointer !== undefined) calls.set(instruction, pointer);
+      }
+      if (operand?.kind !== "storage" && operand?.kind !== "indirect-y") continue;
+      if (operand.kind === "indirect-y" || !STORES.has(opcode)) used.add(operand.requestId);
+      if (operand.kind !== "storage" || operand.requestId !== id || !operand.addressByte) continue;
+      const [store, next] = instructions.slice(at + 1, at + 3);
+      const into = store?.opcode === "sta" && store.operand?.kind === "storage" && store.operand;
+      const over = next?.opcode === "lda" || next?.opcode === "jsr";
+      if (opcode !== "lda" || !into || into.requestId !== pointer || !over) return new Set();
+    }
+  }
+  return new Set([...calls.values()].some((one) => used.has(one)) ? [] : calls.keys());
+}
+
+/**
+ * Whether a home keeps a value across an instruction that may overwrite its bytes, at a place
+ * where its occupancy does not claim them.
+ *
+ * That every access lies inside the occupancy does not show this: a store and the read of its
+ * value may lie in two parts of it, with a call in the gap between them. So this follows the
+ * bytes through the finished code, backwards from each read to the stores it can see, and asks
+ * about every call and every use of a home on the way. It knows nothing of the passes that
+ * moved code, so it holds for all of them.
+ *
+ * An indexed store ends no byte's value, since the byte it writes is not known here. Bytes read
+ * through a pointer count as read where the address is formed. A call that replaces the whole
+ * value ends every byte, see {@link replacingCalls}; the call itself must still lie inside the
+ * occupancy. A call may also go to a block of this same function, which then jumps through a
+ * function value: what that block reads is needed at the call. The way of an argument from the
+ * caller's store to the call is not followed.
+ * @param fn One finished body of the home's owner.
+ * @param request The home.
+ * @param claimed Whether the occupancy covers the place an instruction runs at.
+ * @returns True when other storage could overwrite a value the code still reads.
+ */
+function losesValue(
+  fn: MachineFunction,
+  request: StorageRequest,
+  claimed: (instruction: MachineInstruction) => boolean,
+): boolean {
+  const needed = new Map<string, ReadonlySet<number>>();
+  const replacing = replacingCalls(fn, request);
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const block of [...fn.blocks].reverse()) {
+      const next = machineSuccessors(block);
+      const live = new Set(next.flatMap((label) => [...(needed.get(label) ?? [])]));
+      for (const instruction of [...block.instructions].reverse()) {
+        const { opcode, operand, mode } = instruction;
+        const home = operand?.kind === "storage" ? operand : undefined;
+        if (live.size > 0 && (opcode === "jsr" || home) && !claimed(instruction)) return true;
+        if (replacing.has(instruction)) live.clear();
+        const inside = opcode === "jsr" && operand?.kind === "label" && needed.get(operand.label);
+        for (const at of inside || []) live.add(at);
+        if (home?.requestId !== request.id || (home.addressByte && replacing.size > 0)) continue;
+        const exact = mode === "storage" && home.addressByte === undefined;
+        for (let at = 0; at < request.bytes; at += 1) {
+          if (exact && at !== (home.offset ?? 0)) continue;
+          if (!STORES.has(opcode)) live.add(at);
+          else if (exact) live.delete(at);
+        }
+      }
+      changed ||= live.size !== (needed.get(block.label)?.size ?? 0);
+      needed.set(block.label, live);
+    }
+  }
+  return false;
+}
+
 /**
  * Occupancy the selected code needs beyond a binding's sealed occupancy.
  * Returns the sealed lifetime when nothing extends it, a new lifetime when the
  * code needs more, or null when the extension cannot be proved; null keeps the
- * request's declared lifetime.
+ * request's declared lifetime. `shorter` tells that the given lifetime is the
+ * shorter one of a record or array that is replaced as a whole.
  */
 export type OccupancyExtension = (
   request: StorageRequest,
   lifetime: ValueLifetime,
   fn: SemanticFunction,
+  shorter: boolean,
 ) => ValueLifetime | null;
 
 /** Source function and sealed binding occupancy available for one owner. */
@@ -198,9 +305,14 @@ export interface BindingOccupancy {
 }
 
 /**
- * Narrow private bindings to their sealed occupancy when every actual access is covered.
+ * Narrow private bindings to their sealed occupancy when every actual access is covered, and no
+ * value in the finished code waits for its read at a place the occupancy leaves to others.
  * Unknown source association, foreign backing, callable/domain entries or a missing
  * proof retains the original request. Machine snapshots and spills are never narrowed.
+ *
+ * A record or array first tries the shorter occupancy that begins where a complete new object
+ * is built, extended back to the first field value the cleanup computed into it early. When an
+ * access still falls outside it, the sealed occupancy is tried instead.
  * @param program Original checked source owning every sealed lifetime.
  * @param occupancy Source function and binding occupancy for one owner key.
  * @param requests Complete retained declarations and machine demand.
@@ -223,7 +335,10 @@ export function narrowBindingRequests(
       .filter((root) => root.kind === "callable" || root.kind === "interrupt")
       .map((root) => bindingIdentityKey(root.function)),
   );
-  return requests.map((request) => {
+  const matching = (key: string, source: SourceSpan | null) =>
+    (source && sites.get(key)?.get(JSON.stringify([source.sourceId, source.start, source.end]))) ??
+    [];
+  const narrowed = (request: StorageRequest, shorter: boolean): StorageRequest => {
     if (
       (request.storageClass !== "local" && request.storageClass !== "parameter") ||
       request.binding === null ||
@@ -239,7 +354,9 @@ export function narrowBindingRequests(
       (entry) => bindingIdentityKey(entry.function) === owner,
     )?.domains;
     const key = bindingIdentityKey(request.binding);
-    const sealed = packet?.lifetime(key);
+    const wider = packet?.lifetime(key);
+    const replaced = shorter ? shorterObjectLifetimes(program).get(key) : undefined;
+    const sealed = wider && (replaced ?? wider);
     if (
       packet === undefined ||
       excluded.has(owner) ||
@@ -249,7 +366,8 @@ export function narrowBindingRequests(
       !validLocalStorageLifetime(program, key, sealed)
     )
       return request;
-    const lifetime = extend === undefined ? sealed : extend(request, sealed, packet.function);
+    const lifetime =
+      extend === undefined ? sealed : extend(request, sealed, packet.function, sealed === replaced);
     if (lifetime === null) return request;
     if (!sites.has(owner)) sites.set(owner, sourceAccessPositions(packet.function));
     const occupied = new Set(lifetime.liveAt.map(positionKey));
@@ -263,10 +381,8 @@ export function narrowBindingRequests(
         if (callerFunction === undefined) return request;
         sites.set(callerKey, sourceAccessPositions(callerFunction));
       }
-      const matches = sites
-        .get(callerKey)
-        ?.get(JSON.stringify([source.sourceId, source.start, source.end]));
-      if (matches?.length !== 1) return request;
+      const matches = matching(callerKey, source);
+      if (matches.length !== 1) return request;
       const site = matches[0]!;
       if (callerKey === owner) {
         if (
@@ -301,7 +417,23 @@ export function narrowBindingRequests(
       )
         return request;
     }
+    // Everything above looks at single accesses. A life can have gaps, also that of a plain
+    // variable that gets a new value, so what lies between a store and its read counts as well.
+    // The declared lifetime is always safe: it claims every place and every call of the function.
+    for (const fn of new Set((accesses.get(request.id) ?? []).map((use) => use.function))) {
+      const claimed = (instruction: MachineInstruction) =>
+        matching(owner, instruction.source).some(
+          ({ position }) =>
+            occupied.has(positionKey(position)) &&
+            executesAt({ function: fn, instruction }, packet.function, position.block),
+        );
+      if (losesValue(fn, request, claimed)) return request;
+    }
     return Object.freeze({ ...request, lifetime });
+  };
+  return requests.map((request) => {
+    const first = narrowed(request, true);
+    return first === request ? narrowed(request, false) : first;
   });
 }
 
@@ -525,6 +657,10 @@ function addEdge(
  *
  * A value which crosses a call conflicts with storage owned by the direct callee and its
  * transitive callees. This prevents a nested call from overwriting a still-live caller value.
+ *
+ * An inventory that asks for it also keeps every private value off the bytes a read of a
+ * run-time address may find, whatever their lives, functions and interrupts are. Two exposed
+ * objects may still share, and so may two private values.
  */
 export function buildInterference(
   inventory: StorageInventory,
@@ -560,10 +696,14 @@ export function buildInterference(
     callGraph.set(bindingIdentityKey(initializer.binding), initializer.callees);
   }
 
+  const formed =
+    inventory.separateExposed === true ? addressFormedBindings(inventory.program.semantic) : null;
   for (let leftIndex = 0; leftIndex < inventory.requests.length; leftIndex += 1) {
     const left = inventory.requests[leftIndex]!;
     for (let rightIndex = leftIndex + 1; rightIndex < inventory.requests.length; rightIndex += 1) {
       const right = inventory.requests[rightIndex]!;
+      if (formed !== null && isExposed(left, formed) !== isExposed(right, formed))
+        addEdge(edges, left.id, right.id, "exposure");
       if (lifetimesOverlap(left, right)) addEdge(edges, left.id, right.id, "lifetime");
       if (left.persistent === true || right.persistent === true) {
         addEdge(edges, left.id, right.id, "lifetime");

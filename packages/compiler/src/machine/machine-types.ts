@@ -505,6 +505,11 @@ export interface MachineObserverOrigin {
 export interface MachineEarlyWrite {
   /** Source span of the store this one replaced; its position ends the extension. */
   readonly through: SourceSpan;
+  /**
+   * The sealed occupancy already covers this store. Only the shorter occupancy of a record or
+   * array, which begins where a complete new object is built, has to be extended for it.
+   */
+  readonly shorterOnly?: true;
 }
 
 /** Operand of one structured machine instruction before or after resource binding. */

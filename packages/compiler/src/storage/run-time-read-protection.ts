@@ -1,7 +1,7 @@
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import type { SemanticPlace } from "../semantic/operations.js";
 import type { WholeProgram } from "../semantic/whole-program.js";
-import type { StorageRequest } from "./storage-types.js";
+import type { StorageClosureResult, StorageRequest } from "./storage-types.js";
 
 /**
  * What a read of a run-time address may find.
@@ -86,6 +86,27 @@ export function isExposed(request: StorageRequest, formed: ReadonlySet<string>):
   return request.type?.kind === "array" || request.type?.kind === "struct"
     ? request.storageClass === "local"
     : formed.has(bindingIdentityKey(request.binding));
+}
+
+/**
+ * Whether some private value lies on a byte that a read of a run-time address may find. Only
+ * then can keeping the two apart change a build.
+ * @param storage Requests of one finished layout, their program and the place each one got.
+ * @returns Whether a private and an exposed request share a byte.
+ * @example if (sharesExposedByte(reference.shared.certificate)) retry();
+ */
+export function sharesExposedByte({
+  inventory: { program, requests },
+  certificate: { homes },
+}: Extract<StorageClosureResult, { readonly kind: "complete" }>): boolean {
+  const formed = addressFormedBindings(program.semantic);
+  const exposed = new Set(requests.filter((one) => isExposed(one, formed)).map(({ id }) => id));
+  const found = homes.filter(({ requestId }) => exposed.has(requestId));
+  return homes.some(
+    ({ requestId, address, bytes }) =>
+      !exposed.has(requestId) &&
+      found.some((home) => address < home.address + home.bytes && home.address < address + bytes),
+  );
 }
 
 /**

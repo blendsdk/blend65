@@ -1,5 +1,6 @@
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import type { SourceSpan } from "../project/types.js";
+import { shorterObjectLifetimes } from "../semantic/local-storage-lifetimes.js";
 import type { SemanticFunction } from "../semantic/operations.js";
 import type { SemanticPosition, ValueLifetime, WholeProgram } from "../semantic/whole-program.js";
 import { machineStorageAccesses, sourceAccessPositions } from "../storage/interference.js";
@@ -495,11 +496,15 @@ export function sourceReads(
           continue;
         if (source.kind === "frame" && source.owned) {
           const lifetime = lifetimes?.get(bindingIdentityKey(source.request.binding!));
-          if (
-            lifetime === undefined ||
-            !windowCovered(code.slice(at - 1, readAt + 1), block.label, semantic, lifetime)
-          )
-            continue;
+          // Storage may prefer the shorter occupancy of a record or array that is
+          // built anew, and is not told of a read that moved. So both must cover it.
+          const shorter = shorterObjectLifetimes(context.source).get(
+            bindingIdentityKey(source.request.binding!),
+          );
+          const covers = (life: ValueLifetime) =>
+            windowCovered(code.slice(at - 1, readAt + 1), block.label, semantic, life);
+          if (lifetime === undefined || !covers(lifetime)) continue;
+          if (shorter !== undefined && !covers(shorter)) continue;
         }
         // The instruction after the store decides whether the producer goes too.
         // A typed load's associations move only with the load itself; a

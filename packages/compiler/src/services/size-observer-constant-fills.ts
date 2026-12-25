@@ -34,6 +34,8 @@ export interface FillRefusal {
   readonly kind: "refused";
   readonly detail: string;
   readonly site: SourceSpan | null;
+  /** The fill's own pointer lies on the byte of an object, and no other write is wrong. */
+  readonly sharedByte?: boolean | undefined;
 }
 
 /** The blocks one proved loop or fill occupies in one final layout. */
@@ -53,11 +55,12 @@ function spanKey(span: SourceSpan | null): string {
  * A fill refusal at a source site.
  * @param detail Why the fill's proof did not close.
  * @param site The source the refusal concerns, if any.
+ * @param shared Whether only a byte shared with an object caused it.
  * @returns The frozen refusal.
  * @example refused("A fill leaves its function", fill.store.span)
  */
-export function refused(detail: string, site: SourceSpan | null): FillRefusal {
-  return Object.freeze({ kind: "refused", detail, site });
+export function refused(detail: string, site: SourceSpan | null, shared?: boolean): FillRefusal {
+  return Object.freeze({ kind: "refused", detail, site, sharedByte: shared });
 }
 
 /** The one final construction of a source function, if there is exactly one. */

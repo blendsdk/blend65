@@ -80,6 +80,8 @@ export type ObserverValidation =
       readonly source: SourceSpan | null;
       /** Actual affected object, when the failed check identifies one. */
       readonly objectId: string | null;
+      /** A private value on the byte of an object a run-time address can reach caused it. */
+      readonly sharedByte?: boolean | undefined;
     };
 
 /** Failure half shared by the independent certificate, source and footprint checks. */
@@ -91,8 +93,9 @@ function observerFailure(
   reason: string,
   source: SourceSpan | null = null,
   objectId: string | null = null,
+  sharedByte?: boolean,
 ): ObserverFailure {
-  return Object.freeze({ kind, reason, source, objectId });
+  return Object.freeze({ kind, reason, source, objectId, sharedByte });
 }
 
 /** Check actual shared homes and layout against the same finite selected inventory. */
@@ -483,8 +486,7 @@ function typedSourceFailure(
   }
   if (unproved.size > 0) {
     const changed = protectedWriteFailure(input, unproved, fills);
-    if (changed !== null)
-      return observerFailure(changed.kind, changed.reason, changed.source, changed.objectId);
+    if (changed !== null) return changed;
   }
   for (const fn of input.candidate.lowered.program.functions) {
     if (
@@ -697,7 +699,8 @@ export function validateSizeObservers(input: FinalObserverInput): ObserverValida
     // Every fill is proved from the candidate's placed code, whether or not
     // a run-time-address read later compares it with the reference loop.
     const filled = provedFillRegions(input, finalPrivacy(input, input.candidate.shared));
-    if ("kind" in filled) return observerFailure("rejected", filled.detail, filled.site);
+    if ("kind" in filled)
+      return observerFailure("rejected", filled.detail, filled.site, null, filled.sharedByte);
     if (reference.kind === "feasible") {
       if (
         reference.checked.snapshot !== input.checked.snapshot ||

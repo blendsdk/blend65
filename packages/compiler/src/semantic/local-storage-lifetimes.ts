@@ -1,13 +1,15 @@
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import type { BindingId, SemanticType } from "../frontend/semantic-types.js";
-import { semanticTypesEqual } from "../frontend/semantic-type-relations.js";
+import { semanticTypesEqual, semanticTypeSize } from "../frontend/semantic-type-relations.js";
 import type { SourceSpan } from "../project/types.js";
 import { placeUses } from "./aggregate-place-proof.js";
 import type {
+  AggregateOperation,
   BlockId,
   SemanticBlock,
   SemanticFunction,
   SemanticOperation,
+  SemanticPlace,
   ValueId,
 } from "./operations.js";
 import { potentialValueInputs, reachableBlocks, valueLifetimes } from "./value-lifetimes.js";
@@ -74,6 +76,94 @@ interface BindingAccess {
   readonly reads: Set<string>;
   readonly writes: Set<string>;
   readonly kills: Set<string>;
+}
+
+/** A borrowed aggregate parameter's home holds the address of its object, not the object. */
+function holdsObjectAddress(binding: PrivateBinding): boolean {
+  return binding.parameter && (binding.type.kind === "array" || binding.type.kind === "struct");
+}
+
+/**
+ * Check that one construction leaves no byte of its object as it was.
+ * An array may omit trailing elements, which then keep their old bits. A gap between
+ * fields would keep them too, so the written bytes are counted rather than assumed.
+ */
+function writesEveryByte({ type, elements, fill }: AggregateOperation): boolean {
+  if (type.kind === "array") {
+    const written = fill === null ? elements.length : type.length;
+    return written * semanticTypeSize(type.element) === type.size;
+  }
+  if (type.kind !== "struct") return false;
+  let written = 0;
+  for (const { name, type: fieldType } of type.fields) {
+    if (elements.filter(({ field }) => field === name).length !== 1) return false;
+    written += semanticTypeSize(fieldType);
+  }
+  return written === type.size;
+}
+
+/**
+ * Find the first operation of one complete construction of a private object.
+ * Members built directly in their final place write the object before the outer
+ * construction does, so the overwrite starts at the earliest of them. Only an
+ * effect-free literal in the same block, evaluated without interruption, counts:
+ * its members always run together with the outer construction.
+ * @param operations Operations of the block that holds the construction.
+ * @param index Position of the outer construction, whose destination is the whole object.
+ * @param key Identity of the constructed object.
+ * @returns The first writing position, or null when old bytes can survive or still be read.
+ */
+function constructionStart(
+  operations: readonly SemanticOperation[],
+  index: number,
+  key: string,
+): number | null {
+  const members = new Set<SemanticOperation>();
+  const values = new Set<ValueId>();
+  let start = index;
+  // Every operand is evaluated earlier, so one backward walk meets a parent before its members.
+  for (let at = index; at >= 0; at -= 1) {
+    const operation = operations[at]!;
+    if (operation.kind !== "aggregate" || operation.destination?.kind !== "place") continue;
+    const { place, freshConstant } = operation.destination;
+    if (bindingIdentityKey(place.root) !== key) continue;
+    if (at !== index && !(freshConstant === true && values.has(operation.result))) continue;
+    if (!writesEveryByte(operation)) return null;
+    members.add(operation);
+    for (const value of potentialValueInputs(operation)) values.add(value);
+    start = at;
+  }
+  // Anything else evaluated in between could still read bytes that are not yet overwritten.
+  const uninterrupted = operations
+    .slice(start, index)
+    .every((operation) => operation.kind === "constant" || members.has(operation));
+  return uninterrupted ? start : null;
+}
+
+/**
+ * Find where one write starts to replace the complete previous contents of its object.
+ * An object returned by a call replaces the old one completely, in a declaration and in
+ * an assignment alike. Elements its callee never filled are unspecified in the returned
+ * value, so the old contents are not promised there either.
+ * @returns The first overwriting position in the block, or null for a partial write.
+ */
+function overwriteStart(
+  operations: readonly SemanticOperation[],
+  index: number,
+  place: SemanticPlace,
+  binding: PrivateBinding,
+): number | null {
+  const operation = operations[index]!;
+  if (
+    place.path.length !== 0 ||
+    holdsObjectAddress(binding) ||
+    !("type" in operation) ||
+    !semanticTypesEqual(binding.type, operation.type)
+  )
+    return null;
+  return operation.kind === "aggregate"
+    ? constructionStart(operations, index, bindingIdentityKey(binding.id))
+    : index;
 }
 
 /** Render an existing semantic boundary without inventing an instruction position. */
@@ -166,10 +256,17 @@ function backingRoots(
   return roots;
 }
 
-/** Derive one function's binding lives without conflating liveness with write occupancy. */
+/**
+ * Derive one function's binding lives without conflating liveness with write occupancy.
+ * @param fn Reachable source function.
+ * @param globals Identity keys of every module variable.
+ * @param replacedObjects Whether building a complete new object ends the life of the old bytes,
+ *   as storing a complete scalar always does.
+ */
 function functionBindingLifetimes(
   fn: SemanticFunction,
   globals: ReadonlySet<string>,
+  replacedObjects: boolean,
 ): ReadonlyMap<string, ValueLifetime> {
   const blocks = reachableBlocks(fn.entry, fn.blocks);
   const entry: SemanticPosition = Object.freeze({ block: fn.entry, operation: 0 });
@@ -216,15 +313,13 @@ function functionBindingLifetimes(
         // A borrowed aggregate parameter stores a pointer, not the addressed object.
         // Its backing reads remain tracked below; taking a local/scalar address
         // instead keeps that actual automatic object conservative for this invocation.
-        if (
-          operation.kind === "place-address" &&
-          !(binding.parameter && (binding.type.kind === "array" || binding.type.kind === "struct"))
-        )
+        if (operation.kind === "place-address" && !holdsObjectAddress(binding))
           binding.conservative = true;
       }
     }
   }
   const roots = backingRoots(blocks, bindings);
+  const blocksById = new Map(blocks.map((block) => [block.id, block]));
   for (const position of positions) {
     const operation = operations.get(positionKey(position));
     if (operation === undefined) continue;
@@ -253,24 +348,31 @@ function functionBindingLifetimes(
       if (write) {
         access.writes.add(key);
         binding.firstWrite ??= position;
-        if (
-          operation.kind === "store" &&
-          use.place.path.length === 0 &&
-          semanticTypesEqual(binding.type, operation.type) &&
-          !(binding.parameter && (binding.type.kind === "array" || binding.type.kind === "struct"))
-        )
-          access.kills.add(key);
+        const block = blocksById.get(position.block)!;
+        const start =
+          replacedObjects || operation.kind === "store"
+            ? overwriteStart(block.operations, position.operation, use.place, binding)
+            : null;
+        if (start !== null)
+          accesses.get(positionKey({ block: block.id, operation: start }))!.kills.add(key);
       } else access.reads.add(key);
-      if (binding.parameter && (binding.type.kind === "array" || binding.type.kind === "struct"))
-        access.reads.add(key);
+      if (holdsObjectAddress(binding)) access.reads.add(key);
     }
   }
   // A lazy memory view can survive its semantic load through conversions, merges
   // or arithmetic consumers. Keep its backing home until every potential consumer;
   // only a later explicit materialization/elision proof may remove this obligation.
-  for (const value of valueLifetimes(fn))
+  for (const value of valueLifetimes(fn)) {
+    const definition = positionKey(value.definition);
     for (const root of roots.get(value.value) ?? [])
-      for (const position of value.liveAt) accesses.get(positionKey(position))?.reads.add(root);
+      for (const position of value.liveAt) {
+        const key = positionKey(position);
+        const access = accesses.get(key);
+        // A new object does not read the bytes it replaces. Its inputs are recorded above.
+        if (replacedObjects && key === definition && access?.kills.has(root)) continue;
+        access?.reads.add(root);
+      }
+  }
 
   const generated = new Map<BlockId, Set<string>>();
   const killed = new Map<BlockId, Set<string>>();
@@ -353,7 +455,12 @@ function functionBindingLifetimes(
  * retained even when a value has no later source use. This query does not clear
  * alias/physical-observer obligations or introduce cross-domain sharing: selected
  * recipes must still prove actual access coverage and complete final interference.
+ *
+ * A record or array counts as in use from its first possible access, also where a complete new
+ * one is about to replace its bytes. The cleanup needs that wider answer, see
+ * {@link shorterObjectLifetimes}.
  * @param program Exact checked source program whose identities own the returned lives.
+ * @param replacedObjects Whether to derive the shorter lives of that function instead.
  * @returns Parameter/local binding keys mapped to existing CFG-boundary lifetimes.
  * @throws {Error} If the source CFG is malformed or a private access lacks its source type.
  * @example
@@ -361,13 +468,14 @@ function functionBindingLifetimes(
  */
 export function deriveLocalStorageLifetimes(
   program: WholeProgram,
+  replacedObjects = false,
 ): ReadonlyMap<string, ValueLifetime> {
   const globals = new Set(program.semantic.globals.map((global) => bindingIdentityKey(global.id)));
   const reached = new Set(program.reachableFunctions.map(bindingIdentityKey));
   const result = new Map<string, ValueLifetime>();
   for (const fn of program.semantic.functions) {
     if (!reached.has(bindingIdentityKey(fn.id))) continue;
-    for (const [key, lifetime] of functionBindingLifetimes(fn, globals))
+    for (const [key, lifetime] of functionBindingLifetimes(fn, globals, replacedObjects))
       result.set(
         key,
         Object.freeze({
@@ -382,4 +490,50 @@ export function deriveLocalStorageLifetimes(
       );
   }
   return result;
+}
+
+/**
+ * Derive the same occupancy, but let a record or array begin only where a complete new object
+ * is built, so that other values can use its bytes before that.
+ * @param program Exact checked source program whose identities own the returned lives.
+ * @returns Parameter/local binding keys mapped to lives that are never longer.
+ * @example const life = deriveReplacedObjectLifetimes(program).get(key);
+ */
+export function deriveReplacedObjectLifetimes(
+  program: WholeProgram,
+): ReadonlyMap<string, ValueLifetime> {
+  return deriveLocalStorageLifetimes(program, true);
+}
+
+/** Shorter lives per program, derived once however many recipes ask for them. */
+const shorterLifetimes = new WeakMap<WholeProgram, ReadonlyMap<string, ValueLifetime>>();
+
+/**
+ * The records and arrays that are in use for a shorter time when their life begins where a
+ * complete new object is built. Everything else is left out.
+ *
+ * Only storage may rely on these lives. The cleanup likes to compute a field's value straight
+ * into the record instead of through a temporary, and that happens a little before the source
+ * starts to build the record. It may do so only while the record's bytes belong to the record.
+ * With the shorter life they do not yet, so the cleanup would keep the temporary and the program
+ * would get larger. Therefore the cleanup works with the wider life and is free to write early.
+ * It marks such a store when the shorter life does not cover it. Storage looks at the finished
+ * code afterwards: it extends the shorter life back to the first marked store, and takes the
+ * wider one only when some access still falls outside.
+ * @param program Exact checked source program whose identities own the returned lives.
+ * @returns The shorter lives by binding key.
+ * @example const life = shorterObjectLifetimes(program).get(key) ?? sealed;
+ */
+export function shorterObjectLifetimes(program: WholeProgram): ReadonlyMap<string, ValueLifetime> {
+  let shorter = shorterLifetimes.get(program);
+  if (shorter === undefined) {
+    const wider = deriveLocalStorageLifetimes(program);
+    shorter = new Map(
+      [...deriveReplacedObjectLifetimes(program)].filter(
+        ([key, { liveAt }]) => liveAt.length < wider.get(key)!.liveAt.length,
+      ),
+    );
+    shorterLifetimes.set(program, shorter);
+  }
+  return shorter;
 }

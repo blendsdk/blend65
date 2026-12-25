@@ -1,6 +1,8 @@
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import type { SourceSpan } from "../project/types.js";
+import { shorterObjectLifetimes } from "../semantic/local-storage-lifetimes.js";
 import type { SemanticPlace } from "../semantic/operations.js";
+import type { ValueLifetime } from "../semantic/whole-program.js";
 import type { StorageRequest } from "../storage/storage-types.js";
 import { earlyWriteOccupancy } from "../storage/early-write-occupancy.js";
 import {
@@ -59,7 +61,10 @@ import type { RuleSite } from "./optimization-rules.js";
  *   the rewrite also returns a separate record of it, and storage extends the
  *   home's occupancy back to the early write only while the record still finds
  *   its marked store; the rewrite is taken only when that extension already
- *   checks out on the rewritten block. Store and reload are always paired
+ *   checks out on the rewritten block. A record or array that is built anew also
+ *   has a shorter occupancy, which storage prefers. A store that only this one
+ *   does not cover always moves, and is always marked and recorded.
+ *   Store and reload are always paired
  *   inside one machine block, so the moved store never leaves it. The moved
  *   store takes the temporary store's source span, so every later narrowing
  *   that checks accesses against occupancy sees the write where it now
@@ -483,9 +488,20 @@ export function destinationWrites(
           ? lifetimes?.get(bindingIdentityKey(destination.request.binding!))
           : undefined;
       if (destination.kind === "frame" && lifetime === undefined) continue;
-      const covered =
-        lifetime === undefined ||
-        windowCovered(code.slice(at, readAt + 2), block.label, semantic, lifetime);
+      const covers = (life: ValueLifetime) =>
+        windowCovered(code.slice(at, readAt + 2), block.label, semantic, life);
+      const covered = lifetime === undefined || covers(lifetime);
+      // Storage prefers the shorter occupancy of a record or array that is
+      // built anew. It never decides whether the value moves, but storage has
+      // to hear of every store whose wait it does not cover: the store itself
+      // may lie inside it while a call between store and read does not.
+      const shorter =
+        covered && destination.kind === "frame"
+          ? shorterObjectLifetimes(context.source).get(
+              bindingIdentityKey(destination.request.binding!),
+            )
+          : undefined;
+      const early = !covered || (shorter !== undefined && !covers(shorter));
       if (
         !registerDead(proofs.bodies, byLabel, block, readAt + 2, registerOf(read.opcode)) ||
         !proofs.flagsDeadAt(block, readAt + 2)
@@ -496,6 +512,10 @@ export function destinationWrites(
       const physical = old.mode === "storage" ? "absolute" : old.mode;
       const form = nmosInstructionForm(context.cpu, store.opcode, physical);
       if (form === null) continue;
+      const mark = Object.freeze({
+        through: old.source,
+        ...(covered && { shorterOnly: true as const }),
+      });
       const moved: MachineInstruction = Object.freeze({
         ...old,
         opcode: store.opcode,
@@ -507,7 +527,7 @@ export function destinationWrites(
           minCycles: form.minCycles,
           maxCycles: form.maxCycles,
         }),
-        ...(covered ? {} : { earlyWrite: Object.freeze({ through: old.source }) }),
+        ...(early ? { earlyWrite: mark } : {}),
       });
       const next = [...code];
       next.splice(readAt, 2);
@@ -518,16 +538,18 @@ export function destinationWrites(
       });
       // A home whose sealed occupancy does not reach back to the early write is
       // taken only when storage can extend it: the same check storage repeats
-      // on the final code, record included, must already hold here.
+      // on the final code, record included, must already hold here. When only
+      // the shorter occupancy cannot be extended, that check fails in storage,
+      // which then takes the sealed one.
       const obligation: EarlyWriteObligation | undefined =
-        covered || destination.kind !== "frame"
+        !early || destination.kind !== "frame"
           ? undefined
           : Object.freeze({
               body: fn.id,
               requestId: destination.request.id,
               offset: destination.offset,
               store: store.source,
-              through: old.source,
+              ...mark,
             });
       if (
         !covered &&

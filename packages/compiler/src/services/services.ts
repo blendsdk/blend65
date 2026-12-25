@@ -75,12 +75,14 @@ import type {
 } from "./types.js";
 import { findVice, launchVice, probeVice } from "./vice.js";
 import { resourceSourceSpans } from "./resource-diagnostics.js";
+import { firstAttempts, needsOwnAttempt, refuseOpenRetries } from "./size-retry-admission.js";
 import {
+  RETRY_FACTS,
   closeCanonicalObjectStorage,
   closeCanonicalReference,
   closeCanonicalStorage,
   closeSizeCandidate,
-  keptOrderUnavailable,
+  retryUnavailable,
   proofReference,
   hasReturningStartupLoops,
   sameWrappingClearStartup,
@@ -90,7 +92,7 @@ import {
   trySuffixSpriteCandidate,
   tryWrappingResultClearCandidate,
   validateApplicationCandidateStartup,
-  withKeptOrder,
+  withRetryReferences,
 } from "./size-selection.js";
 import type {
   CanonicalPipeline,
@@ -650,12 +652,14 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
   const reference =
     optimizationFacts === undefined
       ? undefined
-      : withKeptOrder(closeBuildReference(source.value, options.signal, optimizationFacts), () =>
-          closeBuildReference(
-            source.value,
-            options.signal,
-            Object.freeze({ ...optimizationFacts, keepDestinationOrder: true as const }),
-          ),
+      : withRetryReferences(
+          closeBuildReference(source.value, options.signal, optimizationFacts),
+          (retry) =>
+            closeBuildReference(
+              source.value,
+              options.signal,
+              Object.freeze({ ...optimizationFacts, ...RETRY_FACTS[retry] }),
+            ),
         );
   if (reference?.kind === "failure") return reference;
   let selectedPipeline = direct?.kind === "feasible" ? direct.checked : null;
@@ -750,22 +754,22 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
     const closedInputs = new WeakMap<ClosedSizeCandidate, SizeCandidateInput>();
     const closeRebuildable = (input: SizeCandidateInput): SizeCandidateResult => {
       const result = closeSizeCandidate(input);
-      // A recipe retried against the reference that kept the order comes back
-      // marked; a rebuild starts from that marked recipe and so keeps its pair.
+      // A retried recipe comes back marked; a rebuild starts from that marked
+      // recipe and so keeps its pair.
       if (result.kind === "complete")
         closedInputs.set(result.value, Object.freeze({ ...input, plan: result.value.plan }));
       return result;
     };
     /** Retain one closed cost or refusal under the exact recipe reported by its owner. */
     const recordCandidate = (given: Exclude<SizeCandidateResult, { kind: "failure" }>) => {
-      // A marked build was closed against the reference that kept the order,
-      // which is closed once and kept, so its proof is always there. Should it
-      // not be, the build is refused rather than proved against the first one.
+      // A marked build was closed against the reference of its own kind, which
+      // is closed once and kept, so its proof is always there. Should it not
+      // be, the build is refused rather than proved against the first one.
       const proved =
         given.kind === "complete" ? proofReference(given.value.plan, reference) : undefined;
       const candidate =
         given.kind === "complete" && proved?.kind !== "reference"
-          ? keptOrderUnavailable(given.value.plan, source.value)
+          ? retryUnavailable(given.value.plan, source.value)
           : given;
       if (candidate.kind === "complete") {
         const { plan } = candidate.value;
@@ -849,6 +853,14 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
       if (candidate.kind === "failure") return { kind: "failure", failure: candidate.failure };
       recordCandidate(candidate);
       if (candidate.kind !== "complete") continue;
+      if (needsOwnAttempt(mode, candidate.value.plan, candidate.value.cost)) {
+        const own = closeRebuildable({
+          ...input,
+          optimizationFacts: Object.freeze({ ...sizeFacts, widerLives: true as const }),
+        });
+        if (own.kind === "failure") return { kind: "failure", failure: own.failure };
+        recordCandidate(own);
+      }
       const wrappingClear = tryWrappingResultClearCandidate(input, candidate.value);
       if (wrappingClear?.kind === "failure")
         return { kind: "failure", failure: wrappingClear.failure };
@@ -1058,8 +1070,9 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
     // An unsupported transformation must not reject otherwise legal source.
     // Reuse the exact canonical objects only after their final observer checks;
     // reconstructed recipes cannot claim this identity proof. This fallback is
-    // deliberately absent whenever a transformed recipe is already feasible.
-    if (feasible.size === 0 && reference.kind === "feasible") {
+    // deliberately absent whenever a transformed recipe closed at first.
+    const enterCanonicalFallback = (): PreparedBuildResult | undefined => {
+      if (reference.kind !== "feasible") return undefined;
       // The proof reference keeps whole-function lifetimes for its candidates.
       // Published unchanged, the canonical program takes the same narrowed
       // occupancy as the direct build when the mode's own ordering prefers it,
@@ -1128,6 +1141,11 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
           feasibility: { kind: "feasible", vector: retainedCost },
         });
       }
+      return undefined;
+    };
+    if (feasible.size === 0) {
+      const failed = enterCanonicalFallback();
+      if (failed !== undefined) return failed;
     }
     const directId = `${snapshot.inputSha256}:${profile.id}:none`;
     const directEntry =
@@ -1163,7 +1181,8 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
         : fallbackBaseline;
     // The size-quality recipe seeds construction and speed admission.
     // Balanced selects against the separate direct build after construction.
-    let sizeWinnerId = [...feasible.entries()].sort(([leftId, left], [rightId, right]) => {
+    type Costed = readonly [string, { readonly cost: SizeCostVector }];
+    const bySize = ([leftId, left]: Costed, [rightId, right]: Costed) => {
       const bytes = left.cost.programBytes - right.cost.programBytes;
       if (bytes !== 0) return bytes;
       for (let index = 0; index < left.cost.resources.length; index += 1) {
@@ -1171,7 +1190,8 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
         if (difference !== 0) return difference;
       }
       return Buffer.compare(Buffer.from(leftId), Buffer.from(rightId));
-    })[0]![0];
+    };
+    let sizeWinnerId = [...feasible].sort(bySize)[0]![0];
     const incumbent = feasible.get(sizeWinnerId)!;
     const returnBase = directOnly ? undefined : (incumbent.candidate?.plan ?? fullFallback);
     if (
@@ -1480,7 +1500,7 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
       const { plan, pipeline, shared, cost } = sibling.value;
       const proved = proofReference(plan, reference);
       if (proved.kind !== "reference") {
-        recordCandidate(keptOrderUnavailable(plan, source.value));
+        recordCandidate(retryUnavailable(plan, source.value));
         continue;
       }
       const proof = proved.reference;
@@ -1512,6 +1532,16 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
         feasibility: { kind: "feasible", vector: entrant.cost },
       });
     }
+    // The canonical program competes as well when nothing closed at first. It
+    // enters only now: the later constructions above start from the best
+    // recipe, and would not be tried if the canonical program were ahead.
+    if (!directOnly && firstAttempts(feasible, directId).length === 0) {
+      const failed = enterCanonicalFallback();
+      if (failed !== undefined) return failed;
+    }
+    refuseOpenRetries(mode, directId, feasible, evidenceCandidates);
+    const own = firstAttempts(feasible, directId).sort(bySize);
+    const baseline = (id: string) => (own.some(([known]) => known === id) ? id : own[0]?.[0]) ?? id;
     const main = source.value.program.semantic.main;
     const startupProfile = source.value.profile;
     const outcome = selectWholeProgram({
@@ -1521,8 +1551,8 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
       directId,
       directFeasible: directEntry !== undefined,
       referenceRejected: reference.kind === "resource-rejected",
-      sizeBaselineId,
-      sizeWinnerId,
+      sizeBaselineId: baseline(sizeBaselineId),
+      sizeWinnerId: baseline(sizeWinnerId),
       proveRoutes,
       startupGuard: ({ shared: { layout: before } }) =>
         hasReturningStartupLoops(before, startupProfile)

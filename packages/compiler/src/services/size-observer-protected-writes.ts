@@ -35,6 +35,20 @@ type FinalShared = FinalObserverInput["candidate"]["shared"];
 export const PROTECTED_ORDER_REFUSAL =
   "A run-time-address read could observe protected memory the candidate changes";
 
+/**
+ * The refusal of a store that may land on a byte such a read could find, while the lowering
+ * recorded no destination for it. A private value on such a byte causes it.
+ */
+export const UNRECORDED_STORE_REFUSAL =
+  "A store that may reach protected memory has no recorded destination";
+
+/**
+ * The refusal of a store that lands on such a byte although the lowering recorded another
+ * destination. A private value on such a byte causes this one too.
+ */
+export const MISPLACED_STORE_REFUSAL =
+  "A protected store does not write the byte its lowering recorded";
+
 /** Render a source span as a stable key shared by both layouts. */
 function spanKey(span: SourceSpan | null): string {
   return span === null ? "-" : `${span.sourceId}:${span.start}:${span.end}`;
@@ -310,10 +324,7 @@ function blockEvents(
               instruction.mode !== "accumulator" &&
               (ranges === null || ranges.length > 0);
             if (!stores || !exposed || !namesLabelledByte(instruction, labels, layout, identified))
-              return unidentified(
-                "A protected store does not write the byte its lowering recorded",
-                identified.span,
-              );
+              return unidentified(MISPLACED_STORE_REFUSAL, identified.span);
           }
           const watched = origin !== undefined && observed.has(origin.operation);
           if (exposed || reaches || watched)
@@ -350,10 +361,7 @@ function blockEvents(
           const ranges = writes();
           if (ranges === null || ranges.some((range) => !layout.isPrivate(range))) {
             if (ranges === null || ranges.some((range) => layout.touchesObject(range)))
-              return unidentified(
-                "A store that may reach protected memory has no recorded destination",
-                instruction.source,
-              );
+              return unidentified(UNRECORDED_STORE_REFUSAL, instruction.source);
             const addresses = ranges.map(({ start, end }) => `${start}-${end}`).join(",");
             list.push(`fixed:${spanKey(instruction.source)}:${form}:${addresses}`);
           }
@@ -458,7 +466,8 @@ export function protectedWriteFailure(
   if (reference === null || candidate === null)
     return failure("error", "Final block origin is missing for a run-time-address read", site);
   for (const listed of [reference, candidate])
-    if (listed.kind === "unidentified") return failure("rejected", listed.detail, listed.site);
+    if (listed.kind === "unidentified")
+      return { ...failure("rejected", listed.detail, listed.site), sharedByte: true };
   if (reference.kind !== "events" || candidate.kind !== "events") return null;
   const replaced = replaceFillEvents(
     input,

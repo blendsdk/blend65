@@ -140,6 +140,8 @@ export interface StorageInventory {
   readonly stackRetainedLocalKeys?: ReadonlySet<string>;
   /** Load results consumed with PLA because they are the last top-of-stack use. */
   readonly stackConsumedValues?: ReadonlySet<string>;
+  /** Keep private values off every byte a read of a run-time address may find. */
+  readonly separateExposed?: true;
 }
 
 /** One inclusive address window available to SFA. */
@@ -294,7 +296,7 @@ export interface InterferenceEdge {
   /** Lexically larger request identity. */
   readonly right: string;
   /** Durable explanation of the overlap proof. */
-  readonly reason: "lifetime" | "call-overlap";
+  readonly reason: "lifetime" | "call-overlap" | "exposure";
 }
 
 /** One concrete static memory home. */

@@ -56,6 +56,14 @@ export interface OptimizationFacts {
    * the source's order of those stores.
    */
   readonly keepDestinationOrder?: true;
+  /**
+   * Keep private values off every byte a read of a run-time address may find. A store to a
+   * private value then never lands where such a read could see it, so the check that compares
+   * two builds has nothing to refuse there.
+   */
+  readonly separateExposed?: true;
+  /** Keep the wider life of a record or array that is built anew, see `shorterObjectLifetimes`. */
+  readonly widerLives?: true;
 }
 
 /** Per-function facts assembled from existing pure queries only. */

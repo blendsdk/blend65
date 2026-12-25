@@ -459,6 +459,7 @@ export function closeStorage(
       ...(initial.elidedLocalBindings === undefined
         ? {}
         : { elidedLocalBindings: initial.elidedLocalBindings }),
+      ...(initial.separateExposed && { separateExposed: true as const }),
     });
     const selectedPeak =
       (inventory.program.interruptRoutes?.length ?? 0) > 0 &&

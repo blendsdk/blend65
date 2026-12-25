@@ -188,11 +188,12 @@ describe("a moved store whose marker a later pass dropped", () => {
       expect(overlap(d, other)).toBe(false);
     });
 
-    it("should share the home with the local when nothing records the move", () => {
-      // The hazard the record exists for: both ends are occupied, so without a
-      // record nothing tells storage the middle is.
+    it("should keep the local apart even when nothing records the move", () => {
+      // Both ends are occupied and nothing says that the middle is. Storage used to look at the
+      // ends only, and gave the bytes to the local. Now it follows the value through the
+      // finished code, from its read back to its store, and finds the middle by itself.
       const { d, other } = closedHomes(LOCAL, localQ, { marker: false, records: false });
-      expect(overlap(d, other)).toBe(true);
+      expect(overlap(d, other)).toBe(false);
     });
   });
 
@@ -207,9 +208,11 @@ describe("a moved store whose marker a later pass dropped", () => {
       expect(overlap(d, other)).toBe(false);
     });
 
-    it("should share the home with the called body's local when nothing records the move", () => {
+    it("should keep the called body's local apart even when nothing records the move", () => {
+      // The call lies between the store and the read of the value. Storage used to miss that
+      // without a record; following the value through the finished code, it meets the call.
       const { d, other } = closedHomes(CALL, calleeLocal, { marker: false, records: false });
-      expect(overlap(d, other)).toBe(true);
+      expect(overlap(d, other)).toBe(false);
     });
   });
 });

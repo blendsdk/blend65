@@ -86,6 +86,8 @@ export type ResidualEffectsResult =
       readonly source: SourceSpan | null;
       /** Affected object when identified independently of generated names. */
       readonly objectId: string | null;
+      /** A private value on the byte of an object a run-time address can reach caused it. */
+      readonly sharedByte?: boolean | undefined;
     };
 
 /** Unsupported or inconsistent residual evidence; never an alternative acceptance token. */

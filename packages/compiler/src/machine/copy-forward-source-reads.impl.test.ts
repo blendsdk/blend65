@@ -1,11 +1,12 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { effectFixture } from "../../test-support/size-observer-effects-fixture.js";
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import { analyzeProject } from "../frontend/service.js";
 import { collectSourceLoopNesting } from "../semantic/fixed-loop-facts.js";
+import * as localLifetimes from "../semantic/local-storage-lifetimes.js";
 import type { ValueLifetime } from "../semantic/whole-program.js";
 import { buildProject } from "../services/services.js";
 import { closeCanonicalStorage } from "../services/size-selection.js";
@@ -26,6 +27,8 @@ import { deriveOptimizationFacts } from "./optimization-facts.js";
  * deliver the wrong value, and checks the delivered value by running the
  * generated straight-line code symbolically.
  */
+
+afterEach(() => vi.restoreAllMocks());
 
 /** Shared declarations; every case function adds its own body. */
 const PRELUDE = `module Game;
@@ -905,6 +908,22 @@ function main(): void { chain(); }`;
     });
     expect(parked.rewrite(parked.program).sites.length).toBeGreaterThan(0);
     expect(parked.rewrite(parked.program, cut).sites).toEqual([]);
+  });
+
+  it("should keep the temporary when only the shorter life of a record ends before the read", () => {
+    // Storage prefers that life, and nothing tells it that a read moved.
+    const { deriveLocalStorageLifetimes } = localLifetimes;
+    const parked = draft(source);
+    vi.spyOn(localLifetimes, "shorterObjectLifetimes").mockImplementation(
+      (program) =>
+        new Map(
+          [...deriveLocalStorageLifetimes(program)].map(([key, life]) => [
+            key,
+            { ...life, liveAt: life.liveAt.slice(0, 1) },
+          ]),
+        ),
+    );
+    expect(parked.rewrite(parked.program).sites).toEqual([]);
   });
 
   it("should refuse a window with an instruction of unknown position", () => {

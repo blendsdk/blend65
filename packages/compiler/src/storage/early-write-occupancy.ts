@@ -51,6 +51,8 @@ export interface EarlyWriteObligation {
   readonly store: SourceSpan;
   /** Source span of the store it replaced. */
   readonly through: SourceSpan;
+  /** Only the shorter occupancy of a replaced record or array needs this record. */
+  readonly shorterOnly?: true;
 }
 
 /**

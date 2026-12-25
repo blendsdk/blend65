@@ -360,6 +360,8 @@ export function hasHandlerSideIrqInstall(
 export interface InventoryOptions {
   /** Let ordinary function homes use spare zero-page bytes when the size mode admits it. */
   readonly preferZeroPage?: boolean;
+  /** Shared facts, of which storage reads whether private values are kept apart. */
+  readonly optimizationFacts?: { readonly separateExposed?: true } | undefined;
 }
 
 export function inventoryStorage(
@@ -804,6 +806,7 @@ export function inventoryStorage(
     program,
     requests: Object.freeze(requests),
     results: Object.freeze(results),
+    ...(options.optimizationFacts?.separateExposed && { separateExposed: true as const }),
     ...(elidedLocalBindings.size === 0
       ? {}
       : { elidedLocalBindings: Object.freeze(elidedLocalBindings) }),

@@ -65,6 +65,11 @@ function checkFill(
   // compiler home in zero page, whose use storage closure has accounted for.
   // Inside it, every store names the array or goes through that pointer.
   const object = `label:${bindingLabel("global", fill.object)}`;
+  const pointer = new Set(
+    replay.writes.flatMap(({ instruction: { operand }, via }) =>
+      via === "pointer" && operand?.kind === "absolute" ? [operand.value, operand.value + 1] : [],
+    ),
+  );
   if (
     replay.writes.some(
       ({ address, via }) =>
@@ -72,7 +77,15 @@ function checkFill(
         (via !== "home" || !isPrivate({ start: address, end: address })),
     )
   )
-    return refused("A fill writes outside its range", site);
+    return refused(
+      "A fill writes outside its range",
+      site,
+      // Only the pointer did: a build that keeps it off the byte of an object can pass this check.
+      replay.writes.every(
+        ({ address, via }) =>
+          (via === "home" && pointer.has(address)) || (address >= first && address <= last),
+      ),
+    );
   if (filled.some(({ via }) => via !== object && via !== "pointer"))
     return refused("A fill writes its range through another object's address", site);
   if (

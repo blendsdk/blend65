@@ -42,7 +42,11 @@ import {
 } from "./early-write-occupancy.js";
 import type { EarlyWriteObligation } from "./early-write-occupancy.js";
 import type { OccupancyExtension } from "./interference.js";
-import type { MachineFunction, MachineLoweringInput } from "../machine/machine-types.js";
+import type {
+  MachineEarlyWrite,
+  MachineFunction,
+  MachineLoweringInput,
+} from "../machine/machine-types.js";
 import { retainedIndexSource } from "../machine/retained-index-local.js";
 import { releasableHomes } from "./released-homes.js";
 
@@ -581,17 +585,23 @@ export function projectMachineStorage(
   // occupancy is unchanged; each narrowing below extends it for the selected
   // code. The cleanup's records arrive apart from the instruction markers, so
   // a home whose record no longer finds its marked store, or whose early
-  // writes no longer check out, keeps its declared lifetime.
+  // writes no longer check out, keeps its declared lifetime. A write that only
+  // the shorter occupancy needs extending for has no say about the sealed one.
   const early = earlyWriteSites(functions);
   const records = earlyWriteObligations(earlyWrites);
-  const extend: OccupancyExtension = (request, lifetime, fn) =>
-    earlyWriteOccupancy(
+  const extend: OccupancyExtension = (request, lifetime, fn, shorter) => {
+    if (shorter && input.optimizationFacts?.widerLives === true) return null;
+    const counts = (write?: MachineEarlyWrite) => shorter || write?.shorterOnly !== true;
+    return earlyWriteOccupancy(
       request,
       fn,
-      early.get(request.id) ?? [],
+      (early.get(request.id) ?? []).filter(({ block, index }) =>
+        counts(block.instructions[index]!.earlyWrite),
+      ),
       lifetime,
-      records.get(request.id) ?? [],
+      (records.get(request.id) ?? []).filter((record) => counts(record)),
     );
+  };
   if (input.logicalStorage === undefined || facts === undefined) {
     // A published build keeps a local or a temporary only as long as the values
     // it holds; each narrowing still requires every actual access to fall inside

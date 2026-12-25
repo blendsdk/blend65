@@ -14,13 +14,13 @@ import {
   closeCanonicalReference,
   closeCanonicalStorage,
   closeSizeCandidate,
-  KEPT_ORDER_UNAVAILABLE,
-  keptOrderPlan,
+  RETRY_UNAVAILABLE,
   proofReference,
   sizeSelectionPlans,
   tryDeadRestoreCandidate,
   trySuffixSpriteCandidate,
-  withKeptOrder,
+  retryOf,
+  withRetryReferences,
   type CanonicalReferenceOutcome,
   type ClosedSizeCandidate,
   type SizeCandidateInput,
@@ -89,7 +89,7 @@ function counted(
   const { twin } = options;
   const first = options.base ?? subject.close(subject.facts);
   const state = { closes: 0 };
-  const reference = withKeptOrder(first, () => {
+  const reference = withRetryReferences(first, () => {
     state.closes += 1;
     return twin === undefined ? subject.close(subject.kept) : twin();
   });
@@ -162,7 +162,7 @@ describe("the retry against the reference that kept the order", () => {
     };
     const retried = complete(closeSizeCandidate(input));
     expect(retried.plan.id).toBe(plan.id.replace(/:full$/u, ":full:ordered-reference"));
-    expect(keptOrderPlan(retried.plan)).toBe(true);
+    expect(retryOf(retried.plan)).toBe("ordered-reference");
     expect(retried.cost.programBytes).toBe(694);
     expect(state.closes).toBe(1);
     // A second recipe of the same program reuses the twin.
@@ -182,7 +182,7 @@ describe("the retry against the reference that kept the order", () => {
     expect(result.kind).toBe("rejected");
     if (result.kind === "rejected") {
       expect(result.reason).not.toBe(PROTECTED_ORDER_REFUSAL);
-      expect(keptOrderPlan(result.plan)).toBe(false);
+      expect(retryOf(result.plan)).toBeUndefined();
     }
     expect(state.closes).toBe(0);
   });
@@ -217,7 +217,7 @@ describe("the retry against the reference that kept the order", () => {
         optimizationFacts: subject.recipeFacts(first, subject.kept),
       }),
     );
-    expect(keptOrderPlan(retried.plan)).toBe(true);
+    expect(retryOf(retried.plan)).toBe("ordered-reference");
     expect(state.closes).toBe(1);
   });
 
@@ -235,7 +235,7 @@ describe("the retry against the reference that kept the order", () => {
         optimizationFacts: subject.recipeFacts(ordered),
       }),
     );
-    expect(keptOrderPlan(retried.plan)).toBe(true);
+    expect(retryOf(retried.plan)).toBe("ordered-reference");
     expect(state.closes).toBe(1);
   });
 
@@ -249,7 +249,7 @@ describe("the retry against the reference that kept the order", () => {
       optimizationFacts: subject.recipeFacts(first),
     });
     expect(result.kind === "rejected" && result.reason).toBe(PROTECTED_ORDER_REFUSAL);
-    if (result.kind === "rejected") expect(keptOrderPlan(result.plan)).toBe(false);
+    if (result.kind === "rejected") expect(retryOf(result.plan)).toBeUndefined();
   });
 
   it("should refuse for good when the marked recipe is refused as well", () => {
@@ -298,7 +298,7 @@ describe("when the reference that kept the order is not there", () => {
       optimizationFacts: subject.recipeFacts(first),
     });
     expect(result.kind === "rejected" && result.reason).toBe(PROTECTED_ORDER_REFUSAL);
-    if (result.kind === "rejected") expect(keptOrderPlan(result.plan)).toBe(false);
+    if (result.kind === "rejected") expect(retryOf(result.plan)).toBeUndefined();
     expect(state.closes).toBe(1);
   });
 
@@ -325,7 +325,7 @@ describe("when the reference that kept the order is not there", () => {
       // Without facts to extend there is nothing to keep the order with.
       close(reference),
     ]) {
-      expect(result.kind === "rejected" && result.reason).toBe(KEPT_ORDER_UNAVAILABLE);
+      expect(result.kind === "rejected" && result.reason).toBe(RETRY_UNAVAILABLE);
       if (result.kind === "rejected") expect(result.plan).toBe(plan);
     }
     expect(close(broken, subject.recipeFacts(first)).kind).toBe("failure");
