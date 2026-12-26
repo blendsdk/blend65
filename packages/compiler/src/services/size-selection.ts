@@ -53,6 +53,7 @@ import type {
   StoragePlacement,
   StorageRequest,
 } from "../storage/storage-types.js";
+import { isPalKernalPrg } from "../target/profile.js";
 import type { TargetProfile } from "../target/profile.js";
 import { C64_RESOURCE_BUDGETS } from "../target/c64-kernal.js";
 import {
@@ -1700,7 +1701,7 @@ export function tryWrappingResultClearCandidate(
   const [route] = checked.program.interruptRoutes ?? [];
   if (
     boundsCheck ||
-    checked.profile.id !== "c64-pal-prg-kernal-6581" ||
+    !isPalKernalPrg(checked.profile) ||
     plan.nonLoopBundle !== "closed" ||
     plan.loopPolicy !== "mixed" ||
     plan.startupPolicy !== "compact-looped" ||

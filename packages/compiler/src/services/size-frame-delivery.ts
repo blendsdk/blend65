@@ -35,6 +35,7 @@ import type {
 } from "../machine/machine-types.js";
 import { machineStorageAccesses } from "../storage/interference.js";
 import type { StorageHome } from "../storage/storage-types.js";
+import { isPalKernalPrg } from "../target/profile.js";
 import { chooseZeroPageResidents } from "./size-zero-page-residents.js";
 import { closeHeldDrawingTileCandidates } from "./size-held-drawing-tile.js";
 import { carriedDrawingExitCloses } from "./size-observer-screen-fill.js";
@@ -845,7 +846,7 @@ export function tryFrameDeliveryCandidates(
   const priorFrames = [...allFrames, ...drawings.trials];
   if (
     drawings.basis === undefined ||
-    checked.profile.id !== "c64-pal-prg-kernal-6581" ||
+    !isPalKernalPrg(checked.profile) ||
     optimizationFacts.hasSourceStatusSave
   )
     return priorFrames;

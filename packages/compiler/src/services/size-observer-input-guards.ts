@@ -15,6 +15,7 @@ import type { MachineBlock, MachineInstruction, MachineProgram } from "../machin
 import type { SourceSpan } from "../project/types.js";
 import type { SemanticBlock } from "../semantic/operations.js";
 import { plainModuleBytes } from "../machine/plain-module-bytes.js";
+import { isPalKernalPrg } from "../target/profile.js";
 import {
   admittedRawRam,
   failure,
@@ -130,7 +131,7 @@ export function validateInputGuardDelivery(
   if (
     input.reference.kind !== "feasible" ||
     facts.loopPolicy !== "original" ||
-    checked.profile.id !== "c64-pal-prg-kernal-6581" ||
+    !isPalKernalPrg(checked.profile) ||
     asynchronousWritersPossible(program)
   )
     return failure("rejected", "Saved-input guards require the ordinary C64 mainline construction");

@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { byteUnitContinuationsClose, selectByteUnitUpdates } from "../machine/byte-unit-updates.js";
+import { isPalKernalPrg } from "../target/profile.js";
 import { suffixSpriteReservation } from "./shared-storage.js";
 import { admittedRawRam, lentZeroPage } from "./size-observer-raw-layout.js";
 import {
@@ -22,7 +23,7 @@ export function tryByteUnitUpdateCandidates(
 ): readonly SizeCandidateResult[] {
   if (
     base.plan.sourceFacts.actorPublication === undefined ||
-    checked.profile.id !== "c64-pal-prg-kernal-6581" ||
+    !isPalKernalPrg(checked.profile) ||
     !base.observers.originalSpriteLayout
   )
     return [];

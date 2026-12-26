@@ -14,6 +14,7 @@ import type { StorageRange, StorageHome } from "../storage/storage-types.js";
 import type { FinalObserverInput } from "./size-observers.js";
 import type { FixedLoopFacts } from "../semantic/fixed-loop-facts.js";
 import type { SemanticBlock } from "../semantic/operations.js";
+import { isPalKernalPrg } from "../target/profile.js";
 import type { LowByteComposition } from "./size-observer-low-byte-composition.js";
 
 /** Ordinary raw access; the original operation is the order/width authority. */
@@ -799,7 +800,7 @@ export function checkLayout(
                   // A canonical STA (zp),Y with a verified zero Y reads the
                   // same Color RAM nibble that it writes. Do not extend this
                   // exception to an indexed dummy read at another location.
-                  (input.checked.profile.id === "c64-pal-prg-kernal-6581" &&
+                  (isPalKernalPrg(input.checked.profile) &&
                     origin.recipe === "raw-indirect" &&
                     origin.byte === 0 &&
                     site.operation.kind === "memory-write" &&

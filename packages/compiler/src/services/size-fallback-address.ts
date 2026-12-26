@@ -12,6 +12,7 @@ import {
   valueDefinitions,
 } from "../semantic/aggregate-place-proof.js";
 import type { SemanticOperation } from "../semantic/operations.js";
+import { isPalKernalPrg } from "../target/profile.js";
 import { sizeCostVector } from "./evidence.js";
 import { closeCanonicalReference, closeCanonicalStorage } from "./size-selection.js";
 import type { CanonicalReferenceOutcome, CheckedSourceInput } from "./size-selection.js";
@@ -32,7 +33,7 @@ type Trial = Feasible | Extract<CanonicalReferenceOutcome, { kind: "failure" }> 
 function fixedInput(checked: CheckedSourceInput): FixedInput | null {
   const { profile, program } = checked;
   if (
-    profile.id !== "c64-pal-prg-kernal-6581" ||
+    !isPalKernalPrg(profile) ||
     (program.interruptRoutes?.length ?? 0) !== 0 ||
     program.roots.some(({ kind }) => kind === "interrupt" || kind === "callable")
   )

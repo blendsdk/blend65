@@ -8,6 +8,7 @@ import { narrowResidentAccess } from "../machine/zero-page-residents.js";
 import { literalResolver, valueDefinitions } from "../semantic/aggregate-place-proof.js";
 import type { PlatformOperation, SemanticOperation } from "../semantic/operations.js";
 import { reachableBlocks } from "../semantic/value-lifetimes.js";
+import { isPalKernalPrg } from "../target/profile.js";
 import type { TargetProfile } from "../target/profile.js";
 import { failure, lentZeroPage } from "./size-observer-raw-layout.js";
 import type { ResidualFailure } from "./size-observer-raw-layout.js";
@@ -50,7 +51,7 @@ function sameNarrowedInitializerEntry(
   const selected = inlineInitializerTail(after);
   const residents = after.program.storageSelection?.sourceFacts.zeroPageResidents;
   if (
-    profile.id !== "c64-pal-prg-kernal-6581" ||
+    !isPalKernalPrg(profile) ||
     before.program.storageSelection?.sourceFacts.narrowResidentInitializers === true ||
     after.program.c64Startup?.restoreRequired !== false ||
     residents?.length !== 4 ||

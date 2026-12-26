@@ -13,6 +13,7 @@ import {
   placeUses,
   valueDefinitions,
 } from "../semantic/aggregate-place-proof.js";
+import { isPalKernalPrg } from "../target/profile.js";
 import { bindingLabel, machineSuccessors } from "./lower-control.js";
 import type { MachineFunction, MachineInstruction, MachineLoweringInput } from "./machine-types.js";
 import { proveSpritePublications } from "./sprite-publication-proof.js";
@@ -45,7 +46,7 @@ function omitClosedDirectRestore(
   initializers: readonly C64StartupInitializer[],
 ): readonly MachineFunction[] | null {
   if (
-    input.profile.id !== "c64-pal-prg-kernal-6581" ||
+    !isPalKernalPrg(input.profile) ||
     input.sourceFacts?.startupPolicy !== "full" ||
     !input.program.semantic.functions.includes(source) ||
     bindingIdentityKey(source.id) !== bindingIdentityKey(input.program.semantic.main) ||

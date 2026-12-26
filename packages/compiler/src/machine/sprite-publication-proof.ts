@@ -16,6 +16,7 @@ import type {
   SemanticPlace,
 } from "../semantic/operations.js";
 import { potentialValueInputs, reachableBlocks } from "../semantic/value-lifetimes.js";
+import { isKernalPrg } from "../target/profile.js";
 import { hasUnobservedByteCapture } from "./byte-capture-observers.js";
 import type { ByteCapturePublicationProof } from "./byte-capture-observers.js";
 import type { MachineLoweringInput } from "./machine-types.js";
@@ -251,7 +252,7 @@ export function proveSpritePublications(
     (entry) => bindingIdentityKey(entry.function) === key,
   );
   if (
-    !/^c64-(pal|ntsc)-prg-kernal-(6581|8580)$/u.test(profile.id) ||
+    !isKernalPrg(profile) ||
     !program.semantic.functions.includes(source) ||
     bindingIdentityKey(program.semantic.main) !== key ||
     program.reachableFunctions.length !== 1 ||

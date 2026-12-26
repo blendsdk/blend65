@@ -15,6 +15,7 @@ import {
   placedGlobals,
 } from "./size-observer-raw-layout.js";
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
+import { isPalKernalPrg } from "../target/profile.js";
 import type { ResidualFailure } from "./size-observer-raw-layout.js";
 import type { FinalObserverInput } from "./size-observers.js";
 
@@ -41,7 +42,7 @@ export function validateActorPublication(
     reference.kind !== "feasible" ||
     facts.loopPolicy !== "original" ||
     facts.startupPolicy !== "full" ||
-    profile.id !== "c64-pal-prg-kernal-6581" ||
+    !isPalKernalPrg(profile) ||
     asynchronousWritersPossible(program)
   )
     return refuse("Direct sprite publication needs a closed ordinary PAL mainline body");

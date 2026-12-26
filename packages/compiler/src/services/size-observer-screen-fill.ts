@@ -25,6 +25,7 @@ import type { OrderedScreenFill } from "../semantic/ordered-raw-writes.js";
 import { failure } from "./size-observer-raw-layout.js";
 import type { ResidualFailure } from "./size-observer-raw-layout.js";
 import type { StorageInventory } from "../storage/storage-types.js";
+import { isPalKernalPrg } from "../target/profile.js";
 import type { FinalObserverInput } from "./size-observers.js";
 
 /** Source obligations discharged by the independently decoded page chain. */
@@ -275,7 +276,7 @@ export function validateScreenFills(
     const { loop } = fill;
     const unsupported = (reason: string) => failure("rejected", reason, loop.comparison.span);
     if (
-      input.checked.profile.id !== "c64-pal-prg-kernal-6581" ||
+      !isPalKernalPrg(input.checked.profile) ||
       loop.program !== input.checked.program ||
       !validFixedLoopFacts(loop) ||
       blocks.has(loop.header) ||
@@ -485,7 +486,7 @@ export function validateHeldRawRows(
   if (
     facts?.loopPolicy !== "original" ||
     facts.startupPolicy !== "full" ||
-    checked.profile.id !== "c64-pal-prg-kernal-6581" ||
+    !isPalKernalPrg(checked.profile) ||
     asynchronousWritersPossible(checked.program) ||
     rows.some(
       (row) => !facts.orderedScreenFills?.some(({ loop }) => loop.function === row.function),

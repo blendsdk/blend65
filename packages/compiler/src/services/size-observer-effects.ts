@@ -74,6 +74,7 @@ import {
 import { protectedWriteFailure } from "./size-observer-protected-writes.js";
 import type { ProvedFills } from "./size-observer-fill-events.js";
 import { semanticTypeSize } from "../frontend/semantic-type-relations.js";
+import { isKernalPrg, isPalKernalPrg } from "../target/profile.js";
 import { unchangedRawBody } from "./size-observer-unchanged-raw.js";
 import { countedRawBounds } from "./size-observer-counted-ranges.js";
 
@@ -111,7 +112,7 @@ function wrappingResultClear(
   // The only generated asynchronous route is installed after the clear. Before
   // that installation the selected KERNAL profile supplies the stock prior owner.
   if (
-    profile.id !== "c64-pal-prg-kernal-6581" ||
+    !isPalKernalPrg(profile) ||
     input.reference.kind !== "feasible" ||
     source.interruptOwnership?.diagnostics.length !== 0 ||
     source.interruptRoutes?.length !== 1 ||
@@ -249,14 +250,6 @@ function wrappingResultClear(
   }
   return store;
 }
-
-/** Profiles qualified for this normal-RAM/startup proof; other targets retain generic fallback. */
-const RAW_RAM_PROFILES = new Set([
-  "c64-pal-prg-kernal-6581",
-  "c64-pal-prg-kernal-8580",
-  "c64-ntsc-prg-kernal-6581",
-  "c64-ntsc-prg-kernal-8580",
-]);
 
 /** Source-only operations whose effects can be closed without a call or opaque state model. */
 const INDUCTION_OPERATIONS = new Set([
@@ -1400,7 +1393,7 @@ export function validateResidualEffects(
   const operations = new Set(borrows.operations);
   const facts = input.candidate.lowered.program.storageSelection?.sourceFacts;
   const originalSpriteEffects =
-    input.checked.profile.id === "c64-pal-prg-kernal-6581" &&
+    isPalKernalPrg(input.checked.profile) &&
     facts?.loopPolicy === "original" &&
     [...operations].some(
       (op) => op.kind === "platform" && op.capability === "c64.vic.vicSpriteBlock",
@@ -1409,7 +1402,7 @@ export function validateResidualEffects(
   // register effects and stock-screen pointer stores, with no source enable.
   // This is a proof of the writes, not of an incoming DMA schedule.
   const fixedSpriteEffects =
-    input.checked.profile.id === "c64-pal-prg-kernal-6581" &&
+    isPalKernalPrg(input.checked.profile) &&
     facts?.loopPolicy === "original" &&
     facts.startupPolicy === "full" &&
     (facts.spriteCoordinates === true || facts.spritePointers === true) &&
@@ -1538,7 +1531,7 @@ export function validateResidualEffects(
       originalAccessGuards,
       ...(composition === null ? {} : { lowByteComposition: composition }),
     });
-  if (!RAW_RAM_PROFILES.has(input.checked.profile.id))
+  if (!isKernalPrg(input.checked.profile))
     return failure("rejected", "Raw RAM visibility is not qualified for this target profile");
   if (input.reference.kind !== "feasible")
     return failure(
@@ -1783,6 +1776,9 @@ export function validateResidualEffects(
       c64ColorRam(range) ||
       (range.start === range.end &&
         ((operation.width === 1 && rawVicSetup.has(range.start)) ||
+          // Both SID models share these writable addresses. The normal value,
+          // access-count and ordering checks still apply; this does not prove
+          // identical SID reads, bus-value retention, sound or cycle-exact playback.
           (range.start >= 0xd400 && range.end <= 0xd406) || // SID voice one.
           range.start === 0xd418)) // SID volume/filter mode.
     );

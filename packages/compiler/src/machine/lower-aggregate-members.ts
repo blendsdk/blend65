@@ -1,5 +1,6 @@
 import type { SemanticOperation, SemanticPlace } from "../semantic/operations.js";
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
+import { isPalKernalPrg } from "../target/profile.js";
 import { lowerAggregateAddress } from "./lower-aggregate.js";
 import { aggregateAddressPlan } from "./lower-aggregate-place.js";
 import {
@@ -123,7 +124,7 @@ export function lowerWrappingResultClear(
   if (
     input.optimizationFacts?.mode !== "size" ||
     input.boundsCheck === true ||
-    input.profile.id !== "c64-pal-prg-kernal-6581" ||
+    !isPalKernalPrg(input.profile) ||
     result?.rootType?.kind !== "struct" ||
     result.path.length !== 0 ||
     typeBytes(result.rootType) !== 11

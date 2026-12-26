@@ -1,4 +1,5 @@
 import type { StorageClosureCertificate } from "../storage/storage-types.js";
+import { isPalKernalPrg } from "../target/profile.js";
 import type { TargetProfile } from "../target/profile.js";
 import { selectC64KernalFacts } from "../profile/c64-kernal.js";
 import { repairMachineBranches, tryPlacedPredicateReturn } from "../machine/block-layout.js";
@@ -1069,7 +1070,7 @@ function rasterMain(layout: CompleteLayout, bound: MachineProgram, profile: Targ
   const original = bound.functions[0];
   const baseline = layout.program.functions[0];
   if (
-    profile.id !== "c64-pal-prg-kernal-6581" ||
+    !isPalKernalPrg(profile) ||
     original?.mayReorderRasterMain !== true ||
     baseline === undefined ||
     bound.c64Startup?.restoreRequired !== false ||

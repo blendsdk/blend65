@@ -137,6 +137,7 @@ export async function buildBoingBall(
   optimization: "none" | "speed" | "size",
   boundsCheck?: boolean,
   edit?: (source: string) => string,
+  target: string = BOING_BALL_PROFILE,
 ): Promise<PublishedArtifacts & { readonly ball: Buffer }> {
   const root = await mkdtemp(join(process.env.CODEOPS_TMPDIR ?? tmpdir(), "boing-forced-"));
   try {
@@ -150,7 +151,7 @@ export async function buildBoingBall(
     }
     const built = await buildProject({
       project: join(root, "blend65.json"),
-      target: BOING_BALL_PROFILE,
+      target,
       optimization,
       ...(boundsCheck === undefined ? {} : { boundsCheck }),
     });

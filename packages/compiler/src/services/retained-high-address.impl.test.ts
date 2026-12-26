@@ -350,6 +350,7 @@ it.each([
     PAL,
     false,
   ],
+  ["other SID model", eligibilitySource(""), "c64-pal-prg-kernal-8580", true],
   ["other profile", eligibilitySource(""), "c64-ntsc-prg-kernal-6581", false],
 ] as const)("should retain fallback eligibility for %s", async (_name, text, target, expected) =>
   withFixture(

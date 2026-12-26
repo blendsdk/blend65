@@ -1,7 +1,7 @@
 import { projectDiagnostic, PROJECT_CODES } from "../project/diagnostics.js";
 import type { ProjectDiagnostic } from "../project/types.js";
 import type { StorageProfile } from "../storage/storage-types.js";
-import { C64_RESIDENT_PROFILES } from "../profile/c64-kernal.js";
+import { C64_RESIDENT_PROFILES, selectC64KernalFacts } from "../profile/c64-kernal.js";
 import type { C64KernalProfileId } from "../profile/c64-kernal.js";
 import { ACME_097, createC64KernalMachine, CBM_D64, CBM_PRG } from "./c64-kernal.js";
 import type { C64MachineFacts, PackagerFacts, SerializerFacts } from "./c64-kernal.js";
@@ -287,4 +287,29 @@ export function selectTargetProfile(profileId: string): TargetProfileResult {
       ),
     ]),
   });
+}
+
+/**
+ * Whether a program runs as a PRG next to the stock KERNAL: BASIC starts it, the KERNAL owns the
+ * vectors, and CPU, zero page, VIC and CIA addresses are the same on every such machine. The SID
+ * model makes no difference. Takeover and disk images start or load differently.
+ * @param profile Selected target profile.
+ * @returns False for any profile that lacks one of these facts.
+ * @example isKernalPrg({ id: "c64-ntsc-prg-kernal-8580" }) // true
+ */
+export function isKernalPrg({ id }: { readonly id: string }): boolean {
+  const facts = selectC64KernalFacts(id);
+  return facts?.ownership === "cooperative" && facts.profileKind === "prg";
+}
+
+/**
+ * Whether a KERNAL PRG also runs with PAL raster timing. Rules that count clocks per raster line
+ * need this. Rules that need only {@link isKernalPrg} ask for it as well until their output has
+ * been checked on NTSC.
+ * @param profile Selected target profile.
+ * @returns False for NTSC and for every profile that is not a KERNAL PRG.
+ * @example isPalKernalPrg({ id: "c64-pal-prg-kernal-8580" }) // true
+ */
+export function isPalKernalPrg(profile: { readonly id: string }): boolean {
+  return isKernalPrg(profile) && selectC64KernalFacts(profile.id)?.video === "pal";
 }

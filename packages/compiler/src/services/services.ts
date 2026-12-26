@@ -26,7 +26,7 @@ import { collectSourceLoopNesting, deriveFixedLoopFacts } from "../semantic/fixe
 import { heldRawRows, orderedScreenFills, rawOrdinalRows } from "../semantic/ordered-raw-writes.js";
 import { constantFillLoops } from "../semantic/constant-fill-loops.js";
 import { closeFillCandidate, gateFillCandidate } from "./size-fill-candidate.js";
-import { selectTargetProfile } from "../target/profile.js";
+import { isPalKernalPrg, selectTargetProfile } from "../target/profile.js";
 import { runAcme } from "../tools/acme.js";
 import { discoverAcme } from "../tools/discovery.js";
 import { artifactEvidenceDiagnostic } from "./artifact-evidence-diagnostic.js";
@@ -494,7 +494,7 @@ function predicateReturnEntrant(base: {
   | undefined {
   const { program, profile } = base.pipeline;
   const { layout: incumbent, certificate } = base.shared;
-  if (profile.id !== "c64-pal-prg-kernal-6581") return;
+  if (!isPalKernalPrg(profile)) return;
   const layout = tryC64PredicateReturn(incumbent, program);
   if (layout === incumbent) return;
   const before = sizeCostVector(incumbent, certificate.certificate);
@@ -715,7 +715,7 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
         }
       | undefined;
     const spriteBlocks =
-      source.value.profile.id === "c64-pal-prg-kernal-6581" && reference.kind === "feasible"
+      isPalKernalPrg(source.value.profile) && reference.kind === "feasible"
         ? source.value.program.semantic.functions.flatMap(({ blocks }) => blocks)
         : [];
     const comparisonTailReturns = spriteBlocks.length > 0 ? comparisonTailOwners(source.value) : [];
@@ -876,7 +876,7 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
       if (earlier?.kind === "failure") return { kind: "failure", failure: earlier.failure };
       if (earlier !== null) recordCandidate(earlier);
       if (
-        source.value.profile.id === "c64-pal-prg-kernal-6581" &&
+        isPalKernalPrg(source.value.profile) &&
         reference.kind === "feasible" &&
         plan.loopPolicy === "original" &&
         plan.startupPolicy === "full" &&

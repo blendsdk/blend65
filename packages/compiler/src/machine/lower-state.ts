@@ -28,6 +28,7 @@ import {
   validNonLoopBundleTag,
   declaredStorage,
 } from "../storage/selection.js";
+import { isKernalPrg } from "../target/profile.js";
 import {
   machineInstruction,
   type LoweredValue,
@@ -950,7 +951,7 @@ export function consumeNmiJoinSlot(
     interruptDepth.activationRoot === undefined ||
     state.stackSlots.size !== 1 ||
     blocks.length !== 4 ||
-    !/^c64-(?:pal|ntsc)-prg-kernal-(?:6581|8580)$/u.test(input.profile.id)
+    !isKernalPrg(input.profile)
   )
     return blocks;
   const routes = input.program.interruptRoutes;

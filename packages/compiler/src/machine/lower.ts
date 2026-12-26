@@ -68,6 +68,7 @@ import {
   c64StartupStateObjects,
   type C64StartupInitializer,
 } from "../layout/startup.js";
+import { isPalKernalPrg } from "../target/profile.js";
 import { c64InterruptEntryLabel, createC64InterruptEntry, RAW_HANDLER_ENTRY } from "./lower-c64.js";
 import { createC64ReferenceInterruptEntry } from "./lower-c64-interrupt.js";
 import {
@@ -656,7 +657,7 @@ function lowerMachineProgramBody(input: MachineLoweringInput): MachineLoweringRe
     const mainWithoutRestore = withoutRestore?.[0];
     const startupFunctions =
       input.optimizationFacts !== undefined &&
-      input.profile.id === "c64-pal-prg-kernal-6581" &&
+      isPalKernalPrg(input.profile) &&
       withoutRestore?.length === 1 &&
       mainWithoutRestore !== undefined &&
       mainWithoutRestore.placement === undefined &&

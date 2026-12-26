@@ -1,6 +1,7 @@
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import { placeUses } from "../semantic/aggregate-place-proof.js";
 import type { StorageInventory } from "../storage/storage-types.js";
+import { isPalKernalPrg } from "../target/profile.js";
 import type { TargetProfile } from "../target/profile.js";
 import { continuationsIgnoreState } from "./byte-update-continuations.js";
 import { plainEntryLabel } from "./call-site-facts.js";
@@ -38,8 +39,7 @@ export function selectFrameSampleDelivery(
   inventory: StorageInventory,
   profile: TargetProfile,
 ) {
-  if (asynchronousWritersPossible(facts.program) || profile.id !== "c64-pal-prg-kernal-6581")
-    return undefined;
+  if (asynchronousWritersPossible(facts.program) || !isPalKernalPrg(profile)) return undefined;
   const sources = facts.program.semantic.functions;
   const options = program.functions.filter(
     (fn) =>
