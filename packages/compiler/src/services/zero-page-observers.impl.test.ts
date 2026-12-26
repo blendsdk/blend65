@@ -151,6 +151,20 @@ describe("startup stores into lent zero page", () => {
     ).toBe(false);
   });
 
+  it("refuses a store in front of the original startup's own save of that byte", () => {
+    // The selected startup has no saves, so only the original one shows the later access.
+    const feet = label(room, "feet");
+    const storeFirst = startup((rows) => {
+      const at = rows.findIndex(
+        ({ opcode, operand }) =>
+          opcode === "sta" && operand?.kind === "label" && operand.label === feet,
+      );
+      expect(rows[at - 1]?.opcode).toBe("lda");
+      return [...rows.slice(at - 1, at + 1), ...rows.slice(0, at - 1), ...rows.slice(at + 1)];
+    });
+    expect(startupFails(withLayouts(room, storeFirst))).toBe(true);
+  });
+
   it("initializes zero page only with stores", () => {
     const asLoad = (name: string) =>
       startup((rows) =>
@@ -168,6 +182,16 @@ describe("startup stores into lent zero page", () => {
     const feet = label(room, "feet");
     expect(startupFails(withLayouts(room, relocate(feet, 0x01)))).toBe(true);
     expect(startupFails(withLayouts(room, relocate(feet, 0x10)))).toBe(false);
+  });
+
+  it("checks the selected startup's own homes as well as the original ones", () => {
+    const feet = label(room, "feet");
+    const moved = (start: number) =>
+      startupFails(withLayouts(room, relocate(feet, start), "candidate"));
+    expect(moved(0x01)).toBe(true);
+    // `enemyColumn` lives at $04 and startup stores it after `feet`.
+    expect(moved(0x04)).toBe(true);
+    expect(moved(0x10)).toBe(false);
   });
 });
 
@@ -267,7 +291,13 @@ describe("size rewrites chained from a zero-page Room", () => {
       result.kind === "complete" ? [result.value] : [],
     );
     if (closed === undefined) throw new Error(`No update candidate closed: ${outcomes(results)}`);
-    expect(closed.cost.programBytes).toBeLessThan(room.closed.cost.programBytes);
+    // The sprite block starts on a 64-byte boundary, so a few saved bytes may only become fill.
+    expect(closed.cost.programBytes).toBeLessThanOrEqual(room.closed.cost.programBytes);
+    const codeBytes = ({ intervals }: Layout) =>
+      intervals
+        .filter(({ kind }) => kind === "code")
+        .reduce((sum, { start, end }) => sum + end - start + 1, 0);
+    expect(codeBytes(closed.shared.layout)).toBeLessThan(codeBytes(room.closed.shared.layout));
     const hot = new Set(
       ["playerColumn", "feet", "enemyColumn", "jumpSteps"].map((name) => label(room, name)),
     );

@@ -11,16 +11,13 @@ import {
   readProfileArtifacts,
 } from "./profile-fixture.js";
 import { unoptimizedPublished } from "./selection-evidence.js";
+import { expectMachineSetup } from "./startup-model.js";
 
 const TARGET = "c64-pal-prg-kernal-6581";
 const OPTIMIZED = ["size", "speed"] as const;
-const STARTUP_SHA256 = {
-  size: "99b54fdb94374c6a27491ab587139635a86ad8d2557b66d22504d82d1b7a2287",
-  speed: "ee3e3456480b4a844d317e3d6d1792e4800be33f0a740410517bc955fdff2c9d",
-} as const;
 const NONE_PRG_SHA256 =
   "1db4778767b225b37fd9d5c6a73212d1d8921ca24f42dd7f167ea6481e04dcc1";
-const APPLICATION = 0x0980;
+const STARTUP = 0x080d;
 
 type Mode = (typeof OPTIMIZED)[number] | "none" | "balanced";
 
@@ -124,7 +121,7 @@ it.each(OPTIMIZED)(
         code.reduce((sum, entry) => sum + Number(entry.bytes), 0),
         "code bytes",
       )
-      .toBeLessThanOrEqual(995);
+      .toBeLessThanOrEqual(677);
     expect
       .soft(Number(resources.find(({ id }) => id === "zeroPage")?.value))
       .toBeLessThanOrEqual(10);
@@ -133,16 +130,20 @@ it.each(OPTIMIZED)(
       .toBe(1);
     expect.soft(resources.find(({ id }) => id === "scratch")?.value).toBe(0);
     expect.soft(prg.length - 2).toBe(7_167);
-    expect
-      .soft(
-        createHash("sha256")
-          .update(at(prg, 0x080d, APPLICATION - 0x080d))
-          .digest("hex"),
-      )
-      .toBe(STARTUP_SHA256[mode]);
+
+    // Without the saves nobody reads, 53 bytes are enough for the machine setup. Both modes are
+    // judged by what startup does, up to the end that the build itself publishes.
+    const startup = profileRecords(artifacts.memory.intervals).filter(
+      ({ id }) => id === "code.startup.entry",
+    );
+    expect(startup, "one startup interval").toHaveLength(1);
+    expect(startup[0]?.start).toBe(STARTUP);
+    const application = Number(startup[0]?.end);
+    expect.soft(application - STARTUP, "startup bytes").toBeLessThanOrEqual(53);
+    expectMachineSetup(prg, STARTUP, application);
 
     const starts = instructionStarts(artifacts);
-    expect(starts).toContain(APPLICATION);
+    expect(starts).toContain(application);
     const polls = starts.filter((pc) => {
       const bytes = at(prg, pc, 7);
       return (

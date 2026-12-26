@@ -147,6 +147,10 @@ describe("pinned function placement", () => {
     };
     expect(c64FunctionOrderPins(withSlot).has("front")).toBe(true);
     expect(c64FunctionOrderPins(withSlot).has("hot")).toBe(true);
+    // Whoever is still placing this very slot may offer its neighbours another order.
+    expect(c64FunctionOrderPins(withSlot, "sprite.slot").has("hot")).toBe(false);
+    expect(c64FunctionOrderPins(withSlot, "another.slot").has("hot")).toBe(true);
+    expect(c64FunctionOrderPins(withSlot, "sprite.slot").has("main")).toBe(true);
   });
 
   it("pins a code table read through an address-dependent indexed operand", () => {

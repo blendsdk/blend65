@@ -773,17 +773,22 @@ export function tryFrameDeliveryCandidates(
     ) === undefined
   )
     return allColumns;
-  const drawing = closeHeldDrawingTileCandidates(
+  let incumbent = drawingIncumbent;
+  /** Offer one more step. It has to beat the last build that may be published. */
+  const offer = (input: SizeCandidateInput, later?: SizeCandidateInput) => {
+    const step = closeHeldDrawingTileCandidates(input, later, incumbent, validate);
+    for (const trial of step.trials) if (trial.kind === "complete") incumbent = trial.value;
+    return step;
+  };
+  const drawing = offer(
     buildInput("register-state", { ...columnLinks, heldDrawingTile: "earliest" }),
     buildInput("register-state", { ...columnLinks, heldDrawingTile: "later" }),
-    drawingIncumbent,
-    validate,
   );
-  const allDrawing = [...allColumns, ...drawing];
-  if (drawing.some(({ kind }) => kind === "failure")) return allDrawing;
-  const heldWinner = drawing.find((trial) => trial.kind === "complete");
-  if (heldWinner?.kind !== "complete") return allDrawing;
-  const { pipeline: drawingPipeline, plan } = heldWinner.value;
+  const allDrawing = [...allColumns, ...drawing.trials];
+  if (drawing.trials.some(({ kind }) => kind === "failure")) return allDrawing;
+  const heldBasis = drawing.basis;
+  if (heldBasis === undefined) return allDrawing;
+  const { pipeline: drawingPipeline, plan } = heldBasis;
   const [player, ...others] = plan.sourceFacts.inputGuardFunctions ?? [];
   if (player === undefined || others.length !== 0) return allDrawing;
   carryProof = selectPrivateFloorCarry(
@@ -794,11 +799,10 @@ export function tryFrameDeliveryCandidates(
   );
   if (carryProof === undefined) return allDrawing;
   const carry = buildInput("register-state", { ...columnLinks, privateFloorCarry: player });
-  const floorTrials = closeHeldDrawingTileCandidates(carry, undefined, heldWinner.value, validate);
-  const allFloor = [...allDrawing, ...floorTrials];
-  const [floorWinner] = floorTrials;
-  if (floorWinner?.kind !== "complete") return allFloor;
-  const frame = floorWinner.value.pipeline.lowered.program.functions.find(
+  const floor = offer(carry);
+  const allFloor = [...allDrawing, ...floor.trials];
+  if (floor.basis === undefined) return allFloor;
+  const frame = floor.basis.pipeline.lowered.program.functions.find(
     ({ id }) => id === delivery.frame,
   );
   const frameSource =
@@ -806,7 +810,7 @@ export function tryFrameDeliveryCandidates(
       ? undefined
       : carry.plan.sourceFacts.comparisonTailReturns?.find(({ id }) => id === frame.sourceFunction);
   if (frameSource === undefined) return allFloor;
-  const floorPipeline = floorWinner.value.pipeline;
+  const floorPipeline = floor.basis.pipeline;
   frameWinProof = selectPrivateFrameWin(
     floorPipeline.program,
     { functions: carryProof.functions, startup: floorPipeline.lowered.program.startup },
@@ -820,14 +824,9 @@ export function tryFrameDeliveryCandidates(
     privateFloorCarry: player,
     privateFrameWinCarry: frameSource,
   });
-  const frameTrials = closeHeldDrawingTileCandidates(
-    frameTrial,
-    undefined,
-    floorWinner.value,
-    validate,
-  );
-  const [frameWinner] = frameTrials;
-  if (frameWinner?.kind !== "complete") return [...allFloor, ...frameTrials];
+  const frames = offer(frameTrial);
+  const allFrames = [...allFloor, ...frames.trials];
+  if (frames.basis === undefined) return allFrames;
   const drawingTrial: SizeCandidateInput = {
     ...frameTrial,
     plan: Object.freeze({
@@ -842,16 +841,10 @@ export function tryFrameDeliveryCandidates(
       }),
     }),
   };
-  const drawings = closeHeldDrawingTileCandidates(
-    drawingTrial,
-    undefined,
-    frameWinner.value,
-    validate,
-  );
-  const priorFrames = [...allFloor, ...frameTrials, ...drawings];
-  const [winner] = drawings;
+  const drawings = offer(drawingTrial);
+  const priorFrames = [...allFrames, ...drawings.trials];
   if (
-    winner?.kind !== "complete" ||
+    drawings.basis === undefined ||
     checked.profile.id !== "c64-pal-prg-kernal-6581" ||
     optimizationFacts.hasSourceStatusSave
   )
@@ -885,8 +878,5 @@ export function tryFrameDeliveryCandidates(
       }),
     }),
   };
-  return [
-    ...priorFrames,
-    ...closeHeldDrawingTileCandidates(successor, undefined, winner.value, validate),
-  ];
+  return [...priorFrames, ...offer(successor).trials];
 }

@@ -76,10 +76,14 @@ function functionOrderObservedLabels(program: MachineProgram): ReadonlySet<strin
  * Code-address data observations are pinned conservatively, preserving indexed
  * page costs and derived pointer values without guessing runtime indices.
  * @param layout Actual closed placement.
+ * @param ownSlot Data slot the caller is still placing, so the code beside it is free to change.
  * @returns Function identities, including startup, that must keep their origins.
  * @example c64FunctionOrderPins(layout).has(layout.program.startup.id)
  */
-export function c64FunctionOrderPins(layout: CompleteLayout): ReadonlySet<string> {
+export function c64FunctionOrderPins(
+  layout: CompleteLayout,
+  ownSlot?: string,
+): ReadonlySet<string> {
   const { program } = layout;
   const owners = new Map<string, string>();
   const pins = new Set([
@@ -130,6 +134,7 @@ export function c64FunctionOrderPins(layout: CompleteLayout): ReadonlySet<string
       if (
         interval.kind !== "code" &&
         interval.kind !== "fill" &&
+        interval.id !== ownSlot &&
         (fn.origin === interval.end + 1 ||
           (fn.origin !== undefined && bytes !== null && fn.origin + bytes === interval.start))
       )
@@ -307,6 +312,7 @@ function firmwarePlacementSafe(program: MachineProgram): boolean {
  * @param before Accepted closed placement.
  * @param after Proposed relocation of whole unchanged bodies.
  * @param profile Exact selected platform.
+ * @param ownSlot Data slot whose neighbours may change, as for the pins.
  * @returns A strict pointwise branch improvement, or no proof.
  * @example const proof = proveC64FunctionOrder(before, after, profile);
  */
@@ -314,6 +320,7 @@ export function proveC64FunctionOrder(
   before: CompleteLayout,
   after: CompleteLayout,
   profile: TargetProfile,
+  ownSlot?: string,
 ): C64FunctionOrderProof | undefined {
   if (
     selectC64KernalFacts(profile.id) === null ||
@@ -325,7 +332,7 @@ export function proveC64FunctionOrder(
     before.program.functions.length !== after.program.functions.length
   )
     return;
-  const pins = c64FunctionOrderPins(before);
+  const pins = c64FunctionOrderPins(before, ownSlot);
   const next = new Map(after.program.functions.map((fn) => [fn.id, fn]));
   if (next.size !== before.program.functions.length) return;
   const occupied = (program: MachineProgram) => {
@@ -424,14 +431,17 @@ function functionOrderWeights(program: MachineProgram): ReadonlyMap<string, bigi
  * certificate changes; source and published-cost checks remain with the caller.
  * @param layout Actual final incumbent.
  * @param profile Selected C64 profile.
+ * @param ownSlot Data slot the caller is still placing. Only an order that is placed and checked
+ * again from the start may use it; a published layout keeps every neighbour.
  * @returns One proved alternative or no change.
  * @example const trial = tryC64FunctionOrder(layout, profile);
  */
 export function tryC64FunctionOrder(
   layout: CompleteLayout,
   profile: TargetProfile,
+  ownSlot?: string,
 ): { readonly layout: CompleteLayout; readonly proof: C64FunctionOrderProof } | undefined {
-  const pins = c64FunctionOrderPins(layout),
+  const pins = c64FunctionOrderPins(layout, ownSlot),
     weights = functionOrderWeights(layout.program);
   const score = (program: MachineProgram) => {
     const branches = functionOrderBranches(program);
@@ -499,7 +509,7 @@ export function tryC64FunctionOrder(
           });
           const value = score(trial.program);
           if (value === undefined || value >= bestScore) continue;
-          if (proveC64FunctionOrder(current, trial, profile) === undefined) continue;
+          if (proveC64FunctionOrder(current, trial, profile, ownSlot) === undefined) continue;
           winner = trial;
           bestScore = value;
         }
@@ -507,6 +517,6 @@ export function tryC64FunctionOrder(
     current = winner;
   }
   if (current === layout) return;
-  const proof = proveC64FunctionOrder(layout, current, profile);
+  const proof = proveC64FunctionOrder(layout, current, profile, ownSlot);
   return proof === undefined ? undefined : Object.freeze({ layout: current, proof });
 }

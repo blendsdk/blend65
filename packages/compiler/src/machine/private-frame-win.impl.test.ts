@@ -11,11 +11,11 @@ import { privateFrameContinuationProgram } from "../services/size-private-frame-
 async function setup() {
   const example = new URL("../../../../examples/ledge-room/src/room.blend", import.meta.url);
   const candidates = spriteSuffixCostFixture(await readFile(example, "utf8"));
-  const held = candidates.frameCandidate(
-    ":guarded-column-updates:held-drawing-tile:later-equal-fill:private-byte-arguments:guarded-support:sprite-between-bodies",
+  const held = candidates.frameRecipe(
+    ":guarded-column-updates:held-drawing-tile:private-byte-arguments:guarded-support",
   );
-  const selected = candidates.frameCandidate(
-    ":private-floor-carry:frame-win-carry:enemy-reversal-branch:private-byte-arguments:guarded-support:sprite-between-bodies",
+  const selected = candidates.frameRecipe(
+    ":frame-win-carry:enemy-reversal-branch:drawing-bias-fill:private-byte-arguments:guarded-support",
   );
   const { pipeline, plan } = held;
   const [player] = plan.sourceFacts.inputGuardFunctions ?? [];

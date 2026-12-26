@@ -6,6 +6,7 @@ import {
   readProfileArtifacts,
   withProfileProject,
 } from "./profile-fixture.js";
+import { expectMachineSetup } from "./startup-model.js";
 
 const TARGET = "c64-pal-prg-kernal-6581";
 const MODES = ["none", "balanced", "speed", "size"] as const;
@@ -152,17 +153,36 @@ function sizeDecision(artifacts: Artifacts) {
   return { candidates, selected, baseline };
 }
 
+/** One standard resource of a published cost vector. */
+function resource(vector: Record<string, unknown>, id: string): number {
+  const matches = profileRecords(vector.resources).filter((row) => row.id === id);
+  expect(matches, id).toHaveLength(1);
+  return Number(matches[0]?.value);
+}
+
+/** RAM a build occupies according to its own memory list; reservations only keep space free. */
+function listedRam(artifacts: Artifacts): number {
+  return profileRecords(artifacts.memory.intervals)
+    .filter(({ addressSpaceId, kind }) => addressSpaceId === "cpu16" && kind !== "reservation")
+    .reduce((total, { size }) => total + Number(size), 0);
+}
+
 describe("multi-helper startup restoration through public ACME builds", () => {
   it.each(MODES)(
-    "%s accepts the typed two-helper source; size removes restore without dropping either helper",
+    "%s keeps both typed helpers; only an unoptimized build keeps the unreachable restore and its save area",
     async (mode) => {
       const artifacts = await build(costSource(false), mode);
       helperAddress(artifacts, "helper");
       helperAddress(artifacts, "halt");
       interval(artifacts, "code.startup.entry");
-      interval(artifacts, "platform.startup-state");
-      if (mode === "none") interval(artifacts, "code.startup.restore");
-      if (mode === "size") expect(intervals(artifacts, "code.startup.restore")).toEqual([]);
+      if (mode === "none") {
+        interval(artifacts, "platform.startup-state");
+        interval(artifacts, "code.startup.restore");
+      } else {
+        // This program never returns, so nobody reads what startup would save.
+        expect(intervals(artifacts, "platform.startup-state")).toEqual([]);
+        expect(intervals(artifacts, "code.startup.restore")).toEqual([]);
+      }
       expect(profileRecord(artifacts.costs.totals).programBytes).toBe(artifacts.prg.length - 2);
     },
     120_000,
@@ -189,12 +209,13 @@ describe("multi-helper startup restoration through public ACME builds", () => {
     helperAddress(optimized, "helper");
     helperAddress(optimized, "halt");
     expect(intervals(optimized, "code.startup.restore")).toEqual([]);
-    expect(interval(optimized, "code.startup.entry").size).toBe(
-      interval(canonical, "code.startup.entry").size,
-    );
-    expect(interval(optimized, "platform.startup-state").size).toBe(
-      interval(canonical, "platform.startup-state").size,
-    );
+    expect(interval(canonical, "code.startup.entry").size).toBe(326);
+    expect(interval(canonical, "platform.startup-state").size).toBe(49);
+    // Without the saves nobody reads, 53 bytes are enough for the complete machine setup.
+    const entry = interval(optimized, "code.startup.entry");
+    expect(entry.size).toBeLessThanOrEqual(53);
+    expectMachineSetup(optimized.prg, entry.start, entry.end);
+    expect(intervals(optimized, "platform.startup-state")).toEqual([]);
     expect(optimized.prg.length).toBeLessThan(canonical.prg.length);
     const { candidates, selected } = sizeDecision(optimized);
     const incumbents = candidates.filter((candidate) => candidate.id !== selected.id);
@@ -208,9 +229,10 @@ describe("multi-helper startup restoration through public ACME builds", () => {
     ).toBe(true);
   }, 120_000);
 
-  it("size keeps the full-restore incumbent when live fixed final data hides removal in fill", async () => {
+  it("size selects the build without unread saves for its RAM when live fixed final data hides the removed code in fill", async () => {
     const artifacts = await build(costSource(true), "size");
-    interval(artifacts, "code.startup.restore");
+    expect(intervals(artifacts, "code.startup.restore")).toEqual([]);
+    expect(intervals(artifacts, "platform.startup-state")).toEqual([]);
     helperAddress(artifacts, "helper");
     helperAddress(artifacts, "halt");
     const loadedEnd = artifacts.prg.readUInt16LE(0) + artifacts.prg.length - 2;
@@ -221,8 +243,24 @@ describe("multi-helper startup restoration through public ACME builds", () => {
       candidates.length,
       "both retained contenders and the new attempt must be feasible",
     ).toBeGreaterThanOrEqual(3);
-    const alternatives = candidates.filter((candidate) => candidate.id !== selected.id);
-    expect(alternatives.map((candidate) => candidate.vector)).toContainEqual(selected.vector);
+
+    // The unoptimized build keeps the saves. It is one of the contenders and can be read itself.
+    const saving = await build(costSource(true), "none");
+    interval(saving, "code.startup.restore");
+    const saveArea = interval(saving, "platform.startup-state").size;
+    expect(saveArea).toBe(49);
+    const reference = candidates.find(({ id }) => String(id).endsWith(":none"));
+    if (reference === undefined) throw new Error("The unoptimized build must be a contender");
+    expect(resource(reference.vector, "residentRam")).toBe(listedRam(saving));
+    expect(resource(selected.vector, "residentRam")).toBe(listedRam(artifacts));
+
+    // Files are equal, then zero page is equal, and only then does RAM decide.
+    expect(selected.vector.programBytes).toBe(reference.vector.programBytes);
+    expect(saving.prg).toHaveLength(artifacts.prg.length);
+    expect(resource(selected.vector, "zeroPage")).toBe(resource(reference.vector, "zeroPage"));
+    expect(
+      resource(reference.vector, "residentRam") - resource(selected.vector, "residentRam"),
+    ).toBe(saveArea);
   }, 120_000);
 
   it.each(MODES)(

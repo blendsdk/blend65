@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { serializeAcme } from "../src/artifacts/acme-serializer.js";
 import { actorPublicationShape } from "../src/machine/actor-publication-shape.js";
 import { deriveOptimizationFacts } from "../src/machine/optimization-facts.js";
@@ -184,21 +185,46 @@ export function spriteSuffixCostFixture(room: string) {
   };
   let updates: ReturnType<typeof closeUpdates> | undefined;
   let frames: ReturnType<typeof tryFrameDeliveryCandidates> | undefined;
-  /** Close the frame alternatives once and select one exact entrant by recipe suffix. */
-  /** The closed frame-stage candidate whose recipe identity ends with `suffix`. */
-  const frameCandidate = (suffix: string) => {
-    frames ??= tryFrameDeliveryCandidates(
+  /** Close the frame alternatives once. */
+  const frameTrials = () =>
+    (frames ??= tryFrameDeliveryCandidates(
       (updates ??= closeUpdates()),
       actors,
       checked,
       reference,
       optimizationFacts,
-    );
-    const selected = frames.find((trial) =>
+    ));
+  /** The closed frame-stage candidate whose recipe identity ends with `suffix`. */
+  const frameCandidate = (suffix: string) => {
+    const selected = frameTrials().find((trial) =>
       (trial.kind === "complete" ? trial.value.plan : trial.plan).id.endsWith(suffix),
     );
     if (selected === undefined) throw new Error(`Missing frame entrant ${suffix}`);
     return complete(selected);
+  };
+  /**
+   * One complete build of a recipe, wherever its sprite sheet landed. For tests of the recipe
+   * itself: which sheet positions are offered depends on every byte in front of them.
+   */
+  const frameRecipe = (recipe: string) => {
+    const [first, ...others] = frameTrials().flatMap((trial) =>
+      trial.kind === "complete" &&
+      trial.value.plan.id
+        .replace(/:later-equal-fill|:sprite-(?:before-suffix|between-bodies)$/gu, "")
+        .endsWith(recipe)
+        ? [trial.value]
+        : [],
+    );
+    if (first === undefined) throw new Error(`Missing complete frame recipe ${recipe}`);
+    const different = others.find(
+      ({ pipeline }) => !isDeepStrictEqual(pipeline.lowered, first.pipeline.lowered),
+    );
+    if (different !== undefined)
+      throw new Error(
+        `Frame recipe ${recipe} fits builds with different code: ${first.plan.id} and ${different.plan.id}`,
+      );
+    // The builds differ only in where the sheet is, so any of them shows the same code.
+    return first;
   };
   const frameEntrant = (suffix: string) =>
     serializedFixture(frameCandidate(suffix), checked.profile);
@@ -206,6 +232,7 @@ export function spriteSuffixCostFixture(room: string) {
     checked,
     reference,
     frameCandidate,
+    frameRecipe,
     ordinary: serializedFixture(pointers, checked.profile),
     packed: serializedFixture(earlierAbsolute, checked.profile),
     composed: serializedFixture(earlierPointers, checked.profile),
@@ -222,8 +249,9 @@ export function spriteSuffixCostFixture(room: string) {
     frameRegisters() {
       return frameEntrant(":frame-register-state");
     },
-    sheetPlacement() {
-      return frameEntrant(":frame-register-state:tight-bodies:sprite-before-suffix");
+    /** The tight bodies; no earlier sheet position saves padding here. */
+    tightBodies() {
+      return frameEntrant(":frame-register-state:tight-bodies");
     },
     bodyPlacement() {
       return frameEntrant(
@@ -258,13 +286,13 @@ export function spriteSuffixCostFixture(room: string) {
     },
     guardedSupportPlacement() {
       return frameEntrant(
-        ":frame-register-state:tight-bodies:memory-unit-updates:call-first-comparisons:actor-publication-reads:held-value-forms:zero-page-residents:private-byte-arguments:guarded-support:sprite-between-bodies",
+        ":frame-register-state:tight-bodies:memory-unit-updates:call-first-comparisons:actor-publication-reads:held-value-forms:zero-page-residents:private-byte-arguments:guarded-support:sprite-before-suffix",
       );
     },
-    /** The closed guarded candidate with narrow post-capture initializer stores. */
+    /** The narrow initializer stores; their ordinary sheet position already needs no padding. */
     residentInitializerPlacement() {
       return frameEntrant(
-        ":frame-register-state:tight-bodies:memory-unit-updates:call-first-comparisons:actor-publication-reads:held-value-forms:zero-page-residents:resident-initializers:private-byte-arguments:guarded-support:sprite-between-bodies",
+        ":frame-register-state:tight-bodies:memory-unit-updates:call-first-comparisons:actor-publication-reads:held-value-forms:zero-page-residents:resident-initializers:private-byte-arguments:guarded-support",
       );
     },
     /** The closed candidate with both bounded in-place column updates. */
@@ -273,22 +301,16 @@ export function spriteSuffixCostFixture(room: string) {
         ":frame-register-state:tight-bodies:memory-unit-updates:call-first-comparisons:actor-publication-reads:held-value-forms:zero-page-residents:resident-initializers:guarded-column-updates:private-byte-arguments:guarded-support:sprite-between-bodies",
       );
     },
-    /** The closed held-tile candidate at the later equal-fill split. */
+    /** The closed held-tile candidate at its first split. */
     heldDrawingTilePlacement() {
       return frameEntrant(
-        ":frame-register-state:tight-bodies:memory-unit-updates:call-first-comparisons:actor-publication-reads:held-value-forms:zero-page-residents:resident-initializers:guarded-column-updates:held-drawing-tile:later-equal-fill:private-byte-arguments:guarded-support:sprite-between-bodies",
+        ":frame-register-state:tight-bodies:memory-unit-updates:call-first-comparisons:actor-publication-reads:held-value-forms:zero-page-residents:resident-initializers:guarded-column-updates:held-drawing-tile:private-byte-arguments:guarded-support:sprite-between-bodies",
       );
     },
     /** The closed private floor predicate at the earliest minimum-fill split. */
     privateFloorCarryPlacement() {
       return frameEntrant(
         ":frame-register-state:tight-bodies:memory-unit-updates:call-first-comparisons:actor-publication-reads:held-value-forms:zero-page-residents:resident-initializers:guarded-column-updates:private-floor-carry:private-byte-arguments:guarded-support:sprite-between-bodies",
-      );
-    },
-    /** The closed composite frame predicate and reversal at the earliest minimum-fill split. */
-    privateFrameWinPlacement() {
-      return frameEntrant(
-        ":frame-register-state:tight-bodies:memory-unit-updates:call-first-comparisons:actor-publication-reads:held-value-forms:zero-page-residents:resident-initializers:guarded-column-updates:private-floor-carry:frame-win-carry:enemy-reversal-branch:private-byte-arguments:guarded-support:sprite-between-bodies",
       );
     },
     /** The closed combined drawing refinement, including its earliest sprite placement. */

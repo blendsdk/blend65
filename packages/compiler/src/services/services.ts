@@ -706,7 +706,14 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
       ...(referenceUnreadBytes === undefined ? {} : { unreadBytes: referenceUnreadBytes }),
     });
     let baselineRecipe: string | undefined;
-    let restoreTrial: { input: SizeCandidateInput; incumbent: ClosedSizeCandidate } | undefined;
+    let restoreTrial:
+      | {
+          readonly input: SizeCandidateInput;
+          /** The build made from exactly that input; the incumbent may have its sprites earlier. */
+          readonly built: ClosedSizeCandidate;
+          readonly incumbent: ClosedSizeCandidate;
+        }
+      | undefined;
     const spriteBlocks =
       source.value.profile.id === "c64-pal-prg-kernal-6581" && reference.kind === "feasible"
         ? source.value.program.semantic.functions.flatMap(({ blocks }) => blocks)
@@ -890,14 +897,34 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
           (incumbent.cost.programBytes === restoreTrial.incumbent.cost.programBytes &&
             plan.nonLoopBundle === "closed")
         )
-          restoreTrial = { input, incumbent };
+          restoreTrial = { input, built: candidate.value, incumbent };
       }
     }
+    // The first build without restoration. Faster loops are then offered without it as well;
+    // otherwise the smaller program would lose what the larger one has.
+    let restoreFree: ClosedSizeCandidate | undefined;
+    /** Record `incumbent` without its restoration, and let later rebuilds start from the result. */
+    const recordRestoreFree = (
+      input: SizeCandidateInput,
+      incumbent: ClosedSizeCandidate,
+    ): ServiceFailure | undefined => {
+      if (isCancelled(options.signal)) return cancelled();
+      const alternate = tryDeadRestoreCandidate(input, incumbent);
+      if (alternate.kind === "failure") return alternate.failure;
+      recordCandidate(
+        restoreFree === undefined
+          ? alternate
+          : gateFillCandidate(mode, restoreFree.cost, alternate),
+      );
+      if (alternate.kind !== "complete") return undefined;
+      const { plan } = alternate.value;
+      closedInputs.set(alternate.value, Object.freeze({ ...input, plan }));
+      restoreFree ??= alternate.value;
+      return undefined;
+    };
     if (restoreTrial !== undefined) {
-      if (isCancelled(options.signal)) return { kind: "failure", failure: cancelled() };
-      const alternate = tryDeadRestoreCandidate(restoreTrial.input, restoreTrial.incumbent);
-      if (alternate.kind === "failure") return { kind: "failure", failure: alternate.failure };
-      recordCandidate(alternate);
+      const failed = recordRestoreFree(restoreTrial.input, restoreTrial.incumbent);
+      if (failed !== undefined) return { kind: "failure", failure: failed };
     }
     /** Close and record one sprite construction on top of a full-entry recipe. */
     const projectSprite = (
@@ -1050,21 +1077,35 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
     if (constantFills.length > 0 && reference.kind === "feasible") {
       const base = [...feasible.values()]
         .flatMap(({ candidate }) =>
-          candidate === undefined || !closedInputs.has(candidate) ? [] : [candidate],
+          candidate === undefined ||
+          !closedInputs.has(candidate) ||
+          candidate.plan.sourceFacts.omitDeadRestore === true
+            ? []
+            : [candidate],
         )
         .sort(
           (left, right) =>
             left.cost.programBytes - right.cost.programBytes ||
             Buffer.compare(Buffer.from(left.plan.id), Buffer.from(right.plan.id)),
         )[0];
-      const baseInput = base === undefined ? undefined : closedInputs.get(base);
-      if (base !== undefined && baseInput !== undefined) {
-        const filled = closeFillCandidate(baseInput, constantFills, closeRebuildable, () =>
+      // Restoration is only removed from a build with the same loops, whose startup can be
+      // compared. So the build it was removed from gets the fills too, also when it is not the
+      // smallest. The fills are judged against the build made from the same input.
+      const removable = restoreFree === undefined ? undefined : restoreTrial?.built;
+      for (const extended of new Set([base, removable])) {
+        const input = extended === undefined ? undefined : closedInputs.get(extended);
+        if (extended === undefined || input === undefined) continue;
+        const filled = closeFillCandidate(input, constantFills, closeRebuildable, () =>
           isCancelled(options.signal),
         );
         if (filled === "cancelled") return { kind: "failure", failure: cancelled() };
         if (filled.kind === "failure") return { kind: "failure", failure: filled.failure };
-        recordCandidate(gateFillCandidate(mode, base.cost, filled));
+        recordCandidate(gateFillCandidate(mode, extended.cost, filled));
+        const filledInput = filled.kind === "complete" ? closedInputs.get(filled.value) : undefined;
+        if (extended !== removable || filled.kind !== "complete" || filledInput === undefined)
+          continue;
+        const failed = recordRestoreFree(filledInput, filled.value);
+        if (failed !== undefined) return { kind: "failure", failure: failed };
       }
     }
     // An unsupported transformation must not reject otherwise legal source.
@@ -1489,7 +1530,12 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
     for (const id of seeds) {
       const candidate = feasible.get(id)?.candidate;
       const input = candidate === undefined ? undefined : closedInputs.get(candidate);
-      const sibling = input === undefined ? null : tryKnownYCandidate(input);
+      const rebuilt = input === undefined ? null : tryKnownYCandidate(input);
+      // A seed without restoration proved its startup; the rebuild has to keep exactly that.
+      const sibling =
+        rebuilt === null || candidate === undefined
+          ? null
+          : validateApplicationCandidateStartup(candidate.shared, rebuilt);
       if (sibling?.kind === "failure") return { kind: "failure", failure: sibling.failure };
       if (sibling?.kind === "rejected") recordCandidate(sibling);
       if (sibling?.kind !== "complete" || feasible.has(sibling.value.plan.id)) continue;

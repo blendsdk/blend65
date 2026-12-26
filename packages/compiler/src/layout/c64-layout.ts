@@ -22,7 +22,7 @@ import {
   satisfiesVicFetch,
   sourceDataStart,
 } from "./c64-layout-placement.js";
-import { C64_STARTUP_STATE_ID, createC64StartupStateData, bindC64StartupState } from "./startup.js";
+import { C64_STARTUP_STATE_ID, c64StartupStateObjects, bindC64StartupState } from "./startup.js";
 import { continuationTarget, fallIntoNext, restorationVisible } from "./c64-layout-continuation.js";
 import { layoutC64Bss } from "./c64-layout-bss.js";
 
@@ -667,14 +667,15 @@ export function layoutC64Program(input: C64LayoutInput): C64LayoutResult {
     origin: input.profile.packager.startupAddress,
     blocks: Object.freeze([...placedEntry, ...(placedRestore ?? [])]),
   });
-  const expectedStartupState = createC64StartupStateData(
+  const [expectedStartupState] = c64StartupStateObjects(
     input.program.c64Startup,
+    placedStartup,
     input.profile.machine.ownership,
   );
   const suppliedStartupState = input.program.data.find(({ id }) => id === C64_STARTUP_STATE_ID);
   if (
     suppliedStartupState !== undefined &&
-    (suppliedStartupState.kind !== expectedStartupState.kind ||
+    (suppliedStartupState.kind !== expectedStartupState?.kind ||
       suppliedStartupState.alignment !== expectedStartupState.alignment ||
       suppliedStartupState.bytes.length !== expectedStartupState.bytes.length ||
       suppliedStartupState.bytes.some((byte) => byte !== 0))
@@ -690,7 +691,7 @@ export function layoutC64Program(input: C64LayoutInput): C64LayoutResult {
     startup: placedStartup,
     functions: Object.freeze(repairedFunctions),
     data:
-      suppliedStartupState === undefined
+      suppliedStartupState === undefined && expectedStartupState !== undefined
         ? Object.freeze([...input.program.data, expectedStartupState])
         : input.program.data,
   });

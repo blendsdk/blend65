@@ -22,19 +22,21 @@ import type { PublishedArtifacts } from "./boing-ball-output-test-support.js";
  * Speed now ranks only the paths known on both sides, so it prefers the
  * narrowed canonical reuse whose startup is faster ([785,796] cycles against
  * [792,803]). That is the same construction size uses without its size-only
- * raster fallthrough: 990 code bytes and zero page 9, byte-identical to the
- * frozen bounds-checked size image. The frozen exact speed values (995 code
- * bytes, the guarded PRG image and the speed startup image) describe the
- * earlier construction; the expectations below name the new values.
+ * raster fallthrough, with zero page 9, and byte-identical to the bounds-checked
+ * size image. `main` never returns, so startup saves nothing that only a return
+ * would need: startup takes 53 bytes instead of 366, and `main` keeps the same
+ * 624 bytes at a lower address. The frozen exact speed values (995 code bytes,
+ * the guarded PRG image and the speed startup image) describe an earlier
+ * construction; the expectations below name the present values.
  */
 
-const APPLICATION = 0x0980;
-/** Formerly 995 bytes. */
-const SPEED_CODE_BYTES = 990;
-/** Formerly 02dcc5d4…; now the frozen bounds-checked size image. */
-const SPEED_PRG_SHA256 = "feeed71e9ee02d97b41d1ce6008920fb0f2e9b60144cb08d2434116da932352a";
-/** Formerly ee3e3456…; now the frozen size startup image. */
-const SPEED_STARTUP_SHA256 = "99b54fdb94374c6a27491ab587139635a86ad8d2557b66d22504d82d1b7a2287";
+const APPLICATION = 0x0842;
+/** 53 bytes of startup and 624 of `main`; 990 with a startup that saves everything. */
+const SPEED_CODE_BYTES = 677;
+/** The bounds-checked size image. */
+const SPEED_PRG_SHA256 = "3c415ec7213283c3d81133172f8a5bd1b9701fafa0eddcc3cc71030ca3a0f1aa";
+/** The size startup image. */
+const SPEED_STARTUP_SHA256 = "2ec76ffb0b35b137fa7ae8042d5a2c35914666dbd861d98693f92b3c0b2ab05d";
 
 let artifacts: PublishedArtifacts;
 

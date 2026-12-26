@@ -65,7 +65,7 @@ import { hasHandlerSideIrqInstall } from "../storage/inventory.js";
 import { logicalStorageForLowering, projectMachineStorage } from "../storage/selection.js";
 import {
   createC64Startup,
-  createC64StartupStateData,
+  c64StartupStateObjects,
   type C64StartupInitializer,
 } from "../layout/startup.js";
 import { c64InterruptEntryLabel, createC64InterruptEntry, RAW_HANDLER_ENTRY } from "./lower-c64.js";
@@ -670,6 +670,13 @@ function lowerMachineProgramBody(input: MachineLoweringInput): MachineLoweringRe
       displayIndependent: compactStartup,
       startupPolicy,
       ...(withoutRestore === null ? {} : { restoreRequired: false }),
+      // The unoptimized build keeps every save. So does a program whose initializers run as
+      // calls: a shorter entry would move code that startup itself executes.
+      ...(withoutRestore !== null &&
+      input.optimizationFacts !== undefined &&
+      startupInitializers.every(({ kind }) => kind === "inline")
+        ? { omitUnreadSaves: true }
+        : {}),
     });
     const startup = createC64Startup({ ...c64Startup, profile: input.profile });
     if (startup.kind === "error") {
@@ -1041,7 +1048,7 @@ function lowerMachineProgramBody(input: MachineLoweringInput): MachineLoweringRe
             optimizedFunctions,
             startup.startup,
             input.bindingNames,
-            createC64StartupStateData(c64Startup, input.profile.machine.ownership),
+            c64StartupStateObjects(c64Startup, startup.startup, input.profile.machine.ownership),
             input.observerEvidence === true && input.metadataOnly !== true,
           ),
           input.sourceFacts?.zeroPageResidents,

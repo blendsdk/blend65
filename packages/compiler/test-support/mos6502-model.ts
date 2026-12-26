@@ -145,6 +145,50 @@ const BRANCHES: Readonly<Record<string, readonly [number, boolean]>> = {
   beq: [0x02, true],
 };
 
+/** Clocks of a reading instruction whose index stays on the page. */
+const CLOCKS: Readonly<Record<Mode, number>> = {
+  imp: 2,
+  acc: 2,
+  imm: 2,
+  zp: 3,
+  zpx: 4,
+  zpy: 4,
+  izx: 6,
+  izy: 5,
+  rel: 2,
+  abs: 4,
+  abx: 4,
+  aby: 4,
+  ind: 5,
+};
+const OWN_CLOCKS = new Map(
+  Object.entries({ jsr: 6, rts: 6, rti: 6, pha: 3, php: 3, pla: 4, plp: 4 }),
+);
+const CHANGES_MEMORY = new Set(["asl", "rol", "lsr", "ror", "inc", "dec"]);
+
+/** Clocks of one instruction, without the extra ones of a taken branch. */
+function clocksOf(name: string, mode: Mode, leavesPage: boolean): number {
+  if (name === "jmp" && mode === "abs") return 3;
+  // A write always spends the clock that a read only needs when its index leaves the page.
+  const indexed = Number(mode === "abx" || mode === "aby" || mode === "izy");
+  if (name.startsWith("st")) return CLOCKS[mode] + indexed;
+  if (CHANGES_MEMORY.has(name) && mode !== "acc") return CLOCKS[mode] + 2 + indexed;
+  return OWN_CLOCKS.get(name) ?? CLOCKS[mode] + Number(leavesPage);
+}
+
+/**
+ * Extras for a program that depends on hardware or never returns. `clock` counts the CPU's own
+ * clocks up to and including the instruction that makes the access.
+ */
+export interface Mos6502Watch {
+  /** Stop before the first instruction at or after this clock instead of waiting for the return. */
+  readonly until?: number;
+  /** Supply the value of a data read; `undefined` leaves what is in memory. */
+  readonly read?: (address: number, clock: number) => number | undefined;
+  /** See each write as it happens. */
+  readonly write?: (address: number, value: number, clock: number) => void;
+}
+
 /** Final memory and per-address access counts of one run. */
 export interface Mos6502Run {
   /** Memory after the program returned. */
@@ -153,6 +197,8 @@ export interface Mos6502Run {
   readonly reads: ReadonlyMap<number, number>;
   /** Number of writes per address. */
   readonly writes: ReadonlyMap<number, number>;
+  /** Clocks of the whole run; only counted for a watched one. */
+  readonly clocks?: number;
 }
 
 /**
@@ -169,6 +215,7 @@ export function runPrg(
   entry: number,
   preset: Readonly<Record<number, number>> = {},
   limit = 2_000_000,
+  watch?: Mos6502Watch,
 ): Mos6502Run {
   const memory = new Uint8Array(0x10000);
   const load = prg[0]! | (prg[1]! << 8);
@@ -176,12 +223,14 @@ export function runPrg(
   for (const [address, value] of Object.entries(preset)) memory[Number(address)] = value & 0xff;
   const reads = new Map<number, number>();
   const writes = new Map<number, number>();
+  let clock = 0;
   const read = (address: number) => {
     reads.set(address, (reads.get(address) ?? 0) + 1);
-    return memory[address]!;
+    return watch?.read?.(address, clock) ?? memory[address]!;
   };
   const write = (address: number, value: number) => {
     writes.set(address, (writes.get(address) ?? 0) + 1);
+    watch?.write?.(address, value & 0xff, clock);
     memory[address] = value & 0xff;
   };
   let a = 0;
@@ -217,7 +266,7 @@ export function runPrg(
   push((SENTINEL - 1) >> 8);
   push((SENTINEL - 1) & 0xff);
   let pc = entry;
-  for (let step = 0; pc !== SENTINEL; step += 1) {
+  for (let step = 0; pc !== SENTINEL && clock < (watch?.until ?? Infinity); step += 1) {
     if (step >= limit) throw new Error("Program did not return within the step limit");
     const opcode = memory[pc]!;
     const decoded = OPCODES.get(opcode);
@@ -262,11 +311,19 @@ export function runPrg(
       default:
         break;
     }
+    if (watch !== undefined) {
+      const index = mode === "abx" ? x : mode === "aby" || mode === "izy" ? y : 0;
+      clock += clocksOf(name, mode, (((address - index) ^ address) & 0xff00) !== 0);
+    }
     const operand = () => (mode === "imm" ? memory[address]! : read(address));
     const branch = BRANCHES[name];
     if (branch !== undefined) {
       const [bit, taken] = branch;
-      if (((p & bit) !== 0) === taken) pc = (pc + (low >= 0x80 ? low - 0x100 : low)) & 0xffff;
+      if (((p & bit) !== 0) === taken) {
+        const next = pc;
+        pc = (pc + (low >= 0x80 ? low - 0x100 : low)) & 0xffff;
+        if (watch !== undefined) clock += ((next ^ pc) & 0xff00) === 0 ? 1 : 2;
+      }
       continue;
     }
     switch (name) {
@@ -431,5 +488,5 @@ export function runPrg(
         throw new Error(`Opcode ${name} is not modelled`);
     }
   }
-  return { memory, reads, writes };
+  return { memory, reads, writes, ...(watch === undefined ? {} : { clocks: clock }) };
 }

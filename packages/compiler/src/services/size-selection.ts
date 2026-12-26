@@ -68,7 +68,7 @@ import { sizeCostVector, type SizeCostVector } from "./evidence.js";
 import { machineBindingDiagnostic, projectInputSpan } from "./machine-binding-diagnostic.js";
 import { validateFinalRepresentation } from "./final-representation-proof.js";
 import { validateActorPublication } from "./size-observer-actor-publication.js";
-import { sameFullEntry } from "./size-observer-c64-effects.js";
+import { expectedStartupEntry, sameFullEntry } from "./size-observer-c64-effects.js";
 import { validateInputGuardDelivery } from "./size-observer-input-guards.js";
 import { validateZeroPageResidents } from "./size-observer-zero-page-residents.js";
 import { startupVisibilityFailure, validateSizeObservers } from "./size-observers.js";
@@ -1657,7 +1657,10 @@ export function tryDeadRestoreCandidate(
   if (result.kind !== "complete") return result;
   const before = incumbent.shared.layout.program;
   const after = result.value.shared.layout.program;
-  const sameEntry = isDeepStrictEqual(before.startup.blocks[0], after.startup.blocks[0]);
+  const sameEntry = isDeepStrictEqual(
+    expectedStartupEntry(before.startup.blocks[0], before, after),
+    after.startup.blocks[0],
+  );
   const sameStorage =
     sameBorrowedBytes(before.c64Startup?.borrowedZeroPage, after.c64Startup?.borrowedZeroPage) &&
     isDeepStrictEqual(

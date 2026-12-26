@@ -12,8 +12,8 @@ import { residentOperation } from "./private-floor-state.js";
 async function setup() {
   const example = new URL("../../../../examples/ledge-room/src/room.blend", import.meta.url);
   const candidates = spriteSuffixCostFixture(await readFile(example, "utf8"));
-  const baseline = candidates.frameCandidate(
-    ":guarded-column-updates:held-drawing-tile:later-equal-fill:private-byte-arguments:guarded-support:sprite-between-bodies",
+  const baseline = candidates.frameRecipe(
+    ":guarded-column-updates:held-drawing-tile:private-byte-arguments:guarded-support",
   );
   const { pipeline, plan } = baseline;
   const [player] = plan.sourceFacts.inputGuardFunctions ?? [];
@@ -26,8 +26,8 @@ async function setup() {
     selectPrivateFloorCarry(pipeline.program, draft, player, candidates.checked.profile.cpu);
   const proof = proofFor(machine);
   if (proof === undefined) throw new Error("Missing private floor carry proof");
-  const carry = candidates.frameCandidate(
-    ":guarded-column-updates:private-floor-carry:private-byte-arguments:guarded-support:sprite-between-bodies",
+  const carry = candidates.frameRecipe(
+    ":guarded-column-updates:private-floor-carry:private-byte-arguments:guarded-support",
   );
   return {
     machine,

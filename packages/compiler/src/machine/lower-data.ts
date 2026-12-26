@@ -9,7 +9,6 @@ import type {
   MachineLoweringInput,
 } from "./machine-types.js";
 import { machineInstruction } from "./lower-control.js";
-import { createC64StartupStateData } from "../layout/startup.js";
 import { typeBytes, bindingLabel, labelStore, loweringFailure } from "./lower-state.js";
 import { vicConsumerAlignment, vicConsumerBytes, type VicFieldTransform } from "./vic-fields.js";
 
@@ -93,8 +92,8 @@ export function lowerData(
   generatedData: ReadonlyMap<string, MachineDataObject>,
   functions: readonly MachineFunction[],
   startup: MachineFunction,
-  bindingNames?: ReadonlyMap<string, string>,
-  startupState: MachineDataObject = createC64StartupStateData(),
+  bindingNames: ReadonlyMap<string, string> | undefined,
+  startupState: readonly MachineDataObject[],
   dropUnreferencedGlobals = false,
 ): readonly MachineDataObject[] {
   /** Labels and binding storage the emitted code can actually name. */
@@ -201,5 +200,5 @@ export function lowerData(
   const generated = [...generatedData.values()].sort((left, right) =>
     Buffer.compare(Buffer.from(left.id), Buffer.from(right.id)),
   );
-  return Object.freeze([...globals, ...assets, ...generated, startupState]);
+  return Object.freeze([...globals, ...assets, ...generated, ...startupState]);
 }

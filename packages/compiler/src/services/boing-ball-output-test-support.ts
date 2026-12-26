@@ -113,10 +113,30 @@ async function readPublished(
   };
 }
 
+/** The statement of Boing Ball's `main` that `movedBoingBall` repeats. */
+const REPEATED = "  poke($D01C, 15);\n";
+
+/**
+ * Boing Ball with everything behind its set-up further along in memory: one
+ * sprite register gets the value it already has a few times more, before the
+ * loop starts. The loop itself is unchanged.
+ *
+ * @param extra How many more times the register is written.
+ * @returns The change to pass to `buildBoingBall`.
+ * @example await buildBoingBall("size", false, movedBoingBall(3));
+ */
+export function movedBoingBall(extra: number): (source: string) => string {
+  return (source) => {
+    if (source.split(REPEATED).length !== 2) throw new Error("Boing Ball changed");
+    return source.replace(REPEATED, REPEATED.repeat(extra + 1));
+  };
+}
+
 /** Build a private copy of Boing Ball with the committed manifest and inputs. */
 export async function buildBoingBall(
   optimization: "none" | "speed" | "size",
   boundsCheck?: boolean,
+  edit?: (source: string) => string,
 ): Promise<PublishedArtifacts & { readonly ball: Buffer }> {
   const root = await mkdtemp(join(process.env.CODEOPS_TMPDIR ?? tmpdir(), "boing-forced-"));
   try {
@@ -124,6 +144,10 @@ export async function buildBoingBall(
     await mkdir(join(root, "assets"));
     for (const path of ["blend65.json", "src/main.blend", "assets/ball.bin"])
       await copyFile(join(BOING_BALL_DIR, path), join(root, path));
+    if (edit !== undefined) {
+      const main = join(root, "src/main.blend");
+      await writeFile(main, edit(await readFile(main, "utf8")));
+    }
     const built = await buildProject({
       project: join(root, "blend65.json"),
       target: BOING_BALL_PROFILE,
@@ -135,6 +159,22 @@ export async function buildBoingBall(
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+}
+
+/**
+ * Put one-byte `asm_nop()` calls at the start of a room's `main`. They only move
+ * the end of the code, which decides whether a few saved bytes pull the sprite
+ * sheet back by a whole 64-byte block.
+ *
+ * @param room Source of the Ledge Room example.
+ * @param nops How many calls to add.
+ * @returns The padded source.
+ * @example const padded = paddedRoom(await readFile("src/room.blend", "utf8"), 56);
+ */
+export function paddedRoom(room: string, nops: number): string {
+  const main = "function main(): void {\n";
+  if (room.split(main).length !== 2) throw new Error("Ledge Room changed");
+  return room.replace(main, main + "  asm_nop();\n".repeat(nops));
 }
 
 /** Build one single-file source project with the default manifest settings. */

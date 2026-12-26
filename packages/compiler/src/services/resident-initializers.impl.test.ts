@@ -11,12 +11,8 @@ let incumbent: Entrant;
 let successor: Entrant;
 beforeAll(() => {
   const fixture = spriteSuffixCostFixture(roomSource);
-  incumbent = fixture.frameCandidate(
-    ":zero-page-residents:private-byte-arguments:guarded-support:sprite-between-bodies",
-  );
-  successor = fixture.frameCandidate(
-    ":resident-initializers:private-byte-arguments:guarded-support:sprite-between-bodies",
-  );
+  incumbent = fixture.frameRecipe(":zero-page-residents:private-byte-arguments:guarded-support");
+  successor = fixture.frameRecipe(":resident-initializers:private-byte-arguments:guarded-support");
 }, 120_000);
 
 /** Run the entry observer against a single changed final layout. */

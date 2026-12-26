@@ -12,14 +12,12 @@ import { selectPrivateFrameWin } from "./private-frame-win.js";
 async function setup() {
   const example = new URL("../../../../examples/ledge-room/src/room.blend", import.meta.url);
   const candidates = spriteSuffixCostFixture(await readFile(example, "utf8"));
-  const prior = candidates.frameCandidate(
-    ":drawing-bias-fill:private-byte-arguments:guarded-support:sprite-between-bodies",
+  const prior = candidates.frameRecipe(":drawing-bias-fill:private-byte-arguments:guarded-support");
+  const selected = candidates.frameRecipe(
+    ":drawing-bias-fill:private-boolean-transitions:private-byte-arguments:guarded-support",
   );
-  const selected = candidates.frameCandidate(
-    ":drawing-bias-fill:private-boolean-transitions:private-byte-arguments:guarded-support:sprite-between-bodies",
-  );
-  const { pipeline } = candidates.frameCandidate(
-    ":guarded-column-updates:held-drawing-tile:later-equal-fill:private-byte-arguments:guarded-support:sprite-between-bodies",
+  const { pipeline } = candidates.frameRecipe(
+    ":guarded-column-updates:held-drawing-tile:private-byte-arguments:guarded-support",
   );
   const { cpu, packager } = candidates.checked.profile;
   const source = selected.plan.sourceFacts.privateFrameWinCarry;
@@ -101,8 +99,9 @@ beforeAll(async () => {
 
 it("should close both frame results with distinct prices and the original private ABI", () => {
   const { prior, selected, accept, linked, proof, symbolic, prove } = fixture;
-  expect(prior.cost.programBytes).toBe(1187);
-  expect(selected.cost.programBytes).toBe(1182);
+  // One of these bytes is padding in front of the sprite sheet; the other build needs none.
+  expect(prior.cost.programBytes).toBe(870);
+  expect(selected.cost.programBytes).toBe(864);
   const literal = prove(symbolic, false);
   expect(literal).toBeDefined();
   expect(literal?.transitions).toBeUndefined();

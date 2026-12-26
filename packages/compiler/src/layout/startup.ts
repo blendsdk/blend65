@@ -18,6 +18,7 @@ import {
   startupStateInstruction as stateInstruction,
 } from "./startup-status.js";
 import type { C64StartupPolicy } from "./startup-status.js";
+import { usedStartupState, withoutUnreadSaves } from "./startup-unread-saves.js";
 import { recordStartupLoopRanges } from "../machine/startup-loop-ranges.js";
 import { recordTakeoverPublication } from "../machine/interrupt-publication-proofs.js";
 import {
@@ -33,6 +34,8 @@ export type { C64StartupPolicy } from "./startup-status.js";
 export interface C64StartupInput {
   /** False only when normal restoration is proved unreachable and unobserved; omitted retains it. */
   readonly restoreRequired?: boolean;
+  /** Restoration is absent, so saves that no startup instruction reads are left out as well. */
+  readonly omitUnreadSaves?: boolean;
   /** Closed-program proof that no source owner depends on the display defaults. */
   readonly displayIndependent?: boolean;
   /** Selected construction; omitted keeps the established proof-derived compact default. */
@@ -110,6 +113,23 @@ export function createC64StartupStateData(
 }
 
 /**
+ * The save area this startup needs as program data: the full object, or only its used part when
+ * unread saves are left out. That part can be empty; then the program has no save area.
+ * @param input Startup configuration of the program.
+ * @param startup Startup function built from that configuration.
+ * @param ownership Selected firmware ownership.
+ * @returns Zero or one data objects.
+ */
+export function c64StartupStateObjects(
+  input: Omit<C64StartupInput, "profile"> | undefined,
+  startup: MachineFunction,
+  ownership: C64ProfileOwnership,
+): readonly MachineDataObject[] {
+  const full = createC64StartupStateData(input, ownership);
+  return input?.omitUnreadSaves === true ? usedStartupState(full, startup) : [full];
+}
+
+/**
  * Identify the BASIC bytes that require capture and restoration. $02 is free; the remaining admitted
  * BASIC window contains vectors, persistent data, executable CHRGET and temporaries.
  * Without a complete BASIC liveness proof, temporary-looking bytes are not assumed dead.
@@ -160,14 +180,14 @@ export function bindC64StartupState(
 ): MachineProgram | null {
   const configuration = program.c64Startup;
   if (configuration === undefined) return program;
-  const previous = createC64StartupStateData(configuration, profile.machine.ownership);
+  const { ownership } = profile.machine;
+  const [previous] = c64StartupStateObjects(configuration, program.startup, ownership);
   const supplied = program.data.find(({ id }) => id === C64_STARTUP_STATE_ID);
   if (
-    supplied === undefined ||
-    supplied.kind !== previous.kind ||
-    supplied.alignment !== previous.alignment ||
-    supplied.bytes.length !== previous.bytes.length ||
-    supplied.bytes.some((byte) => byte !== 0)
+    supplied?.kind !== previous?.kind ||
+    supplied?.alignment !== previous?.alignment ||
+    supplied?.bytes.length !== previous?.bytes.length ||
+    supplied?.bytes.some((byte) => byte !== 0)
   )
     return null;
   const borrowed = homes
@@ -217,10 +237,10 @@ export function bindC64StartupState(
     c64Startup: bound,
     startup: result.startup,
     data: Object.freeze(
-      program.data.map((data) =>
+      program.data.flatMap((data) =>
         data.id === C64_STARTUP_STATE_ID
-          ? createC64StartupStateData(bound, profile.machine.ownership)
-          : data,
+          ? c64StartupStateObjects(bound, result.startup, ownership)
+          : [data],
       ),
     ),
   });
@@ -306,7 +326,9 @@ export function createC64Startup(input: C64StartupInput): C64StartupResult {
     (block.label !== "startup.restore" && !block.label.startsWith("startup.restore."));
   const status = createStartupStatus(cpu, policy.policy, input.preserveY === true);
   const { state } = status;
-  const borrowed = borrowedBasicBytes(input);
+  // Only restoration reads the borrowed BASIC bytes back.
+  const omitSaves = input.omitUnreadSaves === true && input.restoreRequired === false;
+  const borrowed = omitSaves ? [] : borrowedBasicBytes(input);
   // BPL observes bit seven after DEX, so a larger seed can exit after its
   // first copy. Instead visit X = length..1 and bias both operands down by one.
   const indexMinimum = borrowed.length > C64_STARTUP_BPL_MAX_BYTES ? 1 : 0;
@@ -720,6 +742,7 @@ export function createC64Startup(input: C64StartupInput): C64StartupResult {
     });
   }
 
+  if (omitSaves) entry.splice(0, entry.length, ...withoutUnreadSaves(entry));
   return Object.freeze({
     kind: "complete",
     stackDemand: status.stackDemand,

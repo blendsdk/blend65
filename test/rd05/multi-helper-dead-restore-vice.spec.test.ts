@@ -142,7 +142,13 @@ describe.sequential("multi-helper startup and retained firmware in PAL 6581 VICE
         if (built.kind !== "success") throw new Error(JSON.stringify(built.diagnostics));
         const artifacts = await readProfileArtifacts(built);
         const entryAddress = cpuInterval(artifacts, "code.startup.entry").start;
-        cpuInterval(artifacts, "platform.startup-state");
+        if (control === "positive") {
+          // This program provably never returns, so nobody reads what startup would save.
+          const saved = profileRecords(artifacts.memory.intervals).filter(
+            (record) => record.addressSpaceId === "cpu16" && record.id === "platform.startup-state",
+          );
+          expect(saved).toEqual([]);
+        } else cpuInterval(artifacts, "platform.startup-state");
         const restore = profileRecords(artifacts.memory.intervals).filter(
           (record) => record.addressSpaceId === "cpu16" && record.id === "code.startup.restore",
         );

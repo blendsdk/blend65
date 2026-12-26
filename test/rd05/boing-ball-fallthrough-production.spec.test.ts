@@ -8,7 +8,7 @@ import { BOING_BALL_DIR } from "./boing-ball-fixture.js";
 import { profileRecord, profileRecords, readProfileArtifacts } from "./profile-fixture.js";
 import { unoptimizedPublished } from "./selection-evidence.js";
 
-const GUARDED_PRG_SHA256 = "02dcc5d489f0f4623f63b9886a12f010b63f674fbc85856623546a353ae6860a";
+const GUARDED_PRG_SHA256 = "3c415ec7213283c3d81133172f8a5bd1b9701fafa0eddcc3cc71030ca3a0f1aa";
 
 /** Build a private fixture copy and read its artifacts before removing the temporary tree. */
 async function buildBoingBall(
@@ -108,7 +108,7 @@ it.each([
     codeBytes: 1100,
     sha256: "1db4778767b225b37fd9d5c6a73212d1d8921ca24f42dd7f167ea6481e04dcc1",
   },
-  { optimization: "speed", boundsCheck: false, codeBytes: 995, sha256: GUARDED_PRG_SHA256 },
+  { optimization: "speed", boundsCheck: false, codeBytes: 677, sha256: GUARDED_PRG_SHA256 },
   {
     optimization: "size",
     boundsCheck: true,

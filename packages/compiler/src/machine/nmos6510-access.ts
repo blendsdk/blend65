@@ -29,7 +29,7 @@ export interface InstructionAccessInput {
 }
 
 /** Data-reading official opcodes; immediate and accumulator forms are handled separately. */
-const READ_OPCODES = new Set([
+export const READ_OPCODES: ReadonlySet<string> = new Set([
   "adc",
   "and",
   "bit",

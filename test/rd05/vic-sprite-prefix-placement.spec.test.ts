@@ -2,7 +2,9 @@ import { copyFile, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { buildProject } from "@blend65/compiler";
 import { describe, expect, it } from "vitest";
+import { runPrg } from "../../packages/compiler/test-support/mos6502-model.js";
 import { profileRecord, profileRecords } from "./profile-fixture.js";
+import { expectMachineSetup } from "./startup-model.js";
 
 /** Reject missing or malformed numeric evidence rather than coercing it to a passing value. */
 function evidenceNumber(record: Record<string, unknown>, key: string): number {
@@ -34,6 +36,19 @@ function loadedBytes(prg: Buffer, address: number, length: number): Buffer {
   return prg.subarray(offset, offset + length);
 }
 
+/**
+ * Run the game until its first wait for the raster beam. The shared model has no beam, so the game
+ * stays there. RAM outside the file starts as $AA, so a first value of zero that startup forgets is
+ * not zero by accident.
+ */
+function firstPicture(prg: Buffer, start: number) {
+  const loaded = prg.readUInt16LE(0);
+  const preset: Record<number, number> = { 0xd010: 0xff };
+  for (let address = 0x0002; address < 0xd000; address += 1)
+    if (address < loaded || address >= loaded + prg.length - 2) preset[address] = 0xaa;
+  return runPrg(prg, start, preset, undefined, { until: 200_000 });
+}
+
 /** Each source frame has thirteen blank rows, eight pixel rows and one padding byte. */
 function expectedSpriteBytes(): Buffer {
   const pixelRows = [
@@ -50,7 +65,7 @@ function expectedSpriteBytes(): Buffer {
 }
 
 describe("public Ledge Room sprite placement", () => {
-  it("selects a smaller complete optimized PRG with earlier aligned art while preserving the full executed startup and omitting unreachable restore", async () => {
+  it("selects a smaller complete optimized PRG with earlier aligned art, preserving required machine setup and game initialization while omitting unreachable restoration and unread saves", async () => {
     const root = await mkdtemp(
       join(process.env.CODEOPS_TMPDIR ?? "/tmp/opencode", "blend65-sprite-prefix-"),
     );
@@ -84,15 +99,20 @@ describe("public Ledge Room sprite placement", () => {
 
       expect(prg.readUInt16LE(0)).toBe(0x0801);
       const entry = interval(intervals, "code.startup.entry");
-      expect(entry).toMatchObject({ start: 0x080d, end: 0x09a3, size: 406 });
+      const start = evidenceNumber(entry, "start");
+      const end = evidenceNumber(entry, "end");
+      expect(start).toBe(0x080d);
+      expect(end - start).toBeLessThanOrEqual(88);
       expect(intervals.filter((row) => row.id === "code.startup.restore")).toHaveLength(0);
-      const snapshot = interval(intervals, "platform.startup-state");
-      expect(snapshot.size).toBe(58);
+      // This game never returns, so nobody reads what startup would save.
+      expect(intervals.filter((row) => row.id === "platform.startup-state")).toHaveLength(0);
 
-      // These fixed instruction addresses retain the original DDRA capture and write. A shortened
-      // prefix must not pass merely because it still contains the same opcodes.
-      expect(loadedBytes(prg, 0x0959, 3)).toEqual(Buffer.from([0xad, 0x02, 0xdd]));
-      expect(loadedBytes(prg, 0x0961, 3)).toEqual(Buffer.from([0x8d, 0x02, 0xdd]));
+      // A shorter startup must not pass merely because of its size. Run it from two different
+      // machine states and check what it does. In RAM it may write only the game's variables.
+      const variables = intervals
+        .filter((row) => row.kind === "bss" && profileRecord(row.owner).kind === "symbol")
+        .map((row) => ({ start: evidenceNumber(row, "start"), end: evidenceNumber(row, "end") }));
+      expectMachineSetup(prg, start, end, variables);
 
       const totals = profileRecord(costs.totals);
       const zeroPage = profileRecords(totals.resources).filter((row) => row.id === "zeroPage");
@@ -113,6 +133,18 @@ describe("public Ledge Room sprite placement", () => {
       expect(sheetStart).toBeGreaterThanOrEqual(0x080d);
       expect(sheetStart).toBeLessThan(0x0f00);
       expect(loadedBytes(prg, sheetStart, 256)).toEqual(expectedSpriteBytes());
+
+      // The first picture shows the first values: x = 24 + 8 * column and y = 29 + 8 * feet, with
+      // the player at column 4, the enemy at column 18, both on row 20, and animation frame 0.
+      const { memory: shown, writes } = firstPicture(prg, start);
+      expect(writes.get(0xd000), "the player is placed once before the first wait").toBe(1);
+      expect([...shown.subarray(0xd000, 0xd004)], "sprite positions").toEqual([56, 189, 168, 189]);
+      expect(shown[0xd010]! & 3, "ninth x bits").toBe(0);
+      expect([...shown.subarray(0x07f8, 0x07fa)], "sprite pointers").toEqual([
+        sheetStart / 64,
+        sheetStart / 64 + 2,
+      ]);
+      expect(shown[0xd015], "enabled sprites").toBe(3);
 
       const decisions = profileRecords(costs.decisions).filter(
         (row) => row.id === "size.whole-program" && row.mode === "size",

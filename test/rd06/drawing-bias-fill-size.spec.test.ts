@@ -5,7 +5,7 @@ import { buildProject } from "@blend65/compiler";
 import { expect, it } from "vitest";
 
 const DRAWING_PRG_BYTE_CEILING = 1189;
-const INCUMBENT_PRG_BYTES = 1196;
+const INCUMBENT_PRG_BYTES = 885;
 
 /** Build a disposable copy so the control changes only the ledge store and never the example. */
 async function buildLedgeRoomPrgLength(variant: "unchanged" | "ledge-at-0700"): Promise<number> {
@@ -52,6 +52,6 @@ it("publishes the unchanged Ledge Room size-mode PRG in at most 1189 bytes", asy
   expect(prgBytes).toBeLessThanOrEqual(DRAWING_PRG_BYTE_CEILING);
 }, 120_000);
 
-it("keeps the 1196-byte size-mode PRG when the ledge store uses $0700 as its base", async () => {
+it("keeps the 885-byte size-mode PRG when the ledge store uses $0700 as its base", async () => {
   expect(await buildLedgeRoomPrgLength("ledge-at-0700")).toBe(INCUMBENT_PRG_BYTES);
 }, 120_000);

@@ -3,22 +3,28 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { record, records, wholeProgramDecision } from "./boing-ball-output-test-support.js";
+import {
+  paddedRoom,
+  record,
+  records,
+  wholeProgramDecision,
+} from "./boing-ball-output-test-support.js";
 import { buildProject } from "./services.js";
 
 /**
  * The two sprite steps can save together what neither saves alone: the sprite
  * sheet starts on a 64-byte block, so a few bytes of code only shorten the
  * program when they pull the sheet back by a whole block. This room is Ledge
- * Room with two changes that place it where that happens and where no later
- * step makes up for it:
+ * Room with `PADDING` one-byte `asm_nop()` calls at the start of `main`, which
+ * put the end of the code where each sprite step alone stays inside the same
+ * block.
  *
- * - `publishActors` also sets a sprite colour, so direct actor publication,
- *   which rewrites the whole routine, does not apply;
- * - `PADDING` one-byte `asm_nop()` calls at the start of `main` put the end
- *   of the code where each sprite step alone stays inside the same block.
+ * Later steps build on the pair, among them the one that saves the input
+ * guards. The compiler only tries that step when the build before it can also
+ * place the sprite sheet earlier, which depends on where the code ends. This
+ * room is one where it does.
  *
- * Without the pair the published program is 128 bytes larger.
+ * Without the pair the published program is 64 bytes larger.
  *
  * Re-tuning: a compiler change elsewhere can move the end of the code, and the
  * first three checks then fail with a re-tuning message. Change `PADDING` one
@@ -31,23 +37,13 @@ import { buildProject } from "./services.js";
 const LEDGE_ROOM = fileURLToPath(new URL("../../../../examples/ledge-room/", import.meta.url));
 
 /** One-byte NOPs that place the end of the code just past a 64-byte block boundary. */
-const PADDING = 54;
+const PADDING = 56;
 
 /** Shown when the room no longer sits where only the pair crosses a block boundary. */
 const RETUNE = "the padding no longer puts the code at a block boundary; re-tune PADDING";
 
 /** Bytes of the published PRG, load address included, that the room reaches with the pair. */
-const PUBLISHED_PRG = 1537;
-
-/** Rewrite Ledge Room into the padded room without direct actor publication. */
-function paddedRoom(room: string): string {
-  const pointer = "  c64.vic.setSpritePointer(1, block + 2 + animationFrame);\n}";
-  const main = "function main(): void {\n";
-  if (!room.includes(pointer) || !room.includes(main)) throw new Error("Ledge Room changed");
-  return room
-    .replace(pointer, pointer.replace("\n}", "\n  c64.vic.setSpriteColor(0, 3);\n}"))
-    .replace(main, main + "  asm_nop();\n".repeat(PADDING));
-}
+const PUBLISHED_PRG = 1217;
 
 /** Find one feasible candidate by its identity suffix and return its program bytes. */
 function programBytes(candidates: unknown, suffix: string): number {
@@ -69,7 +65,7 @@ describe("sprite step pair", () => {
       await mkdir(join(root, "src"));
       await copyFile(join(LEDGE_ROOM, "blend65.json"), join(root, "blend65.json"));
       const room = await readFile(join(LEDGE_ROOM, "src/room.blend"), "utf8");
-      await writeFile(join(root, "src/room.blend"), paddedRoom(room));
+      await writeFile(join(root, "src/room.blend"), paddedRoom(room, PADDING));
       const built = await buildProject({
         project: join(root, "blend65.json"),
         optimization: "size",
@@ -88,7 +84,7 @@ describe("sprite step pair", () => {
         RETUNE,
       ).toBe(alone - 64);
       expect(decision.selectedCandidateId).toMatch(
-        /:dead-restore:sprite-coordinates:sprite-pointers:/u,
+        /:dead-restore:sprite-coordinates:sprite-pointers:(?:.*:)?saved-input-guards(?::|$)/u,
       );
       expect((await readFile(join(directory, primaryArtifact))).length).toBe(PUBLISHED_PRG);
     } finally {

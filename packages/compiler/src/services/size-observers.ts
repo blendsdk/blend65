@@ -249,6 +249,12 @@ export function startupVisibilityFailure(
   const object = layout.program.data.find(({ id }) => id === C64_STARTUP_STATE_ID);
   const state = states[0];
   if (
+    layout.program.c64Startup?.omitUnreadSaves === true &&
+    states.length === 0 &&
+    object === undefined
+  )
+    return null;
+  if (
     states.length !== 1 ||
     state === undefined ||
     object === undefined ||

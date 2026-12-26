@@ -1,11 +1,11 @@
-import { copyFile, cp, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { copyFile, cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import * as costs from "../machine/optimization-cost.js";
 import type { selectOptimizationCandidate } from "../machine/optimization-cost.js";
-import { record, wholeProgramDecision } from "./boing-ball-output-test-support.js";
+import { paddedRoom, record, wholeProgramDecision } from "./boing-ball-output-test-support.js";
 import { buildProject } from "./services.js";
 
 /**
@@ -26,6 +26,12 @@ import { buildProject } from "./services.js";
  * which shows that the shape checked comes from that step and not from code
  * every candidate shares. The build of both steps together has both shapes.
  *
+ * The compiler keeps the coordinate step when it alone makes the program
+ * smaller, and then builds the pointer step only on top of it. In Ledge Room
+ * itself it does, so the pointer step alone is taken from the room with
+ * `POINTER_PADDING` one-byte NOPs at the start of `main`. The end of the code
+ * is then where the coordinate step alone saves no 64-byte sprite block.
+ *
  * Set `BLEND65_FORCED_SPRITE_OUT` to a directory to keep the three programs
  * and their listings there for an emulator run.
  */
@@ -40,6 +46,13 @@ type Step = (typeof STEPS)[number];
 
 /** The suffix of the candidate that takes both sprite steps together. */
 const PAIR = ":sprite-coordinates:sprite-pointers" as const;
+
+/**
+ * NOPs that put the end of the code where the coordinate step alone saves
+ * nothing. When a compiler change moves the code and the pointer step is no
+ * longer offered alone, change this number until it is.
+ */
+const POINTER_PADDING = 56;
 
 /** A forced build: one step alone or both together, each on the dead-restore recipe. */
 type Forced = Step | typeof PAIR;
@@ -105,6 +118,10 @@ async function build(step: Forced): Promise<Published> {
   try {
     await cp(join(LEDGE_ROOM, "src"), join(root, "src"), { recursive: true });
     await copyFile(join(LEDGE_ROOM, "blend65.json"), join(root, "blend65.json"));
+    if (step === ":sprite-pointers") {
+      const room = join(root, "src/room.blend");
+      await writeFile(room, paddedRoom(await readFile(room, "utf8"), POINTER_PADDING));
+    }
     const built = await buildProject({ project: join(root, "blend65.json"), optimization: "size" });
     if (built.kind !== "success") throw new Error(JSON.stringify(built.diagnostics));
     const directory = built.generation.directory;

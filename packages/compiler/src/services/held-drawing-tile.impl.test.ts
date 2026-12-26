@@ -3,7 +3,6 @@ import { beforeAll, expect, it } from "vitest";
 import { effectFixture } from "../../test-support/size-observer-effects-fixture.js";
 import { spriteSuffixCostFixture } from "../../test-support/sprite-suffix-cost-fixture.js";
 import type { MachineBlock } from "../machine/machine-types.js";
-import { selectOptimizationCandidate } from "../machine/optimization-cost.js";
 import { deriveOptimizationFacts } from "../machine/optimization-facts.js";
 import { deriveFixedLoopFacts } from "../semantic/fixed-loop-facts.js";
 import {
@@ -21,6 +20,7 @@ import {
   sizeSelectionPlans,
   validateApplicationCandidateStartup,
 } from "./size-selection.js";
+import type { ClosedSizeCandidate } from "./size-selection.js";
 
 /** Give each row independent source bounds and one checked screen page. */
 function drawingSource(tile = 160) {
@@ -180,7 +180,33 @@ it.each(["wrong ordinal", "extra tile load", "flag step", "store address"] as co
   },
 );
 
-it("keeps the feasible incumbent when the first split crosses pages and no later split exists", async () => {
+/** Replace the program's own code by one branch and its target, at addresses chosen by hand. */
+function withBranch(value: ClosedSizeCandidate, branch: number, target: number) {
+  const { shared } = value;
+  const { layout } = shared;
+  const { program } = layout;
+  const cost = { bytes: 2, minCycles: 2, maxCycles: 4 };
+  const uses = { registers: [], flags: ["z"] } as const;
+  const blocks: readonly MachineBlock[] = [
+    {
+      label: "from",
+      origin: branch,
+      instructions: [],
+      terminator: { kind: "branch", opcode: "bne", target: "to", fallthrough: "to", uses, cost },
+    },
+    { label: "to", origin: target, instructions: [], terminator: { kind: "unreachable" } },
+  ];
+  const functions = program.functions.map((fn, index) => ({
+    ...fn,
+    blocks: index === 0 ? blocks : [],
+  }));
+  return {
+    ...value,
+    shared: { ...shared, layout: { ...layout, program: { ...program, functions } } },
+  };
+}
+
+it("offers a split only when no taken branch leaves its page", async () => {
   const example = new URL("../../../../examples/ledge-room/src/room.blend", import.meta.url);
   const room = await readFile(example, "utf8");
   // Change body length without changing the rows or the path between them.
@@ -204,7 +230,7 @@ it("keeps the feasible incumbent when the first split crosses pages and no later
     reference,
     optimizationFacts: {
       ...facts,
-      deadHomes: reference.checked.deadHomes,
+      ...(reference.checked.deadHomes && { deadHomes: reference.checked.deadHomes }),
       unreadBytes: reference.checked.unreadBytes ?? new Set<string>(),
     },
     plan: {
@@ -213,26 +239,47 @@ it("keeps the feasible incumbent when the first split crosses pages and no later
       sourceFacts: { ...incumbent.plan.sourceFacts, reuseHeldDrawingTile: true as const },
     },
   };
-  const trials = closeHeldDrawingTileCandidates(
-    input,
-    { ...input, plan: { ...input.plan, id: "held-tile-later" } },
-    incumbent,
-    (trial) => validateApplicationCandidateStartup(startup.shared, trial, checked.profile),
-  );
-  expect(trials).toMatchObject([
-    {
-      kind: "rejected",
-      plan: { id: "held-tile-first:sprite-between-bodies" },
-      reason: "Held tile placement leaves a taken branch page penalty",
-    },
+  const stepWith = (place: (value: ClosedSizeCandidate) => ClosedSizeCandidate) =>
+    closeHeldDrawingTileCandidates(
+      input,
+      { ...input, plan: { ...input.plan, id: "held-tile-later" } },
+      incumbent,
+      (given) => {
+        const trial = validateApplicationCandidateStartup(startup.shared, given, checked.profile);
+        return trial.kind === "complete" && trial.value.plan.id.endsWith(":sprite-between-bodies")
+          ? { kind: "complete", value: place(trial.value) }
+          : trial;
+      },
+    );
+  const trialsWith = (place: (value: ClosedSizeCandidate) => ClosedSizeCandidate) =>
+    stepWith(place).trials;
+  // Where it really lands, no branch crosses a page and the split is offered.
+  expect(trialsWith((value) => value)).toMatchObject([
+    { kind: "complete", value: { plan: { id: "held-tile-first:sprite-between-bodies" } } },
   ]);
-  const entrants = trials.flatMap((trial) =>
-    trial.kind === "complete" ? [{ id: trial.value.plan.id, cost: trial.value.cost }] : [],
-  );
-  expect(incumbent.cost.programBytes).toBe(1199);
-  const fallback = { id: incumbent.plan.id, cost: incumbent.cost };
-  expect(selectOptimizationCandidate("size", fallback, entrants)).toMatchObject({
-    kind: "selected",
-    candidateId: fallback.id,
-  });
+  // The page is that of the instruction behind the branch, so $09FE counts as page $0A.
+  const branches = (branch: number, target: number) =>
+    trialsWith((value) => withBranch(value, branch, target));
+  expect(branches(0x09fd, 0x0980)).toMatchObject([{ kind: "complete" }]);
+  expect(branches(0x09fe, 0x0a40)).toMatchObject([{ kind: "complete" }]);
+  for (const trials of [branches(0x09fe, 0x0980), branches(0x09fd, 0x0a00)]) {
+    expect(trials).toMatchObject([
+      {
+        kind: "rejected",
+        plan: { id: "held-tile-first:sprite-between-bodies" },
+        reason: "Held tile placement leaves a taken branch page penalty",
+      },
+    ]);
+  }
+  // A further step may extend the refused code, but what gets recorded holds no build at all.
+  const refused = stepWith((value) => withBranch(value, 0x09fe, 0x0980));
+  expect(refused.basis?.plan.id).toBe("held-tile-first:sprite-between-bodies");
+  expect(refused.trials).toHaveLength(1);
+  expect(refused.trials[0]).not.toHaveProperty("value");
+  // Any other refusal ends the recipe, since its placed build is not what was asked for.
+  const dearer = stepWith((value) => ({
+    ...value,
+    cost: { ...value.cost, programBytes: value.cost.programBytes + 1 },
+  }));
+  expect(dearer).toMatchObject({ trials: [{ kind: "rejected" }], basis: undefined });
 }, 120_000);

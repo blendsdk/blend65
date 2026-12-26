@@ -9,8 +9,10 @@ const incumbent =
   /:guarded-column-updates:private-byte-arguments:guarded-support:sprite-between-bodies$/u;
 const earliest =
   /:held-drawing-tile:private-byte-arguments:guarded-support:sprite-between-bodies$/u;
-const later =
-  /:held-drawing-tile:later-equal-fill:private-byte-arguments:guarded-support:sprite-between-bodies$/u;
+const floorCarry =
+  /:private-floor-carry:private-byte-arguments:guarded-support:sprite-between-bodies$/u;
+const frameWin =
+  /:private-floor-carry:frame-win-carry:enemy-reversal-branch:private-byte-arguments:guarded-support:sprite-between-bodies$/u;
 
 /** Build the placement chain with an optional one-line control in the copied room. */
 async function placementEvidence(edit?: { from: string; to: string }): Promise<unknown> {
@@ -54,36 +56,55 @@ function feasible(id: RegExp, programBytes: number) {
   });
 }
 
-/** Require the actual timing refusal, rather than a candidate dropped before placement. */
-function pagePenaltyRefusal() {
+/** Require the actual refusal, rather than a candidate that was dropped without a reason. */
+function refused(id: RegExp, detail: string) {
   return expect.objectContaining({
-    id: expect.stringMatching(earliest),
+    id: expect.stringMatching(id),
     feasibility: expect.objectContaining({
       kind: "rejected",
-      reasons: expect.arrayContaining([
-        expect.objectContaining({
-          kind: "layout",
-          detail: "Held tile placement leaves a taken branch page penalty",
-        }),
-      ]),
+      reasons: expect.arrayContaining([expect.objectContaining({ detail })]),
     }),
   });
 }
+const crossesPage = refused(
+  frameWin,
+  "Private floor carry placement leaves a taken branch page penalty",
+);
 
-it("refuses the first split for branch timing and admits exactly one later split", async () => {
+it("records a step with a branch across a page as refused and publishes a later one", async () => {
   const evidence = await placementEvidence();
   expect(evidence).toMatchObject({
     selectedCandidateId: expect.stringMatching(
       /:private-floor-carry:frame-win-carry:enemy-reversal-branch:drawing-bias-fill:private-boolean-transitions:private-byte-arguments:guarded-support:sprite-between-bodies$/u,
     ),
     candidates: expect.arrayContaining([
-      feasible(incumbent, 1209),
-      feasible(later, 1207),
-      pagePenaltyRefusal(),
+      feasible(incumbent, 891),
+      feasible(earliest, 889),
+      feasible(floorCarry, 883),
+      crossesPage,
     ]),
   });
-  // Both attempts must be visible under distinct identities, and there is no third attempt.
-  expect(JSON.stringify(evidence).match(/"id":"[^"]*:held-drawing-tile:/gu)).toHaveLength(2);
+  // The first split keeps every branch on its page, so no second one is tried.
+  expect(JSON.stringify(evidence).match(/"id":"[^"]*:held-drawing-tile:/gu)).toHaveLength(1);
+}, 120_000);
+
+it("publishes the last accepted step when the ones after it are refused", async () => {
+  const evidence = await placementEvidence({
+    from: "poke(SCREEN + LEDGE * SCREEN_WIDTH + column, SOLID_TILE);",
+    to: "poke($0700 + column, SOLID_TILE);",
+  });
+  expect(evidence).toMatchObject({
+    selectedCandidateId: expect.stringMatching(floorCarry),
+    candidates: expect.arrayContaining([
+      feasible(floorCarry, 883),
+      crossesPage,
+      // It lowers the base address, and from $0700 the store would first read another page.
+      refused(
+        /:frame-win-carry:enemy-reversal-branch:drawing-bias-fill:/u,
+        "Carried row index changes a discarded read or effective write",
+      ),
+    ]),
+  });
 }, 120_000);
 
 it("keeps the previous placement selected when the rows write different tiles", async () => {
@@ -93,7 +114,7 @@ it("keeps the previous placement selected when the rows write different tiles", 
   });
   expect(evidence).toMatchObject({
     selectedCandidateId: expect.stringMatching(orPlaced(incumbent)),
-    candidates: expect.arrayContaining([feasible(incumbent, 1209)]),
+    candidates: expect.arrayContaining([feasible(incumbent, 891)]),
   });
   // The published build is the incumbent's size, placed or not.
   if (
@@ -113,6 +134,6 @@ it("keeps the previous placement selected when the rows write different tiles", 
         "id" in candidate &&
         candidate.id === selectedCandidateId,
     ),
-  ).toEqual(feasible(orPlaced(incumbent), 1209));
+  ).toEqual(feasible(orPlaced(incumbent), 891));
   expect(JSON.stringify(evidence)).not.toContain(":held-drawing-tile:");
 }, 120_000);

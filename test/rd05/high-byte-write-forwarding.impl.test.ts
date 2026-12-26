@@ -5,6 +5,12 @@ const target = "c64-pal-prg-kernal-6581";
 const OPTIMIZATIONS = ["none", "balanced", "speed", "size"] as const;
 /** Sprite 1 Y position: an ordinary writable register, written once by this fixture. */
 const ANCHOR = "$d005";
+/**
+ * Loaded bytes of either form. The program never returns, so optimized builds leave out the 273
+ * bytes of startup that only save the machine state for the way back; `none` keeps them.
+ * The rest of the program is the same in all four builds.
+ */
+const PAYLOAD = { none: 374, balanced: 101, speed: 101, size: 101 } as const;
 
 /**
  * One extraction written straight to a fixed hardware address, in the shape the low-byte arm is
@@ -80,7 +86,7 @@ describe("high-byte fixed-write forwarding", () => {
       // The forwarded high-byte form is instruction-for-instruction the low-byte form with the
       // other byte of the same word loaded, so the two payloads have to agree exactly. Pinned as
       // well as described, because a move count alone could be satisfied by an unrelated change.
-      expect(built.prg.length - 2).toBe(374);
+      expect(built.prg.length - 2).toBe(PAYLOAD[optimization]);
     }, 180_000);
   }
 
@@ -89,7 +95,7 @@ describe("high-byte fixed-write forwarding", () => {
       const built = await buildProfileSource(extraction("lo"), target, optimization);
 
       expect(stagingHomes(built.assembly)).toEqual([]);
-      expect(built.prg.length - 2).toBe(374);
+      expect(built.prg.length - 2).toBe(PAYLOAD[optimization]);
     }
   }, 180_000);
 

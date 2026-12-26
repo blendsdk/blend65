@@ -17,6 +17,12 @@ import {
   STORE_OPCODES,
 } from "../storage/run-time-read-protection.js";
 import type { StorageRange } from "../storage/storage-types.js";
+import {
+  isRestoration,
+  isStatusCopy,
+  neverRestores,
+  omittedStatusCopy,
+} from "./size-observer-dead-restoration.js";
 import { failure } from "./size-observer-raw-layout.js";
 import type { ResidualFailure } from "./size-observer-raw-layout.js";
 import type { FinalObserverInput } from "./size-observers.js";
@@ -288,6 +294,8 @@ function blockEvents(
     detail,
     site,
   });
+  const dead = neverRestores(input);
+  const omitted = dead ? omittedStatusCopy(input) : undefined;
   for (const fn of [program.startup, ...program.functions])
     for (const block of fn.blocks) {
       if (block.origin === undefined) return null;
@@ -296,9 +304,10 @@ function blockEvents(
       // program borrows; the startup equivalence proof covers it. Its source
       // initializer accesses are still compared.
       const generatedOnly = fn === program.startup;
+      const unreachable = dead && generatedOnly && isRestoration(block);
       const list: string[] = [];
       let pc = block.origin;
-      for (const instruction of block.instructions) {
+      for (const [index, instruction] of block.instructions.entries()) {
         const form = `${instruction.opcode}:${instruction.mode}`;
         const writes = () => dataWrites(instruction, cpu, pc, labels);
         const origin = (instruction.observerOrigins ?? []).find(
@@ -348,7 +357,11 @@ function blockEvents(
           CONTROL_OPCODES.has(instruction.opcode) ||
           (instruction.opcode === "nop" && instruction.source !== null)
         ) {
-          list.push(`cpu:${instruction.opcode}`);
+          // A generated status copy is one event, so a build with half of it differs. Generated
+          // changes in the unreachable restoration never happen; the copy only feeds them.
+          const copy = generatedOnly && isStatusCopy(instruction, block.instructions[index + 1]);
+          if (!(unreachable && instruction.source === null) && instruction !== omitted)
+            list.push(copy ? "cpu:status-copy" : `cpu:${instruction.opcode}`);
         } else if (instruction.opcode === "jsr" || instruction.opcode === "jmp") {
           const target =
             instruction.operand?.kind === "label" ? instruction.operand.label : undefined;

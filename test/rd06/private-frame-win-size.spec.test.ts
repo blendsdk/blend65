@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { buildProject } from "@blend65/compiler";
 import { expect, it } from "vitest";
 
-const INCUMBENT_PRG_BYTES = 1203;
+const INCUMBENT_PRG_BYTES = 885;
 
 /** Build the public example in isolation and count every published PRG byte, including fill. */
 async function buildLedgeRoomPrgByteLength(

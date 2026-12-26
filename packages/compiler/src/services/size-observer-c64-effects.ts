@@ -1,7 +1,8 @@
 import { isDeepStrictEqual } from "node:util";
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import { bindingLabel } from "../machine/lower-control.js";
-import type { MachineBlock, MachineInstruction } from "../machine/machine-types.js";
+import { startupStateByte } from "../layout/startup-unread-saves.js";
+import type { MachineBlock, MachineInstruction, MachineProgram } from "../machine/machine-types.js";
 import { instructionAccessEnvelope } from "../machine/nmos6510-access.js";
 import { narrowResidentAccess } from "../machine/zero-page-residents.js";
 import { literalResolver, valueDefinitions } from "../semantic/aggregate-place-proof.js";
@@ -108,9 +109,10 @@ function ordinaryStartupRam({ start, end }: DataInterval): boolean {
 }
 
 /**
- * Whether no startup instruction after `index` can access `byte`. Startup reads
- * every borrowed zero-page byte to capture it; a store to that byte is safe only
- * once the capture is behind it and nothing reads or writes it again.
+ * Whether no startup instruction after `index` can access `byte`. `index` counts
+ * in this layout's own startup, which can differ from the other layout's. Startup
+ * reads every borrowed zero-page byte to capture it; a store to that byte is safe
+ * only once the capture is behind it and nothing reads or writes it again.
  */
 function untouchedAfter(
   layout: FinalLayout,
@@ -139,13 +141,72 @@ function untouchedAfter(
   return true;
 }
 
+/** Memory and VIC registers whose read changes nothing, so leaving the read out is harmless. */
+function hasQuietRead({ mode, operand }: MachineInstruction): boolean {
+  if ((mode !== "absolute" && mode !== "zero-page") || operand?.kind !== "absolute") return false;
+  const { value } = operand;
+  // Reading a collision register ($D01E, $D01F) clears it; CIA and SID reads are never dropped.
+  return value >= 0x02 && value <= 0xd02e && value !== 0xd01e && value !== 0xd01f;
+}
+
+/**
+ * What an original entry must look like in a build that leaves out saves nobody reads.
+ *
+ * This lists the capture sequences one by one instead of asking the constructor, so an error on
+ * either side shows up as a difference. Anything that is not such a sequence stays in the result.
+ * @param entry Original entry block.
+ * @param before Program that owns the original entry.
+ * @param after Selected program.
+ * @returns The expected entry, or undefined when the selected program may not leave saves out.
+ */
+export function expectedStartupEntry(
+  entry: MachineBlock | undefined,
+  before: MachineProgram,
+  after: MachineProgram,
+): MachineBlock | undefined {
+  if (after.c64Startup?.omitUnreadSaves === before.c64Startup?.omitUnreadSaves) return entry;
+  const named = [after.startup, ...after.functions].some(({ blocks }) =>
+    blocks.some(({ instructions }) =>
+      instructions.some((item) => startupStateByte(item) !== undefined),
+    ),
+  );
+  if (entry === undefined || named || after.c64Startup?.restoreRequired !== false) return undefined;
+  const items = entry.instructions;
+  const saves = (index: number, opcode: string): boolean => {
+    const item = items[index];
+    return item?.opcode === opcode && startupStateByte(item) !== undefined;
+  };
+  /** The next instruction that touches the register replaces its value. */
+  const replaced = (register: "a" | "x", from: number): boolean => {
+    const next = items
+      .slice(from)
+      .find(({ uses, defines }) => [...uses.registers, ...defines.registers].includes(register));
+    return next !== undefined && !next.uses.registers.includes(register);
+  };
+  const kept: MachineInstruction[] = [];
+  for (let index = 0; index < items.length; index += 1) {
+    const item = items[index]!;
+    if (["sta", "stx", "sty"].some((opcode) => saves(index, opcode))) continue;
+    if (item.opcode === "lda" && saves(index + 1, "sta") && replaced("a", index + 2)) {
+      if (!hasQuietRead(item)) return undefined;
+    } else if (item.opcode === "php" && items[index + 1]?.opcode === "pla") {
+      if (!saves(index + 2, "sta") || !replaced("a", index + 3)) return undefined;
+      index += 1;
+    } else if (!(item.opcode === "tsx" && saves(index + 1, "stx") && replaced("x", index + 2)))
+      kept.push(item);
+  }
+  return { ...entry, instructions: kept };
+}
+
 /**
  * Full startup has one straight-line entry block. Equal selected instructions at
  * the same PC keep interruptible capture boundaries intact. A symbolic absolute
  * data operand may move only as the same byte of the same object, in ordinary
  * RAM or, for a store, in the zero-page window the profile lends to programs
- * once no later startup instruction can touch that byte. The explicit narrow
- * recipe may re-encode four certified stores in the tail after capture.
+ * once no later startup instruction can touch that byte. Each layout is checked
+ * from the store's place in its own entry. The explicit narrow recipe may
+ * re-encode four certified stores in the tail after capture. A build without
+ * unread saves is compared with the entry that leaves out exactly those.
  * @param before Feasible layout with the original full startup.
  * @param after Feasible layout with the selected full startup.
  * @param profile Selected machine facts for physical access checks.
@@ -156,7 +217,8 @@ export function sameFullEntry(
   after: FinalLayout,
   profile: TargetProfile,
 ): boolean {
-  const [left] = before.program.startup.blocks;
+  const [original] = before.program.startup.blocks;
+  const left = expectedStartupEntry(original, before.program, after.program);
   const [right] = after.program.startup.blocks;
   if (
     left?.label !== "startup.entry" ||
@@ -175,6 +237,15 @@ export function sameFullEntry(
     return false;
   const beforeData = new Map(before.intervals.map((interval) => [interval.id, interval]));
   const afterData = new Map(after.intervals.map((interval) => [interval.id, interval]));
+  // `left` keeps the original instructions in order but may leave saves out in front of a store,
+  // so the store stands further along in the original entry than in the selected one.
+  let next = 0;
+  const originalIndexes = left.instructions.map((instruction) => {
+    const found = original?.instructions.indexOf(instruction, next) ?? -1;
+    if (found >= 0) next = found + 1;
+    return found;
+  });
+  if (originalIndexes.includes(-1)) return false;
   return left.instructions.every(({ mode, opcode, operand }, index) => {
     if (opcode === "jsr" || opcode === "jmp") return false;
     if (operand?.kind !== "label")
@@ -188,24 +259,24 @@ export function sameFullEntry(
       operand.addressTransform !== undefined
     )
       return false;
-    const original = beforeData.get(operand.label);
+    const placed = beforeData.get(operand.label);
     const relocated = afterData.get(operand.label);
     const offset = operand.offset ?? 0;
     const store = opcode === "sta" || opcode === "stx" || opcode === "sty";
-    const initializable = (layout: FinalLayout, interval: DataInterval) =>
+    const initializable = (layout: FinalLayout, at: number, interval: DataInterval) =>
       ordinaryStartupRam(interval) ||
       (store &&
         lentZeroPage(profile.storage.zeroPage, interval) &&
-        untouchedAfter(layout, index, interval.start + offset, profile));
+        untouchedAfter(layout, at, interval.start + offset, profile));
     return (
-      original?.kind === "bss" &&
+      placed?.kind === "bss" &&
       relocated?.kind === "bss" &&
-      original.end - original.start === relocated.end - relocated.start &&
+      placed.end - placed.start === relocated.end - relocated.start &&
       Number.isSafeInteger(offset) &&
       offset >= 0 &&
-      offset <= original.end - original.start &&
-      initializable(before, original) &&
-      initializable(after, relocated)
+      offset <= placed.end - placed.start &&
+      initializable(before, originalIndexes[index]!, placed) &&
+      initializable(after, index, relocated)
     );
   });
 }

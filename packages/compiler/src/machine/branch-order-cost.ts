@@ -4,6 +4,7 @@ import { NMOS_6510 } from "../target/nmos6510.js";
 import { placeMachineBlockOrder, repairMachineBranches } from "./block-layout.js";
 import { machineCost, machineInstruction, machineSuccessors } from "./lower-control.js";
 import type { MachineBlock, MachineFunction, MachineInstruction } from "./machine-types.js";
+import { READ_OPCODES, instructionAccessEnvelope } from "./nmos6510-access.js";
 
 interface EdgeCost {
   readonly label: string;
@@ -96,7 +97,108 @@ function placedEdges(
   };
 }
 
-/** Check equality of incoming work, instructions, effective edges and edge-cycle upper bounds. */
+/** One control transfer that both orders make, with the clocks the new order adds to it. */
+interface EdgeChange {
+  readonly from: string;
+  readonly to: string;
+  readonly added: number;
+}
+
+/**
+ * Whether no route from `start` reaches one of `goals` later than before.
+ * Both orders run the same blocks along the same edges, so the added clocks are
+ * exact even when a total is unknown. This finds the largest sum on any route to
+ * each block. A loop that adds clocks keeps raising that sum, so the search only
+ * settles when every loop on the way is at least as fast as before.
+ */
+function arrivesInTime(
+  start: string,
+  goals: readonly string[],
+  changes: readonly EdgeChange[],
+): boolean {
+  const added = new Map([[start, 0]]);
+  for (let round = 0; round <= changes.length; round += 1) {
+    let settled = true;
+    for (const change of changes) {
+      const before = added.get(change.from);
+      if (before === undefined) continue;
+      if (before + change.added <= (added.get(change.to) ?? -Infinity)) continue;
+      added.set(change.to, before + change.added);
+      settled = false;
+    }
+    if (settled) return goals.every((goal) => (added.get(goal) ?? 0) <= 0);
+  }
+  return false;
+}
+
+/** Whether a write may leave the ordinary zero page: other memory, or the processor port at $00 and $01. */
+function leavesZeroPage(start: number, end: number): boolean {
+  return start <= 0x01 || end > 0xff;
+}
+
+/**
+ * Whether an instruction may do something the video chip, another device or an interrupt sees. A
+ * variable placed in screen memory carries no hardware mark, so every write counts that may leave
+ * the ordinary zero page. What the access model cannot answer counts as well: a call, the stack,
+ * an interrupt or a pointer whose target is not known here.
+ */
+function mayShow(instruction: MachineInstruction): boolean {
+  const { opcode, memory } = instruction;
+  if (
+    opcode === "sei" ||
+    opcode === "cli" ||
+    memory.some(
+      ({ kind, address, width, volatile }) =>
+        volatile ||
+        (kind === "write" &&
+          (address.kind !== "absolute" ||
+            leavesZeroPage(address.value, address.value + width - 1))),
+    )
+  )
+    return true;
+  if (READ_OPCODES.has(opcode)) return false;
+  // Only the fetch depends on the instruction's own address, and a fetch is not judged.
+  const accesses = instructionAccessEnvelope({ cpu: NMOS_6510, instruction, pc: 0 });
+  return (
+    accesses === null ||
+    accesses.some(
+      ({ kind, ranges }) =>
+        kind === "write" && ranges.some(({ start, end }) => leavesZeroPage(start, end)),
+    )
+  );
+}
+
+/**
+ * Whether code timed to the screen keeps its deadlines, although a single branch may be slower.
+ *
+ * The raster wait restarts the clock, so each stretch between two waits is judged by itself, and
+ * so is the way to the first one. On every route no visible access may come later than before, and
+ * neither may the next wait: clocks saved after an access cannot pay for a delay in front of it.
+ * The wait itself must keep its exact rhythm.
+ */
+function keepsDeadlines(
+  entry: string,
+  wait: string,
+  blocks: readonly MachineBlock[],
+  changes: readonly EdgeChange[],
+): boolean {
+  const between = changes.filter(({ from }) => from !== wait);
+  const success = changes.find(({ from, to }) => from === wait && to !== wait);
+  const visible = blocks.flatMap(({ label, instructions }) =>
+    instructions.some(mayShow) ? [label] : [],
+  );
+  return (
+    success !== undefined &&
+    changes.every(({ from, added }) => from !== wait || added === 0) &&
+    [entry, success.to].every((start) => arrivesInTime(start, [wait, ...visible], between))
+  );
+}
+
+/**
+ * Check equality of incoming work, instructions and effective edges, and that the
+ * new order keeps every deadline. Replaced blocks leave a gap in the routes, so
+ * then each single edge has to be no slower.
+ */
 function isTighterOrder(
   before: MachineFunction,
   after: MachineFunction,
@@ -122,7 +224,8 @@ function isTighterOrder(
   const active = (block: MachineBlock) => !transparent(block) && !replaced?.has(block.label);
   const activeBefore = before.blocks.filter(active);
   const activeAfter = after.blocks.filter(active);
-  return (
+  const changes: EdgeChange[] = [];
+  const sameWork =
     activeBefore.length === activeAfter.length &&
     activeBefore.every((block) => {
       const next = selected.get(block.label);
@@ -135,19 +238,24 @@ function isTighterOrder(
         return false;
       const oldEdges = placedEdges(block, originals, ramEnd);
       const newEdges = placedEdges(next, selected, ramEnd);
-      return (
-        oldEdges !== null &&
-        newEdges !== null &&
-        oldEdges.flag === newEdges.flag &&
-        oldEdges.edges.length === newEdges.edges.length &&
-        oldEdges.edges.every(
-          (edge, index) =>
-            edge.label === newEdges.edges[index]!.label &&
-            edge.cycles >= newEdges.edges[index]!.cycles,
-        )
-      );
-    })
-  );
+      if (
+        oldEdges === null ||
+        newEdges === null ||
+        oldEdges.flag !== newEdges.flag ||
+        oldEdges.edges.length !== newEdges.edges.length
+      )
+        return false;
+      return oldEdges.edges.every(({ label, cycles }, index) => {
+        const edge = newEdges.edges[index]!;
+        changes.push({ from: block.label, to: label, added: edge.cycles - cycles });
+        return edge.label === label;
+      });
+    });
+  if (!sameWork) return false;
+  const wait = rasterPoll(before)?.label;
+  return replaced === undefined && wait !== undefined
+    ? keepsDeadlines(a.label, wait, before.blocks, changes)
+    : changes.every(({ added }) => added <= 0);
 }
 
 /** Identify the single exact PAL line-251 wait, independent of its assigned address. */

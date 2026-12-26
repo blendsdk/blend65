@@ -46,7 +46,7 @@ it("publishes the closed winner when padding reverses the code-only ranking", as
     const byteUpdates = await assemble(root, "packed-byte-unit-updates", contenders.byteUpdates());
     const frame = await assemble(root, "compact-frame-prefix", contenders.frameDelivery());
     const registers = await assemble(root, "frame-register-state", contenders.frameRegisters());
-    const sheet = await assemble(root, "earlier-sheet-tight-bodies", contenders.sheetPlacement());
+    const sheet = await assemble(root, "tight-bodies", contenders.tightBodies());
     const bodies = await assemble(root, "sheet-between-bodies", contenders.bodyPlacement());
     const callFirst = await assemble(
       root,
@@ -94,11 +94,6 @@ it("publishes the closed winner when padding reverses the code-only ranking", as
       "private-floor-carry",
       contenders.privateFloorCarryPlacement(),
     );
-    const frameWin = await assemble(
-      root,
-      "private-frame-win",
-      contenders.privateFrameWinPlacement(),
-    );
     const drawing = await assemble(
       root,
       "drawing-bias-fill",
@@ -129,37 +124,35 @@ it("publishes the closed winner when padding reverses the code-only ranking", as
     expect(published.length).toBeLessThan(comparison.bytes.length);
     expect(published.length).toBeLessThan(rows.bytes.length);
     expect(published.length).toBeLessThan(guards.bytes.length);
-    expect(actors.bytes).toHaveLength(1409);
+    expect(actors.bytes).toHaveLength(1089);
     expect(published.length).toBeLessThan(actors.bytes.length);
-    expect(byteUpdates.bytes).toHaveLength(1397);
+    expect(byteUpdates.bytes).toHaveLength(1082);
     expect(published.length).toBeLessThan(byteUpdates.bytes.length);
-    expect(frame.bytes).toHaveLength(1371);
+    expect(frame.bytes).toHaveLength(1056);
     expect(published.length).toBeLessThan(frame.bytes.length);
-    expect(registers.bytes).toHaveLength(1345);
+    expect(registers.bytes).toHaveLength(1025);
     expect(published.length).toBeLessThan(registers.bytes.length);
-    expect(sheet.bytes).toHaveLength(1333);
+    expect(sheet.bytes).toHaveLength(1025);
     expect(published.length).toBeLessThan(sheet.bytes.length);
-    expect(bodies.bytes).toHaveLength(1314);
+    expect(bodies.bytes).toHaveLength(995);
     expect(published.length).toBeLessThan(bodies.bytes.length);
-    expect(callFirst.bytes).toHaveLength(1297);
+    expect(callFirst.bytes).toHaveLength(978);
     expect(published.length).toBeLessThan(callFirst.bytes.length);
-    expect(heldValues.bytes).toHaveLength(1292);
+    expect(heldValues.bytes).toHaveLength(974);
     expect(published.length).toBeLessThan(heldValues.bytes.length);
-    expect(publicationReads.bytes).toHaveLength(1280);
+    expect(publicationReads.bytes).toHaveLength(962);
     expect(published.length).toBeLessThan(publicationReads.bytes.length);
-    expect(residents.bytes).toHaveLength(1247);
+    expect(residents.bytes).toHaveLength(929);
     expect(published.length).toBeLessThan(residents.bytes.length);
-    expect(privateArguments.bytes).toHaveLength(1231);
+    expect(privateArguments.bytes).toHaveLength(913);
     expect(published.length).toBeLessThan(privateArguments.bytes.length);
-    expect(guardedSupport.bytes).toHaveLength(1219);
+    expect(guardedSupport.bytes).toHaveLength(901);
     expect(published.length).toBeLessThan(guardedSupport.bytes.length);
-    expect(residentInitializers.bytes).toHaveLength(1215);
+    expect(residentInitializers.bytes).toHaveLength(897);
     expect(published.length).toBeLessThan(residentInitializers.bytes.length);
-    expect(frameWin.bytes).toHaveLength(1196);
-    expect(published.length).toBeLessThan(frameWin.bytes.length);
-    expect(drawing.bytes).toHaveLength(1189);
+    expect(drawing.bytes).toHaveLength(872);
     expect(published.length).toBeLessThan(drawing.bytes.length);
-    expect(transitions.bytes).toHaveLength(1184);
+    expect(transitions.bytes).toHaveLength(866);
     expect(published.equals(transitions.bytes)).toBe(true);
     const costs: unknown = JSON.parse(await readFile(join(directory, ".costs.json"), "utf8"));
     const entrant = (suffix: RegExp, prg: Buffer) =>
@@ -184,8 +177,9 @@ it("publishes the closed winner when padding reverses the code-only ranking", as
       /:comparison-tail-return:held-raw-rows:saved-input-guards:direct-actor-publication:byte-unit-updates:frame-compact-prefix:sprite-before-suffix$/u;
     const registerIncumbent =
       /:comparison-tail-return:held-raw-rows:saved-input-guards:direct-actor-publication:byte-unit-updates:frame-register-state$/u;
+    // The earlier sheet position is not offered for these bodies: it would save no padding.
     const sheetIncumbent =
-      /:comparison-tail-return:held-raw-rows:saved-input-guards:direct-actor-publication:byte-unit-updates:frame-register-state:tight-bodies:sprite-before-suffix$/u;
+      /:comparison-tail-return:held-raw-rows:saved-input-guards:direct-actor-publication:byte-unit-updates:frame-register-state:tight-bodies$/u;
     const bodyIncumbent =
       /:comparison-tail-return:held-raw-rows:saved-input-guards:direct-actor-publication:byte-unit-updates:frame-register-state:tight-bodies:memory-unit-updates:sprite-between-bodies$/u;
     const callFirstIncumbent =
@@ -199,16 +193,18 @@ it("publishes the closed winner when padding reverses the code-only ranking", as
     const privateArgumentsIncumbent =
       /:comparison-tail-return:held-raw-rows:saved-input-guards:direct-actor-publication:byte-unit-updates:frame-register-state:tight-bodies:memory-unit-updates:call-first-comparisons:actor-publication-reads:held-value-forms:zero-page-residents:private-byte-arguments:sprite-between-bodies$/u;
     const guardedIncumbent =
-      /:comparison-tail-return:held-raw-rows:saved-input-guards:direct-actor-publication:byte-unit-updates:frame-register-state:tight-bodies:memory-unit-updates:call-first-comparisons:actor-publication-reads:held-value-forms:zero-page-residents:private-byte-arguments:guarded-support:sprite-between-bodies$/u;
+      /:comparison-tail-return:held-raw-rows:saved-input-guards:direct-actor-publication:byte-unit-updates:frame-register-state:tight-bodies:memory-unit-updates:call-first-comparisons:actor-publication-reads:held-value-forms:zero-page-residents:private-byte-arguments:guarded-support:sprite-before-suffix$/u;
     const initializerIncumbent =
-      /:comparison-tail-return:held-raw-rows:saved-input-guards:direct-actor-publication:byte-unit-updates:frame-register-state:tight-bodies:memory-unit-updates:call-first-comparisons:actor-publication-reads:held-value-forms:zero-page-residents:resident-initializers:private-byte-arguments:guarded-support:sprite-between-bodies$/u;
+      /:comparison-tail-return:held-raw-rows:saved-input-guards:direct-actor-publication:byte-unit-updates:frame-register-state:tight-bodies:memory-unit-updates:call-first-comparisons:actor-publication-reads:held-value-forms:zero-page-residents:resident-initializers:private-byte-arguments:guarded-support$/u;
     const columnIncumbent =
       /:comparison-tail-return:held-raw-rows:saved-input-guards:direct-actor-publication:byte-unit-updates:frame-register-state:tight-bodies:memory-unit-updates:call-first-comparisons:actor-publication-reads:held-value-forms:zero-page-residents:resident-initializers:guarded-column-updates:private-byte-arguments:guarded-support:sprite-between-bodies$/u;
     const heldTileIncumbent =
-      /:comparison-tail-return:held-raw-rows:saved-input-guards:direct-actor-publication:byte-unit-updates:frame-register-state:tight-bodies:memory-unit-updates:call-first-comparisons:actor-publication-reads:held-value-forms:zero-page-residents:resident-initializers:guarded-column-updates:held-drawing-tile:later-equal-fill:private-byte-arguments:guarded-support:sprite-between-bodies$/u;
+      /:comparison-tail-return:held-raw-rows:saved-input-guards:direct-actor-publication:byte-unit-updates:frame-register-state:tight-bodies:memory-unit-updates:call-first-comparisons:actor-publication-reads:held-value-forms:zero-page-residents:resident-initializers:guarded-column-updates:held-drawing-tile:private-byte-arguments:guarded-support:sprite-between-bodies$/u;
     const carryIncumbent =
       /:comparison-tail-return:held-raw-rows:saved-input-guards:direct-actor-publication:byte-unit-updates:frame-register-state:tight-bodies:memory-unit-updates:call-first-comparisons:actor-publication-reads:held-value-forms:zero-page-residents:resident-initializers:guarded-column-updates:private-floor-carry:private-byte-arguments:guarded-support:sprite-between-bodies$/u;
-    const frameWinIncumbent =
+    // Both function orders at this sheet position have a branch across a page. Its successors
+    // are still built, and the published one has no such branch.
+    const refusedFrameWin =
       /:comparison-tail-return:held-raw-rows:saved-input-guards:direct-actor-publication:byte-unit-updates:frame-register-state:tight-bodies:memory-unit-updates:call-first-comparisons:actor-publication-reads:held-value-forms:zero-page-residents:resident-initializers:guarded-column-updates:private-floor-carry:frame-win-carry:enemy-reversal-branch:private-byte-arguments:guarded-support:sprite-between-bodies$/u;
     const drawingIncumbent =
       /:comparison-tail-return:held-raw-rows:saved-input-guards:direct-actor-publication:byte-unit-updates:frame-register-state:tight-bodies:memory-unit-updates:call-first-comparisons:actor-publication-reads:held-value-forms:zero-page-residents:resident-initializers:guarded-column-updates:private-floor-carry:frame-win-carry:enemy-reversal-branch:drawing-bias-fill:private-byte-arguments:guarded-support:sprite-between-bodies$/u;
@@ -242,7 +238,17 @@ it("publishes the closed winner when padding reverses the code-only ranking", as
             entrant(columnIncumbent, guardedColumn.bytes),
             entrant(heldTileIncumbent, heldTile.bytes),
             entrant(carryIncumbent, carry.bytes),
-            entrant(frameWinIncumbent, frameWin.bytes),
+            expect.objectContaining({
+              id: expect.stringMatching(refusedFrameWin),
+              feasibility: expect.objectContaining({
+                kind: "rejected",
+                reasons: [
+                  expect.objectContaining({
+                    detail: "Private floor carry placement leaves a taken branch page penalty",
+                  }),
+                ],
+              }),
+            }),
             entrant(drawingIncumbent, drawing.bytes),
             entrant(selected, transitions.bytes),
           ]),
