@@ -1,6 +1,6 @@
 ## Ambiguity Register: Slither expert-cost recovery (DEF-7)
 
-> **Status**: ✅ GATE PASSED — all rows resolved (AR-17..AR-22 resolved at runtime on 2026-12-15; AR-23 on 2026-12-16; AR-24 and AR-25 on 2026-12-18; AR-26 and AR-27 on 2026-12-20; AR-28 on 2026-12-21; AR-29 to AR-32 by 2026-12-22; AR-33 on 2026-12-23; AR-34 to AR-42 on 2026-12-24; AR-43 to AR-49 on 2026-12-25)
+> **Status**: ✅ GATE PASSED — all rows resolved (AR-17..AR-22 resolved at runtime on 2026-12-15; AR-23 on 2026-12-16; AR-24 and AR-25 on 2026-12-18; AR-26 and AR-27 on 2026-12-20; AR-28 on 2026-12-21; AR-29 to AR-32 by 2026-12-22; AR-33 on 2026-12-23; AR-34 to AR-42 on 2026-12-24; AR-43 to AR-49 on 2026-12-25; AR-50 to AR-55 on 2026-12-26)
 > **Last Updated**: 2026-12-18 16:30
 > **CodeOps Artifact Schema**: 1
 
@@ -57,6 +57,10 @@
 | 49 | Fixed test (user, 2026-12-26) | The emulator version of `multi-helper-dead-restore` expects the save area in a program that never returns and has nobody reading it. May it change? | (a) Yes, with the exact text (recommended); (b) no | (a). `multi-helper-dead-restore-vice` (`ce71dd7f76fd…`): for `positive` the save area has to be absent; the other six cases keep the same check. | ✅ Resolved |
 | 50 | Fixed test (user, 2026-12-26) | `optimizer-acquisition-output` looks for the timer decision after `PHP` only when the machine's name is PAL/6581. PAL/8580 now gets the same code. May it search after `PHP` on every profile? | (a) Yes, with the exact text (recommended): the same two timer reads stay required on all four profiles; a branch before `PHP` is now also allowed on NTSC; (b) no | (a). | ✅ Resolved |
 | 51 | Scope (user, 2026-12-26) | May eight tasks without a measured saving for Slither leave this plan? | (a) Yes (recommended): 2.2b, 2.3, 3.2, 3.4b, 4.4, 4.4b, 5.2 and the table half of 5.3b move to `notes/after-slither.md`; (b) keep them | (a). | ✅ Resolved |
+| 52 | Exception (user, 2026-12-26) | A technique has to help at least two real programs. Advancing a pointer through a long walk (more than two pages) helps only Slither so far. May it be built? | (a) Yes (recommended): it is the index form for longer distances, and a bitmap walk costs 3,848 clocks instead of 658 without it; (b) wait for a second program | (a). | ✅ Resolved |
+| 53 | Scope (user, 2026-12-26) | Which proposals of issue #281 enter this plan despite the scope freeze? | (a) Bundled notes and questions, random programs before each commit of an optimization, and a small scoreboard script (recommended); (b) none | (a). Comparing code bytes in `size` was withdrawn: R8.9 fixes the order. | ✅ Resolved |
+| 54 | Scope and order (user, 2026-12-26) | A normal game (frame loop, direct chip access, address of a sprite) gets no optimized recipe: A-2, A-14 and A-44, seen in Boing Ball and the lunar lander. When is it repaired? | (a) After the known-values unit and the first loop slices, before the remaining Slither work (recommended); (b) after Slither | (a). | ✅ Resolved |
+| 55 | Process (user, 2026-12-26) | How are code-generation rules found from now on? | The user's method from another compiler project: compile Blend65, have the assembly optimized to the maximum with written reasons, prove both versions, compare them, turn the reasoning into general rules | Adopted in `AGENTS.md` as the only route, starting with small units and climbing to whole games. A rule counts when it closes part of the gap in the unit it came from and in a program it did not come from. | ✅ Resolved |
 
 ### Resolution Notes
 

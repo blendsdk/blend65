@@ -323,6 +323,27 @@ show what the compiler misses. Use it when the emitted code matters for size, cy
 loaded bytes and nobody has yet written that kind of code by hand. Skip it for work that does not
 change emitted code, or when an earlier trial already answers the question; name that trial.
 
+**This loop is the way generated code is improved here; there is no other route (user direction,
+2026-12-26).** Write Blend65 code and compile it; have a sub agent optimize the assembly to the maximum
+and write down where and why; prove that the original and the optimized assembly both still work; then
+turn the reasoning into general rules and bring those back into the compiler. The rules come from
+comparing the two assemblies, never from a design made beforehand:
+
+- **Climb a ladder.** Start with small, everyday code units (a clamp, a table lookup, a row times 40, a
+  loop over records), then whole routines, then complete games. Keep the small units with their best
+  hand-written result as a fixed yardstick and measure them again after every code-generation change.
+- **Compare before designing.** First lay the two assemblies side by side and count where the bytes and
+  cycles differ. The largest cause over all units and games is the next work, not the program at hand.
+  No design document for a code-generation change without such a comparison.
+- **Measure the rule where it came from and somewhere else.** A rule counts only when it closes part of
+  the gap in the unit it was learned from and in a program it was not learned from.
+- **Put each rule in the earliest layer that knows the fact.** The method covers semantic analysis, the
+  IL, the optimizer and code generation alike. Ranges, constants, equal address parts and argument use
+  belong to analysis and the IL; instruction and register choice to code generation; only what depends
+  on final addresses comes after layout. Don't repair in machine code what an earlier layer already knew.
+
+The steps:
+
 1. **Rewrite.** An agent that does not work on the compiler starts from the listing our compiler
    made and rewrites it in 6502 as an expert C64 programmer would. Inputs, results and hardware
    effects stay the same.
@@ -337,7 +358,7 @@ change emitted code, or when an earlier trial already answers the question; name
    A simulator is enough to test a step; the final version also runs in VICE. An unverified
    rewrite proves nothing.
 4. **Explain.** List each saving with its bytes, its cycles, its zero-page cost and the fact that
-   makes it safe.
+   makes it safe, as a comment at the changed place or in a separate report.
 5. **Generalize.** Only a rule that the compiler can prove for every program enters the compiler, and
    only when it helps at least two real programs. Never ship the hand-written code and never
    recognize one program.

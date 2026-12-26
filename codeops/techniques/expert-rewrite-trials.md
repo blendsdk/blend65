@@ -26,6 +26,7 @@ the author has verified the rewrite.
 | 1b | Slither rules, Oscar64 1.32.273 `-Os` as second example | same | 1,419 B code | 715 B code + 57 B tables | 68 inputs in a simulator: same results | results in `08-gap-attribution.md` of the plan `slither-expert-recovery` |
 | 2 | Boing Ball (sprites, frame timing) | `ab04589b`, `size` | 774 B application code (1,100 B with start-up), 473 cycles in the worst frame, 7,167 B loaded | `size`: 177 B + 5 B table, 1,601 B file; `speed`: 115 cycles with 2,340 B of tables, or 199 without | yes: separate harness, 18,900 frames; not in VICE | [explained step by step](trials/boing-ball.md) |
 | 3 | Ledge Room (game logic, joystick, sprites, tables) | `ab04589b`, `size` | 508 B application code (914 B with start-up), 414 cycles in the worst frame | `size`: 330 B + 28 B tables; `speed`: 198 cycles with 454 B + 123 B tables | yes: separate harness, 48 sequences of 600 frames; not in VICE | [explained step by step](trials/ledge-room.md) |
+| 4 | Lunar lander (bitmap, sprite, joystick, sound; written by an outside author, #282) | `683c53e4`, `speed` | 4,923 B application code, 14,756 cycles in the worst flight step | `size`: 1,260 B + 8 B tables, 2,558 cycles | not yet; the author's own comparison ran 376,570 checks and caught 14 planted errors; not in VICE | [explained step by step](trials/lunar-lander.md) |
 
 Trial 1b is not a like-for-like target: Oscar64 skips and reorders volatile reads, reorders ordinary stores and
 uses more zero page than the Slither limit allows.
@@ -78,5 +79,7 @@ previous loop, the decimal carry without a proof of valid digits, and removing a
 
 ## Program kept back
 
-Not chosen yet. It must be a program that no rule was derived from, so Slither, Ledge Room, Boing Ball and the
-programs in the 116-build comparison do not qualify.
+A sealed game of 694 lines (sprites, collisions, its own raster interrupt, sound), written by two outside models on
+2026-12-26 (#284 the game, #285 the same game by hand in 6502). Its folder `blend65-sealed/` beside the checkout is closed
+to everyone who works on the compiler or reviews it; only the numbers that its `check.sh` prints may be used. Start at
+`683c53e4`: `size` 7,012 B of code against 1,081 B by hand, 13 against 4 zero-page bytes.
