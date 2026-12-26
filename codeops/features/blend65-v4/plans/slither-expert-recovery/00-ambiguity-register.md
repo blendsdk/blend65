@@ -1,6 +1,6 @@
 ## Ambiguity Register: Slither expert-cost recovery (DEF-7)
 
-> **Status**: ✅ GATE PASSED — all rows resolved (AR-17..AR-22 resolved at runtime on 2026-12-15; AR-23 on 2026-12-16; AR-24 and AR-25 on 2026-12-18; AR-26 and AR-27 on 2026-12-20; AR-28 on 2026-12-21; AR-29 to AR-32 by 2026-12-22; AR-33 on 2026-12-23; AR-34 to AR-42 on 2026-12-24; AR-43 to AR-49 on 2026-12-25; AR-50 to AR-55 on 2026-12-26)
+> **Status**: ✅ GATE PASSED — all rows resolved (AR-17..AR-22 resolved at runtime on 2026-12-15; AR-23 on 2026-12-16; AR-24 and AR-25 on 2026-12-18; AR-26 and AR-27 on 2026-12-20; AR-28 on 2026-12-21; AR-29 to AR-32 by 2026-12-22; AR-33 on 2026-12-23; AR-34 to AR-42 on 2026-12-24; AR-43 to AR-49 on 2026-12-25; AR-50 to AR-56 on 2026-12-26)
 > **Last Updated**: 2026-12-18 16:30
 > **CodeOps Artifact Schema**: 1
 
@@ -61,6 +61,7 @@
 | 53 | Scope (user, 2026-12-26) | Which proposals of issue #281 enter this plan despite the scope freeze? | (a) Bundled notes and questions, random programs before each commit of an optimization, and a small scoreboard script (recommended); (b) none | (a). Comparing code bytes in `size` was withdrawn: R8.9 fixes the order. | ✅ Resolved |
 | 54 | Scope and order (user, 2026-12-26) | A normal game (frame loop, direct chip access, address of a sprite) gets no optimized recipe: A-2, A-14 and A-44, seen in Boing Ball and the lunar lander. When is it repaired? | (a) After the known-values unit and the first loop slices, before the remaining Slither work (recommended); (b) after Slither | (a). | ✅ Resolved |
 | 55 | Process (user, 2026-12-26) | How are code-generation rules found from now on? | The user's method from another compiler project: compile Blend65, have the assembly optimized to the maximum with written reasons, prove both versions, compare them, turn the reasoning into general rules | Adopted in `AGENTS.md` as the only route, starting with small units and climbing to whole games. A rule counts when it closes part of the gap in the unit it came from and in a program it did not come from. | ✅ Resolved |
+| 56 | Design (2026-12-26) | Do walking loops stay a pass over finished machine code? | Finish the machine-code pass (1,923 lines; index form measured, pointer form and time record still to build); or work the addresses out in the IL and lowering | The machine-code pass is closed, not merged. Of the lander, `m1`, Boing Ball and Ledge Room none changes; only Slither gains (`resetBoard` 277 → 193 B, with one repair). The IL route is prototyped first: it serves every recipe and can reach the lander's `tile` and `glyph`. Replaces slices 1 to 3 and AR-52. | ✅ Resolved |
 
 ### Resolution Notes
 
