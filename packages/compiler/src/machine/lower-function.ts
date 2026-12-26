@@ -1441,6 +1441,19 @@ export function lowerFunction(
               state.owner.span,
             );
           }
+        } else if (returned.kind === "zero-extended" && returned.low.kind === "register") {
+          // The low byte is still in a register, usually A, so A cannot carry the zero high byte.
+          appendLoadA(currentInstructions, returned, 0, state, state.owner.span);
+          currentInstructions.push(
+            machineInstruction(
+              input.profile.cpu,
+              "ldx",
+              "immediate",
+              Object.freeze({ kind: "immediate", value: 0 }),
+              [],
+              state.owner.span,
+            ),
+          );
         } else if (returned.bytes === 2) {
           appendLoadA(currentInstructions, returned, 1, state, state.owner.span);
           currentInstructions.push(
