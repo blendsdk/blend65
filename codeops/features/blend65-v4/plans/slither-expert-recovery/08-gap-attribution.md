@@ -5,6 +5,41 @@
 > cycles and not emulator measurements. Application code only: no BASIC stub, no startup. The 2026-12-16
 > table is kept at the end; its cause estimates overlapped and must not be added up.
 
+## Recount at 1,483 B (2026-12-26)
+
+Same file on PAL/6581 and, after 6.1d step A, on PAL/8580, in `size` and `speed`. Read from the listing by the machine-code
+auditor; the savings are estimates. Application code 1,416 B (limit 790), function homes 40 B (limit 18), of which
+zero page 6 B (limit 2). Startup 53 B, BASIC stub 12 B and load address 2 B are separate.
+
+A routine is charged its own body plus the shared implementation helpers and tables it uses (AR-14), not other source
+routines that have their own limit.
+
+| Routine | Now | Limit | Expert rewrite (597 B) |
+|---|---:|---:|---:|
+| `main` | 524 | 268 | 303 |
+| `resetBoard` | 281 | 156 | 115 |
+| `markPixel` / `isOccupied` | 173 / 173 | 84 / 89 | 69 / 71 |
+| `nextPosition` | 144 | 71 | 49 |
+| `initialState` / `startRound` | 77 / 41 | 28 / 30 | 37 / 35 |
+| `incrementScore` | 51 | 47 | 21 |
+| `chooseDirection` / `canStartRound` | 35 / 22 | 37 / 23 | 16 / 10 |
+| `beginCollision` / `finishCollision` | 6 / 6 | 20 / 18 | 6 / 6 |
+
+The expert rewrite meets every total but not three routine limits: `main`, `initialState` and `startRound` (MC-4801).
+The auditor's hand count for those is 267, 26 and 24 B; nobody has built or run that yet. `main` is the hardest limit.
+
+| Order | Work | Tasks | Code | Code after | Homes after |
+|---|---|---|---:|---:|---:|
+| 1 | Keep known register values, results straight into their final home, one-step address construction | 3.3, 4.2, 4.2b, 4.2c | 314 | 1,102 | 34 |
+| 2 | Border loops: count or index instead of rebuilding the address | 3.4, 4.3 | 122 | 980 | 28 |
+| 3 | Conditions as conditions, direct bit shift | 5.3, truth part of 5.3b | 98 | 882 | 26 |
+| 4 | Common work once per branch, compact loops, one shared copy of repeated code | 3.4c, 3.4d, 6.1b | 262 | 620 | 24 |
+| 5 | Final storage sharing | 2.4 | 0 | 620 | 10 |
+| 6 | Remaining routine limits | 6.1, 6.2 | 54 (+7 table) | 566 | 10 |
+
+Each rule still needs a second program that gains (MC-4802); not shown yet for the conditions, the bit shift and two
+small address rules.
+
 ## Whole program
 
 Shared expert helpers are charged once here, so this table adds up. The frozen gate's per-routine limits are

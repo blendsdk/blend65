@@ -46,6 +46,10 @@ Between 2026-12-17 and 2026-12-25 the checklist grew from 44 to 72 numbered task
 - The joint run contains only the comparison repair, the two small repairs, memory sharing and the layout repair (A-30). The fallback for layout errors and the price of borrowed zero page wait.
 - After the start-up patches are in, the open tasks are ordered by what they bring for Slither, and tasks that bring little are proposed to the user for removal.
 
+**Order from 2026-12-26** (count in `08-gap-attribution.md`): finish 6.1d step A; then 3.3 with 4.2, 4.2b and 4.2c; 3.4 with 4.3; 5.3 with the truth part of 5.3b; 3.4c, 3.4d and 6.1b; 2.4; the last routine limits (6.1, 6.2); 6.1d step B (NTSC); phase 7.
+
+**Proposed to the user for later, not decided:** 2.2b, 2.3, 3.2, 3.4b, 4.4, 4.4b, 5.2 and the table half of 5.3b. They bring no measured saving for Slither.
+
 ## Phase 1: Optimizer foundation
 
 - [x] 1.1 Spec author: ST-1..ST-6 witnesses; record RED. ✅ (completed: 2026-12-15 15:05)
