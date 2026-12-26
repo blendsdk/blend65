@@ -859,6 +859,12 @@ export function deriveDebugRecords(input: DebugDerivationInput): DerivedDebugRec
           entryNotRepresentable = !singleVisitMachineEntry(machine);
         }
       }
+      // The instructions that used an omitted home can be gone as well. Its value
+      // is then unavailable in the whole function, not live at an unnamed place.
+      if (notMaterialized && home.bytes > 0 && liveRangeIndexes.length === 0) {
+        if (functionRanges.length === 0) continue;
+        liveRangeIndexes.push(...functionRanges);
+      }
       // A zero-byte declaration emits no instruction and owns no live bytes.
       // Keep its source/context marker without inventing a machine range.
       if (
