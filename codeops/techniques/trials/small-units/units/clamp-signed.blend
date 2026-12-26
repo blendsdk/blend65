@@ -1,0 +1,16 @@
+module Game;
+let speed: sword;
+function push(amount: sword): void {
+  speed += amount;
+  if (speed > 160) { speed = 160; }
+  if (speed < -96) { speed = -96; }
+}
+function main(): void {
+  while (true) {
+    let a: byte = peek($C000);
+    let b: byte = peek($C001);
+    let c: byte = peek($C002);
+    push(sword(a) - 64);
+    pokew($C010, word(speed));
+  }
+}

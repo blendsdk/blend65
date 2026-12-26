@@ -1,0 +1,13 @@
+module Game;
+place(at: $8800) let screen: byte[1000];
+function put(column: byte, row: byte, code: byte): void {
+  screen[word(row) * 40 + column] = code;
+}
+function main(): void {
+  while (true) {
+    let a: byte = peek($C000);
+    let b: byte = peek($C001);
+    let c: byte = peek($C002);
+    put(a & 31, b & 15, c);
+  }
+}

@@ -1,0 +1,18 @@
+module Game;
+let shipX: byte = 100;
+let shots: byte;
+function control(stick: byte): void {
+  if ((stick & 4) == 0) { shipX -= 2; }
+  if ((stick & 8) == 0) { shipX += 2; }
+  if ((stick & 16) == 0 && shots < 3) { shots += 1; }
+}
+function main(): void {
+  while (true) {
+    let a: byte = peek($C000);
+    let b: byte = peek($C001);
+    let c: byte = peek($C002);
+    control(a);
+    poke($C010, shipX);
+    poke($C011, shots);
+  }
+}

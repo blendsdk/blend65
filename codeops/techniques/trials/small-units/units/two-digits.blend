@@ -1,0 +1,13 @@
+module Game;
+function show(points: byte): void {
+  poke($0410, 48 + points / 10);
+  poke($0411, 48 + points % 10);
+}
+function main(): void {
+  while (true) {
+    let a: byte = peek($C000);
+    let b: byte = peek($C001);
+    let c: byte = peek($C002);
+    show(a & 63);
+  }
+}

@@ -1,0 +1,12 @@
+module Game;
+function inside(left: word, right: word, edge: byte): boolean {
+  return left >= word(edge) * 8 && right < word(edge + 8) * 8;
+}
+function main(): void {
+  while (true) {
+    let a: byte = peek($C000);
+    let b: byte = peek($C001);
+    let c: byte = peek($C002);
+    if (inside(word(a), word(b), c & 31)) { poke($C010, 1); } else { poke($C010, 0); }
+  }
+}

@@ -1,0 +1,16 @@
+module Game;
+function touches(ax: byte, ay: byte, bx: byte, by: byte): boolean {
+  let dx: byte = ax - bx;
+  if (ax < bx) { dx = bx - ax; }
+  let dy: byte = ay - by;
+  if (ay < by) { dy = by - ay; }
+  return dx < 12 && dy < 16;
+}
+function main(): void {
+  while (true) {
+    let a: byte = peek($C000);
+    let b: byte = peek($C001);
+    let c: byte = peek($C002);
+    if (touches(a, b, c, 90)) { poke($D020, 2); } else { poke($D020, 0); }
+  }
+}

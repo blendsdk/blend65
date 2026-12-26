@@ -1,0 +1,15 @@
+module Game;
+place(at: $A000) let pixels: byte[256];
+function mark(cell: byte): void {
+  pixels[cell * 8 + 1] = $FF;
+  pixels[cell * 8 + 3] = $3C;
+  pixels[cell * 8 + 4] = $18;
+}
+function main(): void {
+  while (true) {
+    let a: byte = peek($C000);
+    let b: byte = peek($C001);
+    let c: byte = peek($C002);
+    mark(a & 15);
+  }
+}

@@ -1,0 +1,16 @@
+module Game;
+let x: word;
+let drift: sword;
+function move(): byte {
+  x += word(drift);
+  return byte(x >> 7);
+}
+function main(): void {
+  while (true) {
+    let a: byte = peek($C000);
+    let b: byte = peek($C001);
+    let c: byte = peek($C002);
+    drift = sword(a) - 128;
+    poke($C010, move());
+  }
+}

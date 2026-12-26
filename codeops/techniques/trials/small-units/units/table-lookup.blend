@@ -1,0 +1,14 @@
+module Game;
+const BIT: byte[8] = [128, 64, 32, 16, 8, 4, 2, 1];
+place(at: $C100) let line: byte[40];
+function plot(x: byte): void {
+  line[x >> 3] = line[x >> 3] | BIT[x & 7];
+}
+function main(): void {
+  while (true) {
+    let a: byte = peek($C000);
+    let b: byte = peek($C001);
+    let c: byte = peek($C002);
+    plot(a);
+  }
+}

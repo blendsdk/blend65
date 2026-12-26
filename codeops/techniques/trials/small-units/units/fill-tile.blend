@@ -1,0 +1,15 @@
+module Game;
+place(at: $A000) let pixels: byte[8000];
+function tile(cell: word, pattern: byte): void {
+  let base: word = cell * 8;
+  let i: byte = 0;
+  while (i < 8) { pixels[base + i] = pattern; i += 1; }
+}
+function main(): void {
+  while (true) {
+    let a: byte = peek($C000);
+    let b: byte = peek($C001);
+    let c: byte = peek($C002);
+    tile(word(a) + b, c);
+  }
+}

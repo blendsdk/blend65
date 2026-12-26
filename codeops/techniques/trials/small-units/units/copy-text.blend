@@ -1,0 +1,15 @@
+module Game;
+const TEXT: byte[9] = [7, 1, 13, 5, 32, 15, 22, 5, 18];
+place(at: $8800) let screen: byte[1000];
+function write(at: word): void {
+  let i: byte = 0;
+  while (i < 9) { screen[at + i] = TEXT[i]; i += 1; }
+}
+function main(): void {
+  while (true) {
+    let a: byte = peek($C000);
+    let b: byte = peek($C001);
+    let c: byte = peek($C002);
+    write(word(a) * 3);
+  }
+}

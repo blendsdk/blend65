@@ -1,0 +1,20 @@
+module Game;
+struct Enemy { x: byte; y: byte; alive: boolean; }
+let enemies: Enemy[6];
+function step(amount: byte): void {
+  let i: byte = 0;
+  while (i < 6) {
+    if (enemies[i].alive) { enemies[i].x += amount; }
+    i += 1;
+  }
+}
+function main(): void {
+  while (true) {
+    let a: byte = peek($C000);
+    let b: byte = peek($C001);
+    let c: byte = peek($C002);
+    enemies[a & 3].alive = (b & 1) != 0;
+    step(c);
+    poke($C010, enemies[a & 3].x);
+  }
+}

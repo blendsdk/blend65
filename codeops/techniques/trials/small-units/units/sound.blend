@@ -1,0 +1,16 @@
+module Game;
+function beep(pitch: word, wave: byte): void {
+  pokew($D400, pitch);
+  poke($D405, 9);
+  poke($D406, 0);
+  poke($D404, wave);
+  poke($D404, wave | 1);
+}
+function main(): void {
+  while (true) {
+    let a: byte = peek($C000);
+    let b: byte = peek($C001);
+    let c: byte = peek($C002);
+    beep(word(a) << 4, b & $F0);
+  }
+}
