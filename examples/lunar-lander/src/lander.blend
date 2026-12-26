@@ -1,0 +1,146 @@
+module Lander;
+
+import { drawMoon, ground, onPad, gauges, tally, showGameOver } from Moon;
+import { prepare, reveal, fly, explode, silence, releaseContact, chime, hide } from Craft;
+
+const UNIT: word = 128;
+const MAX_DRIFT: sword = 128;
+const MAX_FALL: sword = 160;
+const MAX_CLIMB: sword = 96;
+const SAFE_DRIFT: sword = 48;
+const SAFE_FALL: sword = 80;
+const FOOT_OFFSET: word = 8;
+const TANK: byte = 128;
+const PAUSE: byte = 60;
+
+// The position tracks the midpoint of the two foot probes, not the sprite origin.
+let x: word;
+let y: word;
+let drift: sword;
+let fall: sword;
+let fuel: byte;
+let lives: byte;
+let points: byte;
+let seed: byte;
+let delay: byte;
+let wreck: boolean;
+
+// Enter the lower border once, even if an interrupt spans the start of line 256.
+function waitFrame(): void {
+  const VIC_VERTICAL: word = $D011;
+  while ((peek(VIC_VERTICAL) & $80) != 0) { }
+  while ((peek(VIC_VERTICAL) & $80) == 0) { }
+}
+
+function launch(): void {
+  x = 160 * UNIT;
+  y = 48 * UNIT;
+  drift = 0;
+  fall = 0;
+  fuel = TANK;
+  delay = 0;
+  wreck = false;
+  gauges(fuel, fall, SAFE_FALL, true);
+  tally(points, lives);
+  fly(160, 48, false);
+  reveal();
+}
+
+function start(): void {
+  lives = 3;
+  points = 0;
+  seed = 0;
+  drawMoon(seed);
+  launch();
+}
+
+// Side jets are independent of the main tank. With neither jet the ship coasts.
+function steer(stick: byte): void {
+  if (c64.input.joystickLeft(stick)) { drift -= 3; }
+  if (c64.input.joystickRight(stick)) { drift += 3; }
+  if (drift > MAX_DRIFT) { drift = MAX_DRIFT; }
+  if (drift < -MAX_DRIFT) { drift = -MAX_DRIFT; }
+  x += word(drift);
+  if (x < 12 * UNIT) { x = 12 * UNIT; drift = 0; }
+  if (x > 308 * UNIT) { x = 308 * UNIT; drift = 0; }
+}
+
+function descend(burn: boolean): void {
+  fall += 1;
+  if (burn) {
+    fuel -= 1;
+    fall -= 3;
+  }
+  if (fall > MAX_FALL) { fall = MAX_FALL; }
+  if (fall < -MAX_CLIMB) { fall = -MAX_CLIMB; }
+  y += word(fall);
+  if (y < 32 * UNIT) { y = 32 * UNIT; fall = 0; }
+}
+
+function touchdown(left: word, right: word): void {
+  delay = PAUSE;
+  silence();
+  if (onPad(left, right) && fall >= 0 && fall <= SAFE_FALL &&
+      drift >= -SAFE_DRIFT && drift <= SAFE_DRIFT) {
+    points += 1;
+    if (points == 100) { points = 0; }
+    chime();
+  } else {
+    lives -= 1;
+    wreck = true;
+    explode(delay);
+  }
+  tally(points, lives);
+}
+
+function flight(stick: byte): void {
+  let burn: boolean = c64.input.joystickFire(stick) && fuel > 0;
+  steer(stick);
+  descend(burn);
+  let center: word = x >> 7;
+  let feet: byte = byte(y >> 7);
+  let left: word = center - FOOT_OFFSET;
+  let right: word = center + FOOT_OFFSET;
+  fly(center, feet, burn);
+  gauges(fuel, fall, SAFE_FALL, false);
+  if (feet >= ground(left) || feet >= ground(right)) {
+    touchdown(left, right);
+  }
+}
+
+// Freeze flight after contact. Only a successful landing advances the landscape.
+function intermission(): void {
+  delay -= 1;
+  if (delay == 0) {
+    releaseContact(wreck);
+    hide();
+    if (lives == 0) {
+      showGameOver();
+    } else {
+      if (!wreck) {
+        seed = seed * 5 + 17;
+        drawMoon(seed);
+      }
+      launch();
+    }
+  } else {
+    if (wreck) { explode(delay); }
+    if (delay == 40) { releaseContact(wreck); }
+  }
+}
+
+function main(): void {
+  prepare();
+  start();
+  while (true) {
+    waitFrame();
+    let stick: byte = c64.input.readJoystick2();
+    if (delay > 0) {
+      intermission();
+    } else if (lives == 0) {
+      if (c64.input.joystickFire(stick)) { start(); }
+    } else {
+      flight(stick);
+    }
+  }
+}

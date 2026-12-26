@@ -1,0 +1,117 @@
+module Craft;
+
+const VIC_VERTICAL: word = $D011;
+const VIC_HORIZONTAL: word = $D016;
+const VIC_MEMORY: word = $D018;
+const BACKGROUND: word = $D021;
+const BANK_PORT: word = $DD00;
+const BANK_DIRECTION: word = $DD02;
+const SPRITES: word = $D015;
+const MULTICOLOR: word = $D01C;
+const WIDE: word = $D01D;
+const TALL: word = $D017;
+const BEHIND: word = $D01B;
+const VIDEO_BANK: word = $8000;
+const SHAPE: word = $8BF8;
+const FREQUENCY: word = $D400;
+const WAVE: word = $D404;
+const ATTACK_DECAY: word = $D405;
+const SUSTAIN_RELEASE: word = $D406;
+const VOLUME: word = $D418;
+const NOISE: byte = $80;
+const TRIANGLE: byte = $10;
+const GATE: byte = 1;
+
+// The skids are centered on columns 4 and 20 of row 16, directly over the probes.
+place(at: $8000) const CAPSULE: byte[64] = [
+  0,8,0, 0,8,0, 0,$3E,0, 0,$7F,0, 0,$FF,$80,
+  1,$C1,$C0, 1,$C1,$C0, 1,$FF,$C0, 3,$FF,$E0, 3,$80,$E0,
+  7,$FF,$F0, 1,$FF,$C0, 2,$FE,$20, 4,$1C,$10, 8,0,8,
+  8,0,8, $1C,0,$1C; 0
+];
+
+place(at: $8040) const BURST: byte[64] = [
+  0,8,0, 4,8,$20, 2,8,$40, 1,$48,$80, $80,$C9,2,
+  $40,$7B,4, $2C,$7E,$30, $13,$FF,$C8, 7,$C3,$E0, $FF,$81,$FF,
+  $0F,0,$F0, $17,$81,$E8, $63,$C3,$C6, 1,$FF,$80, 2,$7E,$40,
+  4,$5A,$20, 8,$99,$10, $11,$08,$88, 2,8,$40, 4,8,$20, 0,8,0; 0
+];
+
+// Select the $8000 VIC bank without disturbing the other serial-port lines.
+export function prepare(): void {
+  hide();
+  c64.vic.setBorderColor(0);
+  poke(BACKGROUND, 0);
+  poke(VIC_VERTICAL, $2B);
+  poke(BANK_DIRECTION, peek(BANK_DIRECTION) | 3);
+  poke(BANK_PORT, (peek(BANK_PORT) & $FC) | 1);
+  poke(VIC_MEMORY, $28);
+  poke(VIC_HORIZONTAL, $08);
+  poke(MULTICOLOR, 0);
+  poke(BEHIND, 0);
+  poke(ATTACK_DECAY, $03);
+  poke(SUSTAIN_RELEASE, $A3);
+  poke(VOLUME, 12);
+  silence();
+}
+
+// Restore the single, normal-size sprite after drawing or an explosion.
+export function reveal(): void {
+  poke(WIDE, 0);
+  poke(TALL, 0);
+  poke(SHAPE, byte((&CAPSULE - VIDEO_BANK) >> 6));
+  poke(SPRITES, 1);
+  poke(VIC_VERTICAL, $3B);
+}
+
+// Leave the bitmap visible during the last moments of a crash.
+export function hide(): void {
+  poke(SPRITES, 0);
+}
+
+// Release voice one rather than cutting the master volume.
+export function silence(): void {
+  poke(WAVE, NOISE);
+}
+
+// Drop the gate without changing the waveform during the sound's release.
+export function releaseContact(wreck: boolean): void {
+  if (wreck) { silence(); }
+  else { poke(WAVE, TRIANGLE); }
+}
+
+// A green capsule and a triangle tone signal safe contact.
+export function chime(): void {
+  pokew(FREQUENCY, $3200);
+  poke(WAVE, TRIANGLE | GATE);
+  c64.vic.setSpriteColor(0, 5);
+}
+
+// The top left of the visible bitmap is at sprite coordinate (24, 50).
+export function fly(center: word, feet: byte, burn: boolean): void {
+  c64.vic.setSpritePosition(0, center + 12, feet + 34);
+  if (burn) {
+    c64.vic.setSpriteColor(0, 7);
+    pokew(FREQUENCY, $1600);
+    poke(WAVE, NOISE | GATE);
+  } else {
+    c64.vic.setSpriteColor(0, 1);
+    silence();
+  }
+}
+
+// A white flash, then pulsing embers and a falling pitch.
+export function explode(remaining: byte): void {
+  if (remaining == 60) {
+    poke(SHAPE, byte((&BURST - VIDEO_BANK) >> 6));
+    c64.vic.setSpriteColor(0, 1);
+    poke(WAVE, NOISE | GATE);
+  } else if (remaining == 10) {
+    hide();
+  } else if ((remaining & 4) == 0) {
+    c64.vic.setSpriteColor(0, 8);
+  } else {
+    c64.vic.setSpriteColor(0, 2);
+  }
+  pokew(FREQUENCY, word(remaining) << 8);
+}

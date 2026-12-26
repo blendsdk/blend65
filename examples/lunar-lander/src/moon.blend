@@ -1,0 +1,202 @@
+module Moon;
+
+const VIC_VERTICAL: word = $D011;
+const WIDTH: word = 40;
+const PAD_ROW: byte = 21;
+const PAD_WIDTH: byte = 8;
+const SITES: byte[4] = [16, 8, 24, 12];
+const BIT: byte[8] = [$80,$40,$20,$10,8,4,2,1];
+const SEGMENT: byte[8] = [0,$80,$C0,$E0,$F0,$F8,$FC,$FE];
+const CYAN: byte = $30;
+const GREEN: byte = $50;
+const CORAL: byte = $A0;
+const GOLD: byte = $70;
+place(at: $8800) let colors: byte[1024];
+place(at: $A000) let pixels: byte[8000];
+let surface: byte[320];
+let pad: byte;
+let noise: byte;
+let lastSpeed: byte;
+
+// Each 8x8 cell occupies eight consecutive scan lines in memory.
+function tile(cell: word, ink: byte, pattern: byte): void {
+  colors[cell] = ink;
+  let base: word = cell << 3;
+  let i: byte = 0;
+  while (i < 8) {
+    pixels[base + i] = pattern;
+    i += 1;
+  }
+}
+
+function nextNoise(): byte {
+  noise = noise * 5 + 17;
+  return noise;
+}
+
+// Start at a pad edge and walk outwards. A slope fills one tile; the
+// collision height is the exact row of its bright upper edge at each x.
+function ridge(column: byte, east: boolean): void {
+  let level: byte = PAD_ROW;
+  while (column < 40) {
+    let up: boolean = (nextNoise() & $80) != 0;
+    if (level == 15) { up = false; }
+    if (level == 23) { up = true; }
+    if (up) { level -= 1; }
+    let cell: word = word(level) * WIDTH + column;
+    colors[cell] = CYAN;
+    let row: byte = 0;
+    while (row < 8) {
+      let offset: byte = row;
+      if (up == east) { offset = 7 - row; }
+      surface[word(column) * 8 + offset] = level * 8 + row;
+      pixels[cell * 8 + row] = BIT[offset];
+      row += 1;
+    }
+    cell += WIDTH;
+    while (cell < 1000) {
+      tile(cell, $60, $88);
+      cell += WIDTH;
+    }
+    if (!up) { level += 1; }
+    if (east) { column += 1; } else { column -= 1; }
+  }
+}
+
+// Use a separate noise stream so that drawing never advances the round seed.
+export function drawMoon(seed: byte): void {
+  poke(VIC_VERTICAL, $2B);
+  noise = seed + 41;
+  pad = SITES[seed & 3];
+  let cell: word = 0;
+  while (cell < 1000) {
+    tile(cell, $F0, 0);
+    cell += 1;
+  }
+  let star: byte = 0;
+  while (star < 48) {
+    let spot: word = 80 + word(nextNoise()) + word(star) * 5;
+    pixels[spot * 8 + (noise & 7)] = BIT[noise >> 5];
+    star += 1;
+  }
+  ridge(pad - 1, false);
+  ridge(pad + PAD_WIDTH, true);
+  let index: word = word(pad) * 8;
+  while (index < word(pad + PAD_WIDTH) * 8) {
+    surface[index] = PAD_ROW * 8;
+    index += 1;
+  }
+  cell = PAD_ROW * WIDTH + pad;
+  while (cell < PAD_ROW * WIDTH + pad + PAD_WIDTH) {
+    tile(cell, GOLD, 0);
+    pixels[cell * 8] = $FF;
+    pixels[cell * 8 + 1] = $FF;
+    pixels[cell * 8 + 3] = $66;
+    tile(cell + WIDTH, $60, $88);
+    tile(cell + WIDTH * 2, $60, $88);
+    tile(cell + WIDTH * 3, $60, $88);
+    cell += 1;
+  }
+}
+
+// The caller keeps both foot probes within the 320-pixel field.
+export function ground(x: word): byte {
+  return surface[x];
+}
+
+// Both feet must be inside the same strip, including its outermost pixels.
+export function onPad(left: word, right: word): boolean {
+  return left >= word(pad) * 8 && right < word(pad + PAD_WIDTH) * 8;
+}
+
+// One bright pixel per unit of fuel. In flight only the end cell changes.
+function fuelBar(fuel: byte, reset: boolean): void {
+  if (reset) {
+    let cell: byte = 1;
+    while (cell <= 16) {
+      tile(cell, GREEN, 0);
+      pixels[cell * 8 + 1] = $FF;
+      pixels[cell * 8 + 3] = $FF;
+      pixels[cell * 8 + 4] = $FF;
+      pixels[cell * 8 + 6] = $FF;
+      cell += 1;
+    }
+  }
+  if (fuel < 128) {
+    let base: byte = 8 + (fuel & $F8);
+    let mask: byte = SEGMENT[fuel & 7];
+    pixels[base + 3] = mask;
+    pixels[base + 4] = mask;
+  }
+}
+
+// Speed is a moving caret over a dotted scale. Red warns of a hard descent.
+export function gauges(fuel: byte, fall: sword, safe: sword, reset: boolean): void {
+  fuelBar(fuel, reset);
+  if (reset) {
+    let cell: byte = 18;
+    while (cell <= 28) {
+      tile(cell, CYAN, 0);
+      pixels[cell * 8 + 7] = $18;
+      cell += 1;
+    }
+  } else {
+    colors[lastSpeed >> 3] = CYAN;
+    pixels[lastSpeed + 2] = 0;
+    pixels[lastSpeed + 3] = 0;
+    pixels[lastSpeed + 4] = 0;
+  }
+  let speed: sword = fall;
+  if (speed < 0) { speed = -speed; }
+  let pos: byte = 18 + (byte(speed) >> 4);
+  colors[pos] = CYAN;
+  if (fall > safe) { colors[pos] = CORAL; }
+  lastSpeed = pos * 8;
+  pixels[lastSpeed + 3] = $3C;
+  if (fall < 0) {
+    pixels[lastSpeed + 2] = $18;
+    pixels[lastSpeed + 4] = $7E;
+  } else {
+    pixels[lastSpeed + 2] = $7E;
+    pixels[lastSpeed + 4] = $18;
+  }
+}
+
+// Five-row bitmap lettering: digits, GAME, space, OVER, spare ship.
+const FONT: byte[] = [
+  60,66,66,66,60, 24,56,24,24,60, 124,2,60,64,126, 124,2,60,2,124,
+  68,68,126,4,4, 126,64,124,2,124, 60,64,124,66,60, 126,2,4,8,16,
+  60,66,60,66,60, 60,66,62,2,60, 62,64,78,66,60, 24,36,66,126,66,
+  66,102,90,66,66, 126,64,120,64,126, 0,0,0,0,0, 60,66,66,66,60,
+  66,66,66,36,24, 126,64,120,64,126, 124,66,124,72,68, 24,60,126,36,102
+];
+
+function glyph(cell: word, id: byte, ink: byte): void {
+  tile(cell, ink, 0);
+  let i: byte = 0;
+  while (i < 5) {
+    pixels[cell * 8 + i + 1] = FONT[id * 5 + i];
+    i += 1;
+  }
+}
+
+// Keep leading zeros and erase lost ships on the same row.
+export function tally(points: byte, lives: byte): void {
+  glyph(31, points / 10, GOLD);
+  glyph(32, points % 10, GOLD);
+  let i: byte = 0;
+  while (i < 3) {
+    if (i < lives) { glyph(35 + word(i), 19, CYAN); }
+    else { glyph(35 + word(i), 14, CYAN); }
+    i += 1;
+  }
+}
+
+// Overlay the star field without erasing the score or the last terrain.
+export function showGameOver(): void {
+  let i: byte = 0;
+  while (i < 9) {
+    glyph(495 + i, 10 + i, CORAL);
+    i += 1;
+  }
+}
