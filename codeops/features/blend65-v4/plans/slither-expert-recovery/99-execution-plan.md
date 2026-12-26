@@ -48,6 +48,8 @@ Between 2026-12-17 and 2026-12-25 the checklist grew from 44 to 72 numbered task
 
 **Order from 2026-12-26** (count in `08-gap-attribution.md`): finish 6.1d step A; then 3.3 with 4.2, 4.2b and 4.2c; 3.4 with 4.3; 5.3 with the truth part of 5.3b; 3.4c, 3.4d and 6.1b; 2.4; the last routine limits (6.1, 6.2); 6.1d step B (NTSC); phase 7.
 
+**First step, design reviewed 2026-12-26** (`known-values/design-step1.md` in the runtime folder; independent second opinion followed). The listing accounts for 267 B, not 314. Built in units, each committed on its own: **A** facts about A, X and Y inside one function, with one general check on the final code instead of a check per pattern (second program: Boing Ball `speed`); **B** constant records built directly in their destination, if A does not already cover it; **C** facts across calls. The border address chains (62 B) and the loop counter (12 B) move to 4.3, which rewrites those loops. Fixed result destinations (48 B) and the returned pixel address with its mask (30 B) wait until a second real program gains; none exists in `examples/`. The user decides about an exception if none turns up.
+
 **Proposed to the user for later, not decided:** 2.2b, 2.3, 3.2, 3.4b, 4.4, 4.4b, 5.2 and the table half of 5.3b. They bring no measured saving for Slither.
 
 ## Phase 1: Optimizer foundation
