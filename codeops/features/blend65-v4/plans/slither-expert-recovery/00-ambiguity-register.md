@@ -1,6 +1,6 @@
 ## Ambiguity Register: Slither expert-cost recovery (DEF-7)
 
-> **Status**: ✅ GATE PASSED — all rows resolved (AR-17..AR-22 resolved at runtime on 2026-12-15; AR-23 on 2026-12-16; AR-24 and AR-25 on 2026-12-18; AR-26 and AR-27 on 2026-12-20; AR-28 on 2026-12-21; AR-29 to AR-32 by 2026-12-22; AR-33 on 2026-12-23; AR-34 to AR-42 on 2026-12-24; AR-43 to AR-49 on 2026-12-25; AR-50 to AR-57 on 2026-12-26)
+> **Status**: ✅ GATE PASSED — all rows resolved (AR-17..AR-22 resolved at runtime on 2026-12-15; AR-23 on 2026-12-16; AR-24 and AR-25 on 2026-12-18; AR-26 and AR-27 on 2026-12-20; AR-28 on 2026-12-21; AR-29 to AR-32 by 2026-12-22; AR-33 on 2026-12-23; AR-34 to AR-42 on 2026-12-24; AR-43 to AR-49 on 2026-12-25; AR-50 to AR-57 on 2026-12-26; AR-58 and AR-59 on 2026-12-27)
 > **Last Updated**: 2026-12-18 16:30
 > **CodeOps Artifact Schema**: 1
 
@@ -64,6 +64,7 @@
 | 56 | Design (2026-12-26) | Do walking loops stay a pass over finished machine code? | Finish the machine-code pass (1,923 lines; index form measured, pointer form and time record still to build); or work the addresses out in the IL and lowering | The machine-code pass is closed, not merged. Of the lander, `m1`, Boing Ball and Ledge Room none changes; only Slither gains (`resetBoard` 277 → 193 B, with one repair). The IL route is prototyped first: it serves every recipe and can reach the lander's `tile` and `glyph`. Replaces slices 1 to 3 and AR-52. | ✅ Resolved |
 | 57 | Fixed tests (2026-12-26) | May the twelve prepared edits to committed specification tests be applied with the known-values unit? | Apply the exact edits; or leave the tests and the unit out | The user approved the exact edits (diff SHA-256 `6989202664c0ae55ee0c22498176fe1f2ad5eb0c5750a8c096068a214b4b7313`): four files in `test/rd04`, two in `test/rd05`, one in `test/rd06`, five in `test/rd08`. Nothing beyond that diff is approved. | ✅ Resolved |
 | 58 | Fixed tests (2026-12-27) | May three more committed VICE tests change for the known-values unit? `unconditional-raw-read-vice` (accept the `:known-values` ending, option name `boundsCheck`), `copied-hardware-read-vice` and `known-register-values-vice` (a store reported at the same stop address right after the hand-back was made by the last instruction of `main`, because the needless jump there is gone) | Yes (recommended) / keep and leave the step out | User, 2026-12-27: "yes", for exactly the shown edits (diff SHA-256 `2c371be172a7…`). No expected result changed; 4, 60 and 144 cases pass in VICE. | ✅ Resolved |
+| 59 | Fixed test (2026-12-27) | May the last case of `test/rd08/shared-home-index.spec.test.ts` accept a known time without an assumption about a store that can leave its array? | Only when the memory map shows nothing but the array's own record in the store's whole reach and the built program runs inside the bound for inputs in and past the array (recommended) / keep the case and leave the simplification out | User, 2026-12-27: "go with the best possible path forward", in answer to exactly this shown edit (diff SHA-256 `31e0d86a189c…`). All 8 cases pass; the other cases are unchanged. | ✅ Resolved |
 
 ### Resolution Notes
 
