@@ -32,6 +32,9 @@ import { buildProject } from "./services.js";
  * `POINTER_PADDING` one-byte NOPs at the start of `main`. The end of the code
  * is then where the coordinate step alone saves no 64-byte sprite block.
  *
+ * Of two builds with the very same costs, the one with less code is published. A later step that
+ * only shortens the code may therefore follow the steps under test in the published identity.
+ *
  * Set `BLEND65_FORCED_SPRITE_OUT` to a directory to keep the three programs
  * and their listings there for an emulator run.
  */
@@ -300,7 +303,7 @@ describe("the sprite coordinate step", () => {
 describe("the sprite pointer step", () => {
   it("should publish the candidate the step builds", () => {
     expect(published(":sprite-pointers").selected).toMatch(
-      /:dead-restore:sprite-pointers(?::function-order)?$/u,
+      /:dead-restore:sprite-pointers(?::known-values)?(?::function-order)?$/u,
     );
   });
 
@@ -327,7 +330,7 @@ describe("the sprite pointer step", () => {
 describe("both sprite steps together", () => {
   it("should publish the candidate that takes both steps", () => {
     expect(published(PAIR).selected).toMatch(
-      /:dead-restore:sprite-coordinates:sprite-pointers(?::function-order)?$/u,
+      /:dead-restore:sprite-coordinates:sprite-pointers(?::raw-ordinal-rows)?(?::known-values)?(?::function-order)?$/u,
     );
   });
 

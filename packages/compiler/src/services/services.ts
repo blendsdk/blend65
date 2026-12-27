@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { serializeAcme } from "../artifacts/acme-serializer.js";
 import type { AcmeSerializationResult } from "../artifacts/acme-serializer.js";
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
@@ -22,11 +23,15 @@ import { publishGeneration } from "../publication/publication.js";
 import type { GenerationPin, PublishedGeneration } from "../publication/publication.js";
 import { buildSemanticProgram } from "../semantic/lower.js";
 import { closeWholeProgram } from "../semantic/whole-program.js";
+import type { WholeProgram } from "../semantic/whole-program.js";
+import type { SemanticProgram } from "../semantic/operations.js";
+import { createImmutableRecord } from "../internal/sealed-data.js";
 import { collectSourceLoopNesting, deriveFixedLoopFacts } from "../semantic/fixed-loop-facts.js";
 import { heldRawRows, orderedScreenFills, rawOrdinalRows } from "../semantic/ordered-raw-writes.js";
 import { constantFillLoops } from "../semantic/constant-fill-loops.js";
 import { closeFillCandidate, gateFillCandidate } from "./size-fill-candidate.js";
 import { isPalKernalPrg, selectTargetProfile } from "../target/profile.js";
+import type { TargetProfile } from "../target/profile.js";
 import { runAcme } from "../tools/acme.js";
 import { discoverAcme } from "../tools/discovery.js";
 import { artifactEvidenceDiagnostic } from "./artifact-evidence-diagnostic.js";
@@ -200,6 +205,32 @@ function incompleteStage(stage: string): ServiceFailure {
   ]);
 }
 
+/** Every body the program can run, for a comparison by content. */
+function liveBodies({ semantic, reachableFunctions }: WholeProgram) {
+  const live = new Set(reachableFunctions.map(bindingIdentityKey));
+  return [
+    semantic.functions.filter(({ id }) => live.has(bindingIdentityKey(id))),
+    semantic.globals,
+  ];
+}
+
+/**
+ * Close a program again without the code after an endless loop. The source has decided every
+ * diagnostic already. A simpler program must never stop a build, so if it does not close, the
+ * source program goes on. It also goes on, as the same object, when there was nothing to do.
+ */
+function closeSimplified(
+  source: WholeProgram,
+  semantic: SemanticProgram,
+  profile: TargetProfile,
+): WholeProgram {
+  const closed = closeWholeProgram(semantic, profile.interrupts, profile.storage, true);
+  return closed.kind === "error" ||
+    isDeepStrictEqual(liveBodies(source), liveBodies(closed.program))
+    ? source
+    : createImmutableRecord({ ...closed.program, diagnostics: source.diagnostics ?? [] }).value;
+}
+
 /** Retain checked source before any optional representation depends on allocation success. */
 async function checkSource(options: BuildOptions): Promise<CheckedSourceResult> {
   if (isCancelled(options.signal)) return { kind: "failure", failure: cancelled() };
@@ -253,15 +284,20 @@ async function checkSource(options: BuildOptions): Promise<CheckedSourceResult> 
   if (closed.kind === "error") {
     return { kind: "failure", failure: failure("compiler", closed.diagnostics) };
   }
+  const program =
+    selectedSnapshot.manifest.optimization === "none"
+      ? closed.program
+      : closeSimplified(closed.program, semantic.program, selected.profile);
   return Object.freeze({
     kind: "complete",
     value: Object.freeze({
       snapshot: Object.freeze({ ...selectedSnapshot, ...analyzed.inputs }),
       resourceSpans: resourceSourceSpans(analyzed.program),
       profile: selected.profile,
-      program: closed.program,
+      program,
+      ...(program === closed.program ? {} : { written: closed.program }),
       ...(selectedSnapshot.manifest.optimization !== "none"
-        ? { loopNesting: collectSourceLoopNesting(closed.program, analyzed.program) }
+        ? { loopNesting: collectSourceLoopNesting(program, analyzed.program) }
         : {}),
       bindingNames: new Map(
         analyzed.program.bindings.map((binding) => [
@@ -280,11 +316,18 @@ async function checkSource(options: BuildOptions): Promise<CheckedSourceResult> 
   });
 }
 
+/** The same checked source with the program as written: what `none` builds and `check` judges. */
+function asWritten(source: CheckedSourceInput): CheckedSourceInput {
+  // The loop nesting belongs to the simpler program.
+  const { written, loopNesting: _loopNesting, ...rest } = source;
+  return written === undefined ? source : Object.freeze({ ...rest, program: written });
+}
+
 /** Checking keeps the direct pre-layout storage proof regardless of manifest preference. */
 async function checkPipeline(options: BuildOptions): Promise<PipelineResult> {
   const source = await checkSource(options);
   if (source.kind === "failure") return source;
-  const canonical = closeCanonicalStorage(source.value);
+  const canonical = closeCanonicalStorage(asWritten(source.value));
   return canonical.kind === "resource-rejected"
     ? { kind: "failure", failure: canonical.failure }
     : canonical;
@@ -380,8 +423,8 @@ function referenceRejection(
 type FeasibleReference = Extract<CanonicalReferenceOutcome, { readonly kind: "feasible" }>;
 
 /** Emitted code bytes of one complete layout, excluding data, fill and storage. */
-function layoutCodeBytes(reference: FeasibleReference): number {
-  return reference.shared.layout.intervals
+function layoutCodeBytes({ shared }: Pick<FeasibleReference, "shared">): number {
+  return shared.layout.intervals
     .filter(({ kind }) => kind === "code")
     .reduce((total, { start, end }) => total + end - start + 1, 0);
 }
@@ -609,6 +652,15 @@ function closeDirectBuild(
   return observers.kind === "complete" ? alternative : reference;
 }
 
+/** Close a program with plain lowering, as a `none` build publishes it, optional fills included. */
+function closePlainBuild(
+  source: CheckedSourceInput,
+  signal: AbortSignal | undefined,
+): ReturnType<typeof closeDirectBuild> {
+  const direct = closeDirectBuild(source, signal);
+  return direct.kind === "feasible" ? tryBorrowedFill(direct) : direct;
+}
+
 /** Give each cost dimension a user-facing name for an unresolved tradeoff. */
 function tradeoffComponent(component: string): string {
   switch (component) {
@@ -633,19 +685,19 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
   if (source.kind === "failure") return source;
   const { snapshot, profile } = source.value;
   const mode = snapshot.manifest.optimization;
-  // Every mode builds the published none program: it is a candidate in each
-  // optimized mode's frontier as well as the balanced baseline.
-  let direct: ReturnType<typeof closeDirectBuild> = closeDirectBuild(source.value, options.signal);
-  if (direct?.kind === "failure") return direct;
-  if (mode === "none" && direct?.kind === "resource-rejected")
-    return { kind: "failure", failure: direct.failure };
-  // Compare against the complete program a none build publishes,
-  // including optional direct-build fills, rather than its earlier construction.
-  if (direct?.kind === "feasible") {
-    const selected = tryBorrowedFill(direct);
-    if (selected.kind === "failure") return selected;
-    direct = selected;
-  }
+  // Every mode builds the published none program, from the source as written: it is a
+  // candidate in each optimized mode's frontier as well as the balanced baseline.
+  const unoptimized = closePlainBuild(asWritten(source.value), options.signal);
+  if (unoptimized.kind === "failure") return unoptimized;
+  if (mode === "none" && unoptimized.kind === "resource-rejected")
+    return { kind: "failure", failure: unoptimized.failure };
+  // Plain lowering of the simpler program is a build of its own, where there is one.
+  const simplified =
+    source.value.written === undefined ? undefined : closePlainBuild(source.value, options.signal);
+  if (simplified?.kind === "failure") return simplified;
+  // It stands in for the unoptimized build when only that one does not fit.
+  const direct =
+    unoptimized.kind !== "feasible" && simplified?.kind === "feasible" ? simplified : unoptimized;
   // The cleaned reference proves changes in optimized constructions. It does
   // not decide which complete representation is the balanced fallback.
   const optimizationFacts =
@@ -663,9 +715,9 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
             ),
         );
   if (reference?.kind === "failure") return reference;
-  let selectedPipeline = direct?.kind === "feasible" ? direct.checked : null;
-  let selectedShared = direct?.kind === "feasible" ? direct.shared : null;
-  let selectedDiagnostics = direct?.kind === "feasible" ? direct.diagnostics : null;
+  let selectedPipeline = direct.kind === "feasible" ? direct.checked : null;
+  let selectedShared = direct.kind === "feasible" ? direct.shared : null;
+  let selectedDiagnostics = direct.kind === "feasible" ? direct.diagnostics : null;
   let sizeDecision: SizeEvidenceDecision | undefined;
   // The canonical form published by the empty-frontier fallback, when it ran.
   let publishedCanonical: FeasibleReference | undefined;
@@ -684,6 +736,7 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
         readonly candidate?: ClosedSizeCandidate;
         /** Reference the build was proved against, when it is not the program's. */
         readonly proof?: SizeCandidateInput["reference"];
+        readonly plain?: true;
       }
     >();
     if (reference.kind !== "feasible") evidenceCandidates.push(referenceRejection(reference));
@@ -1189,20 +1242,22 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
       const failed = enterCanonicalFallback();
       if (failed !== undefined) return failed;
     }
-    const directId = `${snapshot.inputSha256}:${profile.id}:none`;
-    const directEntry =
-      direct?.kind === "feasible"
-        ? {
-            pipeline: direct.checked,
-            shared: direct.shared,
-            diagnostics: direct.diagnostics,
-            cost: sizeCostVector(direct.shared.layout, direct.shared.certificate.certificate),
-          }
-        : undefined;
+    const unoptimizedId = `${snapshot.inputSha256}:${profile.id}:none`;
+    const simplifiedId = `${snapshot.inputSha256}:${profile.id}:simplified`;
+    const directId = direct === unoptimized ? unoptimizedId : simplifiedId;
+    /** Cost a plain build for the frontier. */
+    const plainEntry = ({ checked, shared, diagnostics }: FeasibleReference) => ({
+      pipeline: checked,
+      shared,
+      diagnostics,
+      cost: sizeCostVector(shared.layout, shared.certificate.certificate),
+      plain: true as const,
+    });
+    const directEntry = direct.kind === "feasible" ? plainEntry(direct) : undefined;
     if (feasible.size === 0 && directEntry === undefined) {
       // Only balanced is anchored to the direct build; the other modes keep
       // reporting the optimized reference's own refusal.
-      if (mode === "balanced" && direct?.kind === "resource-rejected")
+      if (mode === "balanced" && direct.kind === "resource-rejected")
         return { kind: "failure", failure: direct.failure };
       if (reference.kind === "resource-rejected")
         return { kind: "failure", failure: reference.failure };
@@ -1233,7 +1288,15 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
       }
       return Buffer.compare(Buffer.from(leftId), Buffer.from(rightId));
     };
-    let sizeWinnerId = [...feasible].sort(bySize)[0]![0];
+    // Later steps start from this build. Of the smallest ones with the very same costs that is the
+    // one with the least code: padding hides what it saves until a later step moves the code again.
+    const [smallest, ...larger] = [...feasible].sort(bySize);
+    let sizeWinnerId = larger
+      .filter(([, { cost }]) => isDeepStrictEqual(cost, smallest![1].cost))
+      .reduce(
+        (best, entry) => (layoutCodeBytes(entry[1]) < layoutCodeBytes(best[1]) ? entry : best),
+        smallest!,
+      )[0];
     const incumbent = feasible.get(sizeWinnerId)!;
     const returnBase = directOnly ? undefined : (incumbent.candidate?.plan ?? fullFallback);
     if (
@@ -1498,9 +1561,11 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
         id: directId,
         feasibility: { kind: "feasible", vector: directEntry.cost },
       });
-    } else if (direct?.kind === "resource-rejected") {
-      evidenceCandidates.push(referenceRejection(direct, directId));
     }
+    if (unoptimized.kind === "resource-rejected")
+      evidenceCandidates.push(referenceRejection(unoptimized, unoptimizedId));
+    if (simplified?.kind === "resource-rejected")
+      evidenceCandidates.push(referenceRejection(simplified, simplifiedId));
     // A byte-identical looped spelling is removed in every mode before any rule
     // winner is taken, so discovery starts from the same distinct frontier.
     const aliases = inactiveStartupAliases(feasible, evidenceCandidates);
@@ -1561,23 +1626,24 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
       });
       evidenceCandidates.push({ id: plan.id, feasibility: { kind: "feasible", vector: cost } });
     }
-    for (const id of seeds) {
+    /** Let the predicate-return image of one entrant take part, when it has one. */
+    const offerPredicateReturn = (id: string) => {
       const base = feasible.get(id);
       const entrant = base === undefined ? undefined : predicateReturnEntrant(base);
       if (entrant?.kind === "failure") return entrant;
-      if (base === undefined || entrant === undefined) continue;
+      if (base === undefined || entrant === undefined) return undefined;
       const entrantId = `${id}:predicate-return`;
-      feasible.set(entrantId, {
-        pipeline: base.pipeline,
-        shared: entrant.shared,
-        diagnostics: base.diagnostics,
-        cost: entrant.cost,
-        ...(base.proof === undefined ? {} : { proof: base.proof }),
-      });
+      const { candidate: _recipe, ...facts } = base;
+      feasible.set(entrantId, { ...facts, shared: entrant.shared, cost: entrant.cost });
       evidenceCandidates.push({
         id: entrantId,
         feasibility: { kind: "feasible", vector: entrant.cost },
       });
+      return { kind: "offered" as const, id: entrantId };
+    };
+    for (const id of seeds) {
+      const offered = offerPredicateReturn(id);
+      if (offered?.kind === "failure") return offered;
     }
     // The canonical program competes as well when nothing closed at first. It
     // enters only now: the later constructions above start from the best
@@ -1589,7 +1655,20 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
     // Judge retry admission against the original first attempts. A later rewrite
     // must not turn an already eligible retry into an incomparable extra build.
     refuseOpenRetries(mode, directId, feasible, evidenceCandidates);
-    const knownValuesEntrants = new Set<string>();
+    // These entrants never decide what the others are measured against.
+    const optionalEntrants = new Set<string>();
+    if (simplified?.kind === "feasible" && direct !== simplified) {
+      const entry = plainEntry(simplified);
+      feasible.set(simplifiedId, entry);
+      evidenceCandidates.push({
+        id: simplifiedId,
+        feasibility: { kind: "feasible", vector: entry.cost },
+      });
+      optionalEntrants.add(simplifiedId);
+      const offered = offerPredicateReturn(simplifiedId);
+      if (offered?.kind === "failure") return offered;
+      if (offered !== undefined) optionalEntrants.add(offered.id);
+    }
     // Include the canonical fallback as well as accepted recipes. The image
     // still owes its independent placed-code check against that exact seed.
     for (const id of [...feasible.keys()]) {
@@ -1600,7 +1679,7 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
       const entrant = knownValuesEntrant(base);
       if (entrant === undefined) continue;
       const entrantId = `${id}:known-values${entrant.functionOrder === undefined ? "" : ":function-order"}`;
-      knownValuesEntrants.add(entrantId);
+      optionalEntrants.add(entrantId);
       feasible.set(entrantId, {
         ...base,
         shared: entrant.shared,
@@ -1612,7 +1691,7 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
       });
     }
     const own = firstAttempts(feasible, directId)
-      .filter(([id]) => !knownValuesEntrants.has(id))
+      .filter(([id]) => !optionalEntrants.has(id))
       .sort(bySize);
     const baseline = (id: string) => (own.some(([known]) => known === id) ? id : own[0]?.[0]) ?? id;
     const main = source.value.program.semantic.main;
@@ -1620,7 +1699,8 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
     const outcome = selectWholeProgram({
       mode,
       feasible,
-      knownValuesEntrants,
+      optionalEntrants,
+      codeBytes: layoutCodeBytes,
       evidence: evidenceCandidates,
       directId,
       directFeasible: directEntry !== undefined,
@@ -1643,7 +1723,7 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
     });
     if (outcome.kind === "incomplete")
       return { kind: "failure", failure: incompleteStage("startup selection") };
-    if (mode === "balanced" && !outcome.resolved && direct?.kind === "resource-rejected") {
+    if (mode === "balanced" && !outcome.resolved && direct.kind === "resource-rejected") {
       const components = outcome.unresolvedComponents.map(tradeoffComponent).join(", ");
       return {
         kind: "failure",
@@ -1772,7 +1852,7 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
       const routeProof =
         sizeDecision.routeProof === undefined
           ? undefined
-          : direct?.kind === "feasible"
+          : direct.kind === "feasible"
             ? proveRouteAdmission(direct.shared.layout.program, ordered.shared.layout.program)
             : undefined;
       const encoded =

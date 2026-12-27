@@ -153,7 +153,8 @@ describe("optional packed sprite layout", () => {
   it.each([
     {
       fault: "an earlier-placement startup invariant",
-      matches: (input: layout.C64LayoutInput) => input.spriteReservation?.start === 0x0e40,
+      matches: (input: layout.C64LayoutInput, earlier: number) =>
+        input.spriteReservation?.start === earlier,
     },
     {
       fault: "a dead-restore trial startup invariant",
@@ -170,18 +171,29 @@ describe("optional packed sprite layout", () => {
         await copyFile(new URL("src/room.blend", example), join(root, "src", "room.blend"));
         const project = join(root, "blend65.json");
         await copyFile(new URL("blend65.json", example), project);
+        const close = layout.layoutC64Program;
+        // The size of the program decides which address the earlier placement tries: the lowest
+        // one a layout with the full restore is asked for.
+        const tried: number[] = [];
+        const observe = vi.spyOn(layout, "layoutC64Program").mockImplementation((input) => {
+          if (input.spriteReservation && input.program.c64Startup?.restoreRequired !== false)
+            tried.push(input.spriteReservation.start);
+          return close(input);
+        });
         const first = await buildProject({ project, optimization: "size" });
+        observe.mockRestore();
         if (first.kind !== "success") throw new Error(JSON.stringify(first.diagnostics));
+        expect(new Set(tried).size).toBeGreaterThan(1);
+        const earlier = Math.min(...tried);
         const generations = dirname(first.generation.directory);
         const entries = (await readdir(generations)).sort();
         const primary = join(first.generation.directory, first.generation.primaryArtifact);
         const originalBytes = await readFile(primary);
-        const close = layout.layoutC64Program;
         let faultInjected = false;
         const inject = vi.spyOn(layout, "layoutC64Program").mockImplementation((input) => {
           // The ordinary full-restore layouts still pass. Only the matching
           // optional trial reports an invalid generated startup save object.
-          if (!matches(input)) return close(input);
+          if (!matches(input, earlier)) return close(input);
           faultInjected = true;
           return { kind: "error", reason: "invalid-data", objectId: C64_STARTUP_STATE_ID };
         });

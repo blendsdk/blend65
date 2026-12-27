@@ -37,7 +37,7 @@ import type { CheckedSourceInput } from "../src/services/size-selection.js";
  * @param loopPolicy Optional independently lowered Closed candidate, not reference reuse.
  * @param target Exact selected profile; omitted callers retain the cooperative C64 fixture.
  * @param optimize Also run the size optimizer's machine rules and cleanup on the Closed candidate.
- * @param options Offer the recognized fills to the Closed candidate.
+ * @param options Offer the recognized fills to the Closed candidate, or keep unreachable code.
  * @returns Checked source, real feasible reference and the independently closed candidate.
  * @throws {Error} If any actual source, lowering, storage or layout stage fails.
  * @example const input = effectFixture(source, "size", true, "original");
@@ -51,6 +51,8 @@ export function effectFixture(
   optimize = false,
   options: {
     readonly constantFills?: boolean;
+    /** Keep the empty block after an endless loop, which an optimized build leaves out. */
+    readonly keepUnreachable?: boolean;
   } = {},
 ) {
   const sha256 = createHash("sha256").update(text).digest("hex");
@@ -102,6 +104,7 @@ export function effectFixture(
     semantic.program,
     selected.profile.interrupts,
     selected.profile.storage,
+    optimization !== "none" && options.keepUnreachable !== true,
   );
   if (closed.kind !== "complete") throw new Error(JSON.stringify(closed.diagnostics));
   const checked: CheckedSourceInput = {

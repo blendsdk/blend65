@@ -478,9 +478,13 @@ export function prices(
 /**
  * Compare final constructions on their shared source routes.
  * Missing correspondence or an unproved positive route difference gives no proof.
- * Semantic preservation must already be closed for this pair from the same
- * checked source. This proof supplies timing correspondence, not a second
- * optimizer or a substitute for the ordinary representation observers.
+ * Semantic preservation must already be closed for this pair. One build can come
+ * from the checked program as written, the other from a simpler program that does
+ * the same. Functions, contexts and blocks keep their identities and terminators
+ * there. Blocks behind an endless loop can be missing; then there is no proof,
+ * because both sides must have every block. This proof supplies timing
+ * correspondence, not a second optimizer or a substitute for the ordinary
+ * representation observers.
  * @param baseline Actual published direct construction.
  * @param candidate Final feasible challenger.
  * @returns Complete nonpositive path differences, or no usable route relation.

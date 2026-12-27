@@ -107,7 +107,9 @@ equivalent 6502 program was searched. (AR-008, AR-023, AR-026, AR-038, AR-045, A
   even when it is slower, but never when it violates a hard timing or resource contract. (AR-023,
   AR-045)
 - [ ] **R8.10 — Break only exact ties mechanically.** When two candidates have identical complete
-  `B`, `T`, and `R` vectors, select the lexicographically smaller stable candidate ID. Candidate
+  `B`, `T`, and `R` vectors, select the lexicographically smaller stable candidate ID. In `size`
+  only, the smaller number of emitted code bytes is compared directly before that ID, because
+  data at a fixed address can hide it from `B` (Slither recovery, 2026-12-27). Candidate
   IDs are compiler-internal, deterministic, and independent of discovery order, object identity,
   host timing, filesystem traversal, or hash-map iteration. Stable ID never resolves a real cost
   tradeoff. (AR-022, AR-023, AR-045)

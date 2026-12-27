@@ -65,6 +65,10 @@ const without =
   (items) =>
     items.filter(({ opcode }) => !opcodes.includes(opcode));
 
+/** Both builds of a program that still leads into the restoration, as the original always does. */
+const withRestoration = (source: string) =>
+  effectFixture(source, "size", false, "original", undefined, false, { keepUnreachable: true });
+
 /** The reason the final comparison refuses a candidate, or null when it accepts it. */
 function refusal(input: FinalObserverInput): string | null {
   const reads = input.checked.program.semantic.functions.flatMap((fn) =>
@@ -108,7 +112,7 @@ const editCode =
 
 /** Leave out the restoration, the saves and their memory, as startup does in a real build. */
 function shortened(source: string, entry: Edit = withoutSaves): FinalObserverInput {
-  const input: FinalObserverInput = effectFixture(source, "size", false, "original");
+  const input: FinalObserverInput = withRestoration(source);
   return withProgram(input, "candidate", (old) => {
     // Lowering ends a block that led into the removed restoration like this.
     const cut = editCode((block) =>
@@ -164,7 +168,7 @@ describe("status saved for a restoration that never runs", () => {
 
   it("should allow a missing restoration while the copy itself stays", () => {
     const input = shortened(ENDLESS, (items) => items);
-    const kept = effectFixture(ENDLESS, "size", false, "original").candidate.shared.layout.program;
+    const kept = withRestoration(ENDLESS).candidate.shared.layout.program;
     expect(
       refusal(withProgram(input, "candidate", (old) => ({ ...old, data: kept.data }))),
     ).toBeNull();
@@ -289,7 +293,7 @@ describe("status saved for a restoration that never runs", () => {
 
   it("should refuse the missing copy while the save area is still there", () => {
     const input = shortened(ENDLESS);
-    const kept = effectFixture(ENDLESS, "size", false, "original").candidate.shared.layout.program;
+    const kept = withRestoration(ENDLESS).candidate.shared.layout.program;
     const holding = withProgram(input, "candidate", (old) => ({ ...old, data: kept.data }));
     expect(refusal(holding)).toBe(PROTECTED_ORDER_REFUSAL);
   });

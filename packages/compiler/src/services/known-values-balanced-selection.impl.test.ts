@@ -48,7 +48,7 @@ function decide(
     mode,
     feasible,
     evidence,
-    knownValuesEntrants: new Set(entrants),
+    optionalEntrants: new Set(entrants),
     directId: DIRECT,
     directFeasible: feasible.has(DIRECT),
     referenceRejected: false,

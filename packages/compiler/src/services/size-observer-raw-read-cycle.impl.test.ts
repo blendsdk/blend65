@@ -30,7 +30,7 @@ const faults = ["duplicate the low read", "move the row call", "redirect the bac
 type Fault = (typeof faults)[number];
 
 /** Change one occurrence in the final representation while keeping the symbolic input exact. */
-function damageBlock(block: MachineBlock, exitLabel: string, fault: Fault): MachineBlock {
+function damageBlock(block: MachineBlock, other: string, fault: Fault): MachineBlock {
   const [low] = block.instructions;
   if (low === undefined || block.terminator.kind !== "jump") {
     throw new Error("Expected a physical low read and back edge");
@@ -39,7 +39,7 @@ function damageBlock(block: MachineBlock, exitLabel: string, fault: Fault): Mach
     return { ...block, instructions: [low, ...block.instructions] };
   }
   if (fault === "redirect the back edge") {
-    return { ...block, terminator: { ...block.terminator, target: exitLabel } };
+    return { ...block, terminator: { ...block.terminator, target: other } };
   }
   const firstCall = block.instructions.findIndex(({ opcode }) => opcode === "jsr");
   if (firstCall <= 2) throw new Error("Expected staging before the row call");
@@ -50,8 +50,10 @@ function damageBlock(block: MachineBlock, exitLabel: string, fault: Fault): Mach
 }
 
 /** Resolve the actual source identity before constructing a fault in either independent layout. */
-function context(program = source) {
-  const fixture = effectFixture(program, "size", false);
+function context(program = source, keepUnreachable = false) {
+  const fixture = effectFixture(program, "size", false, undefined, undefined, false, {
+    keepUnreachable,
+  });
   const plan = [...sizeSelectionPlans(fixture)].find(({ id }) =>
     id.endsWith(":closed:original:full"),
   );
@@ -90,11 +92,11 @@ describe.each(["reference", "candidate"] as const)("fixed raw-read %s layout", (
     const { program } = shared.layout;
     const main = program.functions.find(({ sourceFunction }) => sourceFunction === cycle.main.id);
     const loopLabel = main?.observerBlocks?.find(([block]) => block === cycle.loop)?.[1][0];
-    const exitLabel = main?.observerBlocks?.find(([block]) => block === cycle.exit)?.[1][0];
     const loop = main?.blocks.find(({ label }) => label === loopLabel);
-    if (main === undefined || loop === undefined || exitLabel === undefined)
-      throw new Error("Expected exact final loop and exit positions");
-    const changedLoop = damageBlock(loop, exitLabel, fault);
+    const other = main?.blocks.find((block) => block !== loop)?.label;
+    if (main === undefined || loop === undefined || other === undefined)
+      throw new Error("Expected exact final loop positions");
+    const changedLoop = damageBlock(loop, other, fault);
     const changedMain = {
       ...main,
       blocks: main.blocks.map((block) => (block === loop ? changedLoop : block)),
@@ -153,7 +155,7 @@ describe.each(["reference", "candidate"] as const)("fixed raw-read %s layout", (
   ] as const)("accepts an exit that ends main with %s: %s", (_name, kind, target, accepted) => {
     // Layout replaces main's closing jump into the restoration with a
     // fall-through when the restoration is placed right after main.
-    const { input, cycle } = context();
+    const { input, cycle } = context(source, true);
     const { shared } = input[side];
     const symbolic =
       side === "reference"

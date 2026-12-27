@@ -24,7 +24,8 @@ import { buildProject } from "./services.js";
  * place the sprite sheet earlier, which depends on where the code ends. This
  * room is one where it does.
  *
- * Without the pair the published program is 64 bytes larger.
+ * The 64 bytes show in the builds right after the pair, and the checks look at those. The published
+ * program does not show them: without the pair, later steps reach the very same file.
  *
  * Re-tuning: a compiler change elsewhere can move the end of the code, and the
  * first three checks then fail with a re-tuning message. Change `PADDING` one
@@ -43,7 +44,7 @@ const PADDING = 56;
 const RETUNE = "the padding no longer puts the code at a block boundary; re-tune PADDING";
 
 /** Bytes of the published PRG, load address included, that the room reaches with the pair. */
-const PUBLISHED_PRG = 1217;
+const PUBLISHED_PRG = 926;
 
 /** Find one feasible candidate by its identity suffix and return its program bytes. */
 function programBytes(candidates: unknown, suffix: string): number {

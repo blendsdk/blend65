@@ -91,6 +91,8 @@ export interface CheckedSourceInput {
   readonly profile: TargetProfile;
   /** Reachable typed program before canonical function-storage placement. */
   readonly program: WholeProgram;
+  /** The whole program as written, only when `program` is a simpler one that does the same. */
+  readonly written?: WholeProgram;
   /** Source-only lexical context stamped with this original checked program. */
   readonly loopNesting?: SourceLoopNesting;
   /** Display names carried to lowering without changing semantic identity. */

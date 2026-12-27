@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import {
   compareOptimizationCosts,
   compareKnownOptimizationCosts,
@@ -17,6 +18,8 @@ import type {
 export interface SelectionEntry {
   /** Exact published cost vector of this entrant. */
   readonly cost: SizeCostVector;
+  /** Whether this is plain lowering of a program, or a later image of such a build. */
+  readonly plain?: true;
 }
 
 /** Everything one whole-program decision reads, after discovery has finished. */
@@ -29,8 +32,10 @@ export interface WholeProgramSelectionInput<Entry extends SelectionEntry> {
    * the refused entrant from this map.
    */
   readonly feasible: Map<string, Entry>;
-  /** Optional rewrites; each may only take the place of the build that wins without them. */
-  readonly knownValuesEntrants?: ReadonlySet<string>;
+  /** Optional entrants; each may only take the place of the build that wins without them. */
+  readonly optionalEntrants?: ReadonlySet<string>;
+  /** Emitted code of one entrant, the last measure of `size` before the identity. */
+  readonly codeBytes?: (entry: Entry) => number;
   /** Decision rows in step with `feasible`; a refused entrant's row becomes a rejection. */
   readonly evidence: SizeEvidenceCandidate[];
   /** Identity of the unoptimized build, feasible or not. */
@@ -77,15 +82,40 @@ function byIdentity(left: string, right: string): number {
   return Buffer.compare(Buffer.from(left), Buffer.from(right));
 }
 
-/** Use every eligible entrant's known keys, never an old discovery-time winner. */
+/**
+ * In `size`, less emitted code decides between two builds only when their files, every resource
+ * and all their times are equal or equally unknown, directly before the identity order.
+ *
+ * Data at a fixed address keeps a file as long as it was when the code before it shrinks, so
+ * the cost vector alone cannot show that difference.
+ */
+function hasLessCode<Entry extends SelectionEntry>(
+  { mode, codeBytes }: WholeProgramSelectionInput<Entry>,
+  left: Entry,
+  right: Entry,
+): boolean {
+  return (
+    mode === "size" &&
+    codeBytes !== undefined &&
+    isDeepStrictEqual(left.cost, right.cost) &&
+    codeBytes(left) < codeBytes(right)
+  );
+}
+
+/**
+ * Use every eligible entrant's known keys, never an old discovery-time winner. In `speed` a plain
+ * build or an image of one takes part only when there is no other build: less memory says nothing
+ * about speed.
+ */
 function unresolvedFallback<Entry extends SelectionEntry>(
   mode: "size" | "speed",
   feasible: ReadonlyMap<string, Entry>,
   directId: string,
 ): string | undefined {
-  const entrants = [...feasible]
-    .filter(([id]) => mode !== "speed" || id !== directId)
-    .sort(([left], [right]) => byIdentity(left, right));
+  const closed = [...feasible].filter(([, { plain }]) => mode !== "speed" || !plain);
+  const entrants = (
+    closed.length > 0 ? closed : [...feasible].filter(([id]) => id !== directId)
+  ).sort(([left], [right]) => byIdentity(left, right));
   let best = entrants[0];
   if (best === undefined) return undefined;
   for (const entrant of entrants.slice(1)) {
@@ -109,11 +139,15 @@ export const REWRITE_CONFLICT =
  * comparison has to prefer it. Where no path of either build has a time, that comparison has
  * nothing to go by, and the resources and bytes decide as they do between other builds. A time
  * known on one side only, or two ranges that overlap, never admit a rewrite.
+ *
+ * In `speed` a plain build and every image of one are no better placed than the unoptimized build:
+ * without a time, less memory says nothing about speed. There they take only the place of another
+ * plain build.
  */
 function admitsRewrite<Entry extends SelectionEntry>(
   input: WholeProgramSelectionInput<Entry>,
-  incumbent: { readonly id: string; readonly cost: SizeCostVector },
-  rewrite: { readonly id: string; readonly cost: SizeCostVector },
+  incumbent: Entry & { readonly id: string },
+  rewrite: Entry & { readonly id: string },
 ): boolean {
   const { mode, proveRoutes } = input;
   if (mode === "balanced") {
@@ -121,12 +155,15 @@ function admitsRewrite<Entry extends SelectionEntry>(
     return choice.kind === "selected" && choice.candidateId === rewrite.id;
   }
   const { kind } = compareOptimizationCosts(mode, rewrite.cost, incumbent.cost);
-  if (kind !== "incomparable") return kind === "less";
+  if (kind === "less" || kind === "greater") return kind === "less";
   const untimed = [...incumbent.cost.pathCycles, ...rewrite.cost.pathCycles].every(
     ({ cycles }) => cycles.kind === "unknown",
   );
+  if (mode === "speed" && rewrite.plain && !incumbent.plain) return false;
   return (
-    untimed && compareKnownOptimizationCosts(mode, rewrite.cost, incumbent.cost).kind === "less"
+    (untimed &&
+      compareKnownOptimizationCosts(mode, rewrite.cost, incumbent.cost).kind === "less") ||
+    hasLessCode(input, rewrite, incumbent)
   );
 }
 
@@ -141,7 +178,7 @@ function selectWithRewrites<Entry extends SelectionEntry>(
 ): WholeProgramSelection {
   const { feasible, evidence } = input;
   const ordinary = new Map([...feasible].filter(([id]) => !rewrites.has(id)));
-  const alone = { ...input, knownValuesEntrants: new Set<string>() };
+  const alone = { ...input, optionalEntrants: new Set<string>() };
   const incumbent = selectWholeProgram({
     ...alone,
     feasible: ordinary,
@@ -149,11 +186,10 @@ function selectWithRewrites<Entry extends SelectionEntry>(
   });
   if (incumbent.kind !== "decided") return incumbent;
   const winner = incumbent.decision.selectedCandidateId;
-  const { cost } = feasible.get(winner)!;
+  const best = { ...feasible.get(winner)!, id: winner };
   const admitted = new Map(
     [...feasible].filter(
-      ([id, entry]) =>
-        !rewrites.has(id) || admitsRewrite(input, { id: winner, cost }, { id, cost: entry.cost }),
+      ([id, entry]) => !rewrites.has(id) || admitsRewrite(input, best, { ...entry, id }),
     ),
   );
   /** A build left out of the choice carries its reason, so the record can be decided again. */
@@ -199,7 +235,8 @@ function selectWithRewrites<Entry extends SelectionEntry>(
  *
  * Rebuilds and images are ordinary entrants, so two of them that the rule cannot
  * order stay unresolved rather than being settled by discovery order, and an exact
- * tie goes to the smallest stable identity, whichever entrant that is. `balanced`
+ * tie goes to the smallest stable identity, whichever entrant that is; in `size` it
+ * first goes to the build with less code. `balanced`
  * keeps its admission against the unoptimized build, including the route proof, and
  * publishes that build when nothing is admitted. Optional rewrites can only take
  * the place of the build that wins without them.
@@ -212,7 +249,7 @@ export function selectWholeProgram<Entry extends SelectionEntry>(
   input: WholeProgramSelectionInput<Entry>,
 ): WholeProgramSelection {
   const { mode, feasible, evidence, directId, directFeasible, proveRoutes } = input;
-  if (input.knownValuesEntrants?.size) return selectWithRewrites(input, input.knownValuesEntrants);
+  if (input.optionalEntrants?.size) return selectWithRewrites(input, input.optionalEntrants);
   const baselineId =
     mode === "balanced" && directFeasible
       ? directId
@@ -266,12 +303,19 @@ export function selectWholeProgram<Entry extends SelectionEntry>(
           mode === "balanced" ? proveRoutes : undefined,
         );
   const resolved = selection.kind === "selected" && feasible.has(selection.candidateId);
-  const chosenId = resolved
+  const rankedId = resolved
     ? selection.candidateId
     : mode === "balanced"
       ? baselineId
       : unresolvedFallback(mode, feasible, directId);
-  if (chosenId === undefined) return { kind: "incomplete" };
+  if (rankedId === undefined) return { kind: "incomplete" };
+  // This can only move the choice to a build with the very same cost vector.
+  const chosenId = [...feasible.keys()]
+    .sort(byIdentity)
+    .reduce(
+      (best, id) => (hasLessCode(input, feasible.get(id)!, feasible.get(best)!) ? id : best),
+      rankedId,
+    );
   const chosen = feasible.get(chosenId)!;
   // A later fallback can introduce a returning startup loop that the original
   // baseline did not have. Preserve earlier refusals, then apply the guard from
@@ -291,6 +335,7 @@ export function selectWholeProgram<Entry extends SelectionEntry>(
           .filter(
             ([id, value]) =>
               compareOptimizationCosts(mode, chosen.cost, value.cost).kind === "equal" &&
+              !hasLessCode(input, chosen, value) &&
               admittedTie(id, value.cost),
           )
           .map(([id]) => id)

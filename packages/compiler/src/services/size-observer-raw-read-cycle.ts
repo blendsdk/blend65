@@ -39,7 +39,8 @@ interface RawReadCycle {
   readonly entry: SemanticBlock;
   readonly condition: SemanticBlock;
   readonly loop: SemanticBlock;
-  readonly exit: SemanticBlock;
+  /** The empty block after the loop, or null when it was left out because nothing reaches it. */
+  readonly exit: SemanticBlock | null;
   readonly operation: MemoryReadOperation;
   readonly range: StorageRange;
   readonly rows: SemanticGlobal;
@@ -125,7 +126,7 @@ export function rawReadCycle(
     site.operation.byteOrder !== "low-first" ||
     !site.operation.volatile ||
     main === undefined ||
-    main.blocks.length !== 4 ||
+    main.blocks.length !== (exit === undefined ? 3 : 4) ||
     program.reachableFunctions.length !== 3 ||
     (program.interruptRoutes?.length ?? 0) !== 0 ||
     program.roots.some(({ kind }) => kind === "callable" || kind === "interrupt") ||
@@ -142,10 +143,10 @@ export function rawReadCycle(
     loop.terminator.kind !== "jump" ||
     loop.terminator.target !== condition.id ||
     loop.operations.length !== 8 ||
-    exit === undefined ||
-    exit.operations.length !== 0 ||
-    exit.terminator.kind !== "return" ||
-    exit.terminator.value !== null
+    (exit !== undefined &&
+      (exit.operations.length !== 0 ||
+        exit.terminator.kind !== "return" ||
+        exit.terminator.value !== null))
   )
     return null;
   const [address, rawRead, save, borrow, column, rowCall, result, observeCall] = loop.operations;
@@ -211,7 +212,7 @@ export function rawReadCycle(
     entry,
     condition,
     loop,
-    exit,
+    exit: exit ?? null,
     operation: rawRead,
     range,
     rows,
@@ -354,7 +355,7 @@ function orderedCaller(
   const entry = sourceBlock(main, cycle.entry);
   const condition = sourceBlock(main, cycle.condition);
   const loop = sourceBlock(main, cycle.loop);
-  const exit = sourceBlock(main, cycle.exit);
+  const exit = cycle.exit === null ? null : sourceBlock(main, cycle.exit);
   const result = scalar(main.view, cycle.result.place.root, cycle.main.id);
   if (
     entry === undefined ||
@@ -362,7 +363,7 @@ function orderedCaller(
     loop === undefined ||
     exit === undefined ||
     new Set([entry, condition, loop, exit]).size !== 4 ||
-    main.blocks.size !== 4 ||
+    main.blocks.size !== (exit === null ? 3 : 4) ||
     main.actual.blocks[0] !== entry ||
     main.actual.origin !== entry.origin ||
     !alias(entry, condition) ||
@@ -370,8 +371,9 @@ function orderedCaller(
     loop.terminator.kind !== "jump" ||
     loop.terminator.opcode !== "jmp" ||
     loop.terminator.target !== loop.label ||
-    exit.instructions.length !== 0 ||
-    (exit.terminator.kind !== "unreachable" && !entersRestoration(exit.terminator)) ||
+    (exit !== null &&
+      (exit.instructions.length !== 0 ||
+        (exit.terminator.kind !== "unreachable" && !entersRestoration(exit.terminator)))) ||
     result === null
   )
     return null;

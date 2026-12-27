@@ -19,13 +19,18 @@ function cost(bytes: number, zeroPage = 0, known = false): SizeCostVector {
   };
 }
 
-/** Keep discovery order and the original fallback separate from later entrants. */
+/**
+ * Keep discovery order and the original fallback separate from later entrants. The direct build
+ * carries the mark for plain lowering, as every direct build of the compiler does.
+ */
 function choose(
   mode: "size" | "speed" | "balanced",
   rows: readonly (readonly [string, SizeCostVector])[],
   startupGuard?: WholeProgramSelectionInput<SelectionEntry>["startupGuard"],
 ) {
-  const feasible = new Map(rows.map(([id, cost]) => [id, { cost }]));
+  const feasible = new Map<string, SelectionEntry>(
+    rows.map(([id, cost]) => [id, id === "p:none" ? { cost, plain: true } : { cost }]),
+  );
   const evidence: SizeEvidenceCandidate[] = rows.map(([id, vector]) => ({
     id,
     feasibility: { kind: "feasible", vector },

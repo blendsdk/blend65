@@ -27,6 +27,7 @@ import type { InterruptContextAnalysis } from "./interrupt-contexts.js";
 import { checkInterruptOwnership, type InterruptOwnershipAnalysis } from "./interrupt-ownership.js";
 import { analyzeInterruptDomains, type FunctionDomains } from "./interrupt-domains.js";
 import { closeCallContinuations } from "./closed-call-continuations.js";
+import { omitCodeAfterEndlessLoops } from "./endless-loop-code.js";
 import { retainObservableGlobals } from "./reachable-globals.js";
 import { proveReturnedLocalDestinations } from "./returned-local-destination.js";
 import type { ReturnedLocalDestination } from "./returned-local-destination.js";
@@ -509,11 +510,14 @@ function reachableAssetIds(
  * Close roots, calls, effects, assets and value lifetimes before storage allocation.
  * Optional selected address windows prove that known raw writes cannot alter
  * retained global values; callers without these facts stay conservative.
+ * An optimized build also leaves out the code after an endless loop. Every diagnostic
+ * is decided on the complete source, so the choice cannot add or hide one.
  */
 export function closeWholeProgram(
   semantic: SemanticProgram,
   interrupts?: InterruptProfileFacts,
   addressSpace?: Pick<TargetProfile["storage"], "ram" | "zeroPage">,
+  omitUnreachable = false,
 ): WholeProgramResult {
   const functions = [...semantic.functions].sort((left, right) =>
     compareBindings(left.id, right.id),
@@ -564,7 +568,12 @@ export function closeWholeProgram(
     return Object.freeze({ kind: "error", diagnostics: Object.freeze([recursion]) });
   }
   const observableSemantic = retainObservableGlobals(semantic, reachable, addressSpace);
-  const retainedSemantic = closeCallContinuations(observableSemantic, reachable);
+  const closedSemantic = closeCallContinuations(observableSemantic, reachable);
+  // A function whose address is taken may be entered from code no call shows.
+  const retainedSemantic =
+    omitUnreachable && callable.length === 0
+      ? omitCodeAfterEndlessLoops(closedSemantic, reachable)
+      : closedSemantic;
   const ownership =
     interrupts === undefined
       ? undefined

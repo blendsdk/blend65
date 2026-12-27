@@ -14,6 +14,8 @@ const earliest =
   /:held-drawing-tile:private-byte-arguments:guarded-support:sprite-between-bodies$/u;
 const floorCarry =
   /:private-floor-carry:private-byte-arguments:guarded-support:sprite-between-bodies$/u;
+/** The same step without loading a value again: as long a file, but with less code in it. */
+const floorCarryReused = new RegExp(floorCarry.source.replace(/\$$/u, ":known-values$"), "u");
 const frameWin =
   /:private-floor-carry:frame-win-carry:enemy-reversal-branch:private-byte-arguments:guarded-support:sprite-between-bodies$/u;
 
@@ -101,7 +103,7 @@ it("publishes the last accepted step when the ones after it are refused", async 
     to: "poke($0700 + column, SOLID_TILE);",
   });
   expect(evidence).toMatchObject({
-    selectedCandidateId: expect.stringMatching(floorCarry),
+    selectedCandidateId: expect.stringMatching(floorCarryReused),
     candidates: expect.arrayContaining([
       feasible(floorCarry, 883),
       crossesPage,

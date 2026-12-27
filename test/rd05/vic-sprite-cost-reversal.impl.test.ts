@@ -142,9 +142,9 @@ it("publishes the closed winner when padding reverses the code-only ranking", as
     expect(published.length).toBeLessThan(guards.bytes.length);
     expect(actors.bytes).toHaveLength(1089);
     expect(published.length).toBeLessThan(actors.bytes.length);
-    expect(byteUpdates.bytes).toHaveLength(1082);
+    expect(byteUpdates.bytes).toHaveLength(1077);
     expect(published.length).toBeLessThan(byteUpdates.bytes.length);
-    expect(frame.bytes).toHaveLength(1056);
+    expect(frame.bytes).toHaveLength(1055);
     expect(published.length).toBeLessThan(frame.bytes.length);
     expect(registers.bytes).toHaveLength(1025);
     expect(published.length).toBeLessThan(registers.bytes.length);
