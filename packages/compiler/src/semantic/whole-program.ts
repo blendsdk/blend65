@@ -230,24 +230,34 @@ function functionCalls(
   );
 }
 
+/**
+ * Every function whose address the program forms, in a body or in an initial value. Code that can
+ * never run counts too. Through its address a function can also be entered from outside the direct
+ * calls, for example as an interrupt vector.
+ * @param semantic Program to search.
+ * @returns The identity key of each such function, interrupt handlers included.
+ * @example addressedFunctions(program.semantic).has(bindingIdentityKey(program.semantic.main));
+ */
+export function addressedFunctions(semantic: SemanticProgram): ReadonlySet<string> {
+  const addressed = new Set<string>();
+  for (const { blocks } of [...semantic.functions, ...semantic.globals])
+    for (const { operations } of blocks)
+      for (const operation of operations)
+        if (operation.kind === "function-address")
+          addressed.add(bindingIdentityKey(operation.function));
+  return addressed;
+}
+
 /** Keep ordinary function addresses as callable entries, even from otherwise cold owners. */
 function callableRoots(
   semantic: SemanticProgram,
   functions: readonly SemanticFunction[],
 ): readonly BindingId[] {
-  const known = new Map(functions.map((fn) => [bindingIdentityKey(fn.id), fn] as const));
-  const roots = new Map<string, BindingId>();
-  for (const owner of [...functions, ...semantic.globals]) {
-    for (const block of owner.blocks) {
-      for (const operation of block.operations) {
-        if (operation.kind !== "function-address") continue;
-        const key = bindingIdentityKey(operation.function);
-        const target = known.get(key);
-        if (target !== undefined && target.entryKind !== "interrupt") roots.set(key, target.id);
-      }
-    }
-  }
-  return Object.freeze([...roots.values()].sort(compareBindings));
+  const addressed = addressedFunctions(semantic);
+  const roots = functions.filter(
+    ({ id, entryKind }) => entryKind !== "interrupt" && addressed.has(bindingIdentityKey(id)),
+  );
+  return Object.freeze(roots.map(({ id }) => id).sort(compareBindings));
 }
 
 /** Keep a raw handler address alive when reachable code explicitly materializes it. */

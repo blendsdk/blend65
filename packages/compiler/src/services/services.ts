@@ -936,7 +936,6 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
         reference.kind === "feasible" &&
         plan.loopPolicy === "original" &&
         plan.startupPolicy === "full" &&
-        candidate.value.shared.layout.program.functions.length > 1 &&
         candidate.value.shared.layout.program.c64Startup?.restoreRequired !== false &&
         source.value.program.interruptOwnership?.returningBodies?.get(
           bindingIdentityKey(source.value.program.semantic.main),

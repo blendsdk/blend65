@@ -655,8 +655,11 @@ function lowerMachineProgramBody(input: MachineLoweringInput): MachineLoweringRe
       startupInitializers,
     );
     const mainWithoutRestore = withoutRestore?.[0];
+    // Reordering the raster main is only proved together with the sprite publications. The trial can
+    // leave a single main without its restoration as well, but it does not prove those.
     const startupFunctions =
       input.optimizationFacts !== undefined &&
+      input.sourceFacts?.omitDeadRestore !== true &&
       isPalKernalPrg(input.profile) &&
       withoutRestore?.length === 1 &&
       mainWithoutRestore !== undefined &&

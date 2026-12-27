@@ -1,6 +1,7 @@
 import { bindingIdentityKey, semanticTypeKey } from "../frontend/semantic-types.js";
 import type { C64StartupInitializer } from "../layout/startup.js";
 import type { SemanticFunction, SemanticOperation } from "../semantic/operations.js";
+import { addressedFunctions } from "../semantic/whole-program.js";
 import type { WholeProgram } from "../semantic/whole-program.js";
 import { reachableBlocks } from "../semantic/value-lifetimes.js";
 import { operationValueUses } from "../semantic/lower-control.js";
@@ -37,7 +38,11 @@ function hasRestoreOperand({ operand }: MachineInstruction): boolean {
 /**
  * Walk selected blocks independently of the source return summary. Each direct
  * helper is walked as its own entry: an RTS in a helper resumes its caller,
- * whereas a proved terminal helper cuts that one call continuation.
+ * whereas a proved terminal helper cuts that one call continuation. A main
+ * without any helper is the same walk with no call to follow.
+ *
+ * Every function entered through an address is a root of the program, except
+ * main, which is a root already. Its address is therefore looked up here.
  */
 function omitClosedDirectRestore(
   input: MachineLoweringInput,
@@ -50,7 +55,8 @@ function omitClosedDirectRestore(
     input.sourceFacts?.startupPolicy !== "full" ||
     !input.program.semantic.functions.includes(source) ||
     bindingIdentityKey(source.id) !== bindingIdentityKey(input.program.semantic.main) ||
-    input.program.roots.some(({ kind }) => kind === "callable" || kind === "interrupt")
+    input.program.roots.some(({ kind }) => kind === "callable" || kind === "interrupt") ||
+    addressedFunctions(input.program.semantic).has(bindingIdentityKey(source.id))
   )
     return null;
   const entries = new Map(functions.map((fn) => [fn.id, fn]));
@@ -171,8 +177,12 @@ function omitClosedDirectRestore(
  * Remove only dead main-return edges after ordinary machine selection has completed.
  *
  * Semantic nonreturnability is not enough: the selected machine graph must independently
- * exclude every restore entry. A singleton uses the call-free sprite-publication proof;
- * a separate multi-helper trial follows closed direct calls and rechecks observers at layout.
+ * exclude every restore entry. There are two proofs, and the caller chooses one of them:
+ * - The optimizer trial (`omitDeadRestore`) follows the closed direct calls of any number of
+ *   functions, main alone included, and rechecks its observers at layout.
+ * - Every other lowering, the unoptimized build among them, has no such recheck. It needs one
+ *   call-free function with the sprite-publication proof.
+ *
  * Firmware entries and unsupported transfers retain normal restoration.
  * Source blocks are never pruned, so earlier identity-bound value selection remains valid.
  * @param input Original closed source and selected profile.
@@ -195,10 +205,8 @@ export function omitUnreachableRestore(
     ownership.returningBodies?.get(bindingIdentityKey(source.id)) !== false
   )
     return null;
-  if (functions.length > 1)
-    return input.sourceFacts?.omitDeadRestore === true
-      ? omitClosedDirectRestore(input, source, functions, initializers)
-      : null;
+  if (input.sourceFacts?.omitDeadRestore === true)
+    return omitClosedDirectRestore(input, source, functions, initializers);
   if (functions.length !== 1 || proveSpritePublications(input, source) === null) return null;
   const main = functions[0]!;
   const entry = main.blocks[0];
