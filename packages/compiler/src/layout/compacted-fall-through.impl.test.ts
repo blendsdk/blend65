@@ -1,14 +1,17 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { runPrg } from "../../test-support/mos6502-model.js";
 import { repairMachineBranches } from "../machine/block-layout.js";
 import { machineCost, machineInstruction, machineState } from "../machine/lower-control.js";
 import type { MachineBlock, MachineFunction, MachineProgram } from "../machine/machine-types.js";
 import { buildSource } from "../services/boing-ball-output-test-support.js";
+import * as knownValues from "../services/known-values-candidate.js";
 import type { SourceSpan } from "../project/types.js";
 import { selectTargetProfile } from "../target/profile.js";
 import { fallIntoNext } from "./c64-layout-continuation.js";
 import { compactFoldedFunctions, functionBytes } from "./c64-layout-objects.js";
 import { createC64Startup } from "./startup.js";
+
+afterEach(() => vi.restoreAllMocks());
 
 /**
  * A body that falls into the body placed after it, such as `main` falling into
@@ -339,6 +342,8 @@ describe("a character-set field combined with a constant in main", () => {
   it.each(["size", "speed", "balanced"] as const)(
     "folds `+ 1` and still reaches the restoration in %s",
     async (mode) => {
+      // Keep the folded fall-through visible instead of selecting a known-values rebuild.
+      vi.spyOn(knownValues, "knownValuesEntrant").mockReturnValue(undefined);
       const { prg } = await buildSource(
         charset("c64.vic.vicCharsetSelect(&chars) + 1"),
         "c64-pal-prg-kernal-6581",
@@ -380,6 +385,7 @@ describe("a character-set field combined with a constant in main", () => {
     // `none` never fell through: it keeps its jump and leaves all 6 as fill.
     ["none", 9],
   ] as const)("folds two uses and leaves the rest as fill in %s", async (mode, distance) => {
+    if (mode !== "none") vi.spyOn(knownValues, "knownValuesEntrant").mockReturnValue(undefined);
     const source = `module Game;
 place(at: $2800) let chars: byte[2048];
 function main(): void {
@@ -414,6 +420,7 @@ const word = (value: number) => [value & 0xff, value >> 8];
 
 describe("the program's entry with a fold on only some of its routes", () => {
   it.each(["size", "speed"] as const)("folds `+ 1` inside a loop in %s", async (mode) => {
+    vi.spyOn(knownValues, "knownValuesEntrant").mockReturnValue(undefined);
     const source = `module Game;
 place(at: $2800) let chars: byte[2048];
 function main(): void {
@@ -460,6 +467,7 @@ function main(): void {
   });
 
   it.each(["size", "speed"] as const)("folds `+ 1` under an `if` in %s", async (mode) => {
+    vi.spyOn(knownValues, "knownValuesEntrant").mockReturnValue(undefined);
     const source = `module Game;
 place(at: $2800) let chars: byte[2048];
 function main(): void {

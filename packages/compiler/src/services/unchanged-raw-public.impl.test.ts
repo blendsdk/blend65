@@ -18,11 +18,11 @@ it.each(["none", "balanced", "speed", "size"] as const)(
     expect(debug.profileId).toBe(program.target);
     expect(costs.totals.programBytes).toBe(prg.length - 2);
     const compact = optimization === "speed" || optimization === "size";
-    expect(prg.length - 2).toBe(compact ? 188 : 727);
+    expect(prg.length - 2).toBe(compact ? 186 : 727);
     expect(new Map(costs.totals.resources.map(({ id, value }) => [id, value]))).toEqual(
       new Map([
         ["zeroPage", compact ? 3 : 2],
-        ["residentRam", compact ? 204 : 789],
+        ["residentRam", compact ? 202 : 789],
         ["hardwareStack", compact ? 3 : 2],
         ["scratch", 0],
       ]),

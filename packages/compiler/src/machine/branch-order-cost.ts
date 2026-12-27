@@ -110,8 +110,13 @@ interface EdgeChange {
  * exact even when a total is unknown. This finds the largest sum on any route to
  * each block. A loop that adds clocks keeps raising that sum, so the search only
  * settles when every loop on the way is at least as fast as before.
+ * @param start Boundary at which the relative clock count starts at zero.
+ * @param goals Boundaries whose relative arrival must not be positive.
+ * @param changes Paired old/new route edges with signed clock differences.
+ * @returns False when a deadline can be late or a positive cycle prevents proof.
+ * @example arrivesInTime("entry", ["write"], changes)
  */
-function arrivesInTime(
+export function arrivesInTime(
   start: string,
   goals: readonly string[],
   changes: readonly EdgeChange[],
@@ -141,8 +146,11 @@ function leavesZeroPage(start: number, end: number): boolean {
  * variable placed in screen memory carries no hardware mark, so every write counts that may leave
  * the ordinary zero page. What the access model cannot answer counts as well: a call, the stack,
  * an interrupt or a pointer whose target is not known here.
+ * @param instruction Actual instruction whose bus or control effects are compared.
+ * @returns Whether this instruction ends a timing-sensitive prefix.
+ * @example const visible = block.instructions.some(mayShow);
  */
-function mayShow(instruction: MachineInstruction): boolean {
+export function mayShow(instruction: MachineInstruction): boolean {
   const { opcode, memory } = instruction;
   if (
     opcode === "sei" ||
@@ -258,8 +266,14 @@ function isTighterOrder(
     : changes.every(({ added }) => added <= 0);
 }
 
-/** Identify the single exact PAL line-251 wait, independent of its assigned address. */
-function rasterPoll(fn: MachineFunction): MachineBlock | undefined {
+/**
+ * Identify the single exact PAL line-251 poll, independent of its assigned address.
+ * Callers that need a wait also confirm that the conditional edge returns to this block.
+ * @param fn Actual machine body, including all its blocks.
+ * @returns The unique matching poll, or undefined for every unsupported shape.
+ * @example const wait = rasterPoll(placedMain);
+ */
+export function rasterPoll(fn: MachineFunction): MachineBlock | undefined {
   const polls = fn.blocks.filter((block) => {
     const [read, compare] = block.instructions;
     return (

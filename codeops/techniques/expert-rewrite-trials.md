@@ -62,6 +62,16 @@ plan measured 316 B of code for this in Boing Ball. It stopped there, because an
 earlier program could read the saved bytes (`boing-ball-parity/00-preflight-report-startup-captures.md`). That
 decision belongs to the user, and frozen tests pin the present behaviour.
 
+## Rules that are in the compiler
+
+Step 6 of the method: measured again after each rule. Units are the 28 builds in `size` and `speed` (own code; 1,389 B by
+hand). The lander is own code in `size` / `speed` (1,268 B by hand).
+
+| Date | Rule | Slither | Units | Lander | Learned from / also helps |
+|---|---|---:|---:|---:|---|
+| | Start (`683c53e4`) | 1,416 | 4,427 | 5,583 / 4,923 | |
+| 2026-12-27 | Do not load or test again what A, X or Y still holds | 1,335 | 4,381 | 5,583 / 4,923 | Slither / Boing Ball (371 to 335 cycles), 8 of the 14 units |
+
 ## What trial 2 showed about the compiler
 
 1. **Boing Ball gets the unoptimized build in `size` and `speed`.** Two optimized candidates are refused by three separate

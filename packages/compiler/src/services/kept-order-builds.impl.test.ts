@@ -132,18 +132,20 @@ const CASES = [
   {
     name: "record with a constant field",
     source: program(`let p:T={x:1,y:peek($C301)};${POINTER_READ}show(p);`),
-    bytes: 681,
-    cycles: 910,
+    bytes: 676,
+    cycles: 904,
     kept: false,
+    winner: "closed:original:full:known-values",
   },
   {
     name: "record from computed locals",
     source: program(
       `let n:byte=peek($C300);let m:byte=peek($C301);let p:T={x:n+1,y:m+1};${POINTER_READ}show(p);`,
     ),
-    bytes: 696,
-    cycles: 932,
+    bytes: 691,
+    cycles: 926,
     kept: false,
+    winner: "closed:original:full:known-values",
   },
   {
     name: "record without a pointer read",
@@ -155,7 +157,8 @@ const CASES = [
 ] as const;
 
 describe("order of protected stores at a read through a run-time pointer", () => {
-  describe.each(CASES)("$name", ({ source, bytes, cycles, kept }) => {
+  describe.each(CASES)("$name", (test) => {
+    const { source, bytes, cycles, kept } = test;
     it.each(["size", "balanced", "speed"] as const)(
       "should publish its fixed cost in %s",
       async (mode) => {
@@ -163,7 +166,12 @@ describe("order of protected stores at a read through a run-time pointer", () =>
         expect(result).toEqual({
           bytes,
           cycles,
-          selected: kept ? "closed:original:full:ordered-reference" : "closed:original:full",
+          selected:
+            "winner" in test
+              ? test.winner
+              : kept
+                ? "closed:original:full:ordered-reference"
+                : "closed:original:full",
         });
       },
     );

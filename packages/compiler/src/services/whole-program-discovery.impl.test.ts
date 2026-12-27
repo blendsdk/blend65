@@ -7,6 +7,7 @@ import {
 } from "./boing-ball-output-test-support.js";
 import * as knownY from "./size-known-y.js";
 import * as ruleWinners from "./size-rule-winners.js";
+import * as knownValues from "./known-values-candidate.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -87,6 +88,8 @@ describe("every optimized mode discovers the same entrants", () => {
   it.each(MODES)(
     "should not enter a known-Y rebuild that changed nothing in %s",
     async (mode) => {
+      // Keep the unchanged known-Y rebuild's original size winner visible.
+      if (mode === "size") vi.spyOn(knownValues, "knownValuesEntrant").mockReturnValue(undefined);
       const rebuild = vi.spyOn(knownY, "tryKnownYCandidate");
       const { costs } = await buildSource(INDEXED, PROFILE, mode);
       const decision = wholeProgramDecision(costs, mode);

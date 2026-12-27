@@ -142,14 +142,30 @@ function roomPageAdvanceWrites(
   const atLine = (offset: number) => normalized.slice(0, offset).split("\n").length - 1;
   const first = atLine(match.index);
   const setup = lines.slice(0, first);
-  const seedIndex = setup.findLastIndex(
-    ({ text }) => !text.endsWith(":") && !text.startsWith("sta "),
-  );
-  if (
-    setup[seedIndex]?.text !== "lda #$00" ||
-    setup.some(({ text }) => !/^(?:[a-z_]\w*:|lda #\$[0-9a-f]{2}|sta \$[0-9a-f]{4})$/u.test(text))
-  )
-    return new Set();
+
+  // Encode the straight-line setup and follow the constants it puts in A and
+  // X. TAY must copy a zero, whichever register the zero came through; the
+  // encoding is compared with the linked bytes below, so this is what runs.
+  const prefix: number[] = [];
+  const known: { a: number | undefined; x: number | undefined } = { a: undefined, x: undefined };
+  for (const { text } of setup) {
+    if (text.endsWith(":")) continue;
+    const load = /^ld([ax]) #\$([0-9a-f]{2})$/u.exec(text);
+    const store = /^st([ax]) \$([0-9a-f]{4})$/u.exec(text);
+    if (load !== null) {
+      const value = Number.parseInt(load[2]!, 16);
+      known[load[1] === "a" ? "a" : "x"] = value;
+      prefix.push(load[1] === "a" ? 0xa9 : 0xa2, value); // LDA or LDX #imm
+    } else if (text === "txa") {
+      known.a = known.x;
+      prefix.push(0x8a); // TXA
+    } else if (store !== null) {
+      // STA or STX absolute; a store leaves both registers alone.
+      const address = Number.parseInt(store[2]!, 16);
+      prefix.push(store[1] === "a" ? 0x8d : 0x8e, address & 0xff, address >> 8);
+    } else return new Set();
+  }
+  if (known.a !== 0) return new Set();
 
   const screen = operandAddress(names.screen!, labels);
   const color = operandAddress(names.color!, labels);
@@ -170,16 +186,6 @@ function roomPageAdvanceWrites(
   // Match linked bytes from the routine entry through the last cell repeat.
   // This proves that the initial path sets Y to zero and that nothing can
   // separate INY and BEQ, even if the listing uses multiple origins.
-  const prefix: number[] = [];
-  for (const { text } of setup) {
-    if (text.endsWith(":")) continue;
-    if (text.startsWith("lda ")) {
-      prefix.push(0xa9, operandAddress(text.slice(5), labels)); // LDA #imm
-      continue;
-    }
-    const address = operandAddress(text.slice(4), labels);
-    prefix.push(0x8d, address & 0xff, address >> 8); // STA absolute preserves A.
-  }
   const bootstrap = [0xa8, 0x84, screen, 0x84, color, 0xa2, 0x03, 0xa9, 0xd7, 0x85, color + 1];
   const advance = [0xe8, 0x86, screen + 1, 0xe6, color + 1]; // INX; STX; INC
   const storePair = [0xa9, 0x20, 0x91, screen, 0xa9, 0x01, 0x91, color];
@@ -456,6 +462,31 @@ exit:
     expect(() => expectIndexedCells(body, sharedPageLabels, sharedPageRoom)).toThrow(
       /pointer high byte/u,
     );
+  });
+
+  // The zero for TAY may come through X: the setup loads it there and copies it to A.
+  const zeroThroughX = (setup: string, bytes: readonly number[]) => {
+    const entry = 0x0902 - bytes.length; // The bootstrap keeps its address.
+    const prg = Uint8Array.of(entry & 0xff, entry >> 8, ...bytes, ...sharedPagePrg.subarray(4));
+    return [sharedPage.replace("lda #$00", setup), { entry, prg }] as const;
+  };
+
+  it("allows the Room page advance when the zero reaches A from X", () => {
+    const [body, room] = zeroThroughX("ldx #$00\n    txa", [0xa2, 0x00, 0x8a]);
+    expectIndexedCells(body, sharedPageLabels, room);
+  });
+
+  it.each([
+    ["copies a non-zero X", "ldx #$01\n    txa", [0xa2, 0x01, 0x8a]],
+    ["copies an X the setup never set", "txa", [0x8a]],
+    [
+      "reads as a zero in the listing but links a non-zero X",
+      "ldx #$00\n    txa",
+      [0xa2, 0x01, 0x8a],
+    ],
+  ])("rejects a Room page advance whose setup %s", (_fault, setup, bytes) => {
+    const [body, room] = zeroThroughX(setup, bytes);
+    expect(() => expectIndexedCells(body, sharedPageLabels, room)).toThrow(/pointer high byte/u);
   });
 
   it("rejects an equated target on the Room wrap branch", () => {

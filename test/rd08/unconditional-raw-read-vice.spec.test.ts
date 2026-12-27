@@ -96,7 +96,7 @@ describe.sequential("unconditional fixed-address word reads", () => {
         const built = await buildProject({
           project,
           optimization,
-          boundsChecks: false,
+          boundsCheck: false,
         });
         if (built.kind !== "success") {
           throw new Error(`Expected legal source to build: ${JSON.stringify(built.diagnostics)}`);
@@ -123,7 +123,7 @@ describe.sequential("unconditional fixed-address word reads", () => {
           expect
             .soft(
               typeof candidate === "string" &&
-                /:closed:original:full(?::dead-restore)?$/u.test(candidate),
+                /:closed:original:full(?::dead-restore)?(?::known-values)?$/u.test(candidate),
               `selected whole-program candidate: ${String(candidate)}`,
             )
             .toBe(true);

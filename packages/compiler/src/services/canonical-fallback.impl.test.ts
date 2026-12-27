@@ -1,8 +1,11 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildProject } from "./services.js";
+import * as knownValues from "./known-values-candidate.js";
+
+afterEach(() => vi.restoreAllMocks());
 
 /** Narrow generated evidence without treating malformed or missing fields as defaults. */
 function record(value: unknown): Record<string, unknown> {
@@ -89,6 +92,8 @@ describe("authenticated canonical fallback", () => {
   it.each(["size", "speed"] as const)(
     "should publish exact canonical reuse only after every transformed %s recipe rejects",
     async (mode) => {
+      // Exercise canonical fallback itself rather than a winning known-values rebuild.
+      vi.spyOn(knownValues, "knownValuesEntrant").mockReturnValue(undefined);
       const selected = await decision(fixedStore, mode);
       expect(selected.selectedCandidateId).toMatch(/:canonical$/u);
       const candidates = selected.candidates;
@@ -111,6 +116,7 @@ describe("authenticated canonical fallback", () => {
   );
 
   it("should keep the direct baseline when authenticated canonical reuse only ties it", async () => {
+    vi.spyOn(knownValues, "knownValuesEntrant").mockReturnValue(undefined);
     const selected = await decision(fixedStore, "balanced");
     expect(selected.baselineCandidateId).toMatch(/:none$/u);
     expect(selected.selectedCandidateId).toBe(selected.baselineCandidateId);
@@ -135,6 +141,7 @@ describe("authenticated canonical fallback", () => {
   it.each(["size", "speed", "balanced"] as const)(
     "should publish canonical reuse, 3 bytes and 3 cycles below the unoptimized build, in %s",
     async (mode) => {
+      vi.spyOn(knownValues, "knownValuesEntrant").mockReturnValue(undefined);
       const selected = await decision(indirectStore, mode);
       expect(selected.selectedCandidateId).toMatch(/:canonical$/u);
       expect(selected.baselineCandidateId).toMatch(
@@ -157,7 +164,7 @@ describe("authenticated canonical fallback", () => {
 
   it("should not admit a canonical fallback when a transformed recipe is feasible", async () => {
     const selected = await decision("module Game;function main():void{}", "size");
-    expect(selected.selectedCandidateId).not.toMatch(/:canonical$/u);
+    expect(selected.selectedCandidateId).not.toMatch(/:canonical(?::known-values)?$/u);
     const candidates = selected.candidates;
     if (!Array.isArray(candidates)) throw new Error("Expected candidate evidence");
     expect(candidates.map(record).some(({ id }) => String(id).endsWith(":canonical"))).toBe(false);

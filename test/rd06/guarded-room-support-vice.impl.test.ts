@@ -29,7 +29,7 @@ it("guards support on fresh fire without changing which column supports the jump
     if (build.kind !== "success") throw new Error(JSON.stringify(build.diagnostics));
     const artifacts = await readProfileArtifacts(build);
     expect(profileRecords(artifacts.costs.decisions)[0]?.selectedCandidateId).toMatch(
-      /:private-byte-arguments:guarded-support:sprite-between-bodies$/u,
+      /:private-byte-arguments:guarded-support:sprite-between-bodies(?::known-values)?$/u,
     );
     const symbols = labels(artifacts.labels);
     const address = (name: string) => {

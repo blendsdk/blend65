@@ -239,7 +239,10 @@ export function bindC64StartupState(
     data: Object.freeze(
       program.data.flatMap((data) =>
         data.id === C64_STARTUP_STATE_ID
-          ? c64StartupStateObjects(bound, result.startup, ownership)
+          ? c64StartupStateObjects(bound, result.startup, ownership).map((snapshot) =>
+              // Relayout may pin an existing snapshot without changing its storage.
+              data.placement === undefined ? snapshot : { ...snapshot, placement: data.placement },
+            )
           : [data],
       ),
     ),

@@ -36,6 +36,12 @@ export { canUseFixedCounterIndex } from "./lower-aggregate-direct.js";
 export { derivedIndicesAreInBounds } from "../semantic/aggregate-place-proof.js";
 
 /**
+ * Encode the value identity shared by an aggregate backing request and its ownership proof.
+ * @example aggregateBackingValue("v0");
+ */
+export const aggregateBackingValue = (result: string): string => `aggregate:${result}`;
+
+/**
  * Keep expanded body values inside their original dynamic iteration.
  * @param loop Original source loop, never a rewritten machine occurrence.
  * @param values Source values defined by the body being expanded.
@@ -447,7 +453,7 @@ export function aggregateDestination(
   } else {
     const request = requestStorage(
       state,
-      `aggregate:${operation.result}`,
+      aggregateBackingValue(operation.result),
       "temporary",
       operation.type.size,
       "ram",

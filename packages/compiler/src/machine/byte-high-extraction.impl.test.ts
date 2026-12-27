@@ -1,9 +1,11 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { runPrg } from "../../test-support/mos6502-model.js";
 import { buildProject } from "../services/services.js";
+import * as evidence from "../services/evidence.js";
+import { decodeMain } from "../services/boing-ball-output-test-support.js";
 
 /**
  * `hi()` takes a word. A byte argument widens first, so its high byte is zero,
@@ -13,9 +15,13 @@ import { buildProject } from "../services/services.js";
 const MODES = ["none", "size", "speed", "balanced"] as const;
 type Mode = (typeof MODES)[number];
 
+/** Decoded instruction offsets of each actual published PRG, excluding data and fill. */
+const instructionOffsets = new WeakMap<Uint8Array, ReadonlySet<number>>();
+
 /** Build one program and return its PRG file, load address included. */
 async function build(source: string, optimization: Mode): Promise<Uint8Array> {
   const root = await mkdtemp(join(process.env.CODEOPS_TMPDIR ?? tmpdir(), "byte-high-"));
+  const prepared = vi.spyOn(evidence, "prepareEvidence");
   try {
     await mkdir(join(root, "src"));
     await writeFile(join(root, "src/game.blend"), source);
@@ -36,8 +42,20 @@ async function build(source: string, optimization: Mode): Promise<Uint8Array> {
     const built = await buildProject({ project, optimization });
     if (built.kind !== "success") throw new Error(JSON.stringify(built.diagnostics));
     const file = await readFile(join(built.generation.directory, built.generation.primaryArtifact));
-    return new Uint8Array(file);
+    const layout = prepared.mock.calls.at(-1)?.[0].layout;
+    if (layout === undefined) throw new Error("Missing the published code layout");
+    const ranges = layout.intervals
+      .filter(({ kind }) => kind === "code")
+      .map(({ start, end }) => ({ start, end: end + 1 }));
+    const code = new Uint8Array(file);
+    const load = file.readUInt16LE(0);
+    instructionOffsets.set(
+      code,
+      new Set([...decodeMain(file, ranges).keys()].map((address) => address - load + 2)),
+    );
+    return code;
   } finally {
+    prepared.mockRestore();
     await rm(root, { recursive: true, force: true });
   }
 }
@@ -60,24 +78,28 @@ function reads(code: Uint8Array, address: number): number {
 
 /**
  * The immediate value loaded into the stored register right before the one
- * absolute store to `address`, or undefined when an absolute load of that
- * register comes first. The absolute load is tested first: its address bytes
- * can look like an immediate load (`LDA $0AA9` ends in `A9 0A`).
+ * absolute store to `address`, or undefined otherwise. Only decoded instruction
+ * starts count: an address operand such as the `$A9,$0A` in `STA $0AA9` is data,
+ * not an immediate load.
  */
 function storedImmediate(code: Uint8Array, address: number): number | undefined {
-  const loads: Record<number, readonly [immediate: number, absolute: number]> = {
-    0x8d: [0xa9, 0xad],
-    0x8e: [0xa2, 0xae],
-    0x8c: [0xa0, 0xac],
+  const loads: Record<number, number> = {
+    0x8d: 0xa9,
+    0x8e: 0xa2,
+    0x8c: 0xa0,
   };
-  const stores = Object.keys(loads).flatMap((opcode) =>
-    find(code, [Number(opcode), address & 0xff, address >> 8]),
+  const starts = instructionOffsets.get(code);
+  if (starts === undefined) throw new Error("Missing decoded instruction boundaries");
+  const stores = [...starts].filter(
+    (at) =>
+      loads[code[at]!] !== undefined &&
+      code[at + 1] === (address & 0xff) &&
+      code[at + 2] === address >> 8,
   );
   expect(stores).toHaveLength(1);
   const at = stores[0]!;
-  const [immediate, absolute] = loads[code[at]!]!;
-  if (code[at - 3] === absolute) return undefined;
-  return code[at - 2] === immediate ? code[at - 1] : undefined;
+  const immediate = loads[code[at]!]!;
+  return starts.has(at - 2) && code[at - 2] === immediate ? code[at - 1] : undefined;
 }
 
 /** CMP #$80 / LDA #0 / SBC #0 / EOR #$FF: the sign byte of A, without a branch. */

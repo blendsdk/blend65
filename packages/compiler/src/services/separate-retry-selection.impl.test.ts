@@ -1,8 +1,9 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildCost } from "../../test-support/build-cost-fixture.js";
 import { OPEN_DECISION_REFUSAL } from "./size-retry-admission.js";
 import { retryOf } from "./size-selection.js";
 import * as selection from "./whole-program-selection.js";
+import * as knownValues from "./known-values-candidate.js";
 
 /**
  * A recipe built once more with private values kept apart is an extra build. It may be
@@ -66,6 +67,11 @@ function watchDecision() {
 afterEach(() => vi.restoreAllMocks());
 
 describe("a program for which recipes were built once more", () => {
+  beforeEach(() => {
+    // Keep retry selection visible instead of selecting a known-values rebuild.
+    vi.spyOn(knownValues, "knownValuesEntrant").mockReturnValue(undefined);
+  });
+
   it.each(["size", "speed"] as const)(
     "should in %s still be published as the canonical program when that is best",
     async (mode) => {

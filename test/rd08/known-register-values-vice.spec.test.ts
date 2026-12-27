@@ -803,18 +803,25 @@ async function observe(monitor: ViceMonitor, layout: Layout, plan: Plan): Promis
     handBack.clear();
     loads.clear();
   };
+  // An execute checkpoint stops before its instruction. A store reported next at the
+  // same address was made by the instruction before it, which still belongs to `main`.
+  let handedBackAt: number | undefined;
   while (!returned) {
     const { stop, hits } = await resumeToHit(monitor, (taken) =>
       taken.some(
         (hit) => stores.has(hit) || loads.has(hit) || handBack.has(hit) || hit === basicReturn,
       ),
     );
+    const lastOfMain = stop === handedBackAt;
+    handedBackAt = undefined;
     for (const hit of hits) {
       const guard = guards.get(hit);
       if (guard !== undefined) guardStores.push(guard);
       const stored = stores.get(hit);
       if (stored !== undefined)
-        (inMain ? trace : afterMain).push(store(stored, await byteAt(monitor, stored)));
+        (inMain || lastOfMain ? trace : afterMain).push(
+          store(stored, await byteAt(monitor, stored)),
+        );
       const loaded = loads.get(hit);
       if (loaded !== undefined) {
         trace.push(load(loaded, await loadedValue(monitor, stop, loaded, layout.code)));
@@ -823,7 +830,10 @@ async function observe(monitor: ViceMonitor, layout: Layout, plan: Plan): Promis
         if (plan.afterLoad?.address === loaded && plan.afterLoad.occurrence === count)
           await write(monitor, plan.afterLoad.writes);
       }
-      if (handBack.has(hit) && (await monitor.readCpuRegisters()).sp >= stack) await endMain();
+      if (handBack.has(hit) && (await monitor.readCpuRegisters()).sp >= stack) {
+        await endMain();
+        handedBackAt = stop;
+      }
       if (hit === basicReturn) {
         if (inMain) await endMain();
         returned = true;

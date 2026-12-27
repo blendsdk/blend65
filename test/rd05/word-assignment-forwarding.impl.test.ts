@@ -83,13 +83,15 @@ describe("whole-word assignment forwarding", () => {
   it("should leave a nested counted loop's output exactly where it was", async () => {
     // An inner index initialised from an outer one is the case least like a loop update, so it
     // is the one most easily admitted by mistake. A counter is excluded wherever it is written,
-    // because its narrowing needs one consistent representation across the whole loop.
+    // because its narrowing needs one consistent representation across the whole loop. The size
+    // figure includes one saving outside the loops: the outer counter's two bytes are cleared with
+    // the zero that A still holds from clearing the array.
     const payloads = {
       none: (await buildProfileSource(nestedCountedLoop, target, "none")).prg.length - 2,
       size: (await buildProfileSource(nestedCountedLoop, target, "size")).prg.length - 2,
     };
 
-    expect(payloads).toEqual({ none: 869, size: 821 });
+    expect(payloads).toEqual({ none: 869, size: 817 });
   }, 180_000);
 
   it("should still compute an ordinary position update in place", async () => {

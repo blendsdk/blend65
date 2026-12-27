@@ -29,6 +29,8 @@ export interface WholeProgramSelectionInput<Entry extends SelectionEntry> {
    * the refused entrant from this map.
    */
   readonly feasible: Map<string, Entry>;
+  /** Optional rewrites; each may only take the place of the build that wins without them. */
+  readonly knownValuesEntrants?: ReadonlySet<string>;
   /** Decision rows in step with `feasible`; a refused entrant's row becomes a rejection. */
   readonly evidence: SizeEvidenceCandidate[];
   /** Identity of the unoptimized build, feasible or not. */
@@ -94,6 +96,104 @@ function unresolvedFallback<Entry extends SelectionEntry>(
   return best[0];
 }
 
+/** The reason recorded for a rewrite that does not take part. */
+export const REWRITE_REFUSAL =
+  "The rewrite is not shown to be better than the build that wins without it";
+
+/** The reason recorded for rewrites that each improve on that build but have no best one. */
+export const REWRITE_CONFLICT =
+  "Rewrites that improve on the winning build cannot be ordered among themselves";
+
+/**
+ * Whether a rewrite may compete with the build that wins without rewrites. The mode's own
+ * comparison has to prefer it. Where no path of either build has a time, that comparison has
+ * nothing to go by, and the resources and bytes decide as they do between other builds. A time
+ * known on one side only, or two ranges that overlap, never admit a rewrite.
+ */
+function admitsRewrite<Entry extends SelectionEntry>(
+  input: WholeProgramSelectionInput<Entry>,
+  incumbent: { readonly id: string; readonly cost: SizeCostVector },
+  rewrite: { readonly id: string; readonly cost: SizeCostVector },
+): boolean {
+  const { mode, proveRoutes } = input;
+  if (mode === "balanced") {
+    const choice = selectOptimizationCandidate(mode, incumbent, [rewrite], proveRoutes);
+    return choice.kind === "selected" && choice.candidateId === rewrite.id;
+  }
+  const { kind } = compareOptimizationCosts(mode, rewrite.cost, incumbent.cost);
+  if (kind !== "incomparable") return kind === "less";
+  const untimed = [...incumbent.cost.pathCycles, ...rewrite.cost.pathCycles].every(
+    ({ cycles }) => cycles.kind === "unknown",
+  );
+  return (
+    untimed && compareKnownOptimizationCosts(mode, rewrite.cost, incumbent.cost).kind === "less"
+  );
+}
+
+/**
+ * Decide without the rewrites first, then let every rewrite that improves on that winner take
+ * part. When the rewrites block each other or the winner, that winner stays; the choice never
+ * falls back to a build that lost without them.
+ */
+function selectWithRewrites<Entry extends SelectionEntry>(
+  input: WholeProgramSelectionInput<Entry>,
+  rewrites: ReadonlySet<string>,
+): WholeProgramSelection {
+  const { feasible, evidence } = input;
+  const ordinary = new Map([...feasible].filter(([id]) => !rewrites.has(id)));
+  const alone = { ...input, knownValuesEntrants: new Set<string>() };
+  const incumbent = selectWholeProgram({
+    ...alone,
+    feasible: ordinary,
+    evidence: evidence.filter(({ id }) => !rewrites.has(id)),
+  });
+  if (incumbent.kind !== "decided") return incumbent;
+  const winner = incumbent.decision.selectedCandidateId;
+  const { cost } = feasible.get(winner)!;
+  const admitted = new Map(
+    [...feasible].filter(
+      ([id, entry]) =>
+        !rewrites.has(id) || admitsRewrite(input, { id: winner, cost }, { id, cost: entry.cost }),
+    ),
+  );
+  /** A build left out of the choice carries its reason, so the record can be decided again. */
+  const refused = (row: SizeEvidenceCandidate): SizeEvidenceCandidate =>
+    row.feasibility.kind === "rejected"
+      ? row
+      : Object.freeze({
+          id: row.id,
+          feasibility: Object.freeze({
+            kind: "rejected" as const,
+            reasons: [
+              {
+                kind: "unknownCost" as const,
+                detail: admitted.has(row.id) ? REWRITE_CONFLICT : REWRITE_REFUSAL,
+                sourceSites: [],
+              },
+            ],
+          }),
+        });
+  // The full decision refreshes any route proof against its published baseline;
+  // the admission proof above belongs only to the exact winner and rewrite.
+  const outcome = selectWholeProgram({
+    ...alone,
+    feasible: new Map(admitted),
+    evidence: evidence.map((row) =>
+      rewrites.has(row.id) && !admitted.has(row.id) ? refused(row) : row,
+    ),
+  });
+  if (outcome.kind === "decided" && rewrites.has(outcome.decision.selectedCandidateId))
+    return outcome;
+  const candidates = [
+    ...incumbent.decision.candidates,
+    ...evidence.filter(({ id }) => rewrites.has(id)).map(refused),
+  ].sort((left, right) => byIdentity(left.id, right.id));
+  return {
+    ...incumbent,
+    decision: Object.freeze({ ...incumbent.decision, candidates: Object.freeze(candidates) }),
+  };
+}
+
 /**
  * Rank every feasible entrant once with the mode's own rule and record the decision.
  *
@@ -101,7 +201,8 @@ function unresolvedFallback<Entry extends SelectionEntry>(
  * order stay unresolved rather than being settled by discovery order, and an exact
  * tie goes to the smallest stable identity, whichever entrant that is. `balanced`
  * keeps its admission against the unoptimized build, including the route proof, and
- * publishes that build when nothing is admitted.
+ * publishes that build when nothing is admitted. Optional rewrites can only take
+ * the place of the build that wins without them.
  *
  * @param input The closed frontier and the decision's fixed identities.
  * @returns The decision, or `incomplete` when a recorded entrant has no closed build.
@@ -111,6 +212,7 @@ export function selectWholeProgram<Entry extends SelectionEntry>(
   input: WholeProgramSelectionInput<Entry>,
 ): WholeProgramSelection {
   const { mode, feasible, evidence, directId, directFeasible, proveRoutes } = input;
+  if (input.knownValuesEntrants?.size) return selectWithRewrites(input, input.knownValuesEntrants);
   const baselineId =
     mode === "balanced" && directFeasible
       ? directId

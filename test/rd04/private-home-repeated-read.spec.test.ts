@@ -86,6 +86,15 @@ function main(): void {
   answer = value << count;
 }`;
 
+/**
+ * The profiles whose optimized builds keep a value already held in a register
+ * instead of loading it again. The other profiles keep the earlier output.
+ */
+const KNOWN_VALUE_PROFILES: readonly string[] = [
+  "c64-pal-prg-kernal-6581",
+  "c64-pal-prg-kernal-8580",
+];
+
 /** Instructions of one generated routine, read by the shared reader. */
 async function routine(directory: string, name: string): Promise<readonly string[]> {
   return routineBody(await readFile(join(directory, ".asm"), "utf8"), name);
@@ -200,7 +209,7 @@ describe.each(sourceLibraryProfiles)("a private home read twice on %s", (profile
     expect(repeatedHomeReads(body)).toHaveLength(1);
   }, 120_000);
 
-  it("should keep both reads where a call stands between them in size mode", async () => {
+  it("should read the home again after a call stands between the uses in size mode", async () => {
     const body = await build(callBetweenReads, profile, "size");
     const call = body.findIndex((line) => line.startsWith("jsr "));
     expect(call).toBeGreaterThan(1);
@@ -208,7 +217,15 @@ describe.each(sourceLibraryProfiles)("a private home read twice on %s", (profile
     // window is never even a candidate: it spans one load, one store and the
     // repeat, and a call does not fit between them.
     expect(body[call - 1]).toMatch(/^sta \$[0-9a-f]+$/u);
-    expect(body[call + 1]).toBe(body[call - 2]);
-    expect(body[call + 1]).toMatch(/^lda \$[0-9a-f]+$/u);
+    if (!KNOWN_VALUE_PROFILES.includes(profile)) {
+      expect(body[call + 1]).toBe(body[call - 2]);
+      expect(body[call + 1]).toMatch(/^lda \$[0-9a-f]+$/u);
+      return;
+    }
+    // Here the home may have just been stored from A, which still held the byte,
+    // instead of loaded; it is read again right after the call either way.
+    const home = /^lda (\$[0-9a-f]+)$/u.exec(body[call + 1] ?? "")?.[1];
+    expect(home, "the home is read again after the call").toBeDefined();
+    expect([`lda ${home}`, `sta ${home}`]).toContain(body[call - 2]);
   }, 120_000);
 });

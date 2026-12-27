@@ -30,6 +30,25 @@ async function assemble(
   return { bytes, code, fill: candidate.fill };
 }
 
+/**
+ * Labels and instructions of a listing in order. Placement addresses are dropped, and so are the
+ * source positions in label names, because the contenders' module has a different name.
+ */
+function instructions(asm: string): string {
+  return asm
+    .split("\n")
+    .map((line) => line.replace(/;.*$/u, "").trim())
+    .filter((line) => line !== "" && !line.startsWith("* ="))
+    .map((line) => line.replace(/\bb65_Room_/gu, "b65_Game_").replace(/_(?:[0-9a-f]{2}){8,}/gu, ""))
+    .join("\n");
+}
+
+/** Replace text that must occur exactly once. */
+function replaceOnce(text: string, from: string, to: string): string {
+  expect(text.split(from), from).toHaveLength(2);
+  return text.replace(from, to);
+}
+
 it("publishes the closed winner when padding reverses the code-only ranking", async () => {
   const example = new URL("../../examples/ledge-room/", import.meta.url);
   const room = await readFile(new URL("src/room.blend", example), "utf8");
@@ -99,11 +118,8 @@ it("publishes the closed winner when padding reverses the code-only ranking", as
       "drawing-bias-fill",
       contenders.drawingBiasFillPlacement(),
     );
-    const transitions = await assemble(
-      root,
-      "private-boolean-transitions",
-      contenders.privateBooleanTransitionsPlacement(),
-    );
+    const transitionsBuild = contenders.privateBooleanTransitionsPlacement();
+    const transitions = await assemble(root, "private-boolean-transitions", transitionsBuild);
     expect(ordinary.code).toBeLessThan(packed.code);
     expect(ordinary.fill).toBeGreaterThan(packed.fill);
     expect(ordinary.bytes.length).toBeGreaterThan(packed.bytes.length);
@@ -153,7 +169,27 @@ it("publishes the closed winner when padding reverses the code-only ranking", as
     expect(drawing.bytes).toHaveLength(872);
     expect(published.length).toBeLessThan(drawing.bytes.length);
     expect(transitions.bytes).toHaveLength(866);
-    expect(published.equals(transitions.bytes)).toBe(true);
+    // The published build is that winner with one zero kept in X across the VIC setup: two bytes
+    // to load it again become a one-byte transfer. Every other instruction, the order of the
+    // hardware writes and the padding stay the same.
+    const publishedAsm = await readFile(join(directory, ".asm"), "utf8");
+    const keptZero = replaceOnce(
+      replaceOnce(
+        instructions(transitionsBuild.asm),
+        "lda #$00\nsta $d015\nlda #$1b\n",
+        "ldx #$00\nstx $d015\nlda #$1b\n",
+      ),
+      "sta $d018\nlda #$00\nsta $d017\n",
+      "sta $d018\ntxa\nsta $d017\n",
+    );
+    expect(instructions(publishedAsm)).toBe(keptZero);
+    const reassembled = await assemble(root, "published", {
+      asm: publishedAsm,
+      programBytes: transitionsBuild.programBytes - 1,
+      fill: transitionsBuild.fill,
+    });
+    expect(published).toHaveLength(865);
+    expect(published.equals(reassembled.bytes)).toBe(true);
     const costs: unknown = JSON.parse(await readFile(join(directory, ".costs.json"), "utf8"));
     const entrant = (suffix: RegExp, prg: Buffer) =>
       expect.objectContaining({
@@ -208,8 +244,9 @@ it("publishes the closed winner when padding reverses the code-only ranking", as
       /:comparison-tail-return:held-raw-rows:saved-input-guards:direct-actor-publication:byte-unit-updates:frame-register-state:tight-bodies:memory-unit-updates:call-first-comparisons:actor-publication-reads:held-value-forms:zero-page-residents:resident-initializers:guarded-column-updates:private-floor-carry:frame-win-carry:enemy-reversal-branch:private-byte-arguments:guarded-support:sprite-between-bodies$/u;
     const drawingIncumbent =
       /:comparison-tail-return:held-raw-rows:saved-input-guards:direct-actor-publication:byte-unit-updates:frame-register-state:tight-bodies:memory-unit-updates:call-first-comparisons:actor-publication-reads:held-value-forms:zero-page-residents:resident-initializers:guarded-column-updates:private-floor-carry:frame-win-carry:enemy-reversal-branch:drawing-bias-fill:private-byte-arguments:guarded-support:sprite-between-bodies$/u;
-    const selected =
+    const transitionsIncumbent =
       /:comparison-tail-return:held-raw-rows:saved-input-guards:direct-actor-publication:byte-unit-updates:frame-register-state:tight-bodies:memory-unit-updates:call-first-comparisons:actor-publication-reads:held-value-forms:zero-page-residents:resident-initializers:guarded-column-updates:private-floor-carry:frame-win-carry:enemy-reversal-branch:drawing-bias-fill:private-boolean-transitions:private-byte-arguments:guarded-support:sprite-between-bodies$/u;
+    const selected = new RegExp(transitionsIncumbent.source.replace(/\$$/u, ":known-values$"), "u");
     expect(costs).toMatchObject({
       decisions: [
         {
@@ -250,7 +287,8 @@ it("publishes the closed winner when padding reverses the code-only ranking", as
               }),
             }),
             entrant(drawingIncumbent, drawing.bytes),
-            entrant(selected, transitions.bytes),
+            entrant(transitionsIncumbent, transitions.bytes),
+            entrant(selected, published),
           ]),
         },
       ],

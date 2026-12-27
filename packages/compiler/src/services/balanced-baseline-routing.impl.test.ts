@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { validateCostsEvidence } from "../artifacts/evidence.js";
 import * as costs from "../machine/optimization-cost.js";
 import * as knownY from "./size-known-y.js";
+import * as knownValues from "./known-values-candidate.js";
 import { buildProject } from "./services.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -111,6 +112,9 @@ async function publishedSelection(project: string, root: string) {
 it.each(BASELINES)(
   "should route a $baseline direct baseline to its own balanced selection rule",
   async ({ baseline, source }) => {
+    // Keep the original baseline-routing decision visible without a known-values entrant.
+    if (baseline === "feasible")
+      vi.spyOn(knownValues, "knownValuesEntrant").mockReturnValue(undefined);
     const filtered = vi.spyOn(costs, "selectOptimizationCandidate");
     const unfiltered = vi.spyOn(costs, "selectFeasibleBalancedCandidate");
     await withProject(source, async (project, root) => {
@@ -175,6 +179,8 @@ it.each(BASELINES)(
 it.each(BASELINES)(
   "should rebuild each constructed rule winner and enter only a changed rebuild with a $baseline direct baseline",
   async ({ baseline, source }) => {
+    if (baseline === "feasible")
+      vi.spyOn(knownValues, "knownValuesEntrant").mockReturnValue(undefined);
     const rebuild = vi.spyOn(knownY, "tryKnownYCandidate");
     const filtered = vi.spyOn(costs, "selectOptimizationCandidate");
     const unfiltered = vi.spyOn(costs, "selectFeasibleBalancedCandidate");
@@ -221,6 +227,7 @@ it.each(BASELINES)(
 // Where main may fall into the restoration, canonical reuse drops the jump the
 // direct build keeps, so the balanced rule takes it over the feasible baseline.
 it("should publish smaller canonical reuse over a feasible direct baseline", async () => {
+  vi.spyOn(knownValues, "knownValuesEntrant").mockReturnValue(undefined);
   const filtered = vi.spyOn(costs, "selectOptimizationCandidate");
   await withProject(
     "module Game;function main():void{poke(peekw($C110),42);}",

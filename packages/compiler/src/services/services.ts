@@ -49,6 +49,7 @@ import {
 } from "./shared-storage.js";
 import { tryRetainedAddressFallback } from "./size-fallback-address.js";
 import { tryKnownYCandidate } from "./size-known-y.js";
+import { knownValuesEntrant } from "./known-values-candidate.js";
 import { ruleWinnerIds } from "./size-rule-winners.js";
 import { proveRouteAdmission } from "./route-admission.js";
 import { tryActorPublicationCandidates } from "./size-actor-publication.js";
@@ -1585,14 +1586,41 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
       const failed = enterCanonicalFallback();
       if (failed !== undefined) return failed;
     }
+    // Judge retry admission against the original first attempts. A later rewrite
+    // must not turn an already eligible retry into an incomparable extra build.
     refuseOpenRetries(mode, directId, feasible, evidenceCandidates);
-    const own = firstAttempts(feasible, directId).sort(bySize);
+    const knownValuesEntrants = new Set<string>();
+    // Include the canonical fallback as well as accepted recipes. The image
+    // still owes its independent placed-code check against that exact seed.
+    for (const id of [...feasible.keys()]) {
+      const base = feasible.get(id);
+      // Retried references still require their producer-bound source observations.
+      // Keep that accepted tuple until the independent rewrite proof composes with them.
+      if (base === undefined || base.proof !== undefined) continue;
+      const entrant = knownValuesEntrant(base);
+      if (entrant === undefined) continue;
+      const entrantId = `${id}:known-values${entrant.functionOrder === undefined ? "" : ":function-order"}`;
+      knownValuesEntrants.add(entrantId);
+      feasible.set(entrantId, {
+        ...base,
+        shared: entrant.shared,
+        cost: entrant.cost,
+      });
+      evidenceCandidates.push({
+        id: entrantId,
+        feasibility: { kind: "feasible", vector: entrant.cost },
+      });
+    }
+    const own = firstAttempts(feasible, directId)
+      .filter(([id]) => !knownValuesEntrants.has(id))
+      .sort(bySize);
     const baseline = (id: string) => (own.some(([known]) => known === id) ? id : own[0]?.[0]) ?? id;
     const main = source.value.program.semantic.main;
     const startupProfile = source.value.profile;
     const outcome = selectWholeProgram({
       mode,
       feasible,
+      knownValuesEntrants,
       evidence: evidenceCandidates,
       directId,
       directFeasible: directEntry !== undefined,

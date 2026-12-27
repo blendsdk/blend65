@@ -105,7 +105,7 @@ describe.each([
     expect(size.costs.decisions).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
-          selectedCandidateId: expect.stringMatching(/:closed:low-byte:full$/u),
+          selectedCandidateId: expect.stringMatching(/:closed:low-byte:full(?::known-values)?$/u),
         }),
       ]),
     );

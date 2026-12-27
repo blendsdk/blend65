@@ -86,7 +86,7 @@ function varySource(original: string, replacement: string): string {
 
 /** Require a legal build and read the exact generation before building the other mode. */
 async function buildArtifacts(project: string, mode: "none" | typeof optimization) {
-  const built = await buildProject({ project, optimization: mode, boundsChecks: false });
+  const built = await buildProject({ project, optimization: mode, boundsCheck: false });
   if (built.kind !== "success")
     throw new Error(`Expected a successful ${mode} build: ${JSON.stringify(built.diagnostics)}`);
   return readProfileArtifacts(built);
@@ -176,7 +176,12 @@ for (const { name, original, replacement, reason } of variations) {
         expectFullRejection(decision, reason);
         return;
       }
-      expect.soft(selectedCandidateId.endsWith(":canonical"), selectedCandidateId).toBe(true);
+      // A canonical build that kept a value already in a register instead of loading
+      // it again is named with a ":known-values" suffix; the access-order check
+      // below still proves that no raw-word access moved or disappeared.
+      expect
+        .soft(/:canonical(?::known-values)?$/u.test(selectedCandidateId), selectedCandidateId)
+        .toBe(true);
 
       // The canonical build may tidy its own temporaries, but it must access the raw
       // word exactly as the unoptimized build does: same accesses, same order, same

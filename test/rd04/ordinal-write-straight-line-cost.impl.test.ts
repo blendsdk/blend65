@@ -25,9 +25,10 @@ function main(): void {
   poke($0400 + i, 7);
 }`;
 
+// The size build moves the masked index from A to X; it does not load it back from its home.
 const cases = [
   { optimization: "none" as const, prgBytes: 677, programBytes: 675, codeBytes: 663, zeroPage: 2 },
-  { optimization: "size" as const, prgBytes: 638, programBytes: 636, codeBytes: 624, zeroPage: 1 },
+  { optimization: "size" as const, prgBytes: 637, programBytes: 635, codeBytes: 623, zeroPage: 1 },
 ];
 
 describe("straight-line ordinal write accepted output", () => {

@@ -6,11 +6,15 @@ const OPTIMIZATIONS = ["none", "balanced", "speed", "size"] as const;
 /** Sprite 1 Y position: an ordinary writable register, written once by this fixture. */
 const ANCHOR = "$d005";
 /**
- * Loaded bytes of either form. The program never returns, so optimized builds leave out the 273
+ * Loaded bytes of each form. The program never returns, so optimized builds leave out the 273
  * bytes of startup that only save the machine state for the way back; `none` keeps them.
- * The rest of the program is the same in all four builds.
+ * The addition finishes with the high byte, so an optimized build still holds that byte in A when
+ * it writes it and needs no load. The low byte has left A by then and keeps its three-byte load.
  */
-const PAYLOAD = { none: 374, balanced: 101, speed: 101, size: 101 } as const;
+const PAYLOAD = {
+  hi: { none: 374, balanced: 98, speed: 98, size: 98 },
+  lo: { none: 374, balanced: 101, speed: 101, size: 101 },
+} as const;
 
 /**
  * One extraction written straight to a fixed hardware address, in the shape the low-byte arm is
@@ -83,10 +87,10 @@ describe("high-byte fixed-write forwarding", () => {
         stagingHomes(built.assembly),
         "the extracted high byte is still staged through an anonymous home",
       ).toEqual([]);
-      // The forwarded high-byte form is instruction-for-instruction the low-byte form with the
-      // other byte of the same word loaded, so the two payloads have to agree exactly. Pinned as
+      // Unoptimized, the forwarded high-byte form is instruction-for-instruction the low-byte form
+      // with the other byte of the same word loaded, so those two payloads agree exactly. Pinned as
       // well as described, because a move count alone could be satisfied by an unrelated change.
-      expect(built.prg.length - 2).toBe(PAYLOAD[optimization]);
+      expect(built.prg.length - 2).toBe(PAYLOAD.hi[optimization]);
     }, 180_000);
   }
 
@@ -95,7 +99,7 @@ describe("high-byte fixed-write forwarding", () => {
       const built = await buildProfileSource(extraction("lo"), target, optimization);
 
       expect(stagingHomes(built.assembly)).toEqual([]);
-      expect(built.prg.length - 2).toBe(PAYLOAD[optimization]);
+      expect(built.prg.length - 2).toBe(PAYLOAD.lo[optimization]);
     }
   }, 180_000);
 

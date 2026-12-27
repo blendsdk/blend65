@@ -7,6 +7,9 @@ import { expect, it } from "vitest";
 const example = new URL("../../examples/ledge-room/", import.meta.url);
 const incumbent =
   /:guarded-column-updates:private-byte-arguments:guarded-support:sprite-between-bodies$/u;
+/** The incumbent once more, without loading a value again that a register already holds. */
+const incumbentReused =
+  /:guarded-column-updates:private-byte-arguments:guarded-support:sprite-between-bodies:known-values$/u;
 const earliest =
   /:held-drawing-tile:private-byte-arguments:guarded-support:sprite-between-bodies$/u;
 const floorCarry =
@@ -75,7 +78,7 @@ it("records a step with a branch across a page as refused and publishes a later 
   const evidence = await placementEvidence();
   expect(evidence).toMatchObject({
     selectedCandidateId: expect.stringMatching(
-      /:private-floor-carry:frame-win-carry:enemy-reversal-branch:drawing-bias-fill:private-boolean-transitions:private-byte-arguments:guarded-support:sprite-between-bodies$/u,
+      /:private-floor-carry:frame-win-carry:enemy-reversal-branch:drawing-bias-fill:private-boolean-transitions:private-byte-arguments:guarded-support:sprite-between-bodies:known-values$/u,
     ),
     candidates: expect.arrayContaining([
       feasible(incumbent, 891),
@@ -84,8 +87,12 @@ it("records a step with a branch across a page as refused and publishes a later 
       crossesPage,
     ]),
   });
-  // The first split keeps every branch on its page, so no second one is tried.
-  expect(JSON.stringify(evidence).match(/"id":"[^"]*:held-drawing-tile:/gu)).toHaveLength(1);
+  // The first split keeps every branch on its page, so no second one is tried. A build that also
+  // reuses values it already holds starts from a finished split and is not another one.
+  const splits = (
+    JSON.stringify(evidence).match(/"id":"[^"]*:held-drawing-tile:[^"]*"/gu) ?? []
+  ).filter((id) => !id.endsWith(':known-values"'));
+  expect(splits).toHaveLength(1);
 }, 120_000);
 
 it("publishes the last accepted step when the ones after it are refused", async () => {
@@ -113,10 +120,10 @@ it("keeps the previous placement selected when the rows write different tiles", 
     to: "poke(SCREEN + LEDGE * SCREEN_WIDTH + column, 161);",
   });
   expect(evidence).toMatchObject({
-    selectedCandidateId: expect.stringMatching(orPlaced(incumbent)),
+    selectedCandidateId: expect.stringMatching(orPlaced(incumbentReused)),
     candidates: expect.arrayContaining([feasible(incumbent, 891)]),
   });
-  // The published build is the incumbent's size, placed or not.
+  // The published build is the incumbent less one repeated load of zero, placed or not.
   if (
     typeof evidence !== "object" ||
     evidence === null ||
@@ -134,6 +141,6 @@ it("keeps the previous placement selected when the rows write different tiles", 
         "id" in candidate &&
         candidate.id === selectedCandidateId,
     ),
-  ).toEqual(feasible(orPlaced(incumbent), 891));
+  ).toEqual(feasible(orPlaced(incumbentReused), 890));
   expect(JSON.stringify(evidence)).not.toContain(":held-drawing-tile:");
 }, 120_000);

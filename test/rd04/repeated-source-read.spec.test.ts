@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { runPrg } from "../../packages/compiler/test-support/mos6502-model.js";
 import { cachedBuildProject } from "../build-cache.js";
 import { withProfileProject } from "../rd05/profile-fixture.js";
 import { sourceLibraryProfiles } from "../rd05/source-library-fixture.js";
@@ -129,6 +130,73 @@ async function build(
   });
 }
 
+/**
+ * The profiles whose optimized builds keep a value already held in a register
+ * instead of loading it again. The other profiles keep the earlier output.
+ */
+const KNOWN_VALUE_PROFILES: readonly string[] = [
+  "c64-pal-prg-kernal-6581",
+  "c64-pal-prg-kernal-8580",
+];
+
+/** Loads of the source allowed there after a store to it: the earlier two, or one fewer. */
+const LOADS_AFTER_STORE = [1, 2];
+
+/** The same source ending in an endless loop, so a model run can stop after a fixed time. */
+function stopping(source: string): string {
+  return source.replace(/\}$/u, "  while (true) {}\n}");
+}
+
+/** The address of the one generated label `b65_<name>_<identity>`, if there is one. */
+function labelAddress(labels: string, name: string): number | undefined {
+  const pattern = new RegExp(`^\\s*b65_${name}_[0-9a-f]+\\s*=\\s*\\$([0-9a-f]+)`, "gimu");
+  const found = [...labels.matchAll(pattern)];
+  if (found.length > 1) throw new Error(`More than one label for ${name}`);
+  return found[0] === undefined ? undefined : Number.parseInt(found[0][1]!, 16);
+}
+
+/**
+ * Build one source, run `main` from its label on a plain 6502 model and
+ * return the final value of each named module byte and the reads per address.
+ * The run starts at `main`, not at startup, so each module byte's declared
+ * initial value is written first (`initial`), with any other memory the source
+ * reads (`preset`). `main` may end by returning, or by jumping or falling into
+ * startup's closing block; an endless loop written over that block stops it there.
+ */
+async function modelRun(
+  source: string,
+  profile: string,
+  optimization: "balanced" | "size",
+  names: readonly string[],
+  initial: Readonly<Record<string, number>>,
+  preset: Readonly<Record<number, number>> = {},
+): Promise<{ readonly values: number[]; readonly reads: ReadonlyMap<number, number> }> {
+  return withProfileProject(source, profile, async (project) => {
+    const built = await cachedBuildProject({ project, optimization });
+    if (built.kind !== "success")
+      throw new Error(`Build failed: ${JSON.stringify(built.diagnostics)}`);
+    const { directory, primaryArtifact } = built.generation;
+    const labels = await readFile(join(directory, ".labels"), "utf8");
+    const address = (name: string): number => {
+      const found = labelAddress(labels, `Game_${name}`);
+      if (found === undefined) throw new Error(`Missing label for Game.${name}`);
+      return found;
+    };
+    const memory: Record<number, number> = { ...preset };
+    for (const [name, value] of Object.entries(initial)) memory[address(name)] = value;
+    const closing = labelAddress(labels, "startup_block_1");
+    if (closing !== undefined)
+      Object.assign(memory, {
+        [closing]: 0x4c,
+        [closing + 1]: closing & 0xff,
+        [closing + 2]: closing >> 8,
+      });
+    const prg = await readFile(join(directory, primaryArtifact));
+    const run = runPrg(prg, address("main"), memory, 2_000_000, { until: 20_000 });
+    return { values: names.map((name) => run.memory[address(name)]!), reads: run.reads };
+  });
+}
+
 /** How many times one operand is loaded into the accumulator in a routine. */
 function reads(body: readonly string[], operand: string): number {
   return body.filter((line) => line === `lda ${operand}`).length;
@@ -204,9 +272,27 @@ describe.each(sourceLibraryProfiles)("repeated source read on %s", (profile) => 
   );
 
   describe.each(["balanced", "size"] as const)("with %s optimization", (goal) => {
-    it("should read the source again after a store to that same source", async () => {
+    it("should use the stored value, not the earlier one, after a store to that same source", async () => {
       const body = await build(storeToSource, profile, goal);
-      expect(reads(body, SEED)).toBe(2);
+      if (!KNOWN_VALUE_PROFILES.includes(profile)) {
+        expect(reads(body, SEED)).toBe(2);
+      } else {
+        // The store leaves the new byte in a register, so one load fewer is allowed.
+        expect(LOADS_AFTER_STORE).toContain(reads(body, SEED));
+      }
+      // What must never arrive is the byte read before the store: with the old 7
+      // the answer would be 14 instead of 10.
+      const names = ["seed", "answer"];
+      const initial = { seed: 7, answer: 0 };
+      for (const source of [storeToSource, stopping(storeToSource)]) {
+        const { values } = await modelRun(source, profile, goal, names, initial);
+        expect(values).toEqual([3, 10]);
+      }
+      // The same with a stored byte known only at run time: $0D & 7 = 5, plus 7.
+      const unknownStore = stopping(storeToSource.replace("seed = 3;", "seed = peek($C010);"));
+      const run = await modelRun(unknownStore, profile, goal, names, initial, { 0xc010: 0x0d });
+      expect(run.values).toEqual([0x0d, 12]);
+      expect(run.reads.get(0xc010), "reads of $C010").toBe(1);
     }, 120_000);
 
     it("should read the source again after a call", async () => {
@@ -224,4 +310,17 @@ describe.each(sourceLibraryProfiles)("repeated source read on %s", (profile) => 
       expect(reads(body, "$d012")).toBe(2);
     }, 120_000);
   });
+});
+
+it("refuses an extra load and a stale byte after a store to the source", () => {
+  const body = [`lda ${SEED}`, "sta b65_Game_value_", `lda ${SEED}`, `lda ${SEED}`];
+  expect(LOADS_AFTER_STORE).not.toContain(reads(body, SEED));
+  // seed at $C100, answer at $C101, value at $C102: value = seed; seed = 3;
+  // answer = (A & 7) + value, where A is the stale copy or the stored 3.
+  const prefix = [0xad, 0x00, 0xc1, 0x8d, 0x02, 0xc1, 0xa9, 0x03, 0x8d, 0x00, 0xc1];
+  const tail = [0x29, 0x07, 0x18, 0x6d, 0x02, 0xc1, 0x8d, 0x01, 0xc1, 0x60];
+  const answer = (code: number[]) =>
+    runPrg(Uint8Array.of(0x00, 0xc0, ...code), 0xc000, { 0xc100: 7 }).memory[0xc101];
+  expect(answer([...prefix, ...tail])).toBe(10);
+  expect(answer([...prefix, 0xad, 0x02, 0xc1, ...tail]), "stale copy reloaded").toBe(14);
 });
