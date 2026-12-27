@@ -312,11 +312,11 @@ export function unboundedStoreIndex(
       continue;
     }
     if (type.kind !== "array") return undefined;
-    const value = state.values.get(part.value);
+    const value = state.values.get(part.split?.variable ?? part.value);
     if (value === undefined) return undefined;
     const maximum =
       value.kind === "constant"
-        ? BigInt(value.value)
+        ? BigInt(value.value) + BigInt(part.split?.offset ?? 0)
         : (state.storeIndexBounds?.get(part.value) ?? state.storeRangeBounds?.get(part.value));
     if (maximum !== undefined) {
       if (maximum < 0n || maximum >= BigInt(type.length)) return undefined;

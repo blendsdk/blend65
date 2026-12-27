@@ -22,6 +22,7 @@ import { releaseGenerationPin } from "../publication/pins.js";
 import { publishGeneration } from "../publication/publication.js";
 import type { GenerationPin, PublishedGeneration } from "../publication/publication.js";
 import { buildSemanticProgram } from "../semantic/lower.js";
+import { simplifySemanticProgram } from "../semantic/simplify.js";
 import { closeWholeProgram } from "../semantic/whole-program.js";
 import type { WholeProgram } from "../semantic/whole-program.js";
 import type { SemanticProgram } from "../semantic/operations.js";
@@ -215,16 +216,17 @@ function liveBodies({ semantic, reachableFunctions }: WholeProgram) {
 }
 
 /**
- * Close a program again without the code after an endless loop. The source has decided every
- * diagnostic already. A simpler program must never stop a build, so if it does not close, the
- * source program goes on. It also goes on, as the same object, when there was nothing to do.
+ * Simplify a program that was closed without an error, and close it again. The source has decided
+ * every diagnostic already. A simpler program must never stop a build, so if it does not close,
+ * the source program goes on. It also goes on, as the same object, when there was nothing to do.
  */
 function closeSimplified(
   source: WholeProgram,
   semantic: SemanticProgram,
   profile: TargetProfile,
 ): WholeProgram {
-  const closed = closeWholeProgram(semantic, profile.interrupts, profile.storage, true);
+  const simpler = simplifySemanticProgram(semantic);
+  const closed = closeWholeProgram(simpler, profile.interrupts, profile.storage, true);
   return closed.kind === "error" ||
     isDeepStrictEqual(liveBodies(source), liveBodies(closed.program))
     ? source

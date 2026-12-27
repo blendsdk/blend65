@@ -1,6 +1,7 @@
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import { placeUses } from "./aggregate-place-proof.js";
 import type { BlockId, SemanticBlock, SemanticOperation, ValueId } from "./operations.js";
+import { placeInputs } from "./value-lifetimes.js";
 
 /** Inclusive nonnegative maxima, valid only on every path reaching this position. */
 interface GuardFacts {
@@ -287,11 +288,10 @@ export function guardedOrdinalBounds(
           if (bound !== undefined) ordinals.set(operation.right, bound);
         }
         for (const { place } of placeUses(operation))
-          for (const selection of place.path)
-            if (selection.kind === "index") {
-              const bound = boundOf(selection.value, facts);
-              if (bound !== undefined) ordinals.set(selection.value, bound);
-            }
+          for (const value of placeInputs(place)) {
+            const bound = boundOf(value, facts);
+            if (bound !== undefined) ordinals.set(value, bound);
+          }
         // Cost metadata can retain the same use-site facts for a raw address.
         // Ordinary instruction selection keeps its previous query. The eventual
         // writer still needs its authenticated complete emitted region.

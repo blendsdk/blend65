@@ -9,6 +9,7 @@ import {
   interruptCodeContexts,
   interruptRetainedBlocks,
 } from "../semantic/interrupt-context-facts.js";
+import { splitSums } from "../semantic/split-indexes.js";
 import { valueLifetimes } from "../semantic/value-lifetimes.js";
 import {
   nmiLocalElisionKey,
@@ -209,8 +210,11 @@ function appendCallStaging(
   domain?: ExecutionDomain,
   activationRoot?: string,
 ): void {
+  // An index sum that every access takes apart is never computed, so nothing would fill its home.
+  const addressSums = splitSums(body.blocks);
   for (const lifetime of lifetimes) {
     if (bindingIdentityKey(lifetime.function) !== bindingIdentityKey(owner)) continue;
+    if (addressSums.has(lifetime.value)) continue;
     const operation = definingOperation(body, lifetime.value);
     if (operation === null) continue;
     const type = resultType(operation);

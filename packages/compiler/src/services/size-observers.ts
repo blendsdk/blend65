@@ -423,8 +423,9 @@ function typedSourceFailure(
   // its exact address arithmetic, and what it reaches outside the object is
   // compiler-chosen memory. Such accesses are admitted only when both builds
   // perform them, and every protected store, at the same points. An in-range
-  // execution touches only the object's own pages, which the footprint check
-  // below still requires to be ordinary RAM; the bytes, including any
+  // execution touches only the object's own pages, plus the page before them
+  // when a dummy read uses a pointer below the object. The footprint check
+  // below still requires both to be ordinary RAM; the bytes, including any
   // incidental dummy read, that an out-of-range execution reaches carry no
   // guarantee across builds.
   const unproved = new Set<SemanticOperation>();

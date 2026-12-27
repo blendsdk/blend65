@@ -12,6 +12,7 @@ import {
 import { lowerWordUnitStep, wordUnitStepHome } from "./lower-word-unit-step.js";
 import { valueDefinitions } from "../semantic/aggregate-place-proof.js";
 import { deriveFixedLoopFacts } from "../semantic/fixed-loop-facts.js";
+import { splitSums } from "../semantic/split-indexes.js";
 import type { BindingId } from "../frontend/semantic-types.js";
 import type { ProjectDiagnostic, SourceSpan } from "../project/types.js";
 import type { InterruptExecutionContext } from "../semantic/interrupt-contexts.js";
@@ -396,6 +397,7 @@ export function lowerFunction(
   const { blockIndexes, predecessors, positions } = fixedLoops;
   const { materializedValues, singleUseValues, retainedAggregateResults, addressValues } =
     functionValueUses(blocks);
+  const addressSums = splitSums(blocks);
   const spriteCoordinates = selectSpriteCoordinates(input, sourceFunction, blocks, singleUseValues);
   const sourceFacts =
     sourceFunction === undefined ? undefined : input.sourceFacts?.functions.get(sourceFunction);
@@ -428,6 +430,10 @@ export function lowerFunction(
     fixedLoops.counterFacts,
     loopFacts,
   );
+  const wordBounds =
+    fixedLoops.counterFacts.length > 0 && addressSums.size > 0
+      ? ordinalBoundsForFunction(blocks, boundsInput, [], loopFacts)
+      : undefined;
   // Price every construction with the same semantic query, without feeding
   // stronger facts back into addressing, forwarding or storage selection.
   const hasIndexedStore = blocks.some((block) =>
@@ -860,6 +866,7 @@ export function lowerFunction(
       const currentBounds = ordinalBounds.get(operation);
       if (currentBounds === undefined) delete state.ordinalBounds;
       else state.ordinalBounds = currentBounds;
+      state.wordBounds = wordBounds?.get(operation);
       if (
         operation.kind === "memory-write" ||
         (operation.kind === "store" &&
@@ -936,6 +943,7 @@ export function lowerFunction(
         loweredWrappingClear = true;
       }
       if (spriteCoordinates.skip.has(operation)) continue;
+      if (operation.kind === "binary" && addressSums.has(operation.result)) continue;
       const spriteCoordinate = spriteCoordinates.stores.get(operation);
       if (spriteCoordinate !== undefined) {
         currentInstructions.push(...lowerSpriteCoordinate(spriteCoordinate, operation, state));

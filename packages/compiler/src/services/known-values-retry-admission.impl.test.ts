@@ -74,8 +74,8 @@ it("should keep an admitted retry eligible when known-values adds a competing en
   expect([...enabled.keys()].some((id) => id.includes(":known-values"))).toBe(true);
   expect([...enabled.keys()]).toEqual(expect.arrayContaining(admitted));
   expect(after.selected).toBe(before.selected);
-  expect(after.bytes).toBe(1623);
-  expect(after.ram).toBe(1835);
+  expect(after.bytes).toBe(1606);
+  expect(after.ram).toBe(1818);
   expect(after.cycles).toBeUndefined();
   const winner = admitted.find((id) => id.endsWith(`:${after.selected}`))!;
   expect(enabled.get(winner)?.resources.find(({ id }) => id === "zeroPage")?.value).toBe(7);

@@ -66,17 +66,23 @@ export function aggregateAddressPlan(
       throw loweringFailure("Index selection does not follow a fixed array type", source);
     }
     const stride = typeBytes(current.element);
-    const retained = state.values.get(component.value);
+    // A split index leaves its constant to the address; only the variable part needs code.
+    const { variable, offset: constant } = component.split ?? {
+      variable: component.value,
+      offset: 0,
+    };
+    const retained = state.values.get(variable);
     if (retained?.kind === "constant") {
       if (!Number.isSafeInteger(retained.value)) {
         throw loweringFailure("Aggregate index constant is outside the address domain", source);
       }
       // A same-width cast preserves bits and may retain the source's negative
       // number. An unsigned ordinal reads those bits at the cast's width.
-      const ordinal =
+      const whole =
         retained.signed === false && retained.value < 0
           ? Number(BigInt.asUintN(retained.bytes * 8, BigInt(retained.value)))
           : retained.value;
+      const ordinal = component.split === undefined ? whole : (whole + constant) & 0xffff;
       if (ordinal < 0) {
         throw loweringFailure("Aggregate index constant is outside the address domain", source);
       }
@@ -85,7 +91,8 @@ export function aggregateAddressPlan(
       staticOffset = offset & 0xffff;
     } else {
       fixedInBounds = false;
-      indices.push(Object.freeze({ value: component.value, stride, extent: current.length }));
+      staticOffset = (staticOffset + constant * stride) & 0xffff;
+      indices.push(Object.freeze({ value: variable, stride, extent: current.length }));
     }
     current = current.element;
   }
@@ -95,6 +102,14 @@ export function aggregateAddressPlan(
 /**
  * Identify an indexed aggregate base that can remain in the shared address pair.
  * Register values are excluded because their contents may change without changing their identity.
+ *
+ * The pointer leaves out the low byte of the constant offset, which `(zp),Y` adds. So it lies up to
+ * 255 bytes before the element, and an access that crosses a page first reads in the page of the
+ * pointer. With a split index that can be the page before the object: in `list[w + 200]` the sum
+ * wraps to 8 when `w` is `$FF40`. This read is harmless, because layout puts every object in zero
+ * page or in the resident range. The lowest pointer of a resident object is in screen memory, that
+ * of a zero-page object in the last page of memory; neither is device space. An index outside the
+ * array has no such guarantee: the access itself then goes to any address, in every form.
  */
 function reusableAggregateAddressCache(
   place: SemanticPlace,
@@ -102,16 +117,20 @@ function reusableAggregateAddressCache(
   accessBytes: number,
   state: FunctionLoweringState,
 ): AggregateAddressCache | null {
+  // The constant of a split index can lie far into the object: its whole pages join the pointer.
+  const split = place.path.some((step) => step.kind === "index" && step.split !== undefined);
   if (
     accessBytes <= 0 ||
     plan.indices.length === 0 ||
     plan.staticOffset < 0 ||
-    plan.staticOffset + accessBytes > 0x100
+    (split ? plan.staticOffset & 0xff : plan.staticOffset) + accessBytes > 0x100
   ) {
     return null;
   }
   const indices = plan.indices.map((term) => {
-    const value = state.values.get(term.value);
+    const index = state.values.get(term.value);
+    // Without its constant the index can be a widened byte, which equals the byte in memory.
+    const value = split && index?.kind === "zero-extended" ? index.low : index;
     if (value?.kind !== "storage") return null;
     return Object.freeze({
       requestId: value.requestId,
@@ -125,6 +144,7 @@ function reusableAggregateAddressCache(
   return createAggregateAddressCache(
     rootBindingKey,
     indices.flatMap((index) => (index === null ? [] : [index])),
+    plan.staticOffset & 0xff00,
   );
 }
 
@@ -240,7 +260,7 @@ export function lowerAggregateAddress(
       : borrowedField
         ? createAggregateAddressCache(bindingIdentityKey(place.root), [], fieldPage)
         : reusableAggregateAddressCache(place, plan, accessBytes, state);
-  const displacement = cache === null ? 0 : borrowedField ? fieldLow : plan.staticOffset;
+  const displacement = cache === null ? 0 : fieldLow;
   const pointerRequest = requestStorage(
     state,
     retainedId === null ? "aggregate-address" : `aggregate-address:${retainedId}`,
@@ -271,7 +291,7 @@ export function lowerAggregateAddress(
   // assembler resolves.
   const fixedRoot =
     !parameterRoot && (root.kind === "label" || root.kind === "storage") ? root : null;
-  const addressStaticOffset = cache === null ? plan.staticOffset : borrowedField ? fieldPage : 0;
+  const addressStaticOffset = cache === null ? plan.staticOffset : fieldPage;
   const instructions: MachineInstruction[] = [];
   const term = plan.indices.length === 1 ? plan.indices[0]! : null;
   const ordinal = term === null ? undefined : state.values.get(term.value);
@@ -295,7 +315,24 @@ export function lowerAggregateAddress(
             ordinalMaximum < 256n
           ? Object.freeze({ ...ordinal, bytes: 1 })
           : null;
-  if (term?.stride === 1 && byteOrdinal !== null && (!parameterRoot || addressStaticOffset === 0)) {
+  // The final check compares a narrowed loop counter in a split index with the word it was. Where
+  // that word would not be known to fit a byte, the pointer is built as for a word: never longer.
+  const origin = term === null ? undefined : state.loadOrigins.get(term.value);
+  const narrowedWord =
+    fixedRoot !== null &&
+    retainedId === null &&
+    accessBytes === 1 &&
+    ordinal?.kind === "zero-extended" &&
+    (state.wordBounds?.get(term!.value) ?? 256n) >= 256n &&
+    origin !== undefined &&
+    state.fixedLoops?.counters.has(origin) === true &&
+    place.path.some((step) => "split" in step);
+  if (
+    term?.stride === 1 &&
+    byteOrdinal !== null &&
+    !narrowedWord &&
+    (!parameterRoot || addressStaticOffset === 0)
+  ) {
     // Consume a live ordinal before loading the base. The carry from the low
     // sum enters the high byte, so this is still a full 16-bit address.
     appendLoadA(instructions, byteOrdinal, 0, state, source);
@@ -355,10 +392,11 @@ export function lowerAggregateAddress(
     retainedId === null &&
     accessBytes === 1 &&
     term?.stride === 1 &&
-    (ordinal?.kind === "storage" || ordinal?.kind === "label") &&
-    ordinal.bytes === 2 &&
-    ordinal.signed !== true
-      ? ordinal
+    (narrowedWord ||
+      ((ordinal?.kind === "storage" || ordinal?.kind === "label") &&
+        ordinal.bytes === 2 &&
+        ordinal.signed !== true))
+      ? ordinal!
       : null;
   if (fixedRoot !== null && fixedWordIndex !== null) {
     instructions.push(

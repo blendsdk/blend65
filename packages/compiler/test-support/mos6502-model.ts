@@ -187,6 +187,8 @@ export interface Mos6502Watch {
   readonly read?: (address: number, clock: number) => number | undefined;
   /** See each write as it happens. */
   readonly write?: (address: number, value: number, clock: number) => void;
+  /** See the opcode, the 16-bit base and the register of each `abs,X`, `abs,Y` and `(zp),Y`. */
+  readonly indexed?: (name: string, mode: Mode, base: number, index: number) => void;
 }
 
 /** Final memory and per-address access counts of one run. */
@@ -314,6 +316,8 @@ export function runPrg(
     if (watch !== undefined) {
       const index = mode === "abx" ? x : mode === "aby" || mode === "izy" ? y : 0;
       clock += clocksOf(name, mode, (((address - index) ^ address) & 0xff00) !== 0);
+      if (mode === "abx" || mode === "aby" || mode === "izy")
+        watch.indexed?.(name, mode, (address - index) & 0xffff, index);
     }
     const operand = () => (mode === "imm" ? memory[address]! : read(address));
     const branch = BRANCHES[name];

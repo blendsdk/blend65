@@ -273,6 +273,8 @@ export interface FunctionLoweringState {
   readonly addressValues: ReadonlySet<string>;
   /** Existing inclusive unsigned maxima valid at this exact indexed access or shift. */
   ordinalBounds?: ReadonlyMap<string, bigint>;
+  /** The same maxima without what narrowed counters add, for a split index beside such a counter. */
+  wordBounds?: ReadonlyMap<string, bigint> | undefined;
   /** Any existing guard/recurrence bound prevents an unchecked-index assumption, without proving separation. */
   storeIndexBounds?: ReadonlyMap<string, bigint>;
   /** Call sites conservatively crossed by discovered storage. */
@@ -485,6 +487,7 @@ export function functionValueUses(
           if (component.kind === "index") {
             addressValues.add(component.value);
             recordUse(component.value, operation);
+            if (component.split !== undefined) recordUse(component.split.variable, operation);
           }
         }
       if (operation.kind === "store") recordUse(operation.value, operation);

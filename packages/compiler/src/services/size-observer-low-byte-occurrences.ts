@@ -182,6 +182,8 @@ export function matchLowByteOccurrences(
     )
   )
     return "Composed frame data reference needs an unindexed byte proof";
+  // Two or more equal reads are paired by their order, which is only right in unchanged code.
+  let compareRest = source.id === input.checked.program.semantic.main;
   const removed = new Set<string>(),
     replacements = new Map<string, string>(),
     usedAfter = new Set<string>();
@@ -1041,10 +1043,34 @@ export function matchLowByteOccurrences(
       const operation = source.blocks
         .flatMap((block) => block.operations)
         .find((operation) => operation.span === old.source.source);
+      // One operation can read a counter as its index and as its value, and every narrowed counter
+      // has the same zero high byte. Such reads turn into equal instructions, so they pair up in
+      // order when both layouts have as many. The comparison of the remaining code of the function
+      // below refuses a pair in another position.
+      const offset = operand.offset ?? 0;
+      const equal =
+        offset === 0
+          ? [view]
+          : [...counters.values()].filter((one) => one.register === null && one.selected !== null);
+      const reads = before.items.filter(
+        (item) =>
+          item === old ||
+          (!removed.has(item.key) &&
+            !replacements.has(item.key) &&
+            !deferredBefore.has(item.key) &&
+            item.source.source === old.source.source &&
+            equal.some(({ original }) =>
+              storage(item, old.source.opcode, original.declared.id, offset),
+            )),
+      );
+      const single = candidates.length === 1;
+      const pair = single ? candidates[0] : candidates[reads.indexOf(old)];
+      compareRest ||= !single;
       if (
-        candidates.length !== 1 ||
+        (!single && candidates.length !== reads.length) ||
+        pair === undefined ||
         operation === undefined ||
-        !claim([old], candidates, [0], operation, 0)
+        !claim([old], [pair], [0], operation, 0)
       )
         return "Composed counter read substitution is ambiguous";
     }
@@ -1098,7 +1124,7 @@ export function matchLowByteOccurrences(
       ? foldedRegisterReloads(before, after, input.checked.profile.cpu, removed)
       : undefined;
   if (
-    source.id === input.checked.program.semantic.main &&
+    compareRest &&
     !unchanged(
       before,
       after,
@@ -1115,7 +1141,7 @@ export function matchLowByteOccurrences(
       folds,
     )
   )
-    return "Composed main remaining code disagrees";
+    return "Composed remaining code disagrees";
   const readInputs = matchLowByteReadInputs(input, packet, before, after, counters);
   if (typeof readInputs === "string") return readInputs;
   accessesBefore.push(...readInputs.before);

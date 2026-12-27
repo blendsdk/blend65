@@ -80,11 +80,27 @@ export function compareText(left: string, right: string): number {
   return Buffer.compare(Buffer.from(left), Buffer.from(right));
 }
 
+/** A source span as published: its place in the source table and its byte range. */
+type IndexedSpan = {
+  readonly sourceIndex: number;
+  readonly startByte: number;
+  readonly endByte: number;
+};
+
 /** Convert a source span to its exact source-table index. */
-function indexedSpan(span: SourceSpan, sourceIndexes: ReadonlyMap<string, number>): EvidenceRecord {
+function indexedSpan(span: SourceSpan, sourceIndexes: ReadonlyMap<string, number>): IndexedSpan {
   const sourceIndex = sourceIndexes.get(span.sourceId);
   if (sourceIndex === undefined) throw new Error("Debug source span has no source inventory entry");
   return Object.freeze({ sourceIndex, startByte: span.start, endByte: span.end });
+}
+
+/** Whether two published spans share source text. */
+function overlaps(left: IndexedSpan, right: IndexedSpan): boolean {
+  return (
+    left.sourceIndex === right.sourceIndex &&
+    left.startByte < right.endByte &&
+    right.startByte < left.endByte
+  );
 }
 
 /** Render the exact represented semantic type using a valid canonical spelling. */
@@ -290,7 +306,9 @@ export function deriveDebugRecords(input: DebugDerivationInput): DerivedDebugRec
     readonly functionIndex?: number;
     readonly semanticBlock?: string;
     readonly semanticOperation?: number | null;
-    readonly origin: EvidenceRecord;
+    readonly origin:
+      | { readonly kind: "generated"; readonly cause: string }
+      | { readonly kind: "source"; readonly span: IndexedSpan };
     readonly owner: EvidenceRecord;
     readonly contextIndex?: number;
   }[] = [];
@@ -948,6 +966,42 @@ export function deriveDebugRecords(input: DebugDerivationInput): DerivedDebugRec
             availability: location.availability,
           });
         }
+    }
+  }
+  // A value the simplified program does not compute has no home and no instruction of its own.
+  // It is named at the code around its expression, or at the entry when that has none.
+  for (const { owner, value, type, source } of input.program.semantic.omittedValues ?? []) {
+    const functionIndex = functionIndexes.get(bindingIdentityKey(owner));
+    if (functionIndex === undefined) continue;
+    const scope = String(functions[functionIndex]!.qualifiedName);
+    const span = indexedSpan(source, sourceIndexes);
+    for (const variantIndex of executionFunctions[functionIndex]!.machineIds.keys()) {
+      const contextIndex = contextOffsets[functionIndex]! + variantIndex;
+      const all = (functionRangeIndexes.get(functionIndex) ?? []).filter(
+        (index) => rangeDrafts[index]!.contextIndex === contextIndex,
+      );
+      const own = all.filter((index) => {
+        const { origin } = rangeDrafts[index]!;
+        return origin.kind === "source" && overlaps(span, origin.span);
+      });
+      const liveRangeIndexes = own.length > 0 ? own : all.slice(0, 1);
+      if (liveRangeIndexes.length === 0) continue;
+      const name = `${bindingIdentityKey(owner)}:temporary:${value}`;
+      symbolDrafts.push({
+        name,
+        qualifiedName: `${scope}::${name}`,
+        kind: "temporary",
+        type: typeText(type),
+        byteWidth: typeBytes(type),
+        shape: typeShape(type),
+        scope,
+        origin: Object.freeze({ kind: "source", span }),
+        linkage: "internal",
+        labels: Object.freeze([]),
+        contextIndex,
+        liveRangeIndexes: Object.freeze(liveRangeIndexes),
+        availability: Object.freeze({ kind: "optimizedAway", rule: "simplified expression" }),
+      });
     }
   }
   for (const machine of input.layout.program.functions) {

@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildProject } from "../src/services/services.js";
-import { runPrg } from "./mos6502-model.js";
+import { runPrg, type Mos6502Watch } from "./mos6502-model.js";
 
 /** One public build: its bytes, listing and published records. */
 export interface PublicBuild {
@@ -62,33 +62,52 @@ export async function publicBuild(
   }
 }
 
-/** Reads and writes outside the memory the compiler manages, in program order. */
-export type Trace = readonly (readonly ["read" | "write", number, number])[];
+/**
+ * What a run does that its user can see, in program order: accesses of devices, inputs and
+ * outputs, each change of an array once per pass, and `stop` when the program hangs for good.
+ */
+export type Trace = readonly (readonly ["read" | "write" | "memory" | "stop", number, number])[];
 
-/** First address a program under test uses for its visible inputs and results. */
-const VISIBLE = 0xc000;
 /** A read of this address starts one pass of the program's own loop. */
 const PASS = 0xc000;
+/** Arrays under test lie here. Only their contents count, not how often they are accessed. */
+const ARRAYS = { start: 0xc100, end: 0xcfff };
 
 /**
- * Run a program on scripted inputs and record every access at or above `$C000`.
+ * Run a program on scripted inputs and record everything visible at or above `$C000`.
  *
  * The program reads `$C000` once at the start of each pass. Pass number `n` finds `passes[n]` at
  * `$C000` and up. The run ends when the program returns or starts a pass past the last one.
  * Recording starts with the first pass: what the start-up code sets is not the program's result.
  * @param prg Program to run.
  * @param passes Input bytes of each pass.
- * @returns The ordered accesses.
+ * @param indexed Sees every indexed access as well, for a check of the reads the CPU discards.
+ * @returns The ordered trace.
  * @example visibleTrace(prg, [[1, 2], [3, 4]])
  */
-export function visibleTrace(prg: Uint8Array, passes: readonly (readonly number[])[]): Trace {
-  const trace: ["read" | "write", number, number][] = [];
+export function visibleTrace(
+  prg: Uint8Array,
+  passes: readonly (readonly number[])[],
+  indexed: NonNullable<Mos6502Watch["indexed"]> = () => {},
+): Trace {
+  const trace: ["read" | "write" | "memory" | "stop", number, number][] = [];
   const finished = new Error("All passes are done");
-  let inputs: readonly number[] = passes[0] ?? [];
+  const memory = new Map<number, number>();
+  const changed = new Map<number, number>();
+  const inArrays = (address: number) => address >= ARRAYS.start && address <= ARRAYS.end;
+  /** Report what the pass left behind in the arrays. */
+  const settle = () => {
+    for (const [address, value] of [...changed].sort(([left], [right]) => left - right))
+      if ((memory.get(address) ?? 0) !== value) trace.push(["memory", address, value]);
+    for (const [address, value] of changed) memory.set(address, value);
+    changed.clear();
+  };
+  let inputs: readonly number[] = [];
   let pass = 0;
   const read = (address: number) => {
-    if (address < VISIBLE || (pass === 0 && address !== PASS)) return undefined;
+    if (address < PASS || inArrays(address) || (pass === 0 && address !== PASS)) return undefined;
     if (address === PASS) {
+      settle();
       const next = passes[pass];
       if (next === undefined) throw finished;
       inputs = next;
@@ -99,12 +118,15 @@ export function visibleTrace(prg: Uint8Array, passes: readonly (readonly number[
     return value;
   };
   const write = (address: number, value: number) => {
-    if (address >= VISIBLE && pass > 0) trace.push(["write", address, value]);
+    if (inArrays(address)) changed.set(address, value);
+    else if (address >= PASS && pass > 0) trace.push(["write", address, value]);
   };
   try {
-    runPrg(prg, 0x080d, {}, 5_000_000, { read, write });
+    runPrg(prg, 0x080d, {}, 1_000_000, { read, write, indexed });
   } catch (error) {
-    if (error !== finished) throw error;
+    if (error !== finished && !String(error).includes("step limit")) throw error;
+    if (error !== finished) trace.push(["stop", 0, 0]);
   }
+  settle();
   return trace;
 }

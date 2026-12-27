@@ -46,6 +46,14 @@ export interface SemanticIndexPath {
   readonly kind: "index";
   /** Word or byte ordinal evaluated exactly once. */
   readonly value: ValueId;
+  /**
+   * The same ordinal as a variable part plus a constant below the element count. The sum is taken
+   * in the 16-bit address domain, where it wraps exactly as `value` does. `value` stays the exact
+   * ordinal, but only for facts about the source: when every access takes the sum apart, no code
+   * computes it. Code generation must read `variable`, and a limit of `value` is none for
+   * `variable`, which can be larger when the sum wraps.
+   */
+  readonly split?: { readonly variable: ValueId; readonly offset: number };
 }
 
 /** One already-evaluated step from a root binding to a concrete place. */
@@ -526,6 +534,20 @@ export interface SemanticProgram {
   readonly boundsChecked?: boolean;
   /** Source stores whose CPU-only placement proof still needs the final memory map. */
   readonly terminalRamWrites?: readonly TerminalRamPlacementCheck[];
+  /** Values an optimized build no longer computes, so that debug evidence can say so. */
+  readonly omittedValues?: readonly OmittedValue[];
+}
+
+/** One value the source computes and the simplified program does not. */
+export interface OmittedValue {
+  /** Function or initialized variable whose code computed it. */
+  readonly owner: BindingId;
+  /** Identity of the value in the source program. */
+  readonly value: ValueId;
+  /** Source type of the value. */
+  readonly type: SemanticType;
+  /** Source expression that computes it. */
+  readonly source: SourceSpan;
 }
 
 /** One otherwise terminal raw byte store with a literal CPU destination. */

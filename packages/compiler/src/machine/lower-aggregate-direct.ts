@@ -57,7 +57,10 @@ export type DirectAggregateAccess =
       readonly register?: "x" | "y";
     };
 
-/** Prove the scaled byte index of one direct indexed access from existing ordinal bounds. */
+/**
+ * Prove the scaled byte index of one direct indexed access from existing ordinal bounds.
+ * The register holds only the variable part of a split index, so only a limit of that part counts.
+ */
 export function directIndexMaximum(
   operation: Extract<SemanticOperation, { readonly kind: "load" | "store" }>,
   direct: DirectAggregateAccess | null,
@@ -66,7 +69,7 @@ export function directIndexMaximum(
   if (direct?.kind !== "indexed" || state.ordinalBounds === undefined || direct.stride < 1)
     return undefined;
   const values = operation.place.path.flatMap((path) =>
-    path.kind === "index" ? [path.value] : [],
+    path.kind === "index" ? [path.split?.variable ?? path.value] : [],
   );
   if (values.length !== 1) return undefined;
   const maximum = state.ordinalBounds.get(values[0]!);
@@ -310,6 +313,8 @@ export function directAggregateAccess(
   }
   const rootKey = state.loadOrigins.get(term.value);
   const counter = rootKey === undefined ? undefined : state.fixedLoops?.counters.get(rootKey);
+  // The final check of a narrowed loop counter knows a split index in its pointer form only.
+  if (counter !== undefined && place.path.some((step) => "split" in step)) return null;
   /**
    * A bounded word ordinal can use its low byte directly. The loop certificate
    * already proves the high byte is zero, so `absolute-y` addresses the same

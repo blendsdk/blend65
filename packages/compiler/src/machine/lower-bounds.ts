@@ -19,6 +19,7 @@ import {
 import { guardedOrdinalBounds, steppedCounters } from "../semantic/guarded-place-proof.js";
 import type { FixedLoopFacts } from "../semantic/fixed-loop-facts.js";
 import { counterByteWrites } from "../semantic/ordered-raw-writes.js";
+import { placeInputs } from "../semantic/value-lifetimes.js";
 import { selectedStoragePlace } from "../storage/selection.js";
 import { canUseFixedCounterIndex } from "./lower-aggregate.js";
 import {
@@ -640,10 +641,9 @@ export function ordinalBoundsForFunction(
         // keeps the fact from before the access's own alias.
         const indexed = new Map<string, bigint>();
         for (const { place } of placeUses(operation))
-          for (const component of place.path) {
-            if (component.kind !== "index") continue;
-            const fact = loaded.get(component.value);
-            if (fact !== undefined) indexed.set(component.value, fact);
+          for (const value of placeInputs(place)) {
+            const fact = loaded.get(value);
+            if (fact !== undefined) indexed.set(value, fact);
           }
         if (indexed.size > 0) straightBounds.set(operation, indexed);
         if (mayAliasLocals(operation)) loaded.clear();
@@ -738,11 +738,10 @@ export function ordinalBoundsForFunction(
         if (maximum !== undefined) ordinals.set(operation.right, maximum);
       }
       for (const { place } of placeUses(operation))
-        for (const component of place.path)
-          if (component.kind === "index") {
-            const maximum = maximumAt(operation, component.value);
-            if (maximum !== undefined) ordinals.set(component.value, maximum);
-          }
+        for (const value of placeInputs(place)) {
+          const maximum = maximumAt(operation, value);
+          if (maximum !== undefined) ordinals.set(value, maximum);
+        }
       // A raw address keeps its byte ordinal's use-site bound, so the address
       // form can be selected only for a proved unsigned index below 256.
       if (

@@ -4,6 +4,7 @@ import type {
   SemanticBlock,
   SemanticFunction,
   SemanticOperation,
+  SemanticPlace,
   ValueId,
 } from "./operations.js";
 import type { SemanticPosition, ValueLifetime } from "./whole-program.js";
@@ -73,6 +74,22 @@ function operationResult(operation: SemanticOperation): ValueId | null {
   return "result" in operation ? operation.result : null;
 }
 
+/**
+ * Values an evaluated place reads: every ordinal, and its variable part when it is split.
+ * @param place Place of an access.
+ * @returns The values of its indexes in path order.
+ * @example placeInputs(operation.place)
+ */
+export function placeInputs(place: SemanticPlace): readonly ValueId[] {
+  return place.path.flatMap((part) =>
+    part.kind === "field"
+      ? []
+      : part.split === undefined
+        ? [part.value]
+        : [part.value, part.split.variable],
+  );
+}
+
 /** Return every existing value used by one operation. */
 function operationUses(operation: SemanticOperation): readonly ValueId[] {
   switch (operation.kind) {
@@ -83,13 +100,10 @@ function operationUses(operation: SemanticOperation): readonly ValueId[] {
     case "bcd":
       return [operation.left, operation.right];
     case "store":
-      return [
-        operation.value,
-        ...operation.place.path.flatMap((part) => (part.kind === "index" ? [part.value] : [])),
-      ];
+      return [operation.value, ...placeInputs(operation.place)];
     case "load":
     case "place-address":
-      return operation.place.path.flatMap((part) => (part.kind === "index" ? [part.value] : []));
+      return placeInputs(operation.place);
     case "call":
     case "platform":
       return operation.arguments;

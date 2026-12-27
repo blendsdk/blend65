@@ -1,11 +1,13 @@
 import { buildProject } from "@blend65/compiler";
 import { beforeAll, describe, expect, it } from "vitest";
+import { runPrg } from "../../packages/compiler/test-support/mos6502-model.js";
 import {
   profileRecord,
   profileRecords,
   readProfileArtifacts,
   withProfileProject,
 } from "../rd05/profile-fixture.js";
+import { libraryGlobalIntervals, libraryStartup } from "../rd05/source-library-fixture.js";
 
 const PROFILE = "c64-pal-prg-kernal-8580";
 const ENTRY_TO_RETURN = "program.entry-to-return";
@@ -301,18 +303,99 @@ describe.each(PROVED)("index from a bounded local reloaded from a shared home (%
   });
 });
 
+/** The placed grid: one guard byte, 200 cells, one guard byte. */
+const GRID_ADDRESS = 0x4000;
+const GRID_BYTES = 1 + 200 + 1;
+const CELLS_ADDRESS = GRID_ADDRESS + 1;
+/**
+ * Every address the store can write from the source alone: the offset is a
+ * byte, so `word(offset) + 3` is ordinal 3 to 258 of `cells`, $4004 to $4103.
+ */
+const REACH = { first: CELLS_ADDRESS + 3, last: CELLS_ADDRESS + 0xff + 3 };
+
+/**
+ * Published memory intervals, other than the grid's own, that overlap the
+ * store's reach. The grid must be published, and only inside its placed
+ * bytes; every interval must state its address space, start and size, or the
+ * map cannot show that the reach is free.
+ */
+function occupantsOfReach(artifacts: Artifacts): string[] {
+  const source = PROGRAMS["unbounded offset"].source;
+  const grid = libraryGlobalIntervals(artifacts, source, "let grid: Grid", SOURCE_PATH);
+  expect(grid.symbols, "one published grid symbol").toHaveLength(1);
+  expect(grid.intervals.length, "the grid's published intervals").toBeGreaterThan(0);
+  for (const { start, size } of grid.intervals)
+    if (
+      typeof start !== "number" ||
+      typeof size !== "number" ||
+      start < GRID_ADDRESS ||
+      start + size > GRID_ADDRESS + GRID_BYTES
+    )
+      throw new Error("The grid's intervals must lie inside its placed bytes");
+  return profileRecords(artifacts.memory.intervals).flatMap((interval) => {
+    const { addressSpaceId, start, size } = interval;
+    if (
+      typeof addressSpaceId !== "string" ||
+      !Number.isSafeInteger(start) ||
+      !Number.isSafeInteger(size)
+    )
+      throw new TypeError("Every published interval needs an address space, a start and a size");
+    if (addressSpaceId !== "cpu16" || grid.intervals.includes(interval)) return [];
+    const [first, end] = [start as number, (start as number) + (size as number)];
+    if (end <= REACH.first || first > REACH.last) return [];
+    return [`${String(interval.kind)} ${JSON.stringify(interval.owner)} at $${first.toString(16)}`];
+  });
+}
+
+/** Values of `a`: the store writes ordinal (a * 8 mod 256) + 3, inside the 200 cells or past them. */
+const RUN_INPUTS = [0, 1, 24, 25, 31, 32, 200, 255] as const;
+const ordinalOf = (a: number) => ((a * 8) & 0xff) + 3;
+
+/**
+ * Run the built program from its start-up entry to its return on a 6502
+ * model, once for each value of `a`, and require each clock count to lie
+ * inside the published bound. The values cover stores inside and outside the
+ * array.
+ */
+function expectRunsInsideBound(
+  artifacts: Artifacts,
+  cycles: Record<string, unknown>,
+  label: string,
+): void {
+  const minimum = (cycles.kind === "exact" ? cycles.value : cycles.minimum) as number;
+  const maximum = (cycles.kind === "exact" ? cycles.value : cycles.maximum) as number;
+  const inside = RUN_INPUTS.filter((a) => ordinalOf(a) < 200);
+  expect(inside.length, "inputs that store inside the array").toBeGreaterThan(0);
+  expect(inside.length, "inputs that store past the array").toBeLessThan(RUN_INPUTS.length);
+  const entry = libraryStartup(artifacts, "startup.entry");
+  for (const a of RUN_INPUTS) {
+    // The offset source, the seed for `prepare`, then its three unmasked bytes.
+    const preset = { 0xc100: a, 0xc101: 0x10, 0xc102: 0xaa, 0xc103: 0x55, 0xc104: 0xff };
+    const { clocks } = runPrg(artifacts.prg, entry, preset, 200_000, {});
+    expect(clocks, `${label}, a=${a}: clocks from entry to return`).toBeGreaterThanOrEqual(minimum);
+    expect(clocks, `${label}, a=${a}: clocks from entry to return`).toBeLessThanOrEqual(maximum);
+  }
+}
+
 describe("index from an unbounded local reloaded from a shared home", () => {
   it.each(MODES)("should never treat the store as proved inside the array in %s", (mode) => {
     const name: ProgramName = "unbounded offset";
     const { entry, cycles, entries } = pathEvidence(name, mode);
-    // A cycle claim is allowed only when it openly depends on an assumption
-    // about this store; without one the store was wrongly treated as in-bounds.
+    // The store can leave the array, so a known time is true only if it openly
+    // depends on an assumption about this store, or if no write the store can
+    // make changes it: nothing but the grid lies in the store's whole reach,
+    // and the built program runs inside the bound for stores in and past the
+    // array. A known time that meets neither treats the store as in-bounds.
     if (cycles.kind === "unknown") return;
     expectKnownBound(cycles, `control/${mode}`);
     const relied = stringDependencyIds(entry);
+    if (wellFormedAssumptionIdsAtStore(name, entries).some((id) => relied.includes(id))) return;
+    const artifacts = builds.get(`${name}:${mode}`);
+    if (artifacts === undefined) throw new Error(`Missing ${name}/${mode} build`);
     expect(
-      wellFormedAssumptionIdsAtStore(name, entries).some((id) => relied.includes(id)),
-      `control/${mode}: a known bound must rely on a well-formed assumption at the store`,
-    ).toBe(true);
+      occupantsOfReach(artifacts),
+      `control/${mode}: without an assumption, nothing but the grid may lie in $4004-$4103`,
+    ).toEqual([]);
+    expectRunsInsideBound(artifacts, cycles, `control/${mode}`);
   });
 });
