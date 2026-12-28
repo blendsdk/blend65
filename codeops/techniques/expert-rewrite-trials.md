@@ -72,6 +72,7 @@ hand). The lander is own code in `size` / `speed` (1,268 B by hand).
 | | Start (`683c53e4`) | 1,416 | 4,427 | 5,583 / 4,923 | |
 | 2026-12-27 | Do not load or test again what A, X or Y still holds | 1,335 | 4,381 | 5,583 / 4,923 | Slither / Boing Ball (371 to 335 cycles), 8 of the 14 units |
 | 2026-12-27 | Simplify the program before code generation: finish constants, work out equal values once, move constant index parts into the address; leave out code behind an endless loop | 1,288 | 3,759 | 4,814 / 4,202 | Lander, units / Slither, 444 of 532 loop programs, about 24% fewer cycles over all of them |
+| 2026-12-28 | Work out an array address once before the loop; inside, use the counter, a scaled counter or a zero-page pointer | 1,288 | 3,658 | 4,814 / 4,033 | Lander (1,846 to 1,656 cycles per frame in `speed`) / `m1` (`size` 2,303 to 2,110 B, `speed` 1,937 to 1,730 B, about 10% fewer cycles per frame) and the unit `move-enemies` |
 
 ## What trial 2 showed about the compiler
 
