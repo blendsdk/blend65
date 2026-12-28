@@ -84,9 +84,12 @@ export function placeInputs(place: SemanticPlace): readonly ValueId[] {
   return place.path.flatMap((part) =>
     part.kind === "field"
       ? []
-      : part.split === undefined
-        ? [part.value]
-        : [part.value, part.split.variable],
+      : [
+          part.value,
+          ...(part.split === undefined ? [] : [part.split.variable]),
+          ...(part.walk === undefined ? [] : [part.walk.byte]),
+          ...(part.walk?.base == null ? [] : [part.walk.base]),
+        ],
   );
 }
 
@@ -154,6 +157,45 @@ export function potentialValueInputs(operation: SemanticOperation): readonly Val
   return values;
 }
 
+/** The index of an access whose address, or its unchanged part, was prepared for a loop. */
+function preparedIndex(operation: SemanticOperation) {
+  if (operation.kind !== "load" && operation.kind !== "store") return undefined;
+  for (const step of operation.place.path)
+    if (step.kind === "index" && step.walk !== undefined) return step.walk;
+  return undefined;
+}
+
+/**
+ * Keep of an operation's inputs what its code reads. An access through a prepared address reads
+ * only the byte that Y adds, and a sum that every access takes apart has no code at all.
+ */
+function readByCode(
+  operation: SemanticOperation,
+  inputs: readonly ValueId[],
+  unread: ReadonlySet<ValueId>,
+): readonly ValueId[] {
+  const result = operationResult(operation);
+  if (result !== null && unread.has(result)) return [];
+  const prepared = preparedIndex(operation);
+  if (prepared === undefined) return inputs;
+  return operation.kind === "store" ? [operation.value, prepared.byte] : [prepared.byte];
+}
+
+/**
+ * List the values whose homes an operation may read at its own place. Unlike
+ * {@link potentialValueInputs} this leaves out what was read before its loop.
+ * @param operation Original source operation before machine representation selection.
+ * @param unread Sums without code, see `splitSums`.
+ * @returns Every value whose home has to last until this operation.
+ * @example for (const value of valuesReadAt(operation, splitSums(blocks))) live.add(value);
+ */
+export function valuesReadAt(
+  operation: SemanticOperation,
+  unread: ReadonlySet<ValueId>,
+): readonly ValueId[] {
+  return readByCode(operation, potentialValueInputs(operation), unread);
+}
+
 /** Return the values consumed by a block terminator. */
 function terminatorUses(block: SemanticBlock): readonly ValueId[] {
   if (block.terminator.kind === "branch") return [block.terminator.condition];
@@ -168,11 +210,30 @@ function sameValues(left: ReadonlySet<ValueId>, right: ReadonlySet<ValueId>): bo
   return left.size === right.size && [...left].every((value) => right.has(value));
 }
 
-/** Compute exact CFG liveness without imposing a false linear block order. */
+/**
+ * Compute exact CFG liveness without imposing a false linear block order.
+ * @param fn Body to analyse.
+ * @param unread Sums without code, see `splitSums`; what only they read is not kept for them.
+ * @returns The life of every value the body defines.
+ * @example valueLifetimes(fn, splitSums(fn.blocks))
+ */
 export function valueLifetimes(
   fn: Pick<SemanticFunction, "id" | "entry" | "blocks">,
+  unread: ReadonlySet<ValueId>,
 ): readonly ValueLifetime[] {
   const blocks = reachableBlocks(fn.entry, fn.blocks);
+  const uses = (operation: SemanticOperation) =>
+    readByCode(operation, operationUses(operation), unread);
+  // The end of a block also forms the addresses of the loop behind it, from their base values.
+  const bases = new Map<BlockId, Set<ValueId>>();
+  for (const { before, base } of blocks.flatMap(({ operations }) =>
+    operations.flatMap((operation) => preparedIndex(operation) ?? []),
+  ))
+    if (base !== null) bases.set(before, (bases.get(before) ?? new Set()).add(base));
+  const endUses = (block: SemanticBlock): readonly ValueId[] => [
+    ...terminatorUses(block),
+    ...(bases.get(block.id) ?? []),
+  ];
   const definitions = new Map<ValueId, SemanticPosition>();
   const definitionsByBlock = new Map<BlockId, ReadonlySet<ValueId>>();
   const usesByBlock = new Map<BlockId, ReadonlySet<ValueId>>();
@@ -187,7 +248,7 @@ export function valueLifetimes(
         defined.add(result);
         definitions.set(result, Object.freeze({ block: block.id, operation }));
       }
-      for (const value of operationUses(op)) {
+      for (const value of uses(op)) {
         if (!defined.has(value)) usedBeforeDefinition.add(value);
       }
       if (op.kind === "merge") {
@@ -197,7 +258,7 @@ export function valueLifetimes(
         }
       }
     });
-    for (const value of terminatorUses(block)) {
+    for (const value of endUses(block)) {
       if (!defined.has(value)) usedBeforeDefinition.add(value);
     }
     definitionsByBlock.set(block.id, defined);
@@ -253,14 +314,14 @@ export function valueLifetimes(
   }
   for (const block of blocks) {
     let live = new Set(liveOut.get(block.id) ?? []);
-    for (const value of terminatorUses(block)) live.add(value);
+    for (const value of endUses(block)) live.add(value);
     for (const value of live) addPosition(value, block.id, block.operations.length);
     for (let index = block.operations.length - 1; index >= 0; index -= 1) {
       const operation = block.operations[index]!;
       const after = new Set(live);
       const result = operationResult(operation);
       if (result !== null) live.delete(result);
-      for (const value of operationUses(operation)) live.add(value);
+      for (const value of uses(operation)) live.add(value);
       if (operation.kind === "call" || operation.kind === "indirect-call") {
         for (const value of live) {
           if (!after.has(value)) continue;

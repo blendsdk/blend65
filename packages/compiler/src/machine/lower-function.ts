@@ -42,7 +42,7 @@ import {
   prepareFixedCounterStorage,
   lowerFixedCounterOperation,
 } from "./fixed-loop-selection.js";
-import { prepareAggregateInduction } from "./lower-induction.js";
+import { formLoopAddresses, prepareAggregateInduction } from "./lower-induction.js";
 import { byteComplementNoCode } from "./byte-value-availability.js";
 import { prepareByteComplements } from "./lower-unary.js";
 import { lowerOperation } from "./lower-operation.js";
@@ -1404,6 +1404,7 @@ export function lowerFunction(
       currentInstructions.push(...state.aggregateInduction.initialization);
       state.aggregateAddressCache = state.aggregateInduction.cache;
     }
+    currentInstructions.push(...formLoopAddresses(block.id, blocks, state));
     currentInstructions.push(...(state.byteComplements?.prefixes.get(block.id) ?? []));
     if (block.terminator.kind === "return" && block.terminator.value !== null) {
       if (sourceResult?.kind === "array" || sourceResult?.kind === "struct") {

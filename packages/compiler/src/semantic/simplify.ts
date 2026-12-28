@@ -3,6 +3,8 @@ import type { BindingId } from "../frontend/semantic-types.js";
 import { createImmutableArray, createImmutableRecord } from "../internal/sealed-data.js";
 import { valueDefinitions } from "./aggregate-place-proof.js";
 import { constantResults } from "./constant-results.js";
+import { walkLoopAddresses } from "./loop-addresses.js";
+import type { LoopAddresses } from "./loop-addresses.js";
 import type {
   BlockId,
   OmittedValue,
@@ -49,10 +51,14 @@ function omittedValues(
  * Volatile reads and writes, calls, stores, checks and their order stay exactly as they are. Only
  * the computation of values between them changes.
  * @param program Complete semantic program straight from the source.
+ * @param loops What a loop may prepare for its accesses.
  * @returns The program with fewer and simpler operations, and a list of the values it leaves out.
  * @example simplifySemanticProgram(semantic.program)
  */
-export function simplifySemanticProgram(program: SemanticProgram): SemanticProgram {
+export function simplifySemanticProgram(
+  program: SemanticProgram,
+  loops: LoopAddresses = "pointers",
+): SemanticProgram {
   const boundsChecked = program.boundsChecked !== false;
   const pinned = new Map(
     program.globals.flatMap(({ id, placement }) =>
@@ -81,7 +87,9 @@ export function simplifySemanticProgram(program: SemanticProgram): SemanticProgr
     const read = valueReaders(source);
     const known = constantResults(source, pinned, boundsChecked);
     const once = withoutUnread(renameOperands(known, repeatedValues(known, globals)), read);
-    const finished = boundsChecked ? once : splitIndexes(once);
+    const finished = boundsChecked
+      ? once
+      : walkLoopAddresses(entry, splitIndexes(once), globals, loops);
     omitted.push(...omittedValues(id, source, finished));
     const byId = new Map(finished.map((block) => [block.id, block]));
     return Object.freeze(original.map((block) => byId.get(block.id) ?? block));

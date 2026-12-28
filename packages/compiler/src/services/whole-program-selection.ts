@@ -14,6 +14,27 @@ import type {
   SizeEvidenceRejection,
 } from "./evidence.js";
 
+/**
+ * Whether the mode's rule could rank a build before this one that prepares no loop addresses.
+ *
+ * `speed` compares times, so it needs a known one; a counter that the loop scales once per trip can
+ * then lose as well as a pointer. In the other modes only a pointer counts, which takes code in
+ * front of the loop and two bytes of zero page. `size` ranks without any known time.
+ * @param mode The optimized mode whose own rule decides.
+ * @param pointers Whether a loop of the program keeps an address in a pointer.
+ * @param cost Cost vector of the chosen build.
+ * @returns False when a second build could not be published, so that it need not be made.
+ * @example if (!couldRankBehindUnprepared(mode, pointers, cost)) return built;
+ */
+export function couldRankBehindUnprepared(
+  mode: "balanced" | "speed" | "size",
+  pointers: boolean,
+  cost: SizeCostVector,
+): boolean {
+  const timed = cost.pathCycles.some(({ cycles }) => cycles.kind !== "unknown");
+  return (pointers || mode === "speed") && (timed || mode === "size");
+}
+
 /** A closed feasible entrant, as the whole-program decision sees it. */
 export interface SelectionEntry {
   /** Exact published cost vector of this entrant. */
@@ -34,6 +55,8 @@ export interface WholeProgramSelectionInput<Entry extends SelectionEntry> {
   readonly feasible: Map<string, Entry>;
   /** Optional entrants; each may only take the place of the build that wins without them. */
   readonly optionalEntrants?: ReadonlySet<string>;
+  /** Optional entrants judged after those; each has to improve on the best build without any. */
+  readonly lastEntrants?: ReadonlySet<string>;
   /** Emitted code of one entrant, the last measure of `size` before the identity. */
   readonly codeBytes?: (entry: Entry) => number;
   /** Decision rows in step with `feasible`; a refused entrant's row becomes a rejection. */
@@ -170,26 +193,36 @@ function admitsRewrite<Entry extends SelectionEntry>(
 /**
  * Decide without the rewrites first, then let every rewrite that improves on that winner take
  * part. When the rewrites block each other or the winner, that winner stays; the choice never
- * falls back to a build that lost without them.
+ * falls back to a build that lost without them. Rewrites that `earlier` names are judged before
+ * these in the same way, and one that was left out there stays out.
  */
 function selectWithRewrites<Entry extends SelectionEntry>(
   input: WholeProgramSelectionInput<Entry>,
   rewrites: ReadonlySet<string>,
+  earlier: ReadonlySet<string> = new Set(),
 ): WholeProgramSelection {
-  const { feasible, evidence } = input;
+  const { feasible } = input;
   const ordinary = new Map([...feasible].filter(([id]) => !rewrites.has(id)));
-  const alone = { ...input, optionalEntrants: new Set<string>() };
+  const alone = { ...input, optionalEntrants: new Set<string>(), lastEntrants: new Set<string>() };
   const incumbent = selectWholeProgram({
     ...alone,
+    optionalEntrants: earlier,
     feasible: ordinary,
-    evidence: evidence.filter(({ id }) => !rewrites.has(id)),
+    evidence: input.evidence.filter(({ id }) => !rewrites.has(id)),
   });
   if (incumbent.kind !== "decided") return incumbent;
   const winner = incumbent.decision.selectedCandidateId;
   const best = { ...feasible.get(winner)!, id: winner };
+  const lost = new Map(
+    incumbent.decision.candidates
+      .filter(({ id, feasibility: { kind } }) => earlier.has(id) && kind === "rejected")
+      .map((row) => [row.id, row]),
+  );
+  const evidence = input.evidence.map((row) => lost.get(row.id) ?? row);
   const admitted = new Map(
     [...feasible].filter(
-      ([id, entry]) => !rewrites.has(id) || admitsRewrite(input, best, { ...entry, id }),
+      ([id, entry]) =>
+        !lost.has(id) && (!rewrites.has(id) || admitsRewrite(input, best, { ...entry, id })),
     ),
   );
   /** A build left out of the choice carries its reason, so the record can be decided again. */
@@ -249,6 +282,8 @@ export function selectWholeProgram<Entry extends SelectionEntry>(
   input: WholeProgramSelectionInput<Entry>,
 ): WholeProgramSelection {
   const { mode, feasible, evidence, directId, directFeasible, proveRoutes } = input;
+  if (input.lastEntrants?.size)
+    return selectWithRewrites(input, input.lastEntrants, input.optionalEntrants);
   if (input.optionalEntrants?.size) return selectWithRewrites(input, input.optionalEntrants);
   const baselineId =
     mode === "balanced" && directFeasible

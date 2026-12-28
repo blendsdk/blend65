@@ -12,7 +12,13 @@ import type {
   SemanticPlace,
   ValueId,
 } from "./operations.js";
-import { potentialValueInputs, reachableBlocks, valueLifetimes } from "./value-lifetimes.js";
+import { splitSums } from "./split-indexes.js";
+import {
+  potentialValueInputs,
+  reachableBlocks,
+  valueLifetimes,
+  valuesReadAt,
+} from "./value-lifetimes.js";
 import type { SemanticPosition, ValueLifetime, WholeProgram } from "./whole-program.js";
 
 /** Private producer identity; copied or altered fields cannot manufacture occupancy authority. */
@@ -190,6 +196,7 @@ function sameSet(left: ReadonlySet<string>, right: ReadonlySet<string>): boolean
 function backingRoots(
   blocks: readonly SemanticBlock[],
   bindings: ReadonlyMap<string, PrivateBinding>,
+  unread: ReadonlySet<ValueId>,
 ): ReadonlyMap<ValueId, ReadonlySet<string>> {
   const roots = new Map<ValueId, Set<string>>();
   const users = new Map<ValueId, Set<ValueId>>();
@@ -218,7 +225,7 @@ function backingRoots(
         if (bindings.has(key)) target.add(key);
       }
       if (call) continue;
-      for (const value of potentialValueInputs(operation)) {
+      for (const value of valuesReadAt(operation, unread)) {
         const consumers = users.get(value) ?? new Set<ValueId>();
         consumers.add(operation.result);
         users.set(value, consumers);
@@ -318,13 +325,14 @@ function functionBindingLifetimes(
       }
     }
   }
-  const roots = backingRoots(blocks, bindings);
+  const unread = splitSums(blocks);
+  const roots = backingRoots(blocks, bindings, unread);
   const blocksById = new Map(blocks.map((block) => [block.id, block]));
   for (const position of positions) {
     const operation = operations.get(positionKey(position));
     if (operation === undefined) continue;
     const access = accesses.get(positionKey(position))!;
-    for (const value of potentialValueInputs(operation))
+    for (const value of valuesReadAt(operation, unread))
       for (const root of roots.get(value) ?? []) access.reads.add(root);
     if (operation.kind === "array-count") {
       const key = bindingIdentityKey(operation.parameter);
@@ -362,7 +370,7 @@ function functionBindingLifetimes(
   // A lazy memory view can survive its semantic load through conversions, merges
   // or arithmetic consumers. Keep its backing home until every potential consumer;
   // only a later explicit materialization/elision proof may remove this obligation.
-  for (const value of valueLifetimes(fn)) {
+  for (const value of valueLifetimes(fn, unread)) {
     const definition = positionKey(value.definition);
     for (const root of roots.get(value.value) ?? [])
       for (const position of value.liveAt) {

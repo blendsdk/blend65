@@ -22,6 +22,7 @@ import { releaseGenerationPin } from "../publication/pins.js";
 import { publishGeneration } from "../publication/publication.js";
 import type { GenerationPin, PublishedGeneration } from "../publication/publication.js";
 import { buildSemanticProgram } from "../semantic/lower.js";
+import type { LoopAddresses } from "../semantic/loop-addresses.js";
 import { simplifySemanticProgram } from "../semantic/simplify.js";
 import { closeWholeProgram } from "../semantic/whole-program.js";
 import type { WholeProgram } from "../semantic/whole-program.js";
@@ -62,7 +63,7 @@ import { tryActorPublicationCandidates } from "./size-actor-publication.js";
 import { tryByteUnitUpdateCandidates } from "./size-byte-unit-updates.js";
 import { tryFrameDeliveryCandidates } from "./size-frame-delivery.js";
 import { inactiveStartupAliases, sameClosedBuild } from "./size-startup-alias.js";
-import { selectWholeProgram } from "./whole-program-selection.js";
+import { couldRankBehindUnprepared, selectWholeProgram } from "./whole-program-selection.js";
 import type {
   SizeCostSourceSite,
   SizeCostVector,
@@ -127,9 +128,38 @@ type CheckedSourceResult =
   | { readonly kind: "complete"; readonly value: CheckedSourceInput }
   | { readonly kind: "failure"; readonly failure: ServiceFailure };
 
+type PreparedBuildFailure = { readonly kind: "failure"; readonly failure: ServiceFailure };
+
 type PreparedBuildResult =
   | { readonly kind: "complete"; readonly value: PreparedBuild }
-  | { readonly kind: "failure"; readonly failure: ServiceFailure };
+  | PreparedBuildFailure;
+
+type CompleteSource = Extract<CheckedSourceResult, { readonly kind: "complete" }>;
+
+/** A build by plain lowering, with its identity. */
+type PlainBuild = readonly [
+  string,
+  Exclude<ReturnType<typeof closePlainBuild>, { readonly kind: "failure" }>,
+];
+
+/** The build one search chose, and what its publication still needs. */
+interface SearchedBuild {
+  readonly source: CompleteSource;
+  readonly plainBuilds: readonly PlainBuild[];
+  readonly direct: PlainBuild[1];
+  /** The best build of a recipe, as opposed to plain lowering; absent when there is none. */
+  readonly recipe: string | undefined;
+  readonly selectedReference: SizeCandidateInput["reference"] | undefined;
+  readonly selectedPipeline: CanonicalPipeline;
+  readonly selectedShared: ClosedSizeCandidate["shared"];
+  readonly selectedDiagnostics: readonly ProjectDiagnostic[];
+  readonly sizeDecision: SizeEvidenceDecision | undefined;
+  readonly publishedCanonical: FeasibleReference | undefined;
+}
+
+type SearchedBuildResult =
+  | { readonly kind: "complete"; readonly value: SearchedBuild }
+  | PreparedBuildFailure;
 
 interface OwnedDirectoryIdentity {
   readonly device: bigint;
@@ -224,13 +254,37 @@ function closeSimplified(
   source: WholeProgram,
   semantic: SemanticProgram,
   profile: TargetProfile,
+  loops: LoopAddresses,
 ): WholeProgram {
-  const simpler = simplifySemanticProgram(semantic);
+  const simpler = simplifySemanticProgram(semantic, loops);
   const closed = closeWholeProgram(simpler, profile.interrupts, profile.storage, true);
   return closed.kind === "error" ||
     isDeepStrictEqual(liveBodies(source), liveBodies(closed.program))
     ? source
     : createImmutableRecord({ ...closed.program, diagnostics: source.diagnostics ?? [] }).value;
+}
+
+/** Everything the loops of the program prepare for their accesses. */
+function loopWalks({ semantic }: WholeProgram) {
+  return semantic.functions.flatMap(({ blocks }) =>
+    blocks.flatMap(({ operations }) =>
+      operations.flatMap((one) =>
+        one.kind === "load" || one.kind === "store"
+          ? one.place.path.flatMap((step) =>
+              step.kind === "index" && step.walk !== undefined ? [step.walk] : [],
+            )
+          : [],
+      ),
+    ),
+  );
+}
+
+/** The same source as a build without optional machine rewrites sees it. */
+function directSource(source: CheckedSourceInput): CheckedSourceInput {
+  if (source.snapshot.manifest.optimization === "none") return source;
+  const { loopNesting: _loopNesting, ...rest } = source;
+  const manifest = Object.freeze({ ...source.snapshot.manifest, optimization: "none" as const });
+  return Object.freeze({ ...rest, snapshot: Object.freeze({ ...source.snapshot, manifest }) });
 }
 
 /** Retain checked source before any optional representation depends on allocation success. */
@@ -286,13 +340,8 @@ async function checkSource(options: BuildOptions): Promise<CheckedSourceResult> 
   if (closed.kind === "error") {
     return { kind: "failure", failure: failure("compiler", closed.diagnostics) };
   }
-  const program =
-    selectedSnapshot.manifest.optimization === "none"
-      ? closed.program
-      : closeSimplified(closed.program, semantic.program, selected.profile);
-  return Object.freeze({
-    kind: "complete",
-    value: Object.freeze({
+  const finish = (program: WholeProgram): CheckedSourceInput =>
+    Object.freeze({
       snapshot: Object.freeze({ ...selectedSnapshot, ...analyzed.inputs }),
       resourceSpans: resourceSourceSpans(analyzed.program),
       profile: selected.profile,
@@ -314,15 +363,68 @@ async function checkSource(options: BuildOptions): Promise<CheckedSourceResult> 
           : Buffer.from(source.text, "utf8").subarray(span.start, span.end).toString("utf8");
       },
       diagnostics: Object.freeze([...loaded.observations, ...analyzed.diagnostics]),
-    }),
+    });
+  if (selectedSnapshot.manifest.optimization === "none")
+    return Object.freeze({ kind: "complete", value: finish(closed.program) });
+  const simplified = (loops: LoopAddresses) =>
+    closeSimplified(closed.program, semantic.program, selected.profile, loops);
+  // An address in zero page is an extra. Where it does not fit, the program is built without.
+  const full = simplified("pointers");
+  const fits =
+    !loopWalks(full).some(({ base }) => base !== null) ||
+    closeCanonicalStorage(directSource(finish(full))).kind !== "resource-rejected";
+  const program = fits ? full : simplified("counters");
+  const value = finish(program);
+  return Object.freeze({
+    kind: "complete",
+    value:
+      loopWalks(program).length === 0
+        ? value
+        : Object.freeze({ ...value, withoutLoopAddresses: finish(simplified("none")) }),
   });
 }
 
+/** The same checked source with another form of its program, for plain lowering. */
+function withProgram(source: CheckedSourceInput, program?: WholeProgram): CheckedSourceInput {
+  if (program === undefined) return source;
+  // The loop nesting belongs to the program that is replaced.
+  const {
+    written: _written,
+    withoutLoopAddresses: _withoutLoopAddresses,
+    loopNesting: _loopNesting,
+    ...rest
+  } = source;
+  return Object.freeze({ ...rest, program });
+}
+
 /** The same checked source with the program as written: what `none` builds and `check` judges. */
-function asWritten(source: CheckedSourceInput): CheckedSourceInput {
-  // The loop nesting belongs to the simpler program.
-  const { written, loopNesting: _loopNesting, ...rest } = source;
-  return written === undefined ? source : Object.freeze({ ...rest, program: written });
+const asWritten = (source: CheckedSourceInput) => withProgram(source, source.written);
+
+/** Name of plain lowering of the program whose loops prepare their addresses. */
+const LOOP_ADDRESSES = "simplified:loop-addresses";
+
+/**
+ * Every different program that takes part with plain lowering, by name. The first one that fits is
+ * what the others are measured against.
+ *
+ * An address prepared for a loop takes zero page, which a mode can count before bytes and cycles.
+ * So the simpler program also takes part without them.
+ */
+function plainSources(
+  source: CheckedSourceInput,
+): readonly (readonly [string, CheckedSourceInput])[] {
+  const { program, written, withoutLoopAddresses } = source;
+  const names = new Map<WholeProgram, string>();
+  const add = (name: string, own: WholeProgram): void => {
+    if (!names.has(own)) names.set(own, name);
+  };
+  add("none", written ?? program);
+  if (withoutLoopAddresses !== undefined) add("simplified", withoutLoopAddresses.program);
+  add(withoutLoopAddresses === undefined ? "simplified" : LOOP_ADDRESSES, program);
+  return [...names].map(([own, name]) => [
+    name,
+    own === program ? source : withProgram(source, own),
+  ]);
 }
 
 /** Checking keeps the direct pre-layout storage proof regardless of manifest preference. */
@@ -607,17 +709,7 @@ function closeDirectBuild(
 ):
   | Exclude<CanonicalReferenceOutcome, RejectedReference>
   | Pick<RejectedReference, "kind" | "stage" | "failure"> {
-  const { loopNesting: _loopNesting, ...directSource } = source;
-  const checked: CheckedSourceInput =
-    source.snapshot.manifest.optimization === "none"
-      ? source
-      : Object.freeze({
-          ...directSource,
-          snapshot: Object.freeze({
-            ...source.snapshot,
-            manifest: Object.freeze({ ...source.snapshot.manifest, optimization: "none" }),
-          }),
-        });
+  const checked = directSource(source);
   const reference = closeBuildReference(checked, signal);
   if (reference.kind === "failure") return reference;
   if (reference.kind === "resource-rejected") {
@@ -681,25 +773,29 @@ function tradeoffComponent(component: string): string {
   }
 }
 
-/** Compile, assemble, reconcile and publish one fresh generation. */
-async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<PreparedBuildResult> {
-  const source = await checkSource(options);
-  if (source.kind === "failure") return source;
+/**
+ * Build the representations of one checked source and let its mode choose.
+ * @param again Limits a second search to one recipe and hands it the plain builds that exist.
+ */
+function searchBuild(
+  source: CompleteSource,
+  options: BuildOptions,
+  again?: Pick<SearchedBuild, "plainBuilds"> & { readonly recipe: string },
+): SearchedBuildResult {
   const { snapshot, profile } = source.value;
   const mode = snapshot.manifest.optimization;
   // Every mode builds the published none program, from the source as written: it is a
   // candidate in each optimized mode's frontier as well as the balanced baseline.
-  const unoptimized = closePlainBuild(asWritten(source.value), options.signal);
-  if (unoptimized.kind === "failure") return unoptimized;
-  if (mode === "none" && unoptimized.kind === "resource-rejected")
-    return { kind: "failure", failure: unoptimized.failure };
-  // Plain lowering of the simpler program is a build of its own, where there is one.
-  const simplified =
-    source.value.written === undefined ? undefined : closePlainBuild(source.value, options.signal);
-  if (simplified?.kind === "failure") return simplified;
-  // It stands in for the unoptimized build when only that one does not fit.
-  const direct =
-    unoptimized.kind !== "feasible" && simplified?.kind === "feasible" ? simplified : unoptimized;
+  const plainBuilds: PlainBuild[] = [...(again?.plainBuilds ?? [])];
+  for (const [name, input] of again === undefined ? plainSources(source.value) : []) {
+    const build = closePlainBuild(input, options.signal);
+    if (build.kind === "failure") return build;
+    plainBuilds.push([`${snapshot.inputSha256}:${profile.id}:${name}`, build]);
+  }
+  const [directId, direct] =
+    plainBuilds.find(([, { kind }]) => kind === "feasible") ?? plainBuilds[0]!;
+  if (mode === "none" && direct.kind === "resource-rejected")
+    return { kind: "failure", failure: direct.failure };
   // The cleaned reference proves changes in optimized constructions. It does
   // not decide which complete representation is the balanced fallback.
   const optimizationFacts =
@@ -726,6 +822,7 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
   // The reference the selected build was proved against; later placement
   // steps prove the published build against the same one.
   let selectedReference: SizeCandidateInput["reference"] | undefined = reference;
+  let recipe: string | undefined;
   if (mode !== "none" && reference !== undefined) {
     const evidenceCandidates: SizeEvidenceCandidate[] = [];
     const feasible = new Map<
@@ -898,6 +995,7 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
       }
     };
     for (const plan of sizeSelectionPlans({ checked: source.value })) {
+      if (again !== undefined && !`${again.recipe}:`.startsWith(`${plan.id}:`)) continue;
       if (isCancelled(options.signal)) return { kind: "failure", failure: cancelled() };
       if (
         (considerFullTrial || comparisonTailReturns.length > 0) &&
@@ -1167,7 +1265,7 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
     // Reuse the exact canonical objects only after their final observer checks;
     // reconstructed recipes cannot claim this identity proof. This fallback is
     // deliberately absent whenever a transformed recipe closed at first.
-    const enterCanonicalFallback = (): PreparedBuildResult | undefined => {
+    const enterCanonicalFallback = (): PreparedBuildFailure | undefined => {
       if (reference.kind !== "feasible") return undefined;
       // The proof reference keeps whole-function lifetimes for its candidates.
       // Published unchanged, the canonical program takes the same narrowed
@@ -1243,9 +1341,6 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
       const failed = enterCanonicalFallback();
       if (failed !== undefined) return failed;
     }
-    const unoptimizedId = `${snapshot.inputSha256}:${profile.id}:none`;
-    const simplifiedId = `${snapshot.inputSha256}:${profile.id}:simplified`;
-    const directId = direct === unoptimized ? unoptimizedId : simplifiedId;
     /** Cost a plain build for the frontier. */
     const plainEntry = ({ checked, shared, diagnostics }: FeasibleReference) => ({
       pipeline: checked,
@@ -1563,10 +1658,9 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
         feasibility: { kind: "feasible", vector: directEntry.cost },
       });
     }
-    if (unoptimized.kind === "resource-rejected")
-      evidenceCandidates.push(referenceRejection(unoptimized, unoptimizedId));
-    if (simplified?.kind === "resource-rejected")
-      evidenceCandidates.push(referenceRejection(simplified, simplifiedId));
+    for (const [id, build] of plainBuilds)
+      if (build.kind === "resource-rejected")
+        evidenceCandidates.push(referenceRejection(build, id));
     // A byte-identical looped spelling is removed in every mode before any rule
     // winner is taken, so discovery starts from the same distinct frontier.
     const aliases = inactiveStartupAliases(feasible, evidenceCandidates);
@@ -1656,19 +1750,20 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
     // Judge retry admission against the original first attempts. A later rewrite
     // must not turn an already eligible retry into an incomparable extra build.
     refuseOpenRetries(mode, directId, feasible, evidenceCandidates);
-    // These entrants never decide what the others are measured against.
+    // These entrants never decide what the others are measured against. The plain build with
+    // prepared loop addresses comes last: it has to improve on the best build without them.
     const optionalEntrants = new Set<string>();
-    if (simplified?.kind === "feasible" && direct !== simplified) {
-      const entry = plainEntry(simplified);
-      feasible.set(simplifiedId, entry);
-      evidenceCandidates.push({
-        id: simplifiedId,
-        feasibility: { kind: "feasible", vector: entry.cost },
-      });
-      optionalEntrants.add(simplifiedId);
-      const offered = offerPredicateReturn(simplifiedId);
+    const lastEntrants = new Set<string>();
+    for (const [id, build] of plainBuilds) {
+      if (build.kind !== "feasible" || id === directId) continue;
+      const entrants = id.endsWith(LOOP_ADDRESSES) ? lastEntrants : optionalEntrants;
+      const entry = plainEntry(build);
+      feasible.set(id, entry);
+      evidenceCandidates.push({ id, feasibility: { kind: "feasible", vector: entry.cost } });
+      entrants.add(id);
+      const offered = offerPredicateReturn(id);
       if (offered?.kind === "failure") return offered;
-      if (offered !== undefined) optionalEntrants.add(offered.id);
+      if (offered !== undefined) entrants.add(offered.id);
     }
     // Include the canonical fallback as well as accepted recipes. The image
     // still owes its independent placed-code check against that exact seed.
@@ -1680,7 +1775,7 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
       const entrant = knownValuesEntrant(base);
       if (entrant === undefined) continue;
       const entrantId = `${id}:known-values${entrant.functionOrder === undefined ? "" : ":function-order"}`;
-      optionalEntrants.add(entrantId);
+      (lastEntrants.has(id) ? lastEntrants : optionalEntrants).add(entrantId);
       feasible.set(entrantId, {
         ...base,
         shared: entrant.shared,
@@ -1692,7 +1787,7 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
       });
     }
     const own = firstAttempts(feasible, directId)
-      .filter(([id]) => !optionalEntrants.has(id))
+      .filter(([id]) => !optionalEntrants.has(id) && !lastEntrants.has(id))
       .sort(bySize);
     const baseline = (id: string) => (own.some(([known]) => known === id) ? id : own[0]?.[0]) ?? id;
     const main = source.value.program.semantic.main;
@@ -1701,6 +1796,7 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
       mode,
       feasible,
       optionalEntrants,
+      lastEntrants,
       codeBytes: layoutCodeBytes,
       evidence: evidenceCandidates,
       directId,
@@ -1740,6 +1836,7 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
     }
     sizeDecision = outcome.decision;
     const chosen = feasible.get(outcome.decision.selectedCandidateId)!;
+    recipe = chosen.plain ? own[0]?.[0] : outcome.decision.selectedCandidateId;
     selectedReference = chosen.proof ?? reference;
     selectedPipeline = chosen.pipeline;
     selectedShared = chosen.shared;
@@ -1750,6 +1847,77 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
   }
   if (selectedPipeline === null || selectedShared === null || selectedDiagnostics === null)
     return { kind: "failure", failure: incompleteStage("size cost selection") };
+  return {
+    kind: "complete",
+    value: {
+      source,
+      plainBuilds,
+      direct,
+      recipe,
+      selectedReference,
+      selectedPipeline,
+      selectedShared,
+      selectedDiagnostics,
+      sizeDecision,
+      publishedCanonical,
+    },
+  };
+}
+
+/**
+ * Search the program, and build its best recipe once more without the addresses its loops prepare.
+ *
+ * Preparing an address costs bytes in front of the loop and saves cycles in it, and a mode may put
+ * bytes first. Where the mode's own rule ranks the build without them before the other, that one
+ * is published. Plain lowering of both programs is always there, so only a recipe is missing.
+ *
+ * This is not a guarantee for every program: a recipe that loses with the addresses could be the
+ * best one without them, and it is not built. Trying every recipe again would rule that out, but
+ * can take as long as the first search. Building only the best one again was enough for every
+ * program that was compared with a compiler that prepares no addresses.
+ */
+function searchWithAndWithoutLoopAddresses(
+  source: CompleteSource,
+  options: BuildOptions,
+): SearchedBuildResult {
+  const built = searchBuild(source, options);
+  const without = source.value.withoutLoopAddresses;
+  if (built.kind === "failure" || without === undefined) return built;
+  const { recipe, plainBuilds, selectedShared } = built.value;
+  const mode = without.snapshot.manifest.optimization;
+  const cost = sizeCostVector(selectedShared.layout, selectedShared.certificate.certificate);
+  const pointers = loopWalks(source.value.program).some(({ base }) => base !== null);
+  if (mode === "none" || recipe === undefined || !couldRankBehindUnprepared(mode, pointers, cost))
+    return built;
+  const other = searchBuild({ kind: "complete", value: without }, options, {
+    recipe,
+    plainBuilds: plainBuilds.filter(([id]) => !id.endsWith(LOOP_ADDRESSES)),
+  });
+  // It is an extra: where it finds no build, the first one stays.
+  if (other.kind === "failure") return built;
+  const { layout, certificate } = other.value.selectedShared;
+  const otherCost = sizeCostVector(layout, certificate.certificate);
+  const lessCode =
+    mode === "size" &&
+    isDeepStrictEqual(otherCost, cost) &&
+    layoutCodeBytes({ shared: other.value.selectedShared }) <
+      layoutCodeBytes({ shared: selectedShared });
+  return lessCode || compareOptimizationCosts(mode, otherCost, cost).kind === "less"
+    ? other
+    : built;
+}
+
+/** Compile, assemble, reconcile and publish one fresh generation. */
+async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<PreparedBuildResult> {
+  const checked = await checkSource(options);
+  if (checked.kind === "failure") return checked;
+  const { snapshot, profile } = checked.value;
+  const mode = snapshot.manifest.optimization;
+  const searched = searchWithAndWithoutLoopAddresses(checked, options);
+  if (searched.kind === "failure") return searched;
+  const { source, direct, selectedReference, publishedCanonical } = searched.value;
+  const { selectedPipeline, selectedShared, selectedDiagnostics } = searched.value;
+  let { sizeDecision } = searched.value;
   if (isCancelled(options.signal)) return { kind: "failure", failure: cancelled() };
   const { layout: baselineLayout, certificate } = selectedShared;
   // Selection may have chosen a different representation than the one the

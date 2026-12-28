@@ -81,8 +81,32 @@ export function splitIndexes(blocks: readonly SemanticBlock[]): readonly Semanti
  * @example splitSums(fn.blocks).has(operation.result)
  */
 export function splitSums(blocks: readonly SemanticBlock[]): ReadonlySet<ValueId> {
-  const steps = blocks.flatMap(({ operations }) =>
-    operations.flatMap((operation) => placeUses(operation).flatMap(({ place }) => place.path)),
-  );
-  return new Set(steps.flatMap((step) => ("split" in step ? [step.value] : [])));
+  /** The sums an access takes apart: the ordinal itself, and its variable part in a loop. */
+  const apart = (operation: SemanticOperation): readonly ValueId[] =>
+    placeUses(operation).flatMap(({ place }) =>
+      place.path.flatMap((step) =>
+        step.kind === "field" || (step.split === undefined && step.walk === undefined)
+          ? []
+          : step.walk === undefined || step.split === undefined
+            ? [step.value]
+            : [step.value, step.split.variable],
+      ),
+    );
+  const sums = new Set(blocks.flatMap(({ operations }) => operations.flatMap(apart)));
+  if (sums.size === 0) return sums;
+  // In a loop the address moves out even when the sum is also needed as a value. That one stays.
+  const readers = valueReaders(blocks);
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const sum of [...sums]) {
+      const free = readers.get(sum)!.every(
+        (reader) =>
+          reader !== null &&
+          ((reader.kind === "binary" && sums.has(reader.result)) ||
+            (apart(reader).includes(sum) && (reader.kind !== "store" || reader.value !== sum))),
+      );
+      if (!free) changed = sums.delete(sum);
+    }
+  }
+  return sums;
 }

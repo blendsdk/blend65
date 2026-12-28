@@ -101,7 +101,10 @@ function fixture(branch: "bmi" | "bpl" = "bmi") {
       semanticBlock("helper", [], { kind: "return", value: null }),
     ]),
   ];
-  const root = wholeProgramFor(functions, functions.flatMap(valueLifetimes));
+  const root = wholeProgramFor(
+    functions,
+    functions.flatMap((fn) => valueLifetimes(fn, new Set())),
+  );
   const program = {
     ...root,
     executionDomains: analyzeInterruptDomains(root.semantic, root.roots, root.callGraph).functions,

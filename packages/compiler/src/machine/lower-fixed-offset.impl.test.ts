@@ -52,7 +52,7 @@ function lowerField(offset: number, indexed = false) {
   const fn = semanticFunction(9340, "borrowed-field", indexed ? [root, ordinal] : [root], BYTE, [
     semanticBlock("entry", operations, { kind: "return", value: "read" }),
   ]);
-  const lifetimes = valueLifetimes(fn);
+  const lifetimes = valueLifetimes(fn, new Set());
   const lowered = lowerFunctions([fn], lifetimes);
   if (lowered.kind !== "complete") throw new Error(lowered.reason);
   const closed = closeStorage(

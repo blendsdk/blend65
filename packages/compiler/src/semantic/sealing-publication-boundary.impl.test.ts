@@ -37,7 +37,7 @@ function source() {
 
 describe("sealing restricted to source publication", () => {
   it("should not register generic lifetime analyses also consumed by storage and binder proofs", () => {
-    const lifetime = valueLifetimes(source().fn)[0]!;
+    const lifetime = valueLifetimes(source().fn, new Set())[0]!;
     expect(Object.isFrozen(lifetime.definition)).toBe(true);
     expect(isSealedData(lifetime.definition)).toBe(false);
     expect(isSealedData(lifetime.liveAt)).toBe(false);

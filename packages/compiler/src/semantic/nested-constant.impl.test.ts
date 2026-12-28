@@ -109,52 +109,55 @@ describe("constant literal proof internals", () => {
       length: 2,
       size: 2,
     });
-    const lifetimes = valueLifetimes({
-      id: root.id,
-      entry: "entry",
-      blocks: [
-        {
-          id: "entry",
-          operations: [
-            {
-              kind: "constant",
-              result: "index",
-              value: 1n,
-              type: SCALAR_TYPES.word,
-              integer: null,
-              span,
-            },
-            {
-              kind: "constant",
-              result: "byte",
-              value: 7n,
-              type: SCALAR_TYPES.byte,
-              integer: null,
-              span,
-            },
-            {
-              kind: "aggregate",
-              result: "child",
-              type: { kind: "array", element: SCALAR_TYPES.byte, length: 1, size: 1 },
-              elements: [{ field: null, value: "byte" }],
-              fill: null,
-              destination: {
-                kind: "place",
-                freshConstant: true,
-                place: {
-                  root: root.id,
-                  rootType: root.type!,
-                  path: [{ kind: "index", value: "index" }],
-                },
+    const lifetimes = valueLifetimes(
+      {
+        id: root.id,
+        entry: "entry",
+        blocks: [
+          {
+            id: "entry",
+            operations: [
+              {
+                kind: "constant",
+                result: "index",
+                value: 1n,
+                type: SCALAR_TYPES.word,
+                integer: null,
+                span,
               },
-              integer: null,
-              span,
-            },
-          ],
-          terminator: { kind: "return", value: null },
-        },
-      ],
-    });
+              {
+                kind: "constant",
+                result: "byte",
+                value: 7n,
+                type: SCALAR_TYPES.byte,
+                integer: null,
+                span,
+              },
+              {
+                kind: "aggregate",
+                result: "child",
+                type: { kind: "array", element: SCALAR_TYPES.byte, length: 1, size: 1 },
+                elements: [{ field: null, value: "byte" }],
+                fill: null,
+                destination: {
+                  kind: "place",
+                  freshConstant: true,
+                  place: {
+                    root: root.id,
+                    rootType: root.type!,
+                    path: [{ kind: "index", value: "index" }],
+                  },
+                },
+                integer: null,
+                span,
+              },
+            ],
+            terminator: { kind: "return", value: null },
+          },
+        ],
+      },
+      new Set(),
+    );
     expect(lifetimes.find(({ value }) => value === "index")?.liveAt).toContainEqual({
       block: "entry",
       operation: 2,

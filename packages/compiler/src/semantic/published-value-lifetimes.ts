@@ -1,5 +1,6 @@
 import { createImmutableArray, createImmutableRecord } from "../internal/sealed-data.js";
 import type { SemanticFunction } from "./operations.js";
+import { splitSums } from "./split-indexes.js";
 import { valueLifetimes } from "./value-lifetimes.js";
 import type { SemanticPosition, ValueLifetime } from "./whole-program.js";
 
@@ -28,7 +29,7 @@ export function publishValueLifetimes(
     return published;
   };
   return createImmutableArray(
-    valueLifetimes(fn).map(
+    valueLifetimes(fn, splitSums(fn.blocks)).map(
       (lifetime) =>
         createImmutableRecord({
           ...lifetime,

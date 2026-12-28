@@ -66,6 +66,19 @@ export function aggregateAddressPlan(
       throw loweringFailure("Index selection does not follow a fixed array type", source);
     }
     const stride = typeBytes(current.element);
+    const { walk } = component;
+    if (walk !== undefined) {
+      // The loop prepared this access, and what it prepared is all that is left to read: nothing
+      // keeps the original index for it. This holds for an array behind a pointer as well.
+      const scaled = state.values.get(walk.byte);
+      if (walk.base !== null || scaled?.kind !== "storage" || scaled.bytes !== 1)
+        throw loweringFailure("An access in a loop lost the index prepared for it", source);
+      fixedInBounds = false;
+      staticOffset = (staticOffset + (component.split?.offset ?? 0) * stride) & 0xffff;
+      indices.push(Object.freeze({ value: walk.byte, stride: 1, extent: current.length * stride }));
+      current = current.element;
+      continue;
+    }
     // A split index leaves its constant to the address; only the variable part needs code.
     const { variable, offset: constant } = component.split ?? {
       variable: component.value,
@@ -200,13 +213,18 @@ export function fixedAggregateSource(
   return root;
 }
 
-/** Form an aggregate's exact address in a ZP pair, retaining a proved page displacement. */
+/**
+ * Form an aggregate's exact address in a ZP pair, retaining a proved page displacement.
+ * `beforeLoop` marks the address of a whole loop: only one-byte reads and writes will use it, so a
+ * word index may be added straight to a fixed object.
+ */
 export function lowerAggregateAddress(
   place: SemanticPlace,
   state: FunctionLoweringState,
   source: SourceSpan,
   retainedId: string | null = null,
   accessBytes = 0,
+  beforeLoop = false,
 ): {
   readonly instructions: readonly MachineInstruction[];
   readonly pointer: Extract<LoweredValue, { readonly kind: "storage" }>;
@@ -318,10 +336,10 @@ export function lowerAggregateAddress(
   // The final check compares a narrowed loop counter in a split index with the word it was. Where
   // that word would not be known to fit a byte, the pointer is built as for a word: never longer.
   const origin = term === null ? undefined : state.loadOrigins.get(term.value);
+  const addedDirectly = beforeLoop || (retainedId === null && accessBytes === 1);
   const narrowedWord =
     fixedRoot !== null &&
-    retainedId === null &&
-    accessBytes === 1 &&
+    addedDirectly &&
     ordinal?.kind === "zero-extended" &&
     (state.wordBounds?.get(term!.value) ?? 256n) >= 256n &&
     origin !== undefined &&
@@ -389,8 +407,7 @@ export function lowerAggregateAddress(
   // index, or an address being formed for transport keeps its existing path.
   const fixedWordIndex =
     fixedRoot !== null &&
-    retainedId === null &&
-    accessBytes === 1 &&
+    addedDirectly &&
     term?.stride === 1 &&
     (narrowedWord ||
       ((ordinal?.kind === "storage" || ordinal?.kind === "label") &&

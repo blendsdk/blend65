@@ -5,7 +5,13 @@ import type { FixedLoopFacts } from "../semantic/fixed-loop-facts.js";
 import { declaredStorage } from "../storage/selection.js";
 import { potentialValueInputs } from "../semantic/value-lifetimes.js";
 import { selectedStoragePlace } from "../storage/selection.js";
-import { machineInstruction, type LoweredValue } from "./lower-control.js";
+import {
+  machineInstruction,
+  modeForValue,
+  operandForValue,
+  type LoweredValue,
+} from "./lower-control.js";
+import { loopAddress, type LoopAddress } from "./lower-induction.js";
 import type { MachineInstruction } from "./machine-types.js";
 import { aggregateAddressPlan, lowerAggregateAddress } from "./lower-aggregate-place.js";
 import {
@@ -69,13 +75,23 @@ export function bodyValuesStayLocal(loop: FixedLoopFacts, values: ReadonlySet<st
 /**
  * Select one byte of a field through its staged pointer: load Y with the
  * field's displacement for the first byte, then step it for each later byte.
+ * The index of a loop address takes the place of the displacement.
+ * @throws When that index is in a register other than the accumulator.
  */
-function selectFieldByte(
-  displacement: number,
+export function selectFieldByte(
+  { displacement, index }: { readonly displacement: number; readonly index?: LoweredValue },
   offset: number,
   state: FunctionLoweringState,
   source: SourceSpan,
 ): MachineInstruction {
+  const cpu = state.input.profile.cpu;
+  if (index?.kind === "register" && offset === 0) {
+    if (index.registers !== "a")
+      throw loweringFailure("The index of a loop address is not in the accumulator", source);
+    return machineInstruction(cpu, "tay", "implied", null, [], source);
+  }
+  if (index !== undefined && offset === 0)
+    return machineInstruction(cpu, "ldy", modeForValue(index), operandForValue(index), [], source);
   return offset === 0
     ? machineInstruction(
         state.input.profile.cpu,
@@ -96,13 +112,11 @@ export function lowerAggregateLoad(
   const bytes = typeBytes(operation.type);
   // A load leaves nothing else in A, so an index already there can move
   // straight to Y; a store may need A for the value it writes.
-  const direct = directAggregateAccess(
-    operation.place,
-    operation.type,
-    state,
-    operation.span,
-    true,
-  );
+  const walked = loopAddress(operation.place, state);
+  const direct =
+    walked === null
+      ? directAggregateAccess(operation.place, operation.type, state, operation.span, true)
+      : null;
   if (direct !== null) {
     const instructions: MachineInstruction[] = [];
     if (direct.kind === "indexed")
@@ -172,7 +186,8 @@ export function lowerAggregateLoad(
             }),
     });
   }
-  const address = lowerAggregateAddress(operation.place, state, operation.span, null, bytes);
+  const address: Omit<LoopAddress, "index"> & Partial<LoopAddress> =
+    walked ?? lowerAggregateAddress(operation.place, state, operation.span, null, bytes);
   const resultRequest =
     bytes === 1
       ? null
@@ -203,7 +218,7 @@ export function lowerAggregateLoad(
   const instructions = [...address.instructions];
   for (let offset = 0; offset < bytes; offset += 1) {
     // Nothing between the bytes changes Y, so each later byte only steps it.
-    instructions.push(selectFieldByte(address.displacement, offset, state, operation.span));
+    instructions.push(selectFieldByte(address, offset, state, operation.span));
     const access = machineInstruction(
       state.input.profile.cpu,
       "lda",
@@ -238,13 +253,17 @@ export function lowerAggregateStore(
   // value afterwards reads neither A nor Y: an immediate, an address, or a
   // plain home. Anything held in a register, on the stack or behind an index
   // keeps the existing path.
-  const direct = directAggregateAccess(
-    operation.place,
-    operation.type,
-    state,
-    operation.span,
-    LOADS_WITHOUT_REGISTERS.has(valueInput.kind),
-  );
+  const walked = loopAddress(operation.place, state);
+  const direct =
+    walked === null
+      ? directAggregateAccess(
+          operation.place,
+          operation.type,
+          state,
+          operation.span,
+          LOADS_WITHOUT_REGISTERS.has(valueInput.kind),
+        )
+      : null;
   if (direct !== null) {
     if (valueInput.kind === "condition") {
       throw loweringFailure("Packed aggregate store value was not materialized", operation.span);
@@ -340,12 +359,13 @@ export function lowerAggregateStore(
     throw loweringFailure("Packed aggregate store value was not materialized", operation.span);
   }
   const bytes = typeBytes(operation.type);
-  const address = lowerAggregateAddress(operation.place, state, operation.span, null, bytes);
+  const address: Omit<LoopAddress, "index"> & Partial<LoopAddress> =
+    walked ?? lowerAggregateAddress(operation.place, state, operation.span, null, bytes);
   instructions.push(...address.instructions);
   for (let offset = 0; offset < bytes; offset += 1) {
     // Loading the stored value below writes only A, so Y still selects the
     // previous byte and each later byte only steps it.
-    instructions.push(selectFieldByte(address.displacement, offset, state, operation.span));
+    instructions.push(selectFieldByte(address, offset, state, operation.span));
     if (adjacentRead !== null && offset === 0) {
       instructions.push(adjacentRead.instruction);
       delete state.adjacentByteRead;

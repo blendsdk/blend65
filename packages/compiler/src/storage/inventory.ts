@@ -473,7 +473,8 @@ export function inventoryStorage(
           domain === "nmi" && cooperativeNmi
             ? nmiStackRetainedLocals(fn, elisionExcluded)
             : new Map();
-        const lifetimes = proof === undefined ? program.lifetimes : valueLifetimes(fn);
+        const lifetimes =
+          proof === undefined ? program.lifetimes : valueLifetimes(fn, splitSums(fn.blocks));
         if (fn.result.kind === "array" || fn.result.kind === "struct") {
           const id = valueRequestId(
             fn.id,
@@ -634,7 +635,8 @@ export function inventoryStorage(
         : interruptExecutedBlocks(source, contexts.get(bindingIdentityKey(source.id)) ?? [], proof);
     if (blocks.length === 0) continue;
     const global = Object.freeze({ ...source, entry: source.entry, blocks });
-    const lifetimes = proof === undefined ? initializer.lifetimes : valueLifetimes(global);
+    const lifetimes =
+      proof === undefined ? initializer.lifetimes : valueLifetimes(global, splitSums(blocks));
     // Initializers are mainline executions even when an earlier initializer
     // has armed a handler. Their saved values must interfere with IRQ homes.
     appendCallStaging(initializer.binding, global, lifetimes, requests, "main");

@@ -1,13 +1,16 @@
+import { createHash } from "node:crypto";
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import type { BindingId, SemanticType } from "../frontend/semantic-types.js";
 import type { SourceSpan } from "../project/types.js";
 import type { SemanticBlock, SemanticOperation, SemanticPlace } from "../semantic/operations.js";
 import { machineInstruction, type LoweredValue } from "./lower-control.js";
+import { lowerAggregateAddress } from "./lower-aggregate-place.js";
 import type { MachineInstruction } from "./machine-types.js";
 import {
   createAggregateAddressCache,
   loadA,
   loweredPlace,
+  loweringFailure,
   requestStorage,
   storeA,
   type AggregateAddressCache,
@@ -89,7 +92,7 @@ function indexedPlaceFact(
       current = field.type;
       continue;
     }
-    if (current.kind !== "array" || found !== null) return null;
+    if (current.kind !== "array" || found !== null || component.walk !== undefined) return null;
     const definition = definitions.get(component.value);
     if (definition?.kind !== "load" || definition.place.path.length !== 0) return null;
     found = Object.freeze({ index: definition.place.root, stride: typeBytes(current.element) });
@@ -292,6 +295,121 @@ function planAggregateInduction(blocks: readonly SemanticBlock[]): AggregateIndu
     updateSource: update.span,
     accessSource: first.source,
   });
+}
+
+/** Address of an access whose loop formed it beforehand: a pointer, and the byte Y adds to it. */
+export interface LoopAddress {
+  /** No code is left to run at the access itself. */
+  readonly instructions: readonly MachineInstruction[];
+  /** Zero-page pair that keeps its value during the whole loop. */
+  readonly pointer: Extract<LoweredValue, { readonly kind: "storage" }>;
+  /** Byte that selects the element, read at the access. */
+  readonly index: LoweredValue;
+  /** Nothing more to add. */
+  readonly displacement: number;
+}
+
+/** Name the address by everything it depends on, so that equal accesses share one pointer. */
+function loopAddressName(place: SemanticPlace): string | null {
+  if (!place.path.some((step) => step.kind === "index" && step.walk !== undefined)) return null;
+  const steps = place.path.map((step) =>
+    step.kind === "field" ? step.name : [step.walk?.before, step.walk?.base, step.split?.offset],
+  );
+  const parts = JSON.stringify([bindingIdentityKey(place.root), place.asset, steps]);
+  return `loop:${createHash("sha256").update(parts).digest("hex").slice(0, 16)}`;
+}
+
+/** The index a loop address belongs to; the simplification marks at most one per place. */
+function walkedStep(place: SemanticPlace) {
+  return place.path.flatMap((step) =>
+    step.kind === "index" && step.walk !== undefined ? [{ step, walk: step.walk }] : [],
+  )[0];
+}
+
+/**
+ * Find the address a loop formed for this access.
+ * @param place Place of the load or store.
+ * @param state Current lowering context.
+ * @returns The pointer and the index to load into Y, or null for every other access.
+ * @example loopAddress(operation.place, state)?.pointer
+ */
+export function loopAddress(
+  place: SemanticPlace,
+  state: FunctionLoweringState,
+): LoopAddress | null {
+  const name = loopAddressName(place);
+  const walk = walkedStep(place)?.walk;
+  if (name === null || walk === undefined || walk.base === null) return null;
+  const index = state.values.get(walk.byte);
+  const requestId = `machine:${bindingIdentityKey(state.owner)}:aggregate-address:${name}`;
+  if (index === undefined || !state.requests.some((request) => request.id === requestId))
+    throw loweringFailure("Loop address was not formed before its loop", state.owner.span);
+  const pointer = Object.freeze({ kind: "storage" as const, requestId, bytes: 2, signed: false });
+  return Object.freeze({ instructions: Object.freeze([]), pointer, index, displacement: 0 });
+}
+
+/**
+ * Form every address the loop after one block needs, once for all its trips.
+ * @param block Block in front of the loop.
+ * @param blocks Blocks of the function.
+ * @param state Current lowering context.
+ * @returns Code for the end of that block; empty when no loop needs an address from it.
+ * @example currentInstructions.push(...formLoopAddresses(block.id, blocks, state))
+ */
+export function formLoopAddresses(
+  block: string,
+  blocks: readonly SemanticBlock[],
+  state: FunctionLoweringState,
+): readonly MachineInstruction[] {
+  const formed = new Set<string>();
+  const end = blocks.find(({ id }) => id === block)?.operations.length;
+  /** Until the loop is left its addresses need their pairs; other code may use them after that. */
+  const during = (within: readonly string[]) => ({
+    liveAt: state.allPositions.filter(
+      (at) => within.includes(at.block) || (at.block === block && at.operation === end),
+    ),
+    callsCrossed: blocks.flatMap(({ id, operations }) =>
+      operations.flatMap((one) =>
+        within.includes(id) && (one.kind === "call" || one.kind === "indirect-call")
+          ? [one.span]
+          : [],
+      ),
+    ),
+  });
+  return blocks.flatMap(({ operations }) =>
+    operations.flatMap((operation): readonly MachineInstruction[] => {
+      if (operation.kind !== "load" && operation.kind !== "store") return [];
+      const name = loopAddressName(operation.place);
+      const found = walkedStep(operation.place);
+      const base = found?.walk.base ?? null;
+      if (name === null || base === null || formed.has(name)) return [];
+      if (found?.walk.before !== block) return [];
+      formed.add(name);
+      const split = Object.freeze({ variable: base, offset: found.step.split?.offset ?? 0 });
+      const start = Object.freeze({ kind: "index" as const, value: base, split });
+      const path = operation.place.path.map((one) => (one === found.step ? start : one));
+      const place = Object.freeze({ ...operation.place, path: Object.freeze(path) });
+      const id = `aggregate-address:${name}`;
+      const why = "Address that does not change in a loop";
+      const life = during(found.walk.within);
+      requestStorage(
+        state,
+        id,
+        "pointer",
+        2,
+        "zero-page-required",
+        operation.span,
+        why,
+        null,
+        id,
+        life,
+      );
+      // The limits in the state belong to one operation; none is proved at the end of a block.
+      delete state.ordinalBounds;
+      delete state.wordBounds;
+      return lowerAggregateAddress(place, state, operation.span, name, 0, true).instructions;
+    }),
+  );
 }
 
 /** Prepare the existing shared pointer for one proved loop, or conservatively decline. */

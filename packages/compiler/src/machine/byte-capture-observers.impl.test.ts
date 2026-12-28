@@ -97,7 +97,10 @@ function fixture(
     ),
   ]);
   const functions = [main, source, observer];
-  const base = wholeProgramFor(functions, functions.flatMap(valueLifetimes));
+  const base = wholeProgramFor(
+    functions,
+    functions.flatMap((fn) => valueLifetimes(fn, new Set())),
+  );
   const globals = initializer
     ? [
         {

@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { SizeCostVector } from "../src/services/evidence.js";
 import { buildProject } from "../src/services/services.js";
 import { runPrg, type Mos6502Watch } from "./mos6502-model.js";
 
@@ -10,6 +11,8 @@ export interface PublicBuild {
   readonly asm: string;
   readonly debug: Record<string, unknown>;
   readonly selected: string;
+  /** What the published build costs; absent when the mode compares no builds. */
+  readonly cost?: SizeCostVector;
 }
 
 /**
@@ -48,14 +51,21 @@ export async function publicBuild(
     const { directory, primaryArtifact } = built.generation;
     const text = (name: string) => readFile(join(directory, name), "utf8");
     const costs = JSON.parse(await text(".costs.json")) as {
-      decisions: { id: string; selectedCandidateId: string | null }[];
+      decisions: {
+        id: string;
+        selectedCandidateId: string | null;
+        candidates: { id: string; feasibility: { vector?: SizeCostVector } }[];
+      }[];
     };
     const decision = costs.decisions.find(({ id }) => id.endsWith("whole-program"));
+    const cost = decision?.candidates.find(({ id }) => id === decision.selectedCandidateId)
+      ?.feasibility.vector;
     return {
       prg: await readFile(join(directory, primaryArtifact)),
       asm: await text(".asm"),
       debug: JSON.parse(await text(".debug.json")) as Record<string, unknown>,
       selected: (decision?.selectedCandidateId ?? "none").replace(/^.*?6581:/u, ""),
+      ...(cost === undefined ? {} : { cost }),
     };
   } finally {
     await rm(root, { recursive: true, force: true });

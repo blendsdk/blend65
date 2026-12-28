@@ -65,7 +65,8 @@ function steering(source: WholeProgram): ReadonlySet<string> {
           const steers = known || o.kind === "platform";
           if (steers) for (const item of [...made, ...roots]) names.add(item);
           const used = steers ? [...operationValueUses(o)] : [];
-          if (o.kind !== "load") used.push(...places.flatMap(placeInputs));
+          // A place also reads what its loop prepared for it; its original index does not lead there.
+          if (steers || o.kind !== "load") used.push(...places.flatMap(placeInputs));
           if (o.kind === "memory-write") used.push(o.address);
           if (o.kind === "indirect-call") used.push(o.target);
           for (const value of used) names.add(name(value));

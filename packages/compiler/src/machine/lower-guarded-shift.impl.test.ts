@@ -139,7 +139,7 @@ function guardedLeaf(
     semanticBlock("main.entry", [], { kind: "return", value: null }),
   ]);
   const functions = options.startup ? [fn] : [main, fn];
-  const lifetimes = valueLifetimes(fn);
+  const lifetimes = valueLifetimes(fn, new Set());
   const program = wholeProgramFor(functions, lifetimes);
   const inventory = inventoryStorage(program);
   const profile = selectedProfile();

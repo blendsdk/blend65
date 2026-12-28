@@ -96,7 +96,7 @@ function lowerOffset(boundsCheck: boolean, barrier = false) {
       value: "zero",
     }),
   ]);
-  const lifetimes = valueLifetimes(fn);
+  const lifetimes = valueLifetimes(fn, new Set());
   const lowered = lowerFunctions([fn], lifetimes, boundsCheck);
   if (lowered.kind !== "complete") throw new Error(lowered.reason);
   const closed = closeStorage(

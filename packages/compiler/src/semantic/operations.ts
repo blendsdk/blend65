@@ -54,6 +54,19 @@ export interface SemanticIndexPath {
    * `variable`, which can be larger when the sum wraps.
    */
   readonly split?: { readonly variable: ValueId; readonly offset: number };
+  /**
+   * The same element once more: ordinal `base`, which the loop after block `before` never
+   * changes, plus the constant of `split`, and from there `byte` bytes on. Without a base the
+   * elements start at the object itself. `value` stays exact here too, and all these sums wrap
+   * in the same 16-bit domain.
+   */
+  readonly walk?: {
+    readonly before: BlockId;
+    /** Every block of the loop. */
+    readonly within: readonly BlockId[];
+    readonly base: ValueId | null;
+    readonly byte: ValueId;
+  };
 }
 
 /** One already-evaluated step from a root binding to a concrete place. */

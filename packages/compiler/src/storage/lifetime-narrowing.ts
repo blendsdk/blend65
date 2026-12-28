@@ -1,6 +1,7 @@
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import { deriveLocalStorageLifetimes } from "../semantic/local-storage-lifetimes.js";
-import { potentialValueInputs } from "../semantic/value-lifetimes.js";
+import { splitSums } from "../semantic/split-indexes.js";
+import { valuesReadAt } from "../semantic/value-lifetimes.js";
 import type { SemanticFunction } from "../semantic/operations.js";
 import type { SemanticPosition, ValueLifetime, WholeProgram } from "../semantic/whole-program.js";
 import {
@@ -59,10 +60,11 @@ function ordinaryOwners(program: WholeProgram): ReadonlyMap<string, OwnerFacts> 
     for (const lifetime of program.lifetimes)
       if (bindingIdentityKey(lifetime.function) === key) lifetimes.set(lifetime.value, lifetime);
     const consumers = new Map<string, string[]>();
+    const unread = splitSums(fn.blocks);
     for (const block of fn.blocks)
       for (const operation of block.operations) {
         if (!("result" in operation) || typeof operation.result !== "string") continue;
-        for (const input of potentialValueInputs(operation))
+        for (const input of valuesReadAt(operation, unread))
           consumers.set(input, [...(consumers.get(input) ?? []), operation.result]);
       }
     owners.set(key, { fn, lifetimes, consumers });

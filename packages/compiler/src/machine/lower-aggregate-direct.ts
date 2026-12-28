@@ -59,7 +59,8 @@ export type DirectAggregateAccess =
 
 /**
  * Prove the scaled byte index of one direct indexed access from existing ordinal bounds.
- * The register holds only the variable part of a split index, so only a limit of that part counts.
+ * The register holds only the variable part of a split index, or the byte a loop scaled for it,
+ * so only a limit of that part counts.
  */
 export function directIndexMaximum(
   operation: Extract<SemanticOperation, { readonly kind: "load" | "store" }>,
@@ -69,7 +70,7 @@ export function directIndexMaximum(
   if (direct?.kind !== "indexed" || state.ordinalBounds === undefined || direct.stride < 1)
     return undefined;
   const values = operation.place.path.flatMap((path) =>
-    path.kind === "index" ? [path.split?.variable ?? path.value] : [],
+    path.kind === "index" ? [path.walk?.byte ?? path.split?.variable ?? path.value] : [],
   );
   if (values.length !== 1) return undefined;
   const maximum = state.ordinalBounds.get(values[0]!);
@@ -259,6 +260,10 @@ export function directMode(
         : "absolute";
 }
 
+/** Whether a loop prepared the index of this place, so that its original index is not read. */
+const preparedByLoop = (place: SemanticPlace) =>
+  place.path.some((step) => step.kind === "index" && step.walk !== undefined);
+
 /** Keep simple static array accesses in the 6502's native absolute indexed mode. */
 export function directAggregateAccess(
   place: SemanticPlace,
@@ -284,6 +289,15 @@ export function directAggregateAccess(
   )
     return null;
   const plan = aggregateAddressPlan(place, state, source);
+  // The loop scaled this index beforehand, and proved that it stays inside the array.
+  if (preparedByLoop(place))
+    return Object.freeze({
+      kind: "indexed",
+      root,
+      index: state.values.get(plan.indices[0]!.value)!,
+      offset: plan.staticOffset,
+      stride: 1,
+    });
   if (plan.indices.length === 0) {
     return Object.freeze({ kind: "fixed", root, offset: plan.staticOffset });
   }
@@ -536,6 +550,7 @@ export function canUseFixedCounterIndex(
     maximum < 0n ||
     place.rootType === undefined ||
     typeBytes(type) !== 1 ||
+    preparedByLoop(place) ||
     (isReturnedLocalPlace(place, state) &&
       selectedStoragePlace(place, state.sourceFacts?.storage) === place)
   )

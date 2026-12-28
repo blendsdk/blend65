@@ -135,7 +135,7 @@ function lowerShift(
           ),
         ];
   const fn = semanticFunction(9385, "shift", [value, count], resultType, blocks);
-  const lifetimes = valueLifetimes(fn);
+  const lifetimes = valueLifetimes(fn, new Set());
   const lowered = lowerFunctions([fn], lifetimes);
   if (lowered.kind !== "complete") throw new Error(lowered.reason);
   const closed = closeStorage(

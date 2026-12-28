@@ -93,6 +93,8 @@ export interface CheckedSourceInput {
   readonly program: WholeProgram;
   /** The whole program as written, only when `program` is a simpler one that does the same. */
   readonly written?: WholeProgram;
+  /** The same source without addresses prepared for loops, only when `program` has some. */
+  readonly withoutLoopAddresses?: CheckedSourceInput;
   /** Source-only lexical context stamped with this original checked program. */
   readonly loopNesting?: SourceLoopNesting;
   /** Display names carried to lowering without changing semantic identity. */

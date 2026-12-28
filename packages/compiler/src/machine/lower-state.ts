@@ -19,6 +19,7 @@ import type {
 } from "../semantic/operations.js";
 import type { InterruptExecutionContext } from "../semantic/interrupt-contexts.js";
 import { validLocalStorageLifetime } from "../semantic/local-storage-lifetimes.js";
+import type { ValueLifetime } from "../semantic/whole-program.js";
 import type { StorageRequest } from "../storage/storage-types.js";
 import type { ForwardedWordAssignment } from "./word-assignment-forwarding.js";
 import {
@@ -487,7 +488,11 @@ export function functionValueUses(
           if (component.kind === "index") {
             addressValues.add(component.value);
             recordUse(component.value, operation);
-            if (component.split !== undefined) recordUse(component.split.variable, operation);
+            if (component.walk !== undefined) {
+              if (component.walk.base !== null) recordUse(component.walk.base, operation);
+              recordUse(component.walk.byte, operation);
+            } else if (component.split !== undefined)
+              recordUse(component.split.variable, operation);
           }
         }
       if (operation.kind === "store") recordUse(operation.value, operation);
@@ -564,7 +569,7 @@ export function requestStorage(
   reason: string,
   type: SemanticType | null = null,
   value: string = idSuffix,
-  lifetime: "source" | "function" = "source",
+  lifetime: "source" | "function" | Pick<ValueLifetime, "liveAt" | "callsCrossed"> = "source",
 ): StorageRequest {
   const id = `machine:${bindingIdentityKey(state.owner)}:${idSuffix}`;
   const existing = state.requests.find((request) => request.id === id);
@@ -579,7 +584,10 @@ export function requestStorage(
     bytes,
     alignment: 1,
     region,
-    lifetime: machineLifetime(state, value, lifetime === "source"),
+    lifetime:
+      typeof lifetime === "string"
+        ? machineLifetime(state, value, lifetime === "source")
+        : Object.freeze({ ...machineLifetime(state, value, false), ...lifetime }),
     source,
     reason,
   });

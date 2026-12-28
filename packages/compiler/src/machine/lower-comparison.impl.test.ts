@@ -94,7 +94,10 @@ function comparison(
     : [fn];
   // Direct register/flag tests deliberately omit retention facts. Closed-call
   // tests instead supply real semantic liveness, as the public pipeline does.
-  const lowered = lowerFunctions(functions, realLiveness ? functions.flatMap(valueLifetimes) : []);
+  const lowered = lowerFunctions(
+    functions,
+    realLiveness ? functions.flatMap((fn) => valueLifetimes(fn, new Set())) : [],
+  );
   if (lowered.kind !== "complete") throw new Error(lowered.reason);
   return lowered.program.functions[0]!.blocks[0]!;
 }

@@ -98,7 +98,7 @@ function lowerNegation(kind: "parameter" | "call" | "intervening" | "materialize
     }),
   ]);
   const functions = kind === "call" || kind === "intervening" ? [fn, callee] : [fn];
-  const lifetimes = functions.flatMap(valueLifetimes);
+  const lifetimes = functions.flatMap((fn) => valueLifetimes(fn, new Set()));
   const lowered = lowerFunctions(functions, lifetimes);
   if (lowered.kind !== "complete") throw new Error(lowered.reason);
   const closed = closeStorage(
