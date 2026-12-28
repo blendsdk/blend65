@@ -1,6 +1,7 @@
 import type { MachineProgram } from "../machine/machine-types.js";
 import type { SourceSpan } from "../project/types.js";
 import { cycleWriteAddress } from "./entry-write-address.js";
+import { sourceVersions, storesTimeReliesOn } from "./entry-store-reliance.js";
 import { functionName, globalName } from "./evidence-records.js";
 
 /**
@@ -45,6 +46,12 @@ function siteKey(span: SourceSpan): string {
  * relabelled as an assumption. Multiple emitted bytes/occurrences of one source
  * store share one entry; separate source stores never share an identity.
  *
+ * A store into a known array is listed too when its index is not proved to stay
+ * inside and a known time relies on a private byte it can reach, such as a loop
+ * counter or the saved stack pointer. The time was worked out as if the store
+ * stayed inside, so it is only true under this assumption. With only data in
+ * reach, or with a proved index, nothing is listed.
+ *
  * Every known cycle path uses the same whole-program execution-context closure.
  * Its dependencies therefore include all of these sites, even when a store is
  * outside the particular region being timed. The same published assumption
@@ -56,8 +63,7 @@ export function cycleWriteAssumptions(program: MachineProgram): readonly CycleWr
   const source = program.cycleSource;
   if (source === undefined) return [];
   const owners = new Map<string, { owner: CycleWriteAssumption["owner"]; span: SourceSpan }>();
-  const semantics = new Set([source.semantic, source.semanticBeforeProjection ?? source.semantic]);
-  for (const semantic of semantics)
+  for (const semantic of sourceVersions(source))
     for (const { body, owner } of [
       ...semantic.functions.map((body) => ({
         body,
@@ -70,7 +76,7 @@ export function cycleWriteAssumptions(program: MachineProgram): readonly CycleWr
     ])
       for (const block of body.blocks)
         for (const operation of block.operations) {
-          if (operation.kind !== "store" && operation.kind !== "memory-write") continue;
+          if (!["store", "memory-write", "aggregate"].includes(operation.kind)) continue;
           const key = siteKey(operation.span);
           const prior = owners.get(key);
           if (
@@ -80,11 +86,16 @@ export function cycleWriteAssumptions(program: MachineProgram): readonly CycleWr
             throw new Error("A cycle-write assumption has ambiguous source ownership");
           owners.set(key, { owner, span: operation.span });
         }
+  const relied = storesTimeReliesOn(program);
   const entries = new Map<string, CycleWriteAssumption>();
   for (const fn of [program.startup, ...program.functions])
     for (const block of fn.blocks)
       for (const instruction of block.instructions) {
-        if (cycleWriteAddress(program, instruction).kind !== "unbounded") continue;
+        if (
+          !relied.has(instruction) &&
+          cycleWriteAddress(program, instruction).kind !== "unbounded"
+        )
+          continue;
         const origins = instruction.observerOrigins?.flatMap((origin) =>
           origin.kind === "raw" && origin.operation.kind === "memory-write"
             ? [origin.operation.span]

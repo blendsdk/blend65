@@ -3,12 +3,15 @@ import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import type { SemanticType, StructFieldType } from "../frontend/semantic-types.js";
 import type {
   MemoryWriteOperation,
+  SemanticBlock,
   SemanticOperation,
   SemanticPlace,
 } from "../semantic/operations.js";
 import {
   literalResolver,
   ordinalBoundResolver,
+  placeMayEscapeRoot,
+  placeUses,
   rawAccessFootprint,
   rawAddressBoundResolver,
   valueDefinitions,
@@ -276,6 +279,44 @@ export function validUnboundedStoreFormation(
         home.region === value.region,
     )
   );
+}
+
+/** Whether each operation stayed inside its array in every lowering, by exact source program. */
+const insideStores = new WeakMap<WholeProgram, WeakMap<SemanticOperation, boolean>>();
+
+/**
+ * Keep which operations of one body stay inside their arrays. The bounds come
+ * from masks, comparisons and counted loops, and hold while no other store
+ * leaves its own array. They may therefore leave out a cycle assumption, but
+ * never authorize an address range or a different instruction. One program can
+ * be lowered more than once: one lowering without a proof is enough to lose it.
+ * @param program Exact source program being lowered.
+ * @param blocks Blocks of the body, as the bounds were worked out for them.
+ * @param bounds Largest index values per operation, or null when every index is checked.
+ */
+export function recordInsideStores(
+  program: WholeProgram,
+  blocks: readonly SemanticBlock[],
+  bounds: ReadonlyMap<SemanticOperation, ReadonlyMap<string, bigint>> | null,
+): void {
+  const inside = insideStores.get(program) ?? new WeakMap<SemanticOperation, boolean>();
+  insideStores.set(program, inside);
+  const literal = literalResolver(valueDefinitions(blocks));
+  for (const operation of blocks.flatMap(({ operations }) => operations)) {
+    const maximum = (value: string) => literal(value) ?? bounds?.get(operation)?.get(value);
+    const safe =
+      bounds === null || !placeUses(operation).some((use) => placeMayEscapeRoot(use, maximum));
+    inside.set(operation, safe && inside.get(operation) !== false);
+  }
+}
+
+/**
+ * Whether every lowering found that all indexes of a store stay inside their
+ * arrays. A store that was never lowered counts as open.
+ * @example storeStaysInside(program, store) // `grid[k] = 1` after `k = b & 7`
+ */
+export function storeStaysInside(program: WholeProgram, store: SemanticOperation): boolean {
+  return insideStores.get(program)?.get(store) === true;
 }
 
 /**

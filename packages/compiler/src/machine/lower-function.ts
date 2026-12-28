@@ -77,7 +77,7 @@ import { selectRetainedByteCapture } from "./lower-retained-byte.js";
 import { selectSwitchDispatch } from "./switch-dispatch.js";
 import { lowerCheckedDivision } from "./lower-checked-division.js";
 import { lowerBoundsGuards, ordinalBoundsForFunction } from "./lower-bounds.js";
-import { labelRawStoreRange } from "./typed-store-range.js";
+import { labelRawStoreRange, recordInsideStores } from "./typed-store-range.js";
 import { boundsStopLabels, lowerSafetyStop } from "./safety-stop.js";
 import { lowerHeldRawRowBlock, lowerOrderedScreenFillBlock } from "./lower-ordered-screen-fill.js";
 import { lowerPointerScreenFillBlock } from "./lower-pointer-screen-fill.js";
@@ -465,6 +465,7 @@ export function lowerFunction(
         true,
       )
     : new Map<SemanticOperation, ReadonlyMap<string, bigint>>();
+  recordInsideStores(input.program, blocks, input.boundsCheck === true ? null : storeIndexBounds);
   // Distinct loop nests own different guards. Reuse the existing numeric query
   // per guard set so an unrelated earlier loop is neither a premise nor an
   // accidentally erased condition of this store's bound.
