@@ -84,8 +84,8 @@ it("matches the independently assembled Boing Ball program in a size-optimized p
   // The fallthrough saves code bytes and must match the independently assembled program.
   expectBoingBallOutput(
     artifacts,
-    969,
-    "a3b96118502c21595d184eb465444aaefe1d9250871382672053deda76db69ca",
+    603,
+    "1c2deeff9563e3afc6ea90358f200796881487856cd5d92a6507f6c053df348c",
     false,
   );
 
@@ -93,11 +93,11 @@ it("matches the independently assembled Boing Ball program in a size-optimized p
   const { prg } = artifacts;
   const loadAddress = prg.readUInt16LE(0);
   expect(loadAddress).toBe(0x0801);
-  const branchOffset = 2 + (0x0a6a - loadAddress);
-  expect(prg.subarray(branchOffset, branchOffset + 2).toString("hex"), "BEQ bytes").toBe("f014");
-  const startup = prg.subarray(2 + (0x080d - loadAddress), 2 + (0x0980 - loadAddress));
+  const branchOffset = 2 + (0x0914 - loadAddress);
+  expect(prg.subarray(branchOffset, branchOffset + 2).toString("hex"), "BEQ bytes").toBe("f011");
+  const startup = prg.subarray(2 + (0x080d - loadAddress), 2 + (0x0842 - loadAddress));
   expect(createHash("sha256").update(startup).digest("hex"), "startup SHA-256").toBe(
-    "99b54fdb94374c6a27491ab587139635a86ad8d2557b66d22504d82d1b7a2287",
+    "2ec76ffb0b35b137fa7ae8042d5a2c35914666dbd861d98693f92b3c0b2ab05d",
   );
 }, 120_000);
 
@@ -112,8 +112,8 @@ it.each([
   {
     optimization: "size",
     boundsCheck: true,
-    codeBytes: 990,
-    sha256: "feeed71e9ee02d97b41d1ce6008920fb0f2e9b60144cb08d2434116da932352a",
+    codeBytes: 603,
+    sha256: "1c2deeff9563e3afc6ea90358f200796881487856cd5d92a6507f6c053df348c",
   },
   {
     optimization: "none",

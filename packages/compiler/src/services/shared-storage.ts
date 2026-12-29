@@ -1,10 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import {
-  layoutC64Program,
-  reorderC64RasterMain,
-  shareC64RasterPalette,
-  shortenC64RasterDispatch,
-} from "../layout/c64-layout.js";
+import { layoutC64Program, reorderC64RasterMain } from "../layout/c64-layout.js";
 import { tryC64FunctionOrder } from "../layout/c64-function-order.js";
 import type { OptimizationCycleMeasurement } from "../machine/optimization-cost.js";
 import { deriveProgramPathCycles } from "./entry-path-cycles.js";
@@ -708,44 +703,6 @@ function closeSharedLayout(
     Object.defineProperty(result, SHARED_EVIDENCE, { value: evidence });
   }
   return Object.freeze(result);
-}
-
-/**
- * Attest an optional layout of the same accepted program and storage certificate.
- * This remains in the closure owner so neither callers nor a copied layout can
- * mint evidence for a new machine or allocation.
- * @param original Exact accepted shared output from this producer.
- * @param symbolic Corresponding lowered program.
- * @param binder Original storage binding inputs.
- * @param profile Selected target facts.
- * @returns The attested alternate, or the unchanged accepted tuple.
- */
-export function tryShorterRasterDispatch(
-  original: CompleteSharedStorage,
-  symbolic: MachineProgram,
-  binder: StorageBinder,
-  profile: TargetProfile,
-): CompleteSharedStorage {
-  const layout = shortenC64RasterDispatch(original.layout, original.machine.program, profile);
-  return attestRasterAlternate(original, layout, symbolic, binder, profile);
-}
-
-/**
- * Attest the placed palette alternative against the already accepted raster layout.
- * @param original Accepted raster-dispatch output with its original placement and writes.
- * @param symbolic Its actual lowering producer.
- * @param binder The same storage binding inputs as the incumbent.
- * @param profile Selected C64 target facts.
- * @returns The independently matched alternate layout, or the exact incumbent.
- */
-export function trySharedRasterPalette(
-  original: CompleteSharedStorage,
-  symbolic: MachineProgram,
-  binder: StorageBinder,
-  profile: TargetProfile,
-): CompleteSharedStorage {
-  const layout = shareC64RasterPalette(original.layout, original.machine.program, profile);
-  return attestRasterAlternate(original, layout, symbolic, binder, profile);
 }
 
 /** Keep the same certificate and authenticate the incumbent before attesting the alternate. */

@@ -1,7 +1,8 @@
+import { storedTransferLabel } from "../machine/control-walk.js";
 import type { MachineBlock, MachineFunction, MachineProgram } from "../machine/machine-types.js";
 import type { StoredByteBounds, StoredByteState } from "./entry-stored-byte-state.js";
 import { joinStoredBytes } from "./entry-stored-byte-state.js";
-import { storedFunctionEntries, storedTransferLabel } from "./entry-stored-writers.js";
+import { storedFunctionEntries } from "./entry-stored-writers.js";
 
 /** Actual low/high result registers; missing facts never mean zero. */
 export interface StoredReturnValue {

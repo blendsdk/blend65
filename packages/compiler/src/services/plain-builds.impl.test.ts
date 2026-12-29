@@ -114,6 +114,14 @@ function main(): void { while (true) {
   poke($C012, list[word(a) + 5]);
 } }`;
 
+/** The same byte stored again and again, in every build of the program. */
+const repeated = `module Game;
+function main(): void { while (true) {
+  let row: word = peekw($C000);
+  pokew($C010, row * 40 + 1);
+  poke($C200, 9); poke($C201, 9); poke($C202, 9); poke($C203, 9);
+} }`;
+
 describe("plain lowering inside an optimized build", () => {
   it.each(OPTIMIZED)(
     "should offer in %s exactly what the none mode builds, with the simpler program beside it",
@@ -173,6 +181,25 @@ describe("plain lowering inside an optimized build", () => {
     );
     expect(name(seen[0]!.selected)).toMatch(/^(?:closed|direct):.*:known-values$/u);
   });
+
+  it.each(["size", "speed"] as const)(
+    "should reuse known values in a plain build in %s without hiding that it is one",
+    async (mode) => {
+      const choose = selection.selectWholeProgram;
+      const seen: { id: string; plain: boolean }[] = [];
+      vi.spyOn(selection, "selectWholeProgram").mockImplementation((input) => {
+        for (const [id, entry] of input.feasible) seen.push({ id, plain: entry.plain === true });
+        return choose(input);
+      });
+      const { selected } = choice(await build(repeated, mode));
+      const images = seen.filter(({ id }) => id.includes(":known-values"));
+      const base = (id: string) => id.replace(/:known-values.*$/u, "");
+      expect(images.some(({ plain }) => plain)).toBe(true);
+      for (const image of images)
+        expect(image.plain).toBe(seen.find(({ id }) => id === base(image.id))!.plain);
+      if (mode === "speed") expect(selected).not.toMatch(/^(?:none|simplified)/u);
+    },
+  );
 
   it("should publish everything as the none mode does when it keeps that build", async () => {
     const none = await build(untimed, "none");

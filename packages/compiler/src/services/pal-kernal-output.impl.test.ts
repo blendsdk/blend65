@@ -1,6 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { runPrg } from "../../test-support/mos6502-model.js";
+import { namedBuildSelection } from "../../test-support/named-build-selection.js";
+import * as costs from "../machine/optimization-cost.js";
 import * as profiles from "../target/profile.js";
 import {
   buildBoingBall,
@@ -87,6 +89,8 @@ const PROGRAMS: readonly {
   readonly mode: "speed" | "size";
   readonly build: Build;
   readonly steps: readonly string[];
+  /** The build to publish on purpose where a better one, without the step of the fact, would win. */
+  readonly publish?: string;
 }[] = [
   {
     fact: "PAL raster timing",
@@ -113,6 +117,13 @@ const PROGRAMS: readonly {
     mode: "size",
     build: (target) => buildSource(BORROWED_PICTURES, target, "size"),
     steps: ["sprite-pointers"],
+    publish: "direct:original:full:sprite-pointers",
+  },
+  {
+    fact: "values that memory is known to hold",
+    mode: "size",
+    build: (target) => buildSource(BORROWED_PICTURES, target, "size"),
+    steps: ["known-values"],
   },
   {
     fact: "the KERNAL NMI route",
@@ -133,12 +144,26 @@ const PROGRAMS: readonly {
 const selectedSteps = ({ costs }: PublishedArtifacts, mode: "speed" | "size") =>
   String(wholeProgramDecision(costs, mode).selectedCandidateId).split(":");
 
+/** Publish the named build wherever it is offered, until the mocks are restored. */
+function publishOnPurpose(name: string | undefined): void {
+  if (name === undefined) return;
+  // Capture the real rule before the spy replaces the export it is read from.
+  const select = costs.selectOptimizationCandidate;
+  vi.spyOn(costs, "selectOptimizationCandidate").mockImplementation(
+    namedBuildSelection(select, name),
+  );
+}
+
+/** The two steps for sprite registers, in the order in which they are added. */
+const SPRITE_STEPS = ["sprite-coordinates", "sprite-pointers"] as const;
+
 describe("a KERNAL program on PAL machines with either SID", () => {
   afterEach(() => vi.restoreAllMocks());
 
   it.each(PROGRAMS)(
     "should come out the same when it depends on $fact",
-    async ({ build, mode, steps }) => {
+    async ({ build, mode, steps, publish }) => {
+      publishOnPurpose(publish);
       const original = await build(SID_6581);
       const other = await build(SID_8580);
       expect(other.prg.equals(original.prg), "the same program for both SID models").toBe(true);
@@ -154,14 +179,25 @@ describe("a KERNAL program on PAL machines with either SID", () => {
     180_000,
   );
 
-  it.each(["none", "speed", "size"] as const)(
-    "should keep every SID and sprite write in source order in %s",
-    async (optimization) => {
+  // In size several builds cost the same, and the one that wins need not have the sprite steps in
+  // its name. The build with both steps is therefore published on purpose as well.
+  it.each([
+    { optimization: "none", steps: [], label: "none" },
+    { optimization: "speed", steps: SPRITE_STEPS, label: "speed" },
+    { optimization: "size", steps: [], label: "size" },
+    {
+      optimization: "size",
+      steps: SPRITE_STEPS,
+      label: "size with both sprite steps",
+      publish: `closed:original:full:dead-restore:${SPRITE_STEPS.join(":")}`,
+    },
+  ] as const)(
+    "should keep every SID and sprite write in source order in $label",
+    async ({ optimization, steps, ...rest }) => {
+      publishOnPurpose("publish" in rest ? rest.publish : undefined);
       const built = await buildSource(SOUNDING_SPRITE, SID_8580, optimization);
       if (optimization !== "none")
-        expect(selectedSteps(built, optimization)).toEqual(
-          expect.arrayContaining(["sprite-coordinates", "sprite-pointers"]),
-        );
+        expect(selectedSteps(built, optimization)).toEqual(expect.arrayContaining([...steps]));
 
       const isSid = (address: number) => address >= 0xd400 && address <= 0xd7ff;
       const events: string[] = [];

@@ -2,7 +2,8 @@
  * Label suffixes that lowering and layout append to a source block's label when
  * they split it. Each split stays part of the same source block: a call that
  * cannot return closes off its remainder, a multi-byte step splits at its carry
- * test, a switch splits per byte, and a layout bridge belongs to the source edge.
+ * test, a switch splits per byte, a layout bridge belongs to the source edge, and an end that
+ * several blocks share belongs to the first of them.
  */
 const SPLIT_PREFIXES = [
   ".main.",
@@ -23,6 +24,7 @@ const SPLIT_PREFIXES = [
   ".indirect.",
   ".call.",
   ".fallthrough.",
+  ".tail.",
   ".bounds.",
 ] as const;
 

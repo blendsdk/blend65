@@ -13,6 +13,7 @@ import type {
   SizeEvidenceDecision,
   SizeEvidenceRejection,
 } from "./evidence.js";
+import type { FasterPlace } from "./known-values-timing.js";
 
 /**
  * Whether the mode's rule could rank a build before this one that prepares no loop addresses.
@@ -41,6 +42,8 @@ export interface SelectionEntry {
   readonly cost: SizeCostVector;
   /** Whether this is plain lowering of a program, or a later image of such a build. */
   readonly plain?: true;
+  /** A proof that this build is faster than the one it was made from. It says nothing about others. */
+  readonly gain?: { readonly original: string; readonly faster: FasterPlace };
 }
 
 /** Everything one whole-program decision reads, after discovery has finished. */
@@ -57,8 +60,6 @@ export interface WholeProgramSelectionInput<Entry extends SelectionEntry> {
   readonly optionalEntrants?: ReadonlySet<string>;
   /** Optional entrants judged after those; each has to improve on the best build without any. */
   readonly lastEntrants?: ReadonlySet<string>;
-  /** Emitted code of one entrant, the last measure of `size` before the identity. */
-  readonly codeBytes?: (entry: Entry) => number;
   /** Decision rows in step with `feasible`; a refused entrant's row becomes a rejection. */
   readonly evidence: SizeEvidenceCandidate[];
   /** Identity of the unoptimized build, feasible or not. */
@@ -106,26 +107,6 @@ function byIdentity(left: string, right: string): number {
 }
 
 /**
- * In `size`, less emitted code decides between two builds only when their files, every resource
- * and all their times are equal or equally unknown, directly before the identity order.
- *
- * Data at a fixed address keeps a file as long as it was when the code before it shrinks, so
- * the cost vector alone cannot show that difference.
- */
-function hasLessCode<Entry extends SelectionEntry>(
-  { mode, codeBytes }: WholeProgramSelectionInput<Entry>,
-  left: Entry,
-  right: Entry,
-): boolean {
-  return (
-    mode === "size" &&
-    codeBytes !== undefined &&
-    isDeepStrictEqual(left.cost, right.cost) &&
-    codeBytes(left) < codeBytes(right)
-  );
-}
-
-/**
  * Use every eligible entrant's known keys, never an old discovery-time winner. In `speed` a plain
  * build or an image of one takes part only when there is no other build: less memory says nothing
  * about speed.
@@ -147,6 +128,59 @@ function unresolvedFallback<Entry extends SelectionEntry>(
     if (comparison.kind === "less") best = entrant;
   }
   return best[0];
+}
+
+/**
+ * The row of a closed build that is left out of the choice. In `size` it keeps the cost it was
+ * judged by, so the choice can be made again from the record alone.
+ * @param id Identity of the build.
+ * @param cost Its cost.
+ * @param detail Why it does not take part.
+ * @returns The rejected row.
+ * @example evidence[index] = leftOutRow(id, cost, REWRITE_REFUSAL);
+ */
+export function leftOutRow(
+  id: string,
+  cost: SizeCostVector,
+  detail: string,
+): SizeEvidenceCandidate {
+  return Object.freeze({
+    id,
+    feasibility: Object.freeze({
+      kind: "rejected" as const,
+      reasons: [{ kind: "unknownCost" as const, detail, sourceSites: [] }],
+      ...(cost.usedBytes === undefined ? {} : { vector: cost }),
+    }),
+  });
+}
+
+/** The reason recorded for the best build of a second search that is not published. */
+export const SECOND_SEARCH_REFUSAL =
+  "Not shown to be better than the build that another search of the program found";
+
+/**
+ * Add the best build of a second search to the decision of the search that is published. Both
+ * searches can choose the same recipe, so the added row says in its name which search it is from.
+ * @param decision Decision of the published search.
+ * @param lost Decision of the other search.
+ * @param search Name of the other search.
+ * @returns The decision with that row in its place.
+ * @example const decision = withLostSearch(published, other, "without-loop-addresses");
+ */
+export function withLostSearch(
+  decision: SizeEvidenceDecision,
+  lost: SizeEvidenceDecision,
+  search: string,
+): SizeEvidenceDecision {
+  const best = lost.candidates.find(({ id }) => id === lost.selectedCandidateId)?.feasibility;
+  if (best?.kind !== "feasible") return decision;
+  const row = leftOutRow(
+    `${lost.selectedCandidateId}:${search}`,
+    best.vector,
+    SECOND_SEARCH_REFUSAL,
+  );
+  const candidates = [...decision.candidates, row].sort((a, b) => byIdentity(a.id, b.id));
+  return Object.freeze({ ...decision, candidates: Object.freeze(candidates) });
 }
 
 /** The reason recorded for a rewrite that does not take part. */
@@ -184,9 +218,7 @@ function admitsRewrite<Entry extends SelectionEntry>(
   );
   if (mode === "speed" && rewrite.plain && !incumbent.plain) return false;
   return (
-    (untimed &&
-      compareKnownOptimizationCosts(mode, rewrite.cost, incumbent.cost).kind === "less") ||
-    hasLessCode(input, rewrite, incumbent)
+    untimed && compareKnownOptimizationCosts(mode, rewrite.cost, incumbent.cost).kind === "less"
   );
 }
 
@@ -204,7 +236,7 @@ function selectWithRewrites<Entry extends SelectionEntry>(
   const { feasible } = input;
   const ordinary = new Map([...feasible].filter(([id]) => !rewrites.has(id)));
   const alone = { ...input, optionalEntrants: new Set<string>(), lastEntrants: new Set<string>() };
-  const incumbent = selectWholeProgram({
+  const incumbent = selectByRule({
     ...alone,
     optionalEntrants: earlier,
     feasible: ordinary,
@@ -229,22 +261,14 @@ function selectWithRewrites<Entry extends SelectionEntry>(
   const refused = (row: SizeEvidenceCandidate): SizeEvidenceCandidate =>
     row.feasibility.kind === "rejected"
       ? row
-      : Object.freeze({
-          id: row.id,
-          feasibility: Object.freeze({
-            kind: "rejected" as const,
-            reasons: [
-              {
-                kind: "unknownCost" as const,
-                detail: admitted.has(row.id) ? REWRITE_CONFLICT : REWRITE_REFUSAL,
-                sourceSites: [],
-              },
-            ],
-          }),
-        });
+      : leftOutRow(
+          row.id,
+          row.feasibility.vector,
+          admitted.has(row.id) ? REWRITE_CONFLICT : REWRITE_REFUSAL,
+        );
   // The full decision refreshes any route proof against its published baseline;
   // the admission proof above belongs only to the exact winner and rewrite.
-  const outcome = selectWholeProgram({
+  const outcome = selectByRule({
     ...alone,
     feasible: new Map(admitted),
     evidence: evidence.map((row) =>
@@ -264,21 +288,81 @@ function selectWithRewrites<Entry extends SelectionEntry>(
 }
 
 /**
+ * In `speed`, let a build with a proved gain on its original take the original's place, when that
+ * original wins and both cost vectors are equal, with the same times unknown. A build that was
+ * left out for any other reason than that nothing showed it to be better stays out.
+ *
+ * The order stays total. Among equal vectors every such build comes directly before its original,
+ * and several of one original go by identity. A third build is only ever compared with the
+ * original: nothing was proved against that one. One step is enough, because no such build is made
+ * from another one.
+ */
+function withProvedGain<Entry extends SelectionEntry>(
+  { mode, feasible, startupGuard }: WholeProgramSelectionInput<Entry>,
+  outcome: WholeProgramSelection,
+): WholeProgramSelection {
+  if (mode !== "speed" || outcome.kind !== "decided") return outcome;
+  const { decision } = outcome;
+  const originalCandidateId = decision.selectedCandidateId;
+  const original = feasible.get(originalCandidateId)!;
+  const refused = startupGuard?.(original);
+  const open = new Set(
+    decision.candidates.flatMap(({ id, feasibility }) =>
+      feasibility.kind === "feasible" ||
+      feasibility.reasons.every(({ detail }) => detail === REWRITE_REFUSAL)
+        ? id
+        : [],
+    ),
+  );
+  const [first] = [...feasible]
+    .filter(
+      ([id, entry]) =>
+        entry.gain?.original === originalCandidateId &&
+        open.has(id) &&
+        isDeepStrictEqual(entry.cost, original.cost) &&
+        refused?.(entry) !== true,
+    )
+    .sort(([left], [right]) => byIdentity(left, right));
+  if (first === undefined) return outcome;
+  const [imageCandidateId, { cost, gain }] = first;
+  const feasibility = Object.freeze({ kind: "feasible" as const, vector: cost });
+  const candidates = decision.candidates.map((row) =>
+    row.id === imageCandidateId ? Object.freeze({ id: imageCandidateId, feasibility }) : row,
+  );
+  return {
+    ...outcome,
+    decision: Object.freeze({
+      ...decision,
+      selectedCandidateId: imageCandidateId,
+      candidates: Object.freeze(candidates),
+      provedGain: Object.freeze({ originalCandidateId, imageCandidateId, faster: gain!.faster }),
+    }),
+  };
+}
+
+/**
  * Rank every feasible entrant once with the mode's own rule and record the decision.
  *
  * Rebuilds and images are ordinary entrants, so two of them that the rule cannot
  * order stay unresolved rather than being settled by discovery order, and an exact
- * tie goes to the smallest stable identity, whichever entrant that is; in `size` it
- * first goes to the build with less code. `balanced`
+ * tie goes to the smallest stable identity, whichever entrant that is. `balanced`
  * keeps its admission against the unoptimized build, including the route proof, and
  * publishes that build when nothing is admitted. Optional rewrites can only take
- * the place of the build that wins without them.
+ * the place of the build that wins without them. Last of all, in `speed`, a build proved faster
+ * than the winner it was made from takes its place.
  *
  * @param input The closed frontier and the decision's fixed identities.
  * @returns The decision, or `incomplete` when a recorded entrant has no closed build.
  * @example const outcome = selectWholeProgram({ mode: "size", feasible, evidence, ...ids });
  */
 export function selectWholeProgram<Entry extends SelectionEntry>(
+  input: WholeProgramSelectionInput<Entry>,
+): WholeProgramSelection {
+  return withProvedGain(input, selectByRule(input));
+}
+
+/** The decision by the mode's own rule alone. */
+function selectByRule<Entry extends SelectionEntry>(
   input: WholeProgramSelectionInput<Entry>,
 ): WholeProgramSelection {
   const { mode, feasible, evidence, directId, directFeasible, proveRoutes } = input;
@@ -338,19 +422,12 @@ export function selectWholeProgram<Entry extends SelectionEntry>(
           mode === "balanced" ? proveRoutes : undefined,
         );
   const resolved = selection.kind === "selected" && feasible.has(selection.candidateId);
-  const rankedId = resolved
+  const chosenId = resolved
     ? selection.candidateId
     : mode === "balanced"
       ? baselineId
       : unresolvedFallback(mode, feasible, directId);
-  if (rankedId === undefined) return { kind: "incomplete" };
-  // This can only move the choice to a build with the very same cost vector.
-  const chosenId = [...feasible.keys()]
-    .sort(byIdentity)
-    .reduce(
-      (best, id) => (hasLessCode(input, feasible.get(id)!, feasible.get(best)!) ? id : best),
-      rankedId,
-    );
+  if (chosenId === undefined) return { kind: "incomplete" };
   const chosen = feasible.get(chosenId)!;
   // A later fallback can introduce a returning startup loop that the original
   // baseline did not have. Preserve earlier refusals, then apply the guard from
@@ -370,7 +447,6 @@ export function selectWholeProgram<Entry extends SelectionEntry>(
           .filter(
             ([id, value]) =>
               compareOptimizationCosts(mode, chosen.cost, value.cost).kind === "equal" &&
-              !hasLessCode(input, chosen, value) &&
               admittedTie(id, value.cost),
           )
           .map(([id]) => id)

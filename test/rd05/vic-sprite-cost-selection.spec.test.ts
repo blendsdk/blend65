@@ -277,8 +277,12 @@ function main(): void {
   poke($C000, c64.vic.vicSpriteBlock(&SPRITES) + 1);
 }`;
     const artifacts = await buildProfileSource(source, PROFILE, "size");
-    const { winner, decision, candidates } = wholeProgramChoice(artifacts, "size");
-    expect(winner.id).toBe(decision.baselineCandidateId);
+    const { winner, candidates } = wholeProgramChoice(artifacts, "size");
+    // No sprite rewrite took part. Values kept in registers, with another order of the functions, and a
+    // later placement or shared ends leave the sheet alone. Nothing can follow those two.
+    expect(String(winner.id)).toMatch(
+      /^[0-9a-f]{64}:[a-z0-9-]+:(?:canonical|none)(?::known-values(?::function-order)?)?(?::(?:placed-again|shared-ends))?$/u,
+    );
     expect(spriteAddress(artifacts, payload) + payload.length).toBeLessThanOrEqual(0x1000);
     expect(
       candidates.some((row) => row.id !== winner.id && refusesInSource(row, source)),

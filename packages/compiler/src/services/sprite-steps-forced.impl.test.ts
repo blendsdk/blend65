@@ -274,7 +274,7 @@ function published(step: Forced): Published {
 describe("the sprite coordinate step", () => {
   it("should publish the candidate the step builds", () => {
     expect(published(":sprite-coordinates").selected).toMatch(
-      /:dead-restore:sprite-coordinates(?::function-order)?$/u,
+      /:dead-restore:sprite-coordinates(?::known-values)?(?::(?:placed-again|shared-ends))?(?::function-order)?$/u,
     );
   });
 
@@ -303,7 +303,7 @@ describe("the sprite coordinate step", () => {
 describe("the sprite pointer step", () => {
   it("should publish the candidate the step builds", () => {
     expect(published(":sprite-pointers").selected).toMatch(
-      /:dead-restore:sprite-pointers(?::known-values)?(?::function-order)?$/u,
+      /:dead-restore:sprite-pointers(?::known-values)?(?::(?:placed-again|shared-ends))?(?::function-order)?$/u,
     );
   });
 
@@ -330,7 +330,7 @@ describe("the sprite pointer step", () => {
 describe("both sprite steps together", () => {
   it("should publish the candidate that takes both steps", () => {
     expect(published(PAIR).selected).toMatch(
-      /:dead-restore:sprite-coordinates:sprite-pointers(?::raw-ordinal-rows)?(?::known-values)?(?::function-order)?$/u,
+      /:dead-restore:sprite-coordinates:sprite-pointers(?::raw-ordinal-rows)?(?::known-values)?(?::(?:placed-again|shared-ends))?(?::function-order)?$/u,
     );
   });
 

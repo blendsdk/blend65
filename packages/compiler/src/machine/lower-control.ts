@@ -197,6 +197,26 @@ export function machineSuccessors(block: MachineBlock): readonly string[] {
 }
 
 /**
+ * Give a transfer of control other destinations.
+ * @param end How a block ends.
+ * @param to New label for each label it names.
+ * @returns The same transfer to the new labels.
+ * @example retargeted(block.terminator, (label) => moved.get(label) ?? label)
+ */
+export function retargeted(
+  end: MachineTerminator,
+  to: (label: string) => string,
+): MachineTerminator {
+  if (end.kind === "jump" || end.kind === "fallthrough")
+    return Object.freeze({ ...end, target: to(end.target) });
+  if (end.kind === "branch")
+    return Object.freeze({ ...end, target: to(end.target), fallthrough: to(end.fallthrough) });
+  if (end.kind !== "long-branch") return end;
+  const jump = Object.freeze({ ...end.jump, target: to(end.jump.target) });
+  return Object.freeze({ ...end, jump, fallthrough: to(end.fallthrough) });
+}
+
+/**
  * Whether a block hands control to the start-up restoration, which stands for
  * the entry function's return. Layout turns the closing jump into a
  * fall-through when it places the restoration right after the block, so both

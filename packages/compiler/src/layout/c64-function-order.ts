@@ -54,7 +54,7 @@ function functionOrderBodies(program: MachineProgram): readonly MachineFunction[
 }
 
 /** Addresses observed as data cannot move without a separate value/indirection proof. */
-function functionOrderObservedLabels(program: MachineProgram): ReadonlySet<string> {
+export function functionOrderObservedLabels(program: MachineProgram): ReadonlySet<string> {
   const observed = new Set<string>();
   for (const fn of [program.startup, ...program.functions])
     for (const block of fn.blocks)

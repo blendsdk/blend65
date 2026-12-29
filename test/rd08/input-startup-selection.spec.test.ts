@@ -536,12 +536,15 @@ function main(): void {
         const link = bytes.at(-2)! | (bytes.at(-1)! << 8);
         expect(link & 0xff).toBeLessThanOrEqual(0xfe);
         const restore = libraryStartup(artifacts, "startup.restore");
-        const restoreIntervals = profileRecords(artifacts.memory.intervals).filter(
-          (interval) => interval.id === "code.startup.restore",
-        );
-        expect(restoreIntervals).toHaveLength(1);
+        const restoreIntervals = profileRecords(artifacts.memory.intervals)
+          .filter(({ id }) => /^code\.startup\.restore(\.|$)/u.test(String(id)))
+          .sort((left, right) => integer(left.start) - integer(right.start));
+        expect(restoreIntervals.filter(({ id }) => id === "code.startup.restore")).toHaveLength(1);
         expect(integer(restoreIntervals[0]!.start)).toBe(restore);
-        const restoreEnd = integer(restoreIntervals[0]!.end);
+        restoreIntervals.slice(1).forEach(({ start }, index) => {
+          expect(integer(start)).toBe(integer(restoreIntervals[index]!.end));
+        });
+        const restoreEnd = integer(restoreIntervals.at(-1)!.end);
         expect(restoreEnd).toBeGreaterThan(restore);
         const [arm, first, end] = {
           "before publication": [install.start, install.start, publication + 1],

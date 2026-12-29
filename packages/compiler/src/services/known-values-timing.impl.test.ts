@@ -3,7 +3,7 @@ import { machineInstruction } from "../machine/lower-control.js";
 import { selectedProfile } from "../machine/lowering-test-support.js";
 import type { KnownValueEdit } from "../machine/known-values.js";
 import type { MachineBlock, MachineFunction, MachineProgram } from "../machine/machine-types.js";
-import { knownValuesTimingSafe } from "./known-values-timing.js";
+import { knownValuesTimingSafe, slowerFunctions } from "./known-values-timing.js";
 
 const cpu = selectedProfile().cpu;
 const load = machineInstruction(cpu, "lda", "immediate", {
@@ -115,6 +115,27 @@ describe("known-value placed timing", () => {
 
   it("should reject a page-crossing delay before a hardware write after a raster wait", () => {
     expect(knownValuesTimingSafe(placed(false, 0), placed(true, 0), [])).toBe(false);
+  });
+
+  it("should name the function whose branch got slower and no other", () => {
+    const beside: MachineFunction = {
+      id: "g",
+      origin: 0xb00,
+      blocks: [
+        {
+          label: "g.entry",
+          origin: 0xb00,
+          instructions: [load],
+          terminator: { kind: "return", opcode: "rts" },
+        },
+      ],
+    };
+    const both = (input: MachineProgram): MachineProgram => ({
+      ...input,
+      functions: [beside, ...input.functions],
+    });
+    expect(slowerFunctions(both(placed(false, 0)), both(placed(true, 0)), [])).toEqual(["f"]);
+    expect(slowerFunctions(both(placed(false, 0)), both(placed(false, 0)), [])).toEqual([]);
   });
 
   it("should pay a branch-page clock with earlier savings, never with later savings", () => {

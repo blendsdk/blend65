@@ -13,6 +13,28 @@ export interface PublicBuild {
   readonly selected: string;
   /** What the published build costs; absent when the mode compares no builds. */
   readonly cost?: SizeCostVector;
+  /** Every build in the record of the choice, also the ones that were refused. */
+  readonly candidates: readonly PublishedCandidate[];
+}
+
+/** One build in the published record of the choice. */
+export interface PublishedCandidate {
+  readonly id: string;
+  readonly usedBytes?: number;
+  readonly cost?: SizeCostVector;
+  readonly feasibility: { readonly kind: string; readonly vector?: SizeCostVector };
+}
+
+/**
+ * The cost a build was compared by, put together again from the record.
+ * @param candidate One build of the record.
+ * @returns Its cost, or undefined for a build that was refused before it had one.
+ * @example const cost = comparedCost(build.candidates[0]);
+ */
+export function comparedCost(candidate?: PublishedCandidate): SizeCostVector | undefined {
+  const vector = candidate?.cost ?? candidate?.feasibility.vector;
+  if (vector === undefined || candidate?.usedBytes === undefined) return vector;
+  return { ...vector, usedBytes: candidate.usedBytes };
 }
 
 /**
@@ -54,18 +76,19 @@ export async function publicBuild(
       decisions: {
         id: string;
         selectedCandidateId: string | null;
-        candidates: { id: string; feasibility: { vector?: SizeCostVector } }[];
+        candidates: PublishedCandidate[];
       }[];
     };
     const decision = costs.decisions.find(({ id }) => id.endsWith("whole-program"));
-    const cost = decision?.candidates.find(({ id }) => id === decision.selectedCandidateId)
-      ?.feasibility.vector;
+    const candidates = decision?.candidates ?? [];
+    const cost = comparedCost(candidates.find(({ id }) => id === decision?.selectedCandidateId));
     return {
       prg: await readFile(join(directory, primaryArtifact)),
       asm: await text(".asm"),
       debug: JSON.parse(await text(".debug.json")) as Record<string, unknown>,
       selected: (decision?.selectedCandidateId ?? "none").replace(/^.*?6581:/u, ""),
       ...(cost === undefined ? {} : { cost }),
+      candidates,
     };
   } finally {
     await rm(root, { recursive: true, force: true });

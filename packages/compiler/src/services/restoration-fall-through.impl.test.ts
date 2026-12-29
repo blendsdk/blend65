@@ -17,6 +17,18 @@ function main(): void {
   poke($D003, 90);
 }`;
 
+/** The plain build wins here, and only its kept values change it: it is placed once more. */
+const KEPT_VALUES = `module Game;
+let seed: byte = 7;
+let answer: byte = 0;
+let other: byte = 0;
+function main(): void {
+  let count: byte = seed & 7;
+  let shifted: byte = 1 << count;
+  answer = shifted;
+  other = shifted;
+}`;
+
 /** Absolute `jmp` instructions whose target is the address right after them. */
 function jumpsToNext(prg: Uint8Array): number {
   const load = prg[0]! | (prg[1]! << 8);
@@ -28,12 +40,15 @@ function jumpsToNext(prg: Uint8Array): number {
   return count;
 }
 
-/** Build the program in one mode and return its loaded file. */
-async function build(optimization: "none" | "size" | "speed" | "balanced"): Promise<Uint8Array> {
+/** Build a program in one mode and return its loaded file. */
+async function build(
+  optimization: "none" | "size" | "speed" | "balanced",
+  source = SOURCE,
+): Promise<Uint8Array> {
   const root = await mkdtemp(join(process.env.CODEOPS_TMPDIR ?? tmpdir(), "fall-through-"));
   try {
     await mkdir(join(root, "src"));
-    await writeFile(join(root, "src/game.blend"), SOURCE);
+    await writeFile(join(root, "src/game.blend"), source);
     const project = join(root, "blend65.json");
     await writeFile(
       project,
@@ -67,4 +82,9 @@ describe("a returning main and the start-up restoration", () => {
       expect(jumpsToNext(await build(optimization))).toBe(0);
     },
   );
+
+  it("falls through as well in a plain build that was placed again", async () => {
+    expect(jumpsToNext(await build("none", KEPT_VALUES))).toBe(1);
+    expect(jumpsToNext(await build("size", KEPT_VALUES))).toBe(0);
+  });
 });

@@ -40,7 +40,8 @@ function main(): void {
   poke($C100, owned[0]); poke($C101, owned[6]);
 }`,
     // Main falls into the restoration here too, but the NMI wrapper's fixed
-    // slot keeps the image's end, so the freed jump becomes fill.
+    // slot keeps the image's end, so the freed jump becomes fill. So do the bytes
+    // that the smaller loop saves in size.
     344,
     344,
   ],
@@ -79,17 +80,15 @@ describe("known generated startup timing", () => {
           if (evidence.kind !== "complete") throw new Error(JSON.stringify(evidence));
           expect(evidence.value.totals.programBytes).toBe(optimization === "size" ? small : fast);
           const interval = clocks(evidence.value.totals.pathCycles[0]!.cycles);
-          if (name === "ordinary")
-            expect(interval).toEqual(
-              optimization === "size"
-                ? { minimum: 367, maximum: 383 }
-                : { minimum: 267, maximum: 269 },
-            );
-          else expect(interval).toEqual({ minimum: 327, maximum: 329 });
+          const before = name === "ordinary" ? 0 : 60;
+          expect(interval).toEqual(
+            optimization === "size"
+              ? { minimum: 367 + before, maximum: 383 + before }
+              : { minimum: 267 + before, maximum: 269 + before },
+          );
           intervals.push(interval);
         }
-        if (name === "ordinary") expect(intervals[1]!.maximum).toBeLessThan(intervals[0]!.minimum);
-        else expect(intervals[1]).toEqual(intervals[0]);
+        expect(intervals[1]!.maximum).toBeLessThan(intervals[0]!.minimum);
       } finally {
         await rm(root, { force: true, recursive: true });
       }

@@ -44,18 +44,37 @@ function hardRejection(value: unknown, invalid?: EvidenceFieldFailure): boolean 
   );
 }
 
-/** Validate one exact optimization candidate. */
+/**
+ * What a compared candidate cost: in the verdict of a feasible one, beside that of a rejected one.
+ * @returns Undefined for a candidate that never became a finished build.
+ */
+const candidateCost = ({ cost, feasibility }: Record<string, unknown>) =>
+  cost ?? (feasibility as Record<string, unknown>).vector;
+
+/**
+ * Validate one exact optimization candidate. Beside its costs, a build compared by `size` names
+ * its loaded bytes without padding, which cannot be more than all its loaded bytes.
+ */
 function candidate(value: unknown, invalid?: EvidenceFieldFailure): boolean {
   if (
     !isEvidenceRecord(value) ||
-    !hasExactEvidenceKeys(value, ["id", "feasibility"]) ||
+    !hasExactEvidenceKeys(value, ["id", "feasibility"], ["cost", "usedBytes"]) ||
     !isEvidenceText(value.id, invalid, ["id"]) ||
     !isEvidenceRecord(value.feasibility)
   ) {
     return false;
   }
+  const cost = candidateCost(value);
+  if (
+    value.usedBytes !== undefined &&
+    (!isEvidenceCount(value.usedBytes, invalid, ["usedBytes"]) ||
+      !isEvidenceRecord(cost) ||
+      value.usedBytes > Number(cost.programBytes))
+  )
+    return false;
   if (value.feasibility.kind === "feasible") {
     return (
+      value.cost === undefined &&
       hasExactEvidenceKeys(value.feasibility, ["kind", "vector"]) &&
       costVector(value.feasibility.vector, (path, detail) =>
         invalid?.(["feasibility", "vector", ...path], detail),
@@ -65,6 +84,8 @@ function candidate(value: unknown, invalid?: EvidenceFieldFailure): boolean {
   return (
     value.feasibility.kind === "rejected" &&
     hasExactEvidenceKeys(value.feasibility, ["kind", "reasons"]) &&
+    (cost === undefined ||
+      costVector(cost, (path, detail) => invalid?.(["cost", ...path], detail))) &&
     Array.isArray(value.feasibility.reasons) &&
     value.feasibility.reasons.length > 0 &&
     value.feasibility.reasons.every((item, index) =>
@@ -228,6 +249,39 @@ function functionOrder(value: unknown): boolean {
   });
 }
 
+/**
+ * Validate that a proved gain names the chosen build, the build it was made from at the very same
+ * costs, and one place that takes fewer cycles. Placing the build again, or its functions in another
+ * order, may follow that choice.
+ */
+function provedGain(
+  value: unknown,
+  selectedId: string,
+  feasible: ReadonlyMap<string, Record<string, unknown>>,
+): boolean {
+  const places = ["functionId", "blockLabel", "instructionIndex", "beforeCycles", "afterCycles"];
+  if (
+    !isEvidenceRecord(value) ||
+    !hasExactEvidenceKeys(value, ["originalCandidateId", "imageCandidateId", "faster"]) ||
+    !isEvidenceRecord(value.faster) ||
+    !hasExactEvidenceKeys(value.faster, places)
+  )
+    return false;
+  const { functionId, blockLabel, ...counts } = value.faster;
+  const original = feasible.get(String(value.originalCandidateId));
+  const image = feasible.get(String(value.imageCandidateId));
+  return (
+    [functionId, blockLabel].every((text) => isEvidenceText(text)) &&
+    Object.values(counts).every((count) => isEvidenceCount(count)) &&
+    Number(counts.afterCycles) < Number(counts.beforeCycles) &&
+    selectedId === value.imageCandidateId &&
+    selectedId.startsWith(`${String(value.originalCandidateId)}:known-values`) &&
+    original !== undefined &&
+    image !== undefined &&
+    canonicalEvidenceJson(original.vector) === canonicalEvidenceJson(image.vector)
+  );
+}
+
 /** Validate one exact optimizer decision and all local references. */
 export function decision(value: unknown, invalid?: EvidenceFieldFailure): boolean {
   if (
@@ -246,7 +300,7 @@ export function decision(value: unknown, invalid?: EvidenceFieldFailure): boolea
         "incomparableComponents",
         "tieBreak",
       ],
-      ["routeProof", "functionOrder"],
+      ["routeProof", "functionOrder", "provedGain"],
     ) ||
     !isEvidenceText(value.id, invalid, ["id"]) ||
     !isEvidenceText(value.scope, invalid, ["scope"]) ||
@@ -285,10 +339,15 @@ export function decision(value: unknown, invalid?: EvidenceFieldFailure): boolea
   if (baselineCandidate === undefined || selectedFeasible === undefined) {
     return false;
   }
+  // The bytes without padding decide in `size` alone, and only when every compared build has them.
+  const compared = candidates.filter((item) => candidateCost(item) !== undefined);
+  const used = compared.filter(({ usedBytes }) => usedBytes !== undefined).length;
+  if (used !== 0 && (value.mode !== "size" || used !== compared.length)) return false;
   if (value.functionOrder !== undefined) {
     const selectedId = String(value.selectedCandidateId);
     const suffix = ":function-order";
-    const incumbent = feasible.get(selectedId.slice(0, -suffix.length));
+    const incumbentId = selectedId.slice(0, -suffix.length);
+    const incumbent = feasible.get(incumbentId);
     if (
       value.closurePoint !== "postLayout" ||
       value.baselineCandidateId === value.selectedCandidateId ||
@@ -301,10 +360,26 @@ export function decision(value: unknown, invalid?: EvidenceFieldFailure): boolea
     const after = selectedFeasible.vector as Record<string, unknown>;
     if (
       before.programBytes !== after.programBytes ||
+      byId.get(incumbentId)!.usedBytes !== byId.get(selectedId)!.usedBytes ||
       canonicalEvidenceJson(before.resources) !== canonicalEvidenceJson(after.resources)
     )
       return false;
   }
+  const chosenId = String(value.selectedCandidateId);
+  if (
+    value.provedGain !== undefined &&
+    (value.mode !== "speed" ||
+      value.closurePoint !== "postLayout" ||
+      !provedGain(
+        value.provedGain,
+        (value.functionOrder === undefined
+          ? chosenId
+          : chosenId.slice(0, -":function-order".length)
+        ).replace(/:(?:placed-again|shared-ends)$/u, ""),
+        feasible,
+      ))
+  )
+    return false;
   const baselineFeasibility = baselineCandidate.feasibility as Record<string, unknown>;
   if (baselineFeasibility.kind === "rejected") {
     if (baselineFeasibility.reasons === undefined) return false;
@@ -350,13 +425,20 @@ export function decision(value: unknown, invalid?: EvidenceFieldFailure): boolea
     !hasExactEvidenceKeys(value.tieBreak, ["kind", "candidateIds"]) ||
     !areEvidenceStringsOrdered(value.tieBreak.candidateIds) ||
     value.tieBreak.candidateIds.length < 2 ||
-    !(value.tieBreak.candidateIds as string[]).includes(String(value.selectedCandidateId)) ||
+    // A proved gain is judged after the tie, which then chose the build it was made from.
+    !(value.tieBreak.candidateIds as string[]).includes(
+      String(
+        (value.provedGain as Record<string, unknown> | undefined)?.originalCandidateId ?? chosenId,
+      ),
+    ) ||
     !(value.tieBreak.candidateIds as string[]).every((id, _itemIndex) => feasible.has(id))
   ) {
     return false;
   }
-  const vectors = (value.tieBreak.candidateIds as string[]).map((id) =>
-    canonicalEvidenceJson(feasible.get(id)!.vector),
+  const [first, ...tied] = value.tieBreak.candidateIds as string[];
+  const vector = (id: string) => canonicalEvidenceJson(feasible.get(id)!.vector);
+  return tied.every(
+    (id) =>
+      vector(id) === vector(first!) && byId.get(id)!.usedBytes === byId.get(first!)!.usedBytes,
   );
-  return vectors.every((vector) => vector === vectors[0]);
 }

@@ -1,4 +1,5 @@
-import { continuationsIgnoreState } from "./byte-update-continuations.js";
+import { continuationStateCheck } from "./byte-update-continuations.js";
+import { blocksOutside } from "./control-walk.js";
 import { byteWindowStateMask, machineSuccessors } from "./lower-control.js";
 import { temporaryLiveness } from "./known-values-liveness.js";
 import type { KnownValueEdit, KnownValueMemory } from "./known-values.js";
@@ -82,6 +83,34 @@ function same(a: MachineInstruction | undefined, b: MachineInstruction | undefin
     JSON.stringify(a.operand) === JSON.stringify(b.operand) &&
     JSON.stringify(a.memory) === JSON.stringify(b.memory)
   );
+}
+
+/**
+ * The register that takes the first of two stored constants, when an edit does only that:
+ * `lda #1, sta a, lda #2` against `ldx #1, lda #2, stx a`. The stores keep their order and
+ * values, and A, N and Z end up as before. Only the register differs afterwards.
+ */
+function storesFromRegister({ before, after }: KnownValueEdit): "x" | "y" | undefined {
+  const register = after[0] === undefined ? undefined : LOAD[after[0].opcode];
+  const last = before.length - 1;
+  if (last < 2 || after.length !== before.length || register === undefined || register === "a")
+    return undefined;
+  /** The same instruction, but for the register it loads or stores. */
+  const moved = (at: number, to: number, from: string, opcode: string) =>
+    before[at]!.opcode === from &&
+    after[to]!.opcode === opcode &&
+    same(before[at], { ...after[to]!, opcode: from });
+  const stores = before.slice(1, last);
+  return literal(before[0]!) !== undefined &&
+    literal(before[last]!) !== undefined &&
+    moved(0, 0, "lda", `ld${register}`) &&
+    moved(last, 1, "lda", "lda") &&
+    stores.every(
+      ({ mode }, at) =>
+        ["absolute", "zero-page"].includes(mode) && moved(at + 1, at + 2, "sta", `st${register}`),
+    )
+    ? register
+    : undefined;
 }
 
 /** Compare control by its flag outcomes, not block order or short/long encoding. */
@@ -298,11 +327,29 @@ export function checkKnownValues(
   edits: readonly KnownValueEdit[],
   memory: KnownValueMemory,
 ): boolean {
-  if (before.functions.length !== after.functions.length) return false;
+  return refusedKnownValues(before, after, edits, memory)?.size === 0;
+}
+
+/**
+ * Name every change that the check does not prove, each judged in the complete new code, so
+ * the answer does not depend on the order of `edits`. Only an empty set is a proof. A caller
+ * that leaves the named changes out owes the program that results a complete check of its own.
+ * @returns The refused changes, or undefined when a refusal belongs to no single change.
+ * @example const refused = refusedKnownValues(before, placed, edits, memory);
+ */
+export function refusedKnownValues(
+  before: MachineProgram,
+  after: MachineProgram,
+  edits: readonly KnownValueEdit[],
+  memory: KnownValueMemory,
+): ReadonlySet<KnownValueEdit> | undefined {
+  if (before.functions.length !== after.functions.length) return undefined;
   // Startup is not an optimization target, but relocation still owes the same
   // instruction and control authentication as ordinary bodies.
-  if (edits.some((e) => e.functionId === before.startup.id)) return false;
-  const starts: { block: MachineBlock; index: number; changed: number }[] = [];
+  if (edits.some((e) => e.functionId === before.startup.id)) return undefined;
+  const starts: { edit: KnownValueEdit; block: MachineBlock; index: number; changed: number }[] =
+    [];
+  const refused = new Set<KnownValueEdit>();
   const certifiedInputs = new Set<MachineInstruction>();
   const used = new Set<KnownValueEdit>();
   const bodies = new Map([after.startup, ...after.functions].map((fn) => [fn.id, fn]));
@@ -314,10 +361,11 @@ export function checkKnownValues(
   const beforeBoundaries = entryBoundaries(before),
     afterBoundaries = entryBoundaries(after);
   const editMap = new Map(edits.map((e) => [`${e.functionId}\0${e.block}\0${e.index}`, e]));
-  if (editMap.size !== edits.length) return false;
+  if (editMap.size !== edits.length) return undefined;
   const editedFunctions = new Set(edits.map((e) => e.functionId));
   const oldLabels = new Map(before.cycleData),
     newLabels = new Map(after.cycleData);
+  const outside = blocksOutside(after);
   for (const old of [before.startup, ...before.functions]) {
     const selected = bodies.get(old.id);
     if (
@@ -325,9 +373,9 @@ export function checkKnownValues(
       selected.blocks.length !== old.blocks.length ||
       selected.blocks[0]?.label !== old.blocks[0]?.label
     )
-      return false;
+      return undefined;
     const blocks = new Map(selected.blocks.map((b) => [b.label, b]));
-    if (blocks.size !== old.blocks.length) return false;
+    if (blocks.size !== old.blocks.length) return undefined;
     if (
       editedFunctions.has(old.id) &&
       [old, selected].some((fn) =>
@@ -350,19 +398,19 @@ export function checkKnownValues(
         ),
       )
     )
-      return false;
+      return undefined;
     const original = queries(old, memory, beforeBoundaries, oldLabels);
     const actual = queries(selected, memory, afterBoundaries, newLabels);
-    const unread = temporaryLiveness(selected);
+    const unread = temporaryLiveness(selected, outside, newLabels);
     for (const oldBlock of old.blocks) {
       const newBlock = blocks.get(oldBlock.label);
-      if (newBlock === undefined || control(oldBlock) !== control(newBlock)) return false;
+      if (newBlock === undefined || control(oldBlock) !== control(newBlock)) return undefined;
       let out = 0;
       for (let at = 0; at < oldBlock.instructions.length; at++) {
         const i = oldBlock.instructions[at]!;
         const edit = editMap.get(`${old.id}\0${oldBlock.label}\0${at}`);
         if (edit === undefined) {
-          if (!same(i, newBlock.instructions[out++])) return false;
+          if (!same(i, newBlock.instructions[out++])) return undefined;
           continue;
         }
         if (
@@ -371,10 +419,21 @@ export function checkKnownValues(
           !edit.before.every((j, k) => same(j, oldBlock.instructions[at + k])) ||
           !edit.after.every((j, k) => same(j, newBlock.instructions[out + k]))
         )
-          return false;
+          return undefined;
         used.add(edit);
+        // Refused until every demand below is met; each `continue` before that leaves it so.
+        refused.add(edit);
         const p = { block: oldBlock, index: at };
         const q = { block: newBlock, index: out };
+        out += edit.after.length;
+        at += edit.before.length - 1;
+        const register = storesFromRegister(edit);
+        if (register !== undefined) {
+          refused.delete(edit);
+          const changed = byteWindowStateMask({ registers: [register], flags: [] });
+          starts.push({ edit, block: newBlock, index: out, changed });
+          continue;
+        }
         const deadStore = (store: MachineInstruction): boolean => {
           const byte = address(store, oldLabels);
           return (
@@ -383,11 +442,11 @@ export function checkKnownValues(
             !observable(store) &&
             !store.observerOrigins?.some((origin) => origin.kind === "raw") &&
             memory.privateBytes.get(old.id)?.has(byte) === true &&
-            unread(newBlock, out, byte)
+            unread(newBlock, q.index, byte)
           );
         };
         if (STORE[i.opcode] !== undefined && edit.before.length === 1 && edit.after.length === 0) {
-          if (!deadStore(i)) return false;
+          if (deadStore(i)) refused.delete(edit);
           continue;
         }
         if (
@@ -396,7 +455,7 @@ export function checkKnownValues(
           (literal(i) === undefined &&
             (address(i, oldLabels) === undefined || !memory.bytes.has(address(i, oldLabels)!)))
         )
-          return false;
+          continue;
         const r = LOAD[i.opcode]!;
         let changedRegisters: Register[] = [];
         let changedFlags: ("n" | "z")[] = [];
@@ -416,7 +475,7 @@ export function checkKnownValues(
               (setup !== undefined &&
                 ((spare !== "x" && spare !== "y") || literal(setup) !== target))
             )
-              return false;
+              continue;
             changedRegisters = spare === undefined ? ["a"] : ["a", spare];
             if (setup === undefined && actual.nzConstant(q) !== target) changedFlags = ["n", "z"];
           } else {
@@ -437,15 +496,18 @@ export function checkKnownValues(
                 ? actual.constant(q, spare) !== target
                 : LOAD[setup.opcode] !== spare || literal(setup) !== target)
             )
-              return false;
-            certifiedInputs.add(newBlock.instructions[out + edit.after.length - 1]!);
+              continue;
+            certifiedInputs.add(newBlock.instructions[q.index + edit.after.length - 1]!);
             changedRegisters = setup === undefined ? ["a"] : ["a", spare];
             if (setup === undefined && actual.nzConstant(q) !== target) changedFlags = ["n", "z"];
           }
         } else if (edit.before.length === 1 && edit.after.length <= 1) {
           const replacement = edit.after[0];
           if (replacement === undefined) {
-            if (!actual.equalsLoad(q, r, i)) changedRegisters = [r];
+            // A load that found its value in the register already changed nothing there. Where the new
+            // code differs in that register before it, that difference is followed on its own.
+            if (!actual.equalsLoad(q, r, i) && !original.equalsLoad(p, r, i))
+              changedRegisters = [r];
             const target =
               literal(i) ??
               (address(i, oldLabels) === undefined
@@ -458,7 +520,7 @@ export function checkKnownValues(
             replacement.operand.value === 255 &&
             r === "a"
           ) {
-            if (!original.equalsLoad(p, r, i)) return false;
+            if (!original.equalsLoad(p, r, i)) continue;
           } else if (TRANSFER[replacement.opcode]?.[1] === r) {
             const from = TRANSFER[replacement.opcode]![0];
             const target =
@@ -467,32 +529,34 @@ export function checkKnownValues(
                 ? undefined
                 : original.constant(p, address(i, oldLabels)!));
             const established = target !== undefined && actual.constant(q, from) === target;
-            if (!established && !original.equalsLoad(p, from, i)) return false;
-            if (established) certifiedInputs.add(newBlock.instructions[out]!);
+            if (!established && !original.equalsLoad(p, from, i)) continue;
+            if (established) certifiedInputs.add(newBlock.instructions[q.index]!);
           } else if (LOAD[replacement.opcode] === r) {
             const value =
               literal(i) ??
               (address(i, oldLabels) === undefined
                 ? undefined
                 : original.constant(p, address(i, oldLabels)!));
-            if (value === undefined || literal(replacement) !== value) return false;
-          } else return false;
-        } else return false;
+            if (value === undefined || literal(replacement) !== value) continue;
+          } else continue;
+        } else continue;
+        refused.delete(edit);
         starts.push({
+          edit,
           block: newBlock,
-          index: out + edit.after.length,
+          index: q.index + edit.after.length,
           changed: byteWindowStateMask({
             registers: changedRegisters,
             flags: changedFlags,
           }),
         });
-        out += edit.after.length;
-        at += edit.before.length - 1;
       }
-      if (out !== newBlock.instructions.length) return false;
+      if (out !== newBlock.instructions.length) return undefined;
     }
   }
-  if (used.size !== edits.length) return false;
+  if (used.size !== edits.length) return undefined;
+  // Following a difference through code that is itself refused would blame its neighbours.
+  if (refused.size > 0) return refused;
   // An input independently proved equal to the original operation's constant
   // does not observe the original register's otherwise dead incoming value.
   const functions = after.functions.map((fn) => ({
@@ -511,9 +575,11 @@ export function checkKnownValues(
   }));
   const proofProgram = { ...after, functions };
   const blocks = new Map(functions.flatMap((f) => f.blocks.map((b) => [b.label, b] as const)));
-  return continuationsIgnoreState(
-    proofProgram,
-    starts.filter((s) => s.changed !== 0).map((s) => ({ ...s, block: blocks.get(s.block.label)! })),
-    { programExit: true },
-  );
+  const ignored = continuationStateCheck(proofProgram, { programExit: true });
+  const changed = starts
+    .filter((s) => s.changed !== 0)
+    .map((s) => ({ ...s, block: blocks.get(s.block.label)! }));
+  if (ignored(changed)) return refused;
+  for (const start of changed) if (!ignored([start])) refused.add(start.edit);
+  return refused.size > 0 ? refused : undefined;
 }

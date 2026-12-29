@@ -44,7 +44,7 @@ import type { CheckedSourceInput } from "../src/services/size-selection.js";
  */
 export function effectFixture(
   text: string,
-  optimization: "none" | "size" = "size",
+  optimization: "none" | "size" | "speed" = "size",
   boundsCheck = true,
   loopPolicy?: FixedLoopPolicy,
   target = "c64-pal-prg-kernal-6581",

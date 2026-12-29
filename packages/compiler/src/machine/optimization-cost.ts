@@ -18,6 +18,8 @@ export type OptimizationCycleMeasurement =
 /** Complete B/R/T vector used by all modes. */
 export interface OptimizationCostVector {
   readonly programBytes: number;
+  /** Loaded bytes that are not padding, where `size` chooses between finished builds. */
+  readonly usedBytes?: number;
   readonly pathCycles: readonly {
     readonly pathId: string;
     readonly cycles: OptimizationCycleMeasurement;
@@ -230,9 +232,20 @@ function compareResources(
 }
 
 /**
+ * Compare what two builds load, as `size` does before anything else: the file, and between two
+ * files of the same length the part that is not padding. Data at a fixed or aligned address keeps
+ * a file as long as it was when the code in front of it shrinks, so the length alone hides that.
+ */
+function loadedDifference(left: OptimizationCostVector, right: OptimizationCostVector): number {
+  const file = left.programBytes - right.programBytes;
+  if (file !== 0 || left.usedBytes === undefined || right.usedBytes === undefined) return file;
+  return left.usedBytes - right.usedBytes;
+}
+
+/**
  * Compare only fully known byte/resource keys in the selected mode's own order.
  * This is a fallback preference, never a comparison or resolution of unknown timing.
- * @param mode Size uses bytes then resources; speed uses resources then bytes.
+ * @param mode Size uses loaded bytes then resources; speed uses resources then file bytes.
  * @param left One feasible entrant's closed vector.
  * @param right Another eligible entrant's closed vector.
  * @returns Their known-key order, or refusal for an incomplete resource vector.
@@ -242,18 +255,15 @@ export function compareKnownOptimizationCosts(
   left: OptimizationCostVector,
   right: OptimizationCostVector,
 ): CostComparison {
-  const bytes = (): CostComparison =>
-    left.programBytes < right.programBytes
-      ? { kind: "less" }
-      : left.programBytes > right.programBytes
-        ? { kind: "greater" }
-        : { kind: "equal" };
+  const ordered = (difference: number): CostComparison => ({
+    kind: difference < 0 ? "less" : difference > 0 ? "greater" : "equal",
+  });
   if (mode === "size") {
-    const compared = bytes();
-    return compared.kind === "equal" ? compareResources(left, right) : compared;
+    const loaded = ordered(loadedDifference(left, right));
+    return loaded.kind === "equal" ? compareResources(left, right) : loaded;
   }
   const resources = compareResources(left, right);
-  return resources.kind === "equal" ? bytes() : resources;
+  return resources.kind === "equal" ? ordered(left.programBytes - right.programBytes) : resources;
 }
 
 /** Compare one complete vector under the selected mode's exact order. */

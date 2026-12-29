@@ -274,7 +274,11 @@ function work(to: byte[8]): void { let a: byte = peek($C101); ${store} to[1] = 2
 let big: word[310]; ${LIST}
 function main(): void { ${around("let w: word = peekw($C003); let a: byte = peek($C002); big[(a & 15) + 1] = w; list[a] = a;")} }`;
     const { decisions, entries, totals } = await balancedCosts(source);
-    expect(decisions.some((d) => d.selectedCandidateId?.endsWith(":simplified"))).toBe(true);
+    // The simplified build may be placed once more when that makes it shorter; it is the same build.
+    const simplified = /:simplified(?::placed-again)?$/u;
+    expect(decisions.map((d) => d.selectedCandidateId)).toEqual([
+      expect.stringMatching(simplified),
+    ]);
     expect(totals.pathCycles.some(({ cycles }) => cycles.kind !== "unknown")).toBe(true);
     const stores = entries
       .filter(({ kind }) => kind === "assumption")

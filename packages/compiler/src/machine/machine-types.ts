@@ -626,6 +626,8 @@ export interface MachineInstruction {
   readonly cost: MachineCost;
   /** Source span which selected the instruction, when one exists. */
   readonly source: SourceSpan | null;
+  /** Every source position of an instruction that several blocks share, the owner's one first. */
+  readonly sharedSources?: readonly SourceSpan[];
   /** Original source iteration for an expanded body; not a new source value or scope. */
   readonly sourceIteration?: number;
   /** Size-neutral identity operand retained only until post-layout compaction. */

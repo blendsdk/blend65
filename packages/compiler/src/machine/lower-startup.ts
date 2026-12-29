@@ -15,8 +15,14 @@ import {
   valueDefinitions,
 } from "../semantic/aggregate-place-proof.js";
 import { isPalKernalPrg } from "../target/profile.js";
+import { blocksByName, storedTransferLabel, walkControl } from "./control-walk.js";
 import { bindingLabel, machineSuccessors } from "./lower-control.js";
-import type { MachineFunction, MachineInstruction, MachineLoweringInput } from "./machine-types.js";
+import type {
+  MachineBlock,
+  MachineFunction,
+  MachineInstruction,
+  MachineLoweringInput,
+} from "./machine-types.js";
 import { proveSpritePublications } from "./sprite-publication-proof.js";
 import { RAW_TRANSFERS } from "./raw-transfers.js";
 
@@ -36,10 +42,10 @@ function hasRestoreOperand({ operand }: MachineInstruction): boolean {
 }
 
 /**
- * Walk selected blocks independently of the source return summary. Each direct
- * helper is walked as its own entry: an RTS in a helper resumes its caller,
- * whereas a proved terminal helper cuts that one call continuation. A main
- * without any helper is the same walk with no call to follow.
+ * Walk selected blocks independently of the source return summary. An RTS in a
+ * helper resumes its caller, whereas a proved terminal helper cuts that one call
+ * continuation. A main without any helper is the same walk with no call to follow.
+ * Recursion and a call chain that does not fit the stack were refused before.
  *
  * Every function entered through an address is a root of the program, except
  * main, which is a root already. Its address is therefore looked up here.
@@ -76,64 +82,18 @@ function omitClosedDirectRestore(
     )
   )
     return null;
-  const finished = new Map<MachineFunction, boolean>();
-  const active = new Set<MachineFunction>();
-
-  /** An undefined result means the actual machine path could not be proved. */
-  function canReturn(fn: MachineFunction): boolean | undefined {
-    const saved = finished.get(fn);
-    if (saved !== undefined) return saved;
-    // At least two hardware-stack bytes are required per direct call.
-    const maxCalls = (input.profile.storage.hardwareStackCapacity ?? 0x100) / 2;
-    if (active.has(fn) || active.size >= maxCalls) return;
-    const [entry] = fn.blocks;
-    const blocks = new Map(fn.blocks.map((block) => [block.label, block]));
-    if (entry === undefined || blocks.size !== fn.blocks.length) return;
-
-    active.add(fn);
-    const pending = [entry.label];
-    const reached = new Set<string>();
-    let returned = false;
-    for (let cursor = 0; cursor < pending.length; cursor += 1) {
-      const label = pending[cursor]!;
-      if (reached.has(label)) continue;
-      const block = blocks.get(label);
-      if (block === undefined || namesRestore(label)) return;
-      reached.add(label);
-      let terminalCall = false;
-      for (const instruction of block.instructions) {
-        // A transfer without a structured successor is outside this proof.
-        if (isOpaqueTransfer(instruction)) return;
-        const { opcode, mode, operand } = instruction;
-        if (opcode !== "jsr") continue;
-        if (
-          mode !== "absolute" ||
-          operand?.kind !== "label" ||
-          (operand.offset ?? 0) !== 0 ||
-          operand.addressByte !== undefined ||
-          operand.transform !== undefined ||
-          operand.addressTransform !== undefined
-        )
-          return;
-        const callee = entries.get(operand.label);
-        if (callee === undefined || callee === main) return;
-        const resumes = canReturn(callee);
-        if (resumes === undefined) return;
-        if (!resumes) {
-          terminalCall = true;
-          break;
-        }
-      }
-      if (terminalCall) continue;
-      if (block.terminator.kind === "unreachable") return;
-      if (block.terminator.kind === "return") returned = true;
-      pending.push(...machineSuccessors(block));
-    }
-    active.delete(fn);
-    finished.set(fn, returned);
-    return returned;
-  }
-
+  const named = blocksByName(functions);
+  const owners = new Map(functions.flatMap((fn) => fn.blocks.map((block) => [block, fn] as const)));
+  const callable = new Set(
+    functions.flatMap(({ id }) => (id !== main.id && named.has(id) ? id : [])),
+  );
+  const [entry] = main.blocks;
+  if (
+    entry === undefined ||
+    functions.some((fn) => new Set(fn.blocks.map(({ label }) => label)).size !== fn.blocks.length)
+  )
+    return null;
+  const called: MachineBlock[] = [];
   for (const initializer of initializers) {
     if (initializer.kind === "inline") {
       if (
@@ -145,12 +105,32 @@ function omitClosedDirectRestore(
         )
       )
         return null;
-      continue;
-    }
-    const callee = entries.get(initializer.label);
-    if (callee === undefined || callee === main || canReturn(callee) !== true) return null;
+    } else if (callable.has(initializer.label)) called.push(named.get(initializer.label)!);
+    else return null;
   }
-  if (canReturn(main) !== false) return null;
+  const { reached, returning } = walkControl([entry, ...called], named);
+  if (returning.has(entry) || !called.every((block) => returning.has(block))) return null;
+  // The walk leaves out what the code does not tell. Here every way out of what it reached has to
+  // be a direct call of another function, or an edge inside the same one.
+  for (const [block, { to }] of reached) {
+    const { instructions, terminator } = block;
+    if (
+      instructions
+        .slice(0, to)
+        .some(
+          (i) =>
+            isOpaqueTransfer(i) ||
+            (i.opcode === "jsr" && !callable.has(storedTransferLabel(i) ?? "")),
+        )
+    )
+      return null;
+    if (to <= instructions.length) continue;
+    const inside = machineSuccessors(block).every((label) => {
+      const target = named.get(label);
+      return target !== undefined && owners.get(target) === owners.get(block);
+    });
+    if (terminator.kind === "unreachable" || !inside) return null;
+  }
 
   return Object.freeze(
     functions.map((fn) =>

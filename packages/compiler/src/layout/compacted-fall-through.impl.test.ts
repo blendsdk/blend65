@@ -4,6 +4,7 @@ import { repairMachineBranches } from "../machine/block-layout.js";
 import { machineCost, machineInstruction, machineState } from "../machine/lower-control.js";
 import type { MachineBlock, MachineFunction, MachineProgram } from "../machine/machine-types.js";
 import { buildSource } from "../services/boing-ball-output-test-support.js";
+import * as shape from "../services/final-shape.js";
 import * as knownValues from "../services/known-values-candidate.js";
 import type { SourceSpan } from "../project/types.js";
 import { selectTargetProfile } from "../target/profile.js";
@@ -310,6 +311,12 @@ describe("compaction of a body that falls into the next one", () => {
 /** The start-up code follows the BASIC `SYS 2061` line of every C64 program. */
 const ENTRY = 0x080d;
 
+/** Leave out the later steps that place the code again and so close the gap a fold leaves behind. */
+function withoutPlacingAgain(): void {
+  vi.spyOn(knownValues, "knownValuesEntrant").mockReturnValue(undefined);
+  vi.spyOn(shape, "finalShape").mockReturnValue(undefined);
+}
+
 /** Address of the first occurrence of `bytes` in a loaded file, or -1. */
 function find(prg: Uint8Array, bytes: readonly number[]): number {
   const load = prg[0]! | (prg[1]! << 8);
@@ -342,8 +349,7 @@ describe("a character-set field combined with a constant in main", () => {
   it.each(["size", "speed", "balanced"] as const)(
     "folds `+ 1` and still reaches the restoration in %s",
     async (mode) => {
-      // Keep the folded fall-through visible instead of selecting a known-values rebuild.
-      vi.spyOn(knownValues, "knownValuesEntrant").mockReturnValue(undefined);
+      withoutPlacingAgain();
       const { prg } = await buildSource(
         charset("c64.vic.vicCharsetSelect(&chars) + 1"),
         "c64-pal-prg-kernal-6581",
@@ -385,7 +391,7 @@ describe("a character-set field combined with a constant in main", () => {
     // `none` never fell through: it keeps its jump and leaves all 6 as fill.
     ["none", 9],
   ] as const)("folds two uses and leaves the rest as fill in %s", async (mode, distance) => {
-    if (mode !== "none") vi.spyOn(knownValues, "knownValuesEntrant").mockReturnValue(undefined);
+    if (mode !== "none") withoutPlacingAgain();
     const source = `module Game;
 place(at: $2800) let chars: byte[2048];
 function main(): void {
@@ -420,7 +426,7 @@ const word = (value: number) => [value & 0xff, value >> 8];
 
 describe("the program's entry with a fold on only some of its routes", () => {
   it.each(["size", "speed"] as const)("folds `+ 1` inside a loop in %s", async (mode) => {
-    vi.spyOn(knownValues, "knownValuesEntrant").mockReturnValue(undefined);
+    withoutPlacingAgain();
     const source = `module Game;
 place(at: $2800) let chars: byte[2048];
 function main(): void {
@@ -467,7 +473,7 @@ function main(): void {
   });
 
   it.each(["size", "speed"] as const)("folds `+ 1` under an `if` in %s", async (mode) => {
-    vi.spyOn(knownValues, "knownValuesEntrant").mockReturnValue(undefined);
+    withoutPlacingAgain();
     const source = `module Game;
 place(at: $2800) let chars: byte[2048];
 function main(): void {

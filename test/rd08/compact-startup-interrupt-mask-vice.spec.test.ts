@@ -61,7 +61,8 @@ test("compact startup passes the incoming IRQ mask to main and restores SYS stat
     expect(decision?.mode).toBe("size");
     const selected = decision?.selectedCandidateId;
     if (typeof selected !== "string") throw new Error("Missing selected size candidate ID");
-    expect(selected.endsWith(":closed:original:compact-looped"), selected).toBe(true);
+    // The step that uses known values puts its own name behind that of the short start-up.
+    expect(selected).toMatch(/:closed:original:compact-looped(?::known-values)?$/u);
 
     const startup = libraryStartup(artifacts, "startup.entry");
     const main = libraryEntry(artifacts, "src/game.blend::Game.main");

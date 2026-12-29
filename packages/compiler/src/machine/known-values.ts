@@ -32,6 +32,30 @@ export interface KnownValueEdit {
   readonly after: readonly MachineInstruction[];
 }
 
+/**
+ * Name the place of one change by its original instruction, so a retry finds the same place.
+ * @example withheld.add(knownValueSite(edit.functionId, edit.block, edit.index));
+ */
+export function knownValueSite(functionId: string, block: string, index: number): string {
+  return `${functionId}\0${block}\0${index}`;
+}
+
+/** The same place, when only its stores from another register are ruled out. */
+const plainForm = (site: string): string => `${site}\0plain`;
+
+/**
+ * Name what the next attempt leaves out after one change was refused. A constant that was to be
+ * stored from another register gets its plain form first: that can still save the load.
+ * @param edit The refused change.
+ * @param withheld What this attempt left out already.
+ * @example withheld.add(nextWithheld(edit, withheld));
+ */
+export function nextWithheld(edit: KnownValueEdit, withheld: ReadonlySet<string>): string {
+  const site = knownValueSite(edit.functionId, edit.block, edit.index);
+  const plain = plainForm(site);
+  return edit.before.length > 1 && !withheld.has(plain) ? plain : site;
+}
+
 /** Register byte, represented by any common constant or current memory-copy identity. */
 type Value = readonly string[];
 type Register = "a" | "x" | "y";
@@ -232,12 +256,15 @@ function entries(
 /**
  * Reuse exact function-local constants and current RAM copies, without allocating storage.
  * Calls clear all facts. The returned edits still require an independent final-code check.
+ * Places and whole functions in `withheld` keep their original code. Everything around them
+ * is solved again from that code, so no change keeps relying on one that is left out.
  * @example const proposed = reuseKnownValues(placed, cpu, memory);
  */
 export function reuseKnownValues(
   program: MachineProgram,
   cpu: CpuFacts,
   memory: KnownValueMemory,
+  withheld: ReadonlySet<string> = new Set(),
 ): {
   readonly program: MachineProgram;
   readonly edits: readonly KnownValueEdit[];
@@ -269,6 +296,7 @@ export function reuseKnownValues(
   const admitted = new Set<string>();
   const functions = program.functions.map((fn) => {
     if (
+      withheld.has(fn.id) ||
       fn.blocks.some((b) =>
         b.instructions.some(
           (i) =>
@@ -310,6 +338,7 @@ export function reuseKnownValues(
           }
           return value;
         };
+        const held = new Set<string | undefined>();
         for (let index = 0; index < block.instructions.length; index++) {
           const i = block.instructions[index]!;
           let replacement: readonly MachineInstruction[] = [i];
@@ -317,9 +346,15 @@ export function reuseKnownValues(
           const load = LOADS[i.opcode];
           const value = loaded(i, state, memory, labels);
           const following = block.instructions[index + 1];
+          const site = knownValueSite(fn.id, block.label, index);
+          const kept = withheld.has(site);
+          const plain = kept || withheld.has(plainForm(site));
+          // Later stores of the same constant would only start the withheld setup again.
+          if (plain) held.add(literal(i));
           // A spare index register can supply repeated constant stores. Its value
           // must be unobserved by the original continuation, including call entry.
           if (
+            !plain &&
             i.opcode === "lda" &&
             literal(i) !== undefined &&
             following?.opcode === "sta" &&
@@ -338,6 +373,7 @@ export function reuseKnownValues(
               );
               const stretch = boundary < 0 ? rest : rest.slice(0, boundary);
               return (
+                !held.has(literal(i)) &&
                 stretch.some(
                   (j) => j.defines.registers.includes("a") && literal(j) !== literal(i),
                 ) &&
@@ -371,7 +407,7 @@ export function reuseKnownValues(
             ) {
               replacement = [];
             }
-          } else if (load !== undefined && readable(i, memory, labels)) {
+          } else if (!kept && load !== undefined && readable(i, memory, labels)) {
             const same = agrees(state.registers[load], value);
             const nzSame = agrees(state.nz, value);
             if (same && (nzSame || safe(index + 1, [], ["n", "z"]))) replacement = [];
@@ -455,5 +491,6 @@ export function reuseKnownValues(
       ...memory,
       privateBytes: new Map([...memory.privateBytes].filter(([id]) => admitted.has(id))),
     },
+    withheld,
   );
 }

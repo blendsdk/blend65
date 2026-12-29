@@ -1,16 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { effectFixture } from "../../test-support/size-observer-effects-fixture.js";
-import { placeMachineBlockOrder, repairMachineBranches } from "./block-layout.js";
-import {
-  tryDeferredTargetOrder,
-  tryRasterDispatchFallthrough,
-  trySharedPaletteJoin,
-} from "./branch-order-cost.js";
+import { placeInOrder, repairMachineBranches } from "./block-layout.js";
+import { followFarBranches, tryDeferredTargetOrder } from "./branch-order-cost.js";
 import { machineInstruction } from "./lower-control.js";
 import { hasOnlyPalRasterWait } from "./lower-startup.js";
 import { selectedProfile } from "./lowering-test-support.js";
-import { deriveOptimizationFacts } from "./optimization-facts.js";
-import { closeCanonicalReference, closeCanonicalStorage } from "../services/size-selection.js";
 import type {
   MachineBlock,
   MachineFunction,
@@ -96,7 +90,7 @@ function dispatchLayout(start: number, separateAlias = false) {
     instructions: [],
     terminator: { kind: "fallthrough", target: "arm" },
   };
-  const placed = placeMachineBlockOrder({
+  const body: MachineFunction = {
     id: "main",
     origin: start,
     blocks: [
@@ -124,7 +118,8 @@ function dispatchLayout(start: number, separateAlias = false) {
         terminator: { kind: "jump", ...jump("join") },
       },
     ],
-  });
+  };
+  const placed = placeInOrder(body, start);
   if (placed.kind !== "complete") throw new Error("Expected a complete placed fixture");
   return placed;
 }
@@ -274,158 +269,6 @@ function delayedArm(
   const result = tryDeferredTargetOrder(original, old.function, old.byteLength, residentEnd);
   return { old: old.function, next: next.function, result };
 }
-
-/**
- * Two arms that write the same sprite colours with the two values exchanged. The write
- * behind them makes the first arm run on into it instead of closing with a jump.
- */
-const COLOUR_ARMS = `module Game;
-function main(): void {
-  let swapped: boolean = false;
-  while (true) {
-    while (peek($D012) != 251) {}
-    swapped = !swapped;
-    if (swapped) {
-      poke($D025, 2); poke($D027, 1); poke($D028, 1); poke($D029, 1); poke($D02A, 1);
-    } else {
-      poke($D025, 1); poke($D027, 2); poke($D028, 2); poke($D029, 2); poke($D02A, 2);
-    }
-    poke($D015, 15);
-  }
-}`;
-
-/**
- * The two compiled colour arms behind three jumps that every frame takes.
- *
- * Sharing the writes moves the 3 clocks of the second arm's closing JMP in front of its writes.
- * It also moves the three landings behind that arm to the page before, so each of the three
- * branches on the way to the colours costs 3 instead of 4 clocks. No colour write comes later.
- */
-function colourArms() {
-  const { checked } = effectFixture(COLOUR_ARMS, "size", false);
-  const facts = deriveOptimizationFacts({ checked, mode: "size" });
-  const storage = closeCanonicalStorage(checked, facts);
-  if (storage.kind !== "complete") throw new Error("Expected closed storage");
-  const reference = closeCanonicalReference(storage.value);
-  if (reference.kind !== "feasible") throw new Error("Expected a feasible build");
-  const main = reference.shared.layout.program.functions[0]!;
-  const find = (label: string) => main.blocks.find((block) => block.label === label)!;
-  const writes = (block: MachineBlock | undefined) =>
-    block?.instructions.some(
-      ({ opcode, operand }) =>
-        opcode === "sta" && operand?.kind === "absolute" && operand.value === 0xd025,
-    ) === true;
-  const condition = main.blocks.find(
-    ({ terminator }) => terminator.kind === "branch" && writes(find(terminator.target)),
-  );
-  if (condition?.terminator.kind !== "branch") throw new Error("Expected the colour condition");
-  const second = find(condition.terminator.target);
-  const first = find(condition.terminator.fallthrough);
-  if (first.terminator.kind !== "fallthrough") throw new Error("Expected the first arm inline");
-  const join = first.terminator.target;
-
-  const [poll, , hop, back] = rasterBody(1).blocks;
-  if (poll?.terminator.kind !== "branch" || hop?.terminator.kind !== "branch")
-    throw new Error("Expected the test branches");
-  if (back?.terminator.kind !== "jump") throw new Error("Expected the test jump");
-  const nop = hop.instructions[0]!;
-  const branch = hop.terminator;
-  const wait: MachineBlock = {
-    ...poll,
-    terminator: { ...poll.terminator, fallthrough: "leap-1" },
-  };
-  const jump = (label: string, target: string, work = 0): MachineBlock => ({
-    label,
-    instructions: Array(work).fill(nop),
-    terminator: { ...back.terminator, target } as MachineTerminator,
-  });
-  /** A branch to a landing behind the arms; its other way leads straight back to the wait. */
-  const leap = (index: number, work: number): readonly MachineBlock[] => [
-    {
-      label: `leap-${index}`,
-      instructions: Array(work).fill(nop),
-      terminator: { ...branch, target: `land-${index}`, fallthrough: `skip-${index}` },
-    },
-    jump(`skip-${index}`, "poll"),
-  ];
-  const place = (start: number) => {
-    const placed = placeMachineBlockOrder({
-      ...main,
-      origin: start,
-      blocks: [
-        wait,
-        ...leap(1, 35),
-        ...leap(2, 1),
-        ...leap(3, 1),
-        condition,
-        first,
-        jump(join, "poll", 1),
-        second,
-        jump("land-1", "leap-2"),
-        jump("land-2", "leap-3"),
-        jump("land-3", condition.label),
-      ],
-    });
-    if (placed.kind !== "complete") throw new Error("Expected a complete placed fixture");
-    return placed;
-  };
-  const landing = (fn: MachineFunction) => fn.blocks.find(({ label }) => label === "land-1")!;
-  // The landings start two bytes into a page.
-  const start = origin + ((0x102 - (landing(place(origin).function).origin! & 0xff)) & 0xff);
-  const { function: before, byteLength } = place(start);
-  expect(landing(before).origin! & 0xff).toBe(2);
-  const way = ["leap-1", "land-1", "leap-2", "land-2", "leap-3", "land-3", condition.label];
-  return { before, byteLength, way, first: first.label, second: second.label };
-}
-
-/** Register, value and clock of every sprite colour written along a route. */
-function colourWrites(fn: MachineFunction, route: readonly string[]) {
-  let value: number | undefined;
-  return route.flatMap((label, index) => {
-    const block = fn.blocks.find((candidate) => candidate.label === label)!;
-    return block.instructions.flatMap(({ opcode, mode, operand }, position) => {
-      const number = operand?.kind === "immediate" ? operand.value : undefined;
-      if (opcode === "lda") value = mode === "immediate" ? number : undefined;
-      if (opcode === "eor")
-        value = value === undefined || number === undefined ? undefined : value ^ number;
-      if (opcode !== "sta" || operand?.kind !== "absolute" || operand.value < 0xd025) return [];
-      const instructions = block.instructions.slice(0, position + 1);
-      const upTo = {
-        ...fn,
-        blocks: fn.blocks.map((other) => (other === block ? { ...block, instructions } : other)),
-      };
-      return [
-        { register: operand.value, value, clock: clocksAlong(upTo, route.slice(0, index + 1)) },
-      ];
-    });
-  });
-}
-
-describe("shared sprite colour writes", () => {
-  it("replaces the second of two exchanged arms where no colour write comes later", () => {
-    const { before, byteLength, way, first, second } = colourArms();
-    const after = trySharedPaletteJoin(before, byteLength, residentEnd);
-    expect(after).not.toBe(before);
-    const placed = placeMachineBlockOrder(after);
-    expect(placed.kind === "complete" && placed.byteLength).toBe(byteLength - 18);
-
-    const shared = after.blocks[after.blocks.findIndex(({ label }) => label === first) + 1]!.label;
-    const colours = (one: number, others: number) =>
-      [0xd025, 0xd027, 0xd028, 0xd029, 0xd02a].map((register, index) => ({
-        register,
-        value: index === 0 ? one : others,
-      }));
-    for (const { arm, expected, sooner } of [
-      { arm: first, expected: colours(1, 2), sooner: 3 },
-      { arm: second, expected: colours(2, 1), sooner: 0 },
-    ]) {
-      const old = colourWrites(before, [...way, arm]);
-      const next = colourWrites(after, [...way, arm, shared]);
-      expect(old).toMatchObject(expected);
-      expect(next).toEqual(old.map((write) => ({ ...write, clock: write.clock - sooner })));
-    }
-  });
-});
 
 describe("writes behind a raster wait", () => {
   // The clocks are worked out by hand. The wait's own exit costs 2, "tick" 30 NOPs = 60, a NOP 2,
@@ -595,13 +438,15 @@ describe("work on a delayed way behind a raster wait", () => {
 });
 
 describe("fixed-envelope raster branches", () => {
-  it("shortens only the post-poll dispatch when the isolated arm fits", () => {
-    const { function: before, byteLength } = dispatchLayout(origin);
-    const after = tryRasterDispatchFallthrough(before, byteLength, residentEnd);
-    expect(after).not.toBe(before);
+  it.each([false, true])("puts a far arm behind its branch, with its empty label: %s", (alias) => {
+    const placed = dispatchLayout(origin, alias);
+    const before = placed.function;
+    const { function: after, byteLength } = followFarBranches(placed);
+    expect(byteLength).toBe(placed.byteLength - 3);
     expect(after.blocks.map(({ label }) => label)).toEqual([
       "poll",
       "dispatch",
+      ...(alias ? ["arm-alias"] : []),
       "arm",
       "increment",
       "other",
@@ -613,18 +458,9 @@ describe("fixed-envelope raster branches", () => {
       target: "other",
       fallthrough: "arm",
     });
-    expect(after.blocks[2]?.instructions).toBe(before.blocks[4]?.instructions);
-    expect(after.blocks[2]?.terminator).toBe(before.blocks[4]?.terminator);
-  });
-
-  it("keeps the previous body when moving the arm gives the other path a page penalty", () => {
-    const { function: before, byteLength } = dispatchLayout(0x20d0);
-    expect(tryRasterDispatchFallthrough(before, byteLength, residentEnd)).toBe(before);
-  });
-
-  it("keeps the previous body when an alias would be stranded by the move", () => {
-    const { function: before, byteLength } = dispatchLayout(origin, true);
-    expect(tryRasterDispatchFallthrough(before, byteLength, residentEnd)).toBe(before);
+    const arm = (fn: MachineFunction) => fn.blocks.find(({ label }) => label === "arm");
+    expect(arm(after)?.instructions).toBe(arm(before)?.instructions);
+    expect(arm(after)?.terminator).toEqual(arm(before)?.terminator);
   });
 
   it.each([

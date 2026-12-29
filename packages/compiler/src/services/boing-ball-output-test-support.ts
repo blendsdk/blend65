@@ -74,7 +74,8 @@ export function canonicalSelection(
 }
 
 /** IDs of the unoptimized build and of any rebuild made from it. */
-const UNOPTIMIZED_ID = /:none(?::known-y|:predicate-return)?$/u;
+const UNOPTIMIZED_ID =
+  /:none(?::known-y|:predicate-return)?(?::known-values)?(?::function-order)?$/u;
 
 /**
  * A selection rule that ranks every entrant except the unoptimized build and its
@@ -110,25 +111,6 @@ async function readPublished(
     costs: await json(".costs.json"),
     memory: await json(".memory.json"),
     debug: await json(".debug.json"),
-  };
-}
-
-/** The statement of Boing Ball's `main` that `movedBoingBall` repeats. */
-const REPEATED = "  poke($D01C, 15);\n";
-
-/**
- * Boing Ball with everything behind its set-up further along in memory: one
- * sprite register gets the value it already has a few times more, before the
- * loop starts. The loop itself is unchanged.
- *
- * @param extra How many more times the register is written.
- * @returns The change to pass to `buildBoingBall`.
- * @example await buildBoingBall("size", false, movedBoingBall(3));
- */
-export function movedBoingBall(extra: number): (source: string) => string {
-  return (source) => {
-    if (source.split(REPEATED).length !== 2) throw new Error("Boing Ball changed");
-    return source.replace(REPEATED, REPEATED.repeat(extra + 1));
   };
 }
 

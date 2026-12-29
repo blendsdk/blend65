@@ -147,7 +147,6 @@ describe.each(sourceLibraryProfiles)("a private home read twice on %s", (profile
       source: localReadTwice,
       options: { boundsCheck: true },
     },
-    { label: "parameter", source: parameterReadTwice, options: { routine: "use" } },
     { label: "both live homes", source: bothHomesReadAgain, options: {} },
   ])(
     "should retain direct $label reads in balanced mode when fewer bytes need more zero page",
@@ -159,6 +158,22 @@ describe.each(sourceLibraryProfiles)("a private home read twice on %s", (profile
     },
     120_000,
   );
+
+  it("should read an incoming parameter once in balanced mode when that needs no zero page", async () => {
+    const options = { routine: "use" };
+    const body = await build(parameterReadTwice, profile, "balanced", options);
+    const reference = await build(parameterReadTwice, profile, "none", options);
+    const [home, ...others] = repeatedHomeReads(reference);
+    expect(others).toEqual([]);
+    expect(Number.parseInt(home!.slice(1), 16)).toBeGreaterThan(0xff);
+    // The parameter keeps its place in ordinary memory; only the second load of it is gone.
+    const second = reference.lastIndexOf(`lda ${home}`);
+    expect(body).toEqual(
+      KNOWN_VALUE_PROFILES.includes(profile)
+        ? reference.filter((_, at) => at !== second)
+        : reference,
+    );
+  }, 120_000);
 
   it("should read an incoming parameter once and store it to both destinations in size mode", async () => {
     const body = await build(parameterReadTwice, profile, "size", { routine: "use" });

@@ -4,16 +4,13 @@ import type {
   MachineInstruction,
   MachineProgram,
 } from "../machine/machine-types.js";
+import { storedTransferLabel } from "../machine/control-walk.js";
 import { selectTargetProfile } from "../target/profile.js";
 import { firmwareRoutingIntact } from "./entry-firmware-routing.js";
 import type { InterruptLinkBinding } from "../semantic/interrupt-context-facts.js";
 import type { LoopWriteRange } from "./entry-loop-memory.js";
 import type { StoredWriter } from "./entry-stored-writers.js";
-import {
-  storedDirectAddress,
-  storedFunctionEntries,
-  storedTransferLabel,
-} from "./entry-stored-writers.js";
+import { storedDirectAddress, storedFunctionEntries } from "./entry-stored-writers.js";
 
 /** External effects retain the instruction identity whose execution produces them. */
 export interface ExternalStoredWrites {

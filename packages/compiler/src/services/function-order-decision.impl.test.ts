@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { decision } from "../artifacts/costs-decision-validator.js";
 import { orderFixture, orderProfile } from "../layout/function-order-test-support.js";
 import { tryC64FunctionOrder } from "../layout/c64-function-order.js";
-import { placedFunctionOrderDecision } from "./evidence.js";
+import { laterBuildDecision } from "./evidence.js";
 import type { SizeCostVector, SizeEvidenceDecision } from "./evidence.js";
 import type { RouteProofRecord } from "../machine/route-proof.js";
 
@@ -74,7 +74,10 @@ describe("final placement decision", () => {
     };
     const placed = tryC64FunctionOrder(orderFixture(), orderProfile())!;
     const refreshed = route(-2);
-    const after = placedFunctionOrderDecision(before, vector, placed.proof, refreshed);
+    const after = laterBuildDecision(before, ":function-order", vector, {
+      functionOrder: placed.proof,
+      routeProof: refreshed,
+    });
     expect(after.routeProof).toBe(refreshed);
     expect(after.routeProof).not.toBe(before.routeProof);
     expect(decision(after)).toBe(true);
@@ -86,7 +89,9 @@ describe("final placement decision", () => {
     if (vector.kind !== "feasible") throw new Error("Missing incumbent vector");
     const placed = tryC64FunctionOrder(orderFixture(), orderProfile());
     if (!placed) throw new Error("Missing strict placement improvement");
-    const after = placedFunctionOrderDecision(before, vector.vector, placed.proof);
+    const after = laterBuildDecision(before, ":function-order", vector.vector, {
+      functionOrder: placed.proof,
+    });
     expect(after.baselineCandidateId).toBe("direct");
     expect(after.selectedCandidateId).toBe("direct:function-order");
     expect(after.candidates.find(({ id }) => id === "direct")).toBe(before.candidates[1]);

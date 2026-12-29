@@ -12,7 +12,8 @@ import type {
   MachineTerminator,
 } from "./machine-types.js";
 
-const INVERSE_BRANCH: Readonly<Record<string, string>> = Object.freeze({
+/** The branch that is taken exactly when the other one is not. */
+export const INVERSE_BRANCH: Readonly<Record<string, string>> = Object.freeze({
   bcc: "bcs",
   bcs: "bcc",
   beq: "bne",
@@ -83,22 +84,6 @@ function withBlockOrigins(
     }),
     byteLength: placed.byteLength,
   });
-}
-
-/**
- * Reassign origins after a local move without scheduling or repairing the blocks again.
- * The caller still needs to check the reach and physical continuation of every transfer.
- * @param fn Body with its final proposed block order and existing function origin.
- * @returns The placed body, or an error for invalid sizes or duplicate labels.
- */
-export function placeMachineBlockOrder(fn: MachineFunction): BranchRepairResult {
-  const { origin } = fn;
-  if (origin === undefined || !Number.isSafeInteger(origin) || origin < 0 || origin > 0xffff)
-    return Object.freeze({ kind: "error", reason: "invalid-size" });
-  const placed = positions(fn, origin);
-  return placed === null
-    ? Object.freeze({ kind: "error", reason: "invalid-size" })
-    : withBlockOrigins(fn, origin, placed);
 }
 
 /** Match one bus-free immediate opcode with no additional observer association. */
@@ -720,7 +705,18 @@ export function repairMachineBranches(
   }
   const ordered = orderBlocks(fn, order);
   if (ordered === null) return Object.freeze({ kind: "error", reason: "missing-label" });
-  let current = ordered;
+  return placeInOrder(ordered, origin);
+}
+
+/**
+ * Place blocks in the order they have, and give a branch its long form only where it cannot reach.
+ * @param fn Structured function in its final block order.
+ * @param origin Final function origin.
+ * @returns Repaired function and exact byte length.
+ * @example const placed = placeInOrder({ ...fn, blocks: moved }, fn.origin!);
+ */
+export function placeInOrder(fn: MachineFunction, origin: number): BranchRepairResult {
+  let current = fn;
   for (let round = 0; round <= fn.blocks.length; round += 1) {
     const placed = positions(current, origin);
     if (placed === null) return Object.freeze({ kind: "error", reason: "invalid-size" });

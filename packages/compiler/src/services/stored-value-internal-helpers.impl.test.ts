@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { effectFixture } from "../../test-support/size-observer-effects-fixture.js";
+import { storedTransferLabel } from "../machine/control-walk.js";
 import { machineInstruction } from "../machine/lower-control.js";
 import type { MachineProgram } from "../machine/machine-types.js";
 import { NMOS_6510 } from "../target/nmos6510.js";
 import { guardedLoopWrites } from "./entry-loop-write-proofs.js";
-import { storedTransferLabel } from "./entry-stored-writers.js";
 
 /** Force a real runtime word-arithmetic routine inside main's emitted body. */
 function placed(operator = "/"): MachineProgram {

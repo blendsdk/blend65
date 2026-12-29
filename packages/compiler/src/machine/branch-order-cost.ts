@@ -1,9 +1,12 @@
-import type { SourceSpan } from "../project/types.js";
-import { literalResolver, valueDefinitions } from "../semantic/aggregate-place-proof.js";
 import { NMOS_6510 } from "../target/nmos6510.js";
-import { placeMachineBlockOrder, repairMachineBranches } from "./block-layout.js";
-import { machineCost, machineInstruction, machineSuccessors } from "./lower-control.js";
-import type { MachineBlock, MachineFunction, MachineInstruction } from "./machine-types.js";
+import { INVERSE_BRANCH, placeInOrder, repairMachineBranches } from "./block-layout.js";
+import { machineCost } from "./lower-control.js";
+import type {
+  BranchRepairResult,
+  MachineBlock,
+  MachineFunction,
+  MachineInstruction,
+} from "./machine-types.js";
 import { READ_OPCODES, instructionAccessEnvelope } from "./nmos6510-access.js";
 
 interface EdgeCost {
@@ -11,7 +14,15 @@ interface EdgeCost {
   readonly cycles: number;
 }
 
+/** A body after placement, with its exact size. */
+type PlacedBody = Extract<BranchRepairResult, { readonly kind: "complete" }>;
+
 const PAL_RASTER_LINE_CLOCKS = 63;
+
+/** Whether control can leave a block at its end into the block placed behind it. */
+function continues({ terminator }: MachineBlock): boolean {
+  return ["branch", "long-branch", "fallthrough"].includes(terminator.kind);
+}
 
 /** Empty unconditional edges can be compared as part of the path that enters them. */
 function transparent(block: MachineBlock): boolean {
@@ -97,19 +108,43 @@ function placedEdges(
   };
 }
 
-/** One control transfer that both orders make, with the clocks the new order adds to it. */
-interface EdgeChange {
+/** One control transfer that both orders make. */
+export interface EdgeChange {
   readonly from: string;
   readonly to: string;
+  /** Clocks in the old order. */
+  readonly clocks: number;
+  /** Clocks the new order adds to them. */
   readonly added: number;
+}
+
+/**
+ * Add up clocks along the slowest route to each boundary.
+ * @returns The largest sum on any route, or undefined when a loop on the way keeps raising it.
+ */
+function latestArrivals(
+  start: string,
+  changes: readonly EdgeChange[],
+  clocksOf: (change: EdgeChange) => number,
+): ReadonlyMap<string, number> | undefined {
+  const latest = new Map([[start, 0]]);
+  for (let round = 0; round <= changes.length; round += 1) {
+    let settled = true;
+    for (const change of changes) {
+      const arrival = (latest.get(change.from) ?? -Infinity) + clocksOf(change);
+      if (arrival <= (latest.get(change.to) ?? -Infinity)) continue;
+      latest.set(change.to, arrival);
+      settled = false;
+    }
+    if (settled) return latest;
+  }
+  return undefined;
 }
 
 /**
  * Whether no route from `start` reaches one of `goals` later than before.
  * Both orders run the same blocks along the same edges, so the added clocks are
- * exact even when a total is unknown. This finds the largest sum on any route to
- * each block. A loop that adds clocks keeps raising that sum, so the search only
- * settles when every loop on the way is at least as fast as before.
+ * exact even when a total is unknown. A loop on the way must be at least as fast as before.
  * @param start Boundary at which the relative clock count starts at zero.
  * @param goals Boundaries whose relative arrival must not be positive.
  * @param changes Paired old/new route edges with signed clock differences.
@@ -121,19 +156,29 @@ export function arrivesInTime(
   goals: readonly string[],
   changes: readonly EdgeChange[],
 ): boolean {
-  const added = new Map([[start, 0]]);
-  for (let round = 0; round <= changes.length; round += 1) {
-    let settled = true;
-    for (const change of changes) {
-      const before = added.get(change.from);
-      if (before === undefined) continue;
-      if (before + change.added <= (added.get(change.to) ?? -Infinity)) continue;
-      added.set(change.to, before + change.added);
-      settled = false;
-    }
-    if (settled) return goals.every((goal) => (added.get(goal) ?? 0) <= 0);
-  }
-  return false;
+  const added = latestArrivals(start, changes, (change) => change.added);
+  return added !== undefined && goals.every((goal) => (added.get(goal) ?? 0) <= 0);
+}
+
+/**
+ * Whether the longest route from `start` to each of `goals` is no longer than before.
+ * A single route may take longer, as long as another one was at least that long already. Code with
+ * a loop on the way has no longest route here, so then the answer is no.
+ * @param start Boundary at which the clock count starts at zero.
+ * @param goals Boundaries whose latest arrival must not move.
+ * @param changes Paired old/new route edges.
+ * @returns False when an arrival can be later than the latest one before, or is not bounded.
+ * @example longestInTime("wait", ["write"], changes)
+ */
+export function longestInTime(
+  start: string,
+  goals: readonly string[],
+  changes: readonly EdgeChange[],
+): boolean {
+  const before = latestArrivals(start, changes, ({ clocks }) => clocks);
+  const after = latestArrivals(start, changes, ({ clocks, added }) => clocks + added);
+  if (before === undefined || after === undefined) return false;
+  return goals.every((goal) => (after.get(goal) ?? 0) <= (before.get(goal) ?? 0));
 }
 
 /** Whether a write may leave the ordinary zero page: other memory, or the processor port at $00 and $01. */
@@ -204,15 +249,9 @@ function keepsDeadlines(
 
 /**
  * Check equality of incoming work, instructions and effective edges, and that the
- * new order keeps every deadline. Replaced blocks leave a gap in the routes, so
- * then each single edge has to be no slower.
+ * new order keeps every deadline.
  */
-function isTighterOrder(
-  before: MachineFunction,
-  after: MachineFunction,
-  ramEnd: number,
-  replaced?: ReadonlySet<string>,
-): boolean {
+function isTighterOrder(before: MachineFunction, after: MachineFunction, ramEnd: number): boolean {
   const originals = new Map(before.blocks.map((block) => [block.label, block]));
   const selected = new Map(after.blocks.map((block) => [block.label, block]));
   if (
@@ -229,7 +268,7 @@ function isTighterOrder(
   const a = first(before, originals);
   const b = first(after, selected);
   if (a === null || b === null || a.label !== b.label || b.cycles > a.cycles) return false;
-  const active = (block: MachineBlock) => !transparent(block) && !replaced?.has(block.label);
+  const active = (block: MachineBlock) => !transparent(block);
   const activeBefore = before.blocks.filter(active);
   const activeAfter = after.blocks.filter(active);
   const changes: EdgeChange[] = [];
@@ -255,13 +294,14 @@ function isTighterOrder(
         return false;
       return oldEdges.edges.every(({ label, cycles }, index) => {
         const edge = newEdges.edges[index]!;
-        changes.push({ from: block.label, to: label, added: edge.cycles - cycles });
+        const added = edge.cycles - cycles;
+        changes.push({ from: block.label, to: label, clocks: cycles, added });
         return edge.label === label;
       });
     });
   if (!sameWork) return false;
   const wait = rasterPoll(before)?.label;
-  return replaced === undefined && wait !== undefined
+  return wait !== undefined
     ? keepsDeadlines(a.label, wait, before.blocks, changes)
     : changes.every(({ added }) => added <= 0);
 }
@@ -298,8 +338,12 @@ export function rasterPoll(fn: MachineFunction): MachineBlock | undefined {
  * From the successful exit, explore only paths that could return to the
  * poll in fewer than one line's clocks. CPU minima are conservative: DMA
  * and interrupt service can only extend a same-execution interval.
+ * @param fn Placed body that holds the poll.
+ * @param ramEnd Last ordinary-RAM address for discarded branch reads.
+ * @returns False without such a poll, or when a route back to it can be shorter than a line.
+ * @example completesAfterRasterLine(placedMain, profile.packager.residentEnd)
  */
-function completesAfterRasterLine(fn: MachineFunction, ramEnd: number): boolean {
+export function completesAfterRasterLine(fn: MachineFunction, ramEnd: number): boolean {
   const poll = rasterPoll(fn);
   if (poll === undefined) return false;
   const blocks = new Map(fn.blocks.map((block) => [block.label, block]));
@@ -351,81 +395,80 @@ function physicalContinuationsMatch(fn: MachineFunction): boolean {
   });
 }
 
-/**
- * Try a single fallthrough for the long branch immediately after raster success.
- * The out-of-line two-block arm and both exits retain their existing code;
- * every edge is repriced after placement before the optional order can win.
- * @param baseline Current, validated main in its actual placed order.
- * @param baselineBytes Executable size of that exact body.
- * @param ramEnd Last ordinary-RAM address for discarded branch reads.
- * @returns The smaller body, or the exact original on any refusal.
- */
-export function tryRasterDispatchFallthrough(
-  baseline: MachineFunction,
-  baselineBytes: number,
-  ramEnd: number,
-): MachineFunction {
-  const poll = rasterPoll(baseline);
-  if (poll?.terminator.kind !== "branch") return baseline;
-  const { fallthrough } = poll.terminator;
-  const { blocks } = baseline;
-  const dispatchIndex = blocks.findIndex(({ label }) => label === fallthrough);
-  const dispatch = blocks[dispatchIndex];
-  const branch = dispatch?.terminator;
-  if (dispatch === undefined || branch?.kind !== "long-branch") return baseline;
-
-  const traceIndex = blocks.findIndex(({ label }) => label === branch.jump.target);
-  const head = blocks[traceIndex];
-  const tail = blocks[traceIndex + 1];
-  if (
-    traceIndex <= dispatchIndex + 1 ||
-    blocks[traceIndex - 1]?.terminator.kind !== "jump" ||
-    head?.terminator.kind !== "long-branch" ||
-    tail?.terminator.kind !== "jump" ||
-    head.instructions.length === 0 ||
-    tail.instructions.length === 0 ||
-    head.terminator.fallthrough !== tail.label ||
-    head.terminator.jump.target !== tail.terminator.target ||
-    blocks.some(
-      (block) =>
-        block !== dispatch &&
-        block !== head &&
-        machineSuccessors(block).some((label) => label === head.label || label === tail.label),
-    )
-  )
-    return baseline;
-
-  const shortDispatch: MachineBlock = Object.freeze({
-    ...dispatch,
+/** A far branch in its short form: to the far target, or past that target when it comes next. */
+function shortForm(block: MachineBlock, past = false): MachineBlock {
+  const end = block.terminator;
+  if (end.kind !== "long-branch") return block;
+  const [near, far] = [end.fallthrough, end.jump.target];
+  return Object.freeze({
+    ...block,
     terminator: Object.freeze({
       kind: "branch",
-      opcode: branch.opcode,
-      target: branch.fallthrough,
-      fallthrough: head.label,
-      uses: branch.uses,
-      cost: machineCost(NMOS_6510, branch.opcode, "relative"),
+      opcode: past ? end.opcode : INVERSE_BRANCH[end.opcode]!,
+      target: past ? near : far,
+      fallthrough: past ? far : near,
+      uses: end.uses,
+      cost: machineCost(NMOS_6510, end.opcode, "relative"),
     }),
   });
-  const candidate = placeMachineBlockOrder({
-    ...baseline,
-    blocks: [
-      ...blocks.slice(0, dispatchIndex),
-      shortDispatch,
-      head,
-      tail,
-      ...blocks.slice(dispatchIndex + 1, traceIndex),
-      ...blocks.slice(traceIndex + 2),
-    ],
-  });
-  return candidate.kind === "complete" &&
-    candidate.byteLength === baselineBytes - 3 &&
-    rasterPoll(candidate.function)?.origin === poll.origin &&
-    physicalContinuationsMatch(candidate.function) &&
-    isTighterOrder(baseline, candidate.function, ramEnd) &&
-    completesAfterRasterLine(baseline, ramEnd) &&
-    completesAfterRasterLine(candidate.function, ramEnd)
-    ? candidate.function
-    : baseline;
+}
+
+/**
+ * Give far branch targets the place right behind their branch.
+ *
+ * A target out of reach costs a branch around a JMP: five bytes, and five clocks on the way to it.
+ * Where no other code falls into that target, the target and what it falls into can stand behind
+ * the branch instead. Two bytes are then enough, and the way to the target costs two clocks. What
+ * stood there is reached by the branch itself, which costs the three clocks it cost before. Any
+ * other branch gets the form it needs in the new order.
+ *
+ * The step changes no instruction and no edge, only the order. Other branches may cross a page
+ * they did not cross before, so the caller still has to judge the times.
+ * @param placed Placed body with its exact origins.
+ * @returns A shorter placement of the same blocks, or the same one.
+ * @example const main = followFarBranches(repairMachineBranches(fn, origin));
+ */
+export function followFarBranches(placed: PlacedBody): PlacedBody {
+  const { function: fn, byteLength } = placed;
+  const { blocks } = fn;
+  for (const [index, { label: from, terminator: branch }] of blocks.entries()) {
+    if (branch.kind !== "long-branch") continue;
+    // Empty labels in front of the target share its address and move with it.
+    let start = blocks.findIndex(({ label }) => label === branch.jump.target);
+    while (
+      start > 0 &&
+      blocks[start - 1]!.instructions.length === 0 &&
+      continues(blocks[start - 1]!)
+    )
+      start -= 1;
+    const end = blocks.findIndex((other, at) => at >= start && !continues(other)) + 1;
+    const last = blocks[end - 1]?.terminator;
+    if (
+      start <= 0 ||
+      last === undefined ||
+      (index >= start && index < end) ||
+      (last.kind === "jump" && last.continuation === true)
+    )
+      continue;
+    const moved = blocks.slice(start, end).map((block) => shortForm(block));
+    const order = blocks.flatMap((block, at) =>
+      at === index
+        ? [shortForm(block, true), ...moved]
+        : at >= start && at < end
+          ? []
+          : [shortForm(block)],
+    );
+    const next = placeInOrder({ ...fn, blocks: order }, fn.origin!);
+    if (
+      next.kind === "complete" &&
+      next.byteLength < byteLength &&
+      // A target too long to jump past would only move the detour to the other way out.
+      next.function.blocks.find(({ label }) => label === from)!.terminator.kind === "branch" &&
+      physicalContinuationsMatch(next.function)
+    )
+      return followFarBranches(next);
+  }
+  return placed;
 }
 
 /**
@@ -470,260 +513,4 @@ export function tryDeferredTargetOrder(
     completesAfterRasterLine(repaired.function, ramEnd)
     ? repaired.function
     : baseline;
-}
-
-/** VIC-II shared sprite color followed by the four individual sprite colors. */
-const SPRITE_PALETTE = [0xd025, 0xd027, 0xd028, 0xd029, 0xd02a] as const;
-
-/** Match a direct, single volatile write to the specified palette register. */
-function isPaletteStore(instruction: MachineInstruction, address: number): boolean {
-  const [effect] = instruction.memory;
-  return (
-    instruction.opcode === "sta" &&
-    instruction.mode === "absolute" &&
-    instruction.operand?.kind === "absolute" &&
-    instruction.operand.value === address &&
-    instruction.cost.bytes === 3 &&
-    instruction.cost.minCycles === 4 &&
-    instruction.cost.maxCycles === 4 &&
-    instruction.memory.length === 1 &&
-    effect?.kind === "write" &&
-    effect.address.kind === "absolute" &&
-    effect.address.value === address &&
-    effect.volatile &&
-    effect.width === 1 &&
-    effect.order === 0
-  );
-}
-
-/** Bind one whole incumbent arm to its exact, ordered source writes. */
-function paletteArm(fn: MachineFunction, block: MachineBlock, color: number) {
-  const [first, shared, second, ...individual] = block.instructions;
-  const isLoad = (instruction: MachineInstruction | undefined, value: number) =>
-    instruction?.opcode === "lda" &&
-    instruction.mode === "immediate" &&
-    instruction.operand?.kind === "immediate" &&
-    instruction.operand.value === value &&
-    instruction.memory.length === 0 &&
-    instruction.cost.bytes === 2 &&
-    instruction.cost.minCycles === 2 &&
-    instruction.cost.maxCycles === 2;
-  if (!first || !shared || !second || !isLoad(first, color) || !isLoad(second, color ^ 3)) return;
-  const stores = [shared, ...individual];
-  if (
-    stores.length !== SPRITE_PALETTE.length ||
-    !stores.every((store, index) => isPaletteStore(store, SPRITE_PALETTE[index]!))
-  )
-    return;
-
-  const owners = fn.observerBlocks?.filter(([, labels]) => labels.includes(block.label));
-  const source = owners?.length === 1 ? owners[0]?.[0] : undefined;
-  if (
-    source?.id !== block.label ||
-    source.terminator.kind !== "jump" ||
-    source.operations.some(
-      ({ kind }) => kind !== "constant" && kind !== "convert" && kind !== "memory-write",
-    )
-  )
-    return;
-  const writes = source.operations.filter((operation) => operation.kind === "memory-write");
-  const literal = literalResolver(valueDefinitions([source]));
-  if (
-    writes.length !== stores.length ||
-    !writes.every(
-      (write, index) =>
-        write.width === 1 &&
-        write.volatile &&
-        literal(write.address) === BigInt(SPRITE_PALETTE[index]!) &&
-        literal(write.value) === BigInt(index === 0 ? color : color ^ 3),
-    )
-  )
-    return;
-  const origins = stores.map((store, index) => {
-    const [origin] = store.observerOrigins ?? [];
-    const load = index === 0 ? first : index === 1 ? second : undefined;
-    const setup = load?.observerOrigins?.[0];
-    return store.observerOrigins?.length === 1 &&
-      origin?.kind === "raw" &&
-      origin.recipe === "raw-fixed" &&
-      origin.operation === writes[index] &&
-      origin.position === Number(load !== undefined) &&
-      origin.length === (load === undefined ? 1 : 2) &&
-      origin.byte === 0 &&
-      (load === undefined ||
-        (load.observerOrigins?.length === 1 &&
-          setup?.kind === "raw" &&
-          setup.recipe === "raw-fixed" &&
-          setup.position === 0 &&
-          setup.length === 2 &&
-          setup.byte === null &&
-          setup.operation === origin.operation))
-      ? origin
-      : null;
-  });
-  if (origins.some((origin) => origin === null)) return;
-  return {
-    first,
-    second,
-    stores,
-    origins: origins.filter((origin) => origin !== null),
-    join: source.terminator.target,
-  };
-}
-
-/**
- * Read the two source locations retained on one shared palette store.
- * @param instruction Selected placed instruction with original source associations.
- * @returns Exactly two source spans on an admitted shared store, or undefined.
- */
-export function sharedPaletteSourceSpans(
-  instruction: MachineInstruction,
-): readonly [SourceSpan, SourceSpan] | undefined {
-  const [left, right] = instruction.observerOrigins ?? [];
-  if (
-    instruction.observerOrigins?.length !== 2 ||
-    left?.kind !== "raw" ||
-    right?.kind !== "raw" ||
-    left.recipe !== "raw-fixed" ||
-    right.recipe !== "raw-fixed" ||
-    left.operation.kind !== "memory-write" ||
-    right.operation.kind !== "memory-write" ||
-    left.operation === right.operation ||
-    !SPRITE_PALETTE.some((address) => isPaletteStore(instruction, address))
-  )
-    return;
-  return [left.operation.span, right.operation.span];
-}
-
-/**
- * Share the two complementary palette arms of the admitted PAL sprite loop.
- * Other instructions retain their identities. Reprice every other edge after
- * re-placement, and compare the changed paths to the actual incumbent arms.
- * @param baseline The accepted raster-dispatch layout, with original source associations.
- * @param baselineBytes Exact incumbent executable bytes for this function.
- * @param ramEnd Last ordinary-RAM address for discarded branch reads.
- * @returns The proved smaller layout, or the exact incumbent on refusal.
- */
-export function trySharedPaletteJoin(
-  baseline: MachineFunction,
-  baselineBytes: number,
-  ramEnd: number,
-): MachineFunction {
-  const { blocks } = baseline;
-  const byLabel = new Map(blocks.map((block) => [block.label, block] as const));
-  for (const [index, condition] of blocks.entries()) {
-    const term = condition.terminator;
-    if (term.kind !== "branch" || term.opcode !== "bne") continue;
-    const defaultArm = blocks[index + 1];
-    const join = blocks[index + 2];
-    const swappedArm = byLabel.get(term.target);
-    if (
-      !defaultArm ||
-      !join ||
-      !swappedArm ||
-      term.fallthrough !== defaultArm.label ||
-      swappedArm === defaultArm ||
-      defaultArm.terminator.kind !== "fallthrough" ||
-      defaultArm.terminator.target !== join.label ||
-      swappedArm.terminator.kind !== "jump" ||
-      swappedArm.terminator.target !== join.label ||
-      blocks.some(
-        (block) =>
-          block !== condition &&
-          machineSuccessors(block).some(
-            (label) => label === defaultArm.label || label === swappedArm.label,
-          ),
-      )
-    )
-      continue;
-
-    const normal = paletteArm(baseline, defaultArm, 1);
-    const swapped = paletteArm(baseline, swappedArm, 2);
-    if (!normal || !swapped || normal.join !== join.label || swapped.join !== join.label) continue;
-    const sourceCondition = baseline.observerBlocks?.find(
-      ([source]) => source.id === condition.label,
-    )?.[0].terminator;
-    if (
-      sourceCondition?.kind !== "branch" ||
-      sourceCondition.whenFalse !== defaultArm.label ||
-      sourceCondition.whenTrue !== swappedArm.label
-    )
-      continue;
-    const swappedNext = blocks[blocks.indexOf(swappedArm) + 1];
-    const sharedLabel = `${defaultArm.label}.fallthrough.palette`;
-    if (!swappedNext || byLabel.has(sharedLabel)) return baseline;
-    const sharedStores = normal.stores.map((store, ordinal) =>
-      Object.freeze({
-        ...store,
-        observerOrigins: Object.freeze([normal.origins[ordinal]!, swapped.origins[ordinal]!]),
-      }),
-    );
-    if (!sharedStores.every(sharedPaletteSourceSpans)) return baseline;
-
-    // Both arms start with their original immediate. On the deferred arm the
-    // nonzero load makes BNE unconditional, with the old JMP's three clocks.
-    // EOR replaces the second two-cycle load and yields the same A, N and Z.
-    const shared: MachineBlock = Object.freeze({
-      label: sharedLabel,
-      instructions: Object.freeze([
-        sharedStores[0]!,
-        machineInstruction(
-          NMOS_6510,
-          "eor",
-          "immediate",
-          Object.freeze({ kind: "immediate", value: 3 }),
-          [],
-          normal.second.source,
-        ),
-        ...sharedStores.slice(1),
-      ]),
-      terminator: defaultArm.terminator,
-    });
-    const placed = placeMachineBlockOrder({
-      ...baseline,
-      blocks: blocks.flatMap((block): readonly MachineBlock[] => {
-        if (block === defaultArm)
-          return [
-            Object.freeze({
-              ...defaultArm,
-              instructions: Object.freeze([normal.first]),
-              terminator: Object.freeze({ kind: "fallthrough", target: sharedLabel }),
-            }),
-            shared,
-          ];
-        if (block !== swappedArm) return [block];
-        return [
-          Object.freeze({
-            ...swappedArm,
-            instructions: Object.freeze([swapped.first]),
-            terminator: Object.freeze({
-              kind: "branch",
-              opcode: "bne",
-              target: sharedLabel,
-              fallthrough: swappedNext.label,
-              uses: term.uses,
-              cost: machineCost(NMOS_6510, "bne", "relative"),
-            }),
-          }),
-        ];
-      }),
-    });
-    if (placed.kind !== "complete" || placed.byteLength !== baselineBytes - 18) return baseline;
-    const origins = new Map(placed.function.blocks.map(({ label, origin }) => [label, origin]));
-    const swappedAt = origins.get(swappedArm.label);
-    const sharedAt = origins.get(sharedLabel);
-    const replaced = new Set([defaultArm.label, swappedArm.label, sharedLabel]);
-    return swappedAt !== undefined &&
-      sharedAt !== undefined &&
-      takenCycles(swappedAt + swapped.first.cost.bytes, sharedAt, ramEnd) === 3 &&
-      rasterPoll(placed.function)?.origin === rasterPoll(baseline)?.origin &&
-      physicalContinuationsMatch(baseline) &&
-      physicalContinuationsMatch(placed.function) &&
-      isTighterOrder(baseline, placed.function, ramEnd, replaced) &&
-      completesAfterRasterLine(baseline, ramEnd) &&
-      completesAfterRasterLine(placed.function, ramEnd)
-      ? placed.function
-      : baseline;
-  }
-  return baseline;
 }

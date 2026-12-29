@@ -24,6 +24,7 @@ import type { PublishedFileExpectation } from "../publication/publication.js";
 import type { ServiceMeasurements } from "./types.js";
 import type { OptimizationCycleMeasurement } from "../machine/optimization-cost.js";
 import type { RouteProofRecord } from "../machine/route-proof.js";
+import type { FasterPlace } from "./known-values-timing.js";
 import type { C64FunctionOrderProof } from "../layout/c64-function-order.js";
 import { deriveProgramPathCycles } from "./entry-path-cycles.js";
 import { cycleWriteAssumptions } from "./entry-cycle-assumptions.js";
@@ -59,6 +60,8 @@ export interface SizeCostSourceSite {
 export interface SizeCostVector {
   /** Loaded PRG payload bytes. */
   readonly programBytes: number;
+  /** What {@link loadedBytesWithoutPadding} counts; see {@link choiceCost}. */
+  readonly usedBytes?: number;
   /** Ordered semantic path cycle measurements. */
   readonly pathCycles: readonly {
     readonly pathId: string;
@@ -89,7 +92,12 @@ export interface SizeEvidenceCandidate {
   /** Closed cost vector or exact hard rejection reasons. */
   readonly feasibility:
     | { readonly kind: "feasible"; readonly vector: SizeCostVector }
-    | { readonly kind: "rejected"; readonly reasons: readonly SizeEvidenceRejection[] };
+    | {
+        readonly kind: "rejected";
+        readonly reasons: readonly SizeEvidenceRejection[];
+        /** What a closed build cost that `size` compared and then left out. */
+        readonly vector?: SizeCostVector;
+      };
 }
 
 /** One whole-program size decision with its reference baseline and selected candidate. */
@@ -120,26 +128,36 @@ export interface SizeEvidenceDecision {
   readonly routeProof?: RouteProofRecord;
   /** Exact final relocation explanation; unknown absolute costs remain unknown. */
   readonly functionOrder?: C64FunctionOrderProof;
+  /**
+   * Present only when this proof decided: in `speed` the image took the place of the build it was
+   * made from, at equal costs, because it takes no cycle more on any route and fewer on those
+   * through this reachable place. It says nothing about when the program is finished, or about how
+   * many turns a wait makes.
+   */
+  readonly provedGain?: {
+    readonly originalCandidateId: string;
+    readonly imageCandidateId: string;
+    readonly faster: FasterPlace;
+  };
 }
 
 /**
- * Name the final placement separately so the real incumbent remains available.
- * A strict local branch improvement is not an exact-vector stable-ID tie,
- * especially when both whole-program measurements remain unknown.
- * @param incumbent Decision before the optional final relocation.
- * @param vector Actual relocated image costs.
- * @param proof Exact unchanged-code, pointwise branch improvement.
- * @param routeProof Refreshed relative admission proof when the incumbent required one.
- * @returns A new selected candidate without overwriting the incumbent or baseline.
- * @example const finalDecision = placedFunctionOrderDecision(decision, costs, proof);
+ * Put a build made from the chosen one in the record, and choose it. The one it came from stays.
+ * It won by its own proof, so this is no tie, even where both costs are unknown.
+ * @param incumbent Decision so far.
+ * @param suffix What was done, added to the candidate's name.
+ * @param vector Actual cost of the new build.
+ * @param proof Further proof for the new build, replacing an earlier one.
+ * @returns The decision for the new build.
+ * @example const decision = laterBuildDecision(sizeDecision, ":shared-ends", cost);
  */
-export function placedFunctionOrderDecision(
+export function laterBuildDecision(
   incumbent: SizeEvidenceDecision,
+  suffix: string,
   vector: SizeCostVector,
-  proof: C64FunctionOrderProof,
-  routeProof?: RouteProofRecord,
+  proof: Pick<SizeEvidenceDecision, "functionOrder" | "routeProof" | "provedGain"> = {},
 ): SizeEvidenceDecision {
-  const id = `${incumbent.selectedCandidateId}:function-order`;
+  const id = `${incumbent.selectedCandidateId}${suffix}`;
   const candidate: SizeEvidenceCandidate = Object.freeze({
     id,
     feasibility: Object.freeze({ kind: "feasible", vector }),
@@ -152,9 +170,8 @@ export function placedFunctionOrderDecision(
         Buffer.compare(Buffer.from(a.id), Buffer.from(b.id)),
       ),
     ),
-    functionOrder: proof,
     tieBreak: Object.freeze({ kind: "none" }),
-    ...(routeProof === undefined ? {} : { routeProof }),
+    ...proof,
   });
 }
 
@@ -535,6 +552,45 @@ function programComponent(kind: CompleteC64Layout["intervals"][number]["kind"]):
   return "initializedData";
 }
 
+/**
+ * Every loaded byte of a build that is not padding: the BASIC line, start-up, code, the tables the
+ * compiler makes, and the program's own data and assets.
+ *
+ * Start-up counts, because a build pays there for the zero page it borrows. Tables and data count
+ * too: a build that turns code into a table, or a table into code, gains only what it saves in
+ * total. The program's own data is the same in every build, so it never decides between two.
+ * @param layout One closed layout.
+ * @returns The number of those bytes.
+ * @example const saved = loadedBytesWithoutPadding(before) - loadedBytesWithoutPadding(after);
+ */
+export function loadedBytesWithoutPadding({ intervals }: CompleteC64Layout): number {
+  return intervals
+    .filter(({ bytes, kind }) => bytes !== null && kind !== "fill")
+    .reduce((total, { start, end }) => total + end - start + 1, 0);
+}
+
+/**
+ * The cost by which a mode's own rule chooses between finished builds. Only `size` reads the bytes
+ * without padding, so only there a cost gets them.
+ *
+ * The search for builds compares costs without them, and so finds the same builds in every mode. A
+ * step that only leaves more padding is not where it should go on: the next one may need the build
+ * it came from. Choosing by these bytes among the same builds can never publish a longer file.
+ * @param mode The mode that chooses.
+ * @param cost Cost of the build, as {@link sizeCostVector} derives it.
+ * @param layout Closed layout of the build.
+ * @returns The cost to choose by.
+ * @example const cost = choiceCost(mode, sizeCostVector(layout, certificate), layout);
+ */
+export function choiceCost(
+  mode: "none" | "balanced" | "speed" | "size",
+  cost: SizeCostVector,
+  layout: CompleteC64Layout,
+): SizeCostVector {
+  if (mode !== "size") return cost;
+  return Object.freeze({ ...cost, usedBytes: loadedBytesWithoutPadding(layout) });
+}
+
 /** Derive the common B/R/T vector from one actually closed layout and certificate. */
 export function sizeCostVector(
   layout: CompleteC64Layout,
@@ -583,6 +639,30 @@ export function sizeCostVector(
       }),
       Object.freeze({ kind: "standard" as const, id: "scratch" as const, value: scratch }),
     ]),
+  });
+}
+
+/**
+ * One candidate as the cost record shows it. The record's vector is the exact B/R/T vector, so the
+ * bytes without padding, which only `size` compares, stand beside it. A rejected candidate never
+ * has a vector in its verdict; what it cost as a finished build stands beside it too.
+ * @param row One row of a decision.
+ * @param published Measured costs of the published file, for the selected candidate.
+ * @returns The record. Its bytes without padding are the ones the choice was made with; a step
+ * after the choice may only save more.
+ * @example const rows = decision.candidates.map((row) => candidateRecord(row));
+ */
+export function candidateRecord(row: SizeEvidenceCandidate, published?: SizeCostVector) {
+  const { id, feasibility } = row;
+  const { vector: built, ...verdict } = feasibility;
+  if (built === undefined) return row;
+  const { usedBytes, ...cost } = built;
+  const feasible = feasibility.kind === "feasible";
+  return Object.freeze({
+    id,
+    ...(usedBytes === undefined ? {} : { usedBytes }),
+    ...(feasible ? {} : { cost }),
+    feasibility: feasible ? { ...feasibility, vector: published ?? cost } : verdict,
   });
 }
 
@@ -1284,16 +1364,12 @@ export async function prepareEvidence(
             ...input.sizeDecision,
             candidates: Object.freeze(
               input.sizeDecision.candidates.map((candidate) =>
-                candidate.id === input.sizeDecision!.selectedCandidateId &&
-                candidate.feasibility.kind === "feasible"
-                  ? Object.freeze({
-                      ...candidate,
-                      feasibility: Object.freeze({
-                        kind: "feasible" as const,
-                        vector: finalVector,
-                      }),
-                    })
-                  : candidate,
+                candidateRecord(
+                  candidate,
+                  candidate.id === input.sizeDecision!.selectedCandidateId
+                    ? finalVector
+                    : undefined,
+                ),
               ),
             ),
           }),

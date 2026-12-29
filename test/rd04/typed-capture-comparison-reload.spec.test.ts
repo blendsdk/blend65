@@ -41,6 +41,16 @@ function main(): void {
   ${installed ? "restoreIRQ();" : ""}
 }`;
 
+/**
+ * The profiles whose optimized builds keep a value already held in a register
+ * instead of loading it again, and leave out a jump to the next address. The other
+ * profiles keep the earlier output.
+ */
+const KNOWN_VALUE_PROFILES: readonly string[] = [
+  "c64-pal-prg-kernal-6581",
+  "c64-pal-prg-kernal-8580",
+];
+
 /** Instructions of one generated routine, without labels, origins or comments. */
 async function routine(directory: string, name: string): Promise<readonly string[]> {
   const lines = (await readFile(join(directory, ".asm"), "utf8")).split("\n");
@@ -123,7 +133,8 @@ describe("typed capture comparison reload", () => {
   );
 
   // Reuse at the unchecked guard is legal without removing the later live reload.
-  // The other witnesses still require their direct no-regression construction.
+  // Without a handler and without a loop the byte even stays in the accumulator up
+  // to the shift, so both loads go. The checked guard keeps its direct construction.
   for (const [name, source, boundsCheck] of [
     ["guarded shift", GUARDED_SHIFT, undefined],
     ["checked guarded shift", GUARDED_SHIFT, true],
@@ -178,8 +189,15 @@ describe("typed capture comparison reload", () => {
           "lda",
           "sta",
           "jmp",
-          "jmp",
+          // Main runs on into the code that gives the machine back, so it needs no jump there.
+          ...(KNOWN_VALUE_PROFILES.includes(profile) ? [] : ["jmp"]),
         ]);
+        expect(reference.slice(-2), reference.join(" ")).toEqual(["jmp", "jmp"]);
+      } else if (source !== GUARDED_SHIFT && KNOWN_VALUE_PROFILES.includes(profile)) {
+        expect(beforeGuardComparison(balanced), balanced.join(" ")).toBe("sta");
+        const again = [reference.indexOf("cmp") - 1, reference.indexOf("lsr") - 1];
+        expect(again.map((at) => reference[at])).toEqual(["lda", "lda"]);
+        expect(balanced).toEqual(reference.filter((_, at) => !again.includes(at)));
       } else {
         expect(beforeGuardComparison(balanced), balanced.join(" ")).toBe("lda");
         expect(balanced).toEqual(reference);

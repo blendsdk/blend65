@@ -7,6 +7,7 @@ import {
   libraryFunctionBytes,
   libraryStartup,
 } from "../rd05/source-library-fixture.js";
+import { expectOnlyClosingJumpGone } from "./closing-jump-support.js";
 
 const PROFILE = "c64-pal-prg-kernal-6581";
 const MARSHAL_BYTES = 16;
@@ -172,9 +173,9 @@ describe("late argument delivery to a status-reading receiver", () => {
     }
   });
 
-  it("balanced emits the same full PRG as none for this call", async () => {
+  it("balanced emits the full PRG of none for this call, without its closing jump", async () => {
     const balanced = await buildProfileSource(SOURCE, PROFILE, "balanced");
     const none = await buildProfileSource(SOURCE, PROFILE, "none");
-    expect(balanced.prg).toEqual(none.prg);
+    expectOnlyClosingJumpGone(balanced, none);
   });
 });

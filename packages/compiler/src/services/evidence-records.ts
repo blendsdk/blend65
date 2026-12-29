@@ -15,7 +15,6 @@ import {
 } from "./debug-storage-locations.js";
 import { c64InterruptEntryLabel } from "../machine/lower-c64-interrupt.js";
 import { actorPublicationShape } from "../machine/actor-publication-shape.js";
-import { sharedPaletteSourceSpans } from "../machine/branch-order-cost.js";
 import { inputGuardShape } from "../machine/input-guard-shape.js";
 import { acmeLabelName, acmeLabelNames } from "../artifacts/acme-labels.js";
 import type { EvidenceRecord } from "../artifacts/evidence-types.js";
@@ -391,11 +390,15 @@ export function deriveDebugRecords(input: DebugDerivationInput): DerivedDebugRec
         ? bodyRanges
         : bodyRanges?.filter((index) => rangeDrafts[index]!.start === site);
     if (site !== undefined && rangeIndexes?.length !== 1)
-      throw new Error("Shared palette store has no unique final instruction range");
+      throw new Error("A shared instruction has no unique final range");
     if (rangeIndexes === undefined || rangeIndexes.length === 0 || spans.length === 0) return;
     const sourceSpans = spans
       .map((span) => indexedSpan(span, sourceIndexes))
-      .sort((left, right) => optimizationKey(left).localeCompare(optimizationKey(right)));
+      .sort((left, right) => optimizationKey(left).localeCompare(optimizationKey(right)))
+      // Shared code can come from one position twice, for example both ways out of an `||`.
+      .filter(
+        (span, at, all) => at === 0 || optimizationKey(span) !== optimizationKey(all[at - 1]!),
+      );
     const stage = site === undefined ? "lowering" : "layout";
     const key = `${stage}\0${rule}\0${canonicalEvidenceJson(sourceSpans)}`;
     const existing = optimizationByKey.get(key);
@@ -417,14 +420,11 @@ export function deriveDebugRecords(input: DebugDerivationInput): DerivedDebugRec
     publication === undefined ? undefined : actorPublicationShape(input.program, publication);
   if (input.snapshot.manifest.optimization !== "none")
     for (const fn of input.layout.program.functions) {
-      if (input.snapshot.manifest.optimization === "size" && fn.mayReorderRasterMain === true) {
-        for (const block of fn.blocks) {
-          let address = block.origin!;
-          for (const instruction of block.instructions) {
-            const sources = sharedPaletteSourceSpans(instruction);
-            if (sources) addOptimization("shared-sprite-palette-store", sources, fn.id, address);
-            address += instruction.cost.bytes;
-          }
+      for (const block of fn.blocks) {
+        let address = block.origin!;
+        for (const { sharedSources, cost } of block.instructions) {
+          if (sharedSources) addOptimization("shared-end", sharedSources, fn.id, address);
+          address += cost.bytes;
         }
       }
       if (publicationShape !== undefined && fn.sourceFunction === publication?.id)

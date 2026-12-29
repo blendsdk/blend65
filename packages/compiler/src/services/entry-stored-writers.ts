@@ -53,20 +53,6 @@ export function storedFunctionEntries(
   );
 }
 
-/** A physical direct call or tail must name the complete entry, not a byte or offset. */
-export function storedTransferLabel(instruction: MachineInstruction): string | undefined {
-  const operand = instruction.operand;
-  return (instruction.opcode === "jsr" || instruction.opcode === "jmp") &&
-    instruction.mode === "absolute" &&
-    operand?.kind === "label" &&
-    operand.addressByte === undefined &&
-    operand.transform === undefined &&
-    operand.addressTransform === undefined &&
-    (operand.offset ?? 0) === 0
-    ? operand.label
-    : undefined;
-}
-
 /** Opcodes that write memory whenever they are not in accumulator mode. */
 const WRITING_OPCODES: ReadonlySet<string> = new Set([
   "sta",

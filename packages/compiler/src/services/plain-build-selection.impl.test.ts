@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { decision as isValidDecision } from "../artifacts/costs-decision-validator.js";
-import type { SizeCostVector, SizeEvidenceCandidate } from "./evidence.js";
+import { candidateRecord, type SizeCostVector, type SizeEvidenceCandidate } from "./evidence.js";
 import { REWRITE_REFUSAL, selectWholeProgram } from "./whole-program-selection.js";
 
 describe("choosing plain lowering of the simpler program", () => {
@@ -10,8 +10,10 @@ describe("choosing plain lowering of the simpler program", () => {
     ram: number,
     cycles?: number,
     zeroPage = 2,
+    usedBytes?: number,
   ): SizeCostVector => ({
     programBytes,
+    ...(usedBytes === undefined ? {} : { usedBytes }),
     resources: [
       { kind: "standard", id: "zeroPage", value: zeroPage },
       { kind: "standard", id: "residentRam", value: ram },
@@ -31,7 +33,6 @@ describe("choosing plain lowering of the simpler program", () => {
     mode: "size" | "speed" | "balanced",
     others: readonly (readonly [string, SizeCostVector])[],
     simplified: SizeCostVector,
-    codeBytes: ReadonlyMap<SizeCostVector, number> = new Map(),
     [name, optional]: readonly [string, boolean] = ["p:simplified", true],
   ) {
     const rows = [...others, [name, simplified] as const];
@@ -48,7 +49,6 @@ describe("choosing plain lowering of the simpler program", () => {
         ]),
       ),
       optionalEntrants: new Set(optional ? [name] : []),
-      codeBytes: ({ cost: vector }) => codeBytes.get(vector) ?? 0,
       evidence,
       directId: "p:none",
       directFeasible: true,
@@ -61,7 +61,11 @@ describe("choosing plain lowering of the simpler program", () => {
       sourceSites: [],
     });
     if (result.kind !== "decided") throw new Error("Expected a decision");
-    expect(isValidDecision(JSON.parse(JSON.stringify(result.decision)))).toBe(true);
+    const record = {
+      ...result.decision,
+      candidates: result.decision.candidates.map((row) => candidateRecord(row)),
+    };
+    expect(isValidDecision(JSON.parse(JSON.stringify(record)))).toBe(true);
     const { selectedCandidateId, candidates, tieBreak, incomparableComponents } = result.decision;
     const { feasibility } = candidates.find(({ id }) => id === name)!;
     return {
@@ -105,7 +109,7 @@ describe("choosing plain lowering of the simpler program", () => {
     ["p:none:predicate-return", false],
   ] as const)("with %s, an image of a plain build", (image, optional) => {
     const outcome = (others: Parameters<typeof choose>[1], vector: SizeCostVector) =>
-      choose("speed", others, vector, undefined, [image, optional]);
+      choose("speed", others, vector, [image, optional]);
     const speed = (...input: Parameters<typeof outcome>) => outcome(...input).selected;
 
     it("should not take less memory for more speed when no time is known", () => {
@@ -144,97 +148,66 @@ describe("choosing plain lowering of the simpler program", () => {
     expect(choose("balanced", others.slice(1), cost(80, 80)).selected).toBe("p:none");
   });
 
-  describe("with less code in a file that is as long", () => {
-    /** One other build and the simpler one, each with its costs and its emitted code. */
-    const between = (
-      mode: "size" | "speed" | "balanced",
-      other: readonly [SizeCostVector, number],
-      simplified: readonly [SizeCostVector, number],
-    ) => choose(mode, [["p:none", other[0]]], simplified[0], new Map([other, simplified]));
+  describe("with less padding in a file that is as long", () => {
+    /** A file of 100 bytes with this many of them in use. */
+    const used = (bytes: number, cycles?: number, zeroPage = 2) =>
+      cost(100, 100, cycles, zeroPage, bytes);
+    const between = (other: SizeCostVector, simplified: SizeCostVector) =>
+      choose("size", [["p:none", other]], simplified);
 
-    it("should take it when no time is known, and claim no tie", () => {
-      const { selected, tieBreak, incomparableComponents } = between(
-        "size",
-        [cost(100, 100), 60],
-        [cost(100, 100), 50],
-      );
-      expect(selected).toBe("p:simplified");
-      expect(tieBreak).toEqual({ kind: "none" });
-      expect(incomparableComponents).toEqual(["T:main"]);
-    });
-
-    it("should take it when the known times are equal, and claim no tie", () => {
-      const outcome = between("size", [cost(100, 100, 40), 60], [cost(100, 100, 40), 50]);
+    it.each([undefined, 40])("should take it when the times are both %s", (cycles) => {
+      const outcome = between(used(60, cycles), used(50, cycles));
       expect(outcome.selected).toBe("p:simplified");
       expect(outcome.tieBreak).toEqual({ kind: "none" });
       expect(outcome.incomparableComponents).toEqual([]);
     });
 
-    it("should still take a build known to be faster that has more code", () => {
-      const fast = [cost(100, 100, 40), 70] as const;
-      const slow = [cost(100, 100, 50), 60] as const;
-      expect(between("size", slow, fast).selected).toBe("p:simplified");
-      expect(between("size", fast, slow).selected).toBe("p:none");
-    });
-
-    it("should not take less code for more zero page, whatever is known about time", () => {
-      for (const cycles of [undefined, 40]) {
-        const [lean, short] = [cost(100, 100, cycles, 2), cost(100, 100, cycles, 3)];
-        expect(between("size", [lean, 60], [short, 50]).selected).toBe("p:none");
+    it("should take it whatever it needs of zero page, and whatever is known about time", () => {
+      for (const [left, right] of [
+        [undefined, undefined],
+        [40, 90],
+        [40, undefined],
+        [undefined, 40],
+      ]) {
+        const [lean, short] = [used(60, left, 2), used(50, right, 9)];
+        expect(between(lean, short).selected).toBe("p:simplified");
+        expect(between(short, lean).selected).toBe("p:none");
         // The same between two builds that both take part from the start.
         const others = [
           ["p:a", lean],
           ["p:b", short],
         ] as const;
-        const code = new Map([
-          [lean, 60],
-          [short, 50],
-        ]);
-        expect(choose("size", others, cost(120, 100, cycles), code).selected).toBe("p:a");
+        expect(choose("size", others, cost(120, 100, left, 2, 40)).selected).toBe("p:b");
       }
     });
 
-    it("should still take less zero page or a shorter file that has more code", () => {
-      const other = [cost(100, 100), 60] as const;
-      expect(between("size", other, [cost(100, 100, undefined, 1), 70]).selected).toBe(
-        "p:simplified",
-      );
-      expect(between("size", other, [cost(99, 100), 70]).selected).toBe("p:simplified");
+    it("should still take a shorter file that has less padding in it", () => {
+      expect(between(used(60), cost(99, 100, undefined, 9, 70)).selected).toBe("p:simplified");
     });
 
-    it("should not decide by code when only one of the times is known", () => {
-      expect(between("size", [cost(100, 100, 40), 60], [cost(100, 100), 50]).selected).toBe(
-        "p:none",
-      );
-      expect(between("size", [cost(100, 100), 60], [cost(100, 100, 40), 50]).selected).toBe(
-        "p:none",
-      );
+    it("should go by zero page, and then by time, when both use as many bytes", () => {
+      expect(between(used(60, 40, 2), used(60, 90, 1)).selected).toBe("p:simplified");
+      expect(between(used(60, 90), used(60, 40)).selected).toBe("p:simplified");
+      expect(between(used(60, 40), used(60, 90)).selected).toBe("p:none");
     });
 
-    it("should leave speed and balanced as they are", () => {
-      const [other, simplified] = [
-        [cost(100, 100), 60],
-        [cost(100, 100), 50],
-      ] as const;
-      expect(between("speed", other, simplified).selected).toBe("p:none");
-      expect(between("balanced", other, simplified).selected).toBe("p:none");
-    });
-
-    it("should let the identity decide only between builds with equally little code", () => {
-      const tied = [cost(100, 100, 40), cost(100, 100, 40), cost(100, 100, 40)] as const;
+    it("should let the identity decide only between builds that are equal in all of it", () => {
       const others = [
-        ["p:a", tied[0]],
-        ["p:b", tied[1]],
-        ["p:c", tied[2]],
+        ["p:a", used(60, 40)],
+        ["p:b", used(50, 40)],
+        ["p:c", used(50, 40)],
       ] as const;
-      const code = new Map([
-        [tied[0], 60],
-        [tied[1], 50],
-        [tied[2], 50],
-      ]);
-      const outcome = choose("size", others, cost(120, 100, 40), code);
+      const outcome = choose("size", others, cost(120, 100, 40, 2, 40));
       expect(outcome.selected).toBe("p:b");
       expect(outcome.tieBreak).toEqual({ kind: "stableId", candidateIds: ["p:b", "p:c"] });
+    });
+
+    it("should keep the cost of a build it leaves out, so the choice can be made again", () => {
+      expect(between(used(50), used(60)).simplified).toEqual({
+        kind: "rejected",
+        reasons: [{ kind: "unknownCost", detail: REWRITE_REFUSAL, sourceSites: [] }],
+        vector: used(60),
+      });
     });
   });
 });

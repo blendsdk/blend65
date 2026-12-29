@@ -1,6 +1,7 @@
 import { compareOptimizationCosts } from "../machine/optimization-cost.js";
 import type { SizeCostVector, SizeEvidenceCandidate } from "./evidence.js";
 import { retryOf } from "./size-selection.js";
+import { leftOutRow } from "./whole-program-selection.js";
 
 /**
  * How builds that kept private values apart take part in the decision.
@@ -128,12 +129,10 @@ export function refuseOpenRetries(
   for (const [id, { cost }] of [...feasible]) {
     if (!isSeparate(id) || own.every(([, other]) => mayCompete(mode, cost, other.cost))) continue;
     feasible.delete(id);
-    evidence[evidence.findIndex((row) => row.id === id)] = Object.freeze({
+    evidence[evidence.findIndex((row) => row.id === id)] = leftOutRow(
       id,
-      feasibility: Object.freeze({
-        kind: "rejected" as const,
-        reasons: [{ kind: "unknownCost" as const, detail: OPEN_DECISION_REFUSAL, sourceSites: [] }],
-      }),
-    });
+      cost,
+      OPEN_DECISION_REFUSAL,
+    );
   }
 }

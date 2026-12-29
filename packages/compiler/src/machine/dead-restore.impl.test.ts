@@ -255,6 +255,12 @@ describe("selected-machine dead restore boundaries", () => {
         blocks: [{ ...entry!, instructions: [call("unknown")] }],
       }),
     ).toBeNull();
+    expect(
+      visit({
+        ...selected,
+        blocks: [{ ...entry!, instructions: [call(returning.id)], terminator: { kind: "return" } }],
+      }),
+    ).toBeNull();
     const bypass = machineInstruction(input.profile.cpu, "bne", "relative", {
       kind: "label",
       label: "main.restore-edge",

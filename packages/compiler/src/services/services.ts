@@ -3,14 +3,16 @@ import { lstat, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { serializeAcme } from "../artifacts/acme-serializer.js";
-import type { AcmeSerializationResult } from "../artifacts/acme-serializer.js";
 import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import { tryC64PredicateReturn } from "../layout/c64-layout.js";
 import { comparisonTailReturnSchedule } from "../machine/comparison-tail-return.js";
 import { asynchronousWritersPossible } from "../machine/fixed-loop-selection.js";
 import { inputGuardShape } from "../machine/input-guard-shape.js";
 import { deriveOptimizationFacts } from "../machine/optimization-facts.js";
-import { compareOptimizationCosts } from "../machine/optimization-cost.js";
+import {
+  compareKnownOptimizationCosts,
+  compareOptimizationCosts,
+} from "../machine/optimization-cost.js";
 import type { RouteAdmissionProver } from "../machine/route-proof.js";
 import { analyzeProjectWithAssets } from "../frontend/service.js";
 import type { C64KernalProfileId } from "../profile/c64-kernal.js";
@@ -38,7 +40,7 @@ import { runAcme } from "../tools/acme.js";
 import { discoverAcme } from "../tools/discovery.js";
 import { artifactEvidenceDiagnostic } from "./artifact-evidence-diagnostic.js";
 import { tryBorrowedFill } from "./borrowed-fill-selection.js";
-import { placedFunctionOrderDecision, prepareEvidence, sizeCostVector } from "./evidence.js";
+import { choiceCost, laterBuildDecision, prepareEvidence, sizeCostVector } from "./evidence.js";
 import {
   provedRawWrites,
   rawWriteOwnershipWarnings,
@@ -50,20 +52,26 @@ import { startupVisibilityFailure, validateSizeObservers } from "./size-observer
 import {
   closeSharedStorage,
   suffixSpriteReservation,
-  tryShorterRasterDispatch,
-  trySharedRasterPalette,
   tryPlacedFunctionOrder,
 } from "./shared-storage.js";
 import { tryRetainedAddressFallback } from "./size-fallback-address.js";
 import { tryKnownYCandidate } from "./size-known-y.js";
+import { finalShape } from "./final-shape.js";
 import { knownValuesEntrant } from "./known-values-candidate.js";
+import type { FasterPlaceProver } from "./known-values-candidate.js";
+import type { FasterPlace } from "./known-values-timing.js";
 import { ruleWinnerIds } from "./size-rule-winners.js";
 import { proveRouteAdmission } from "./route-admission.js";
 import { tryActorPublicationCandidates } from "./size-actor-publication.js";
 import { tryByteUnitUpdateCandidates } from "./size-byte-unit-updates.js";
 import { tryFrameDeliveryCandidates } from "./size-frame-delivery.js";
 import { inactiveStartupAliases, sameClosedBuild } from "./size-startup-alias.js";
-import { couldRankBehindUnprepared, selectWholeProgram } from "./whole-program-selection.js";
+import {
+  couldRankBehindUnprepared,
+  selectWholeProgram,
+  withLostSearch,
+} from "./whole-program-selection.js";
+import type { SelectionEntry } from "./whole-program-selection.js";
 import type {
   SizeCostSourceSite,
   SizeCostVector,
@@ -154,7 +162,8 @@ interface SearchedBuild {
   readonly selectedShared: ClosedSizeCandidate["shared"];
   readonly selectedDiagnostics: readonly ProjectDiagnostic[];
   readonly sizeDecision: SizeEvidenceDecision | undefined;
-  readonly publishedCanonical: FeasibleReference | undefined;
+  /** The proof that chose the build, when one did, for the same build in another layout. */
+  readonly proveSelected: FasterPlaceProver | undefined;
 }
 
 type SearchedBuildResult =
@@ -559,70 +568,6 @@ function betterCanonical(
 type RejectedReference = Extract<CanonicalReferenceOutcome, { readonly kind: "resource-rejected" }>;
 
 /**
- * Validate and serialize the optional layout without replacing the accepted
- * canonical build until every candidate-only check has passed.
- */
-function tryRasterDispatchPublication(
-  checked: CheckedSourceInput,
-  reference: Extract<CanonicalReferenceOutcome, { readonly kind: "feasible" }>,
-  serialization: Extract<AcmeSerializationResult, { readonly kind: "complete" }>,
-) {
-  const { profile, lowered, program } = reference.checked;
-  const original = reference.shared;
-  const fallback = { layout: original.layout, serialization, shared: original };
-  const alternate = tryShorterRasterDispatch(original, lowered.program, lowered.binder, profile);
-  if (alternate === original) return fallback;
-  const { layout, certificate } = alternate;
-  // The three bytes become padding. The chosen recipe and its cost record
-  // are still the same, including any unknown entry-to-return measurement.
-  if (
-    JSON.stringify(sizeCostVector(layout, certificate.certificate)) !==
-      JSON.stringify(sizeCostVector(original.layout, original.certificate.certificate)) ||
-    validateSizeObservers({
-      checked,
-      reference: { ...reference, shared: alternate },
-      candidate: { lowered, shared: alternate },
-    }).kind !== "complete" ||
-    validateFinalRepresentation(program, profile, layout, certificate).kind !== "valid"
-  )
-    return fallback;
-  const encoded = serializeAcme({ layout, certificate: certificate.certificate, profile });
-  if (encoded.kind !== "complete") return fallback;
-
-  const accepted = { layout, serialization: encoded, shared: alternate };
-  // Compare the shared writes with the accepted dispatch image. A comparison
-  // between two views of the new layout would never see the removed stores.
-  const palette = trySharedRasterPalette(alternate, lowered.program, lowered.binder, profile);
-  if (
-    palette === alternate ||
-    JSON.stringify(sizeCostVector(palette.layout, certificate.certificate)) !==
-      JSON.stringify(sizeCostVector(layout, certificate.certificate))
-  )
-    return accepted;
-
-  const proof = validateFinalRepresentation(program, profile, palette.layout, certificate);
-  if (proof.kind === "invariant")
-    return {
-      kind: "failure" as const,
-      failure: failure("compiler", [serviceDiagnostic("COMPILER_LAYOUT", proof.reason)]),
-    };
-  if (proof.kind !== "valid") return accepted;
-  const packed = serializeAcme({
-    layout: palette.layout,
-    certificate: certificate.certificate,
-    profile,
-  });
-  if (packed.kind !== "complete")
-    return {
-      kind: "failure" as const,
-      failure: failure("compiler", [
-        serviceDiagnostic("COMPILER_SERIALIZATION", packed.diagnostic),
-      ]),
-    };
-  return { layout: palette.layout, serialization: packed, shared: palette };
-}
-
-/**
  * Price the predicate-return image of one feasible build as a separate entrant.
  *
  * The image is offered only when it keeps every byte and improves the remaining
@@ -817,12 +762,12 @@ function searchBuild(
   let selectedShared = direct.kind === "feasible" ? direct.shared : null;
   let selectedDiagnostics = direct.kind === "feasible" ? direct.diagnostics : null;
   let sizeDecision: SizeEvidenceDecision | undefined;
-  // The canonical form published by the empty-frontier fallback, when it ran.
-  let publishedCanonical: FeasibleReference | undefined;
   // The reference the selected build was proved against; later placement
   // steps prove the published build against the same one.
   let selectedReference: SizeCandidateInput["reference"] | undefined = reference;
   let recipe: string | undefined;
+  let proveSelected: FasterPlaceProver | undefined;
+  const provers = new Map<string, FasterPlaceProver | undefined>();
   if (mode !== "none" && reference !== undefined) {
     const evidenceCandidates: SizeEvidenceCandidate[] = [];
     const feasible = new Map<
@@ -836,6 +781,7 @@ function searchBuild(
         /** Reference the build was proved against, when it is not the program's. */
         readonly proof?: SizeCandidateInput["reference"];
         readonly plain?: true;
+        readonly gain?: NonNullable<SelectionEntry["gain"]>;
       }
     >();
     if (reference.kind !== "feasible") evidenceCandidates.push(referenceRejection(reference));
@@ -1291,7 +1237,6 @@ function searchBuild(
         rebuilt.kind === "feasible" && betterCanonical(mode, rebuilt, reference)
           ? rebuilt
           : reference;
-      publishedCanonical = canonical;
       const observers = validateSizeObservers({
         checked: source.value,
         reference: canonical,
@@ -1374,14 +1319,13 @@ function searchBuild(
         : fallbackBaseline;
     // The size-quality recipe seeds construction and speed admission.
     // Balanced selects against the separate direct build after construction.
+    // This order compares files and does not see padding, so the search can miss a build that `size`
+    // would choose in the end: one that is only reached from a build whose sole gain is more padding.
     type Costed = readonly [string, { readonly cost: SizeCostVector }];
     const bySize = ([leftId, left]: Costed, [rightId, right]: Costed) => {
-      const bytes = left.cost.programBytes - right.cost.programBytes;
-      if (bytes !== 0) return bytes;
-      for (let index = 0; index < left.cost.resources.length; index += 1) {
-        const difference = left.cost.resources[index]!.value - right.cost.resources[index]!.value;
-        if (difference !== 0) return difference;
-      }
+      const { kind } = compareKnownOptimizationCosts("size", left.cost, right.cost);
+      if (kind === "less") return -1;
+      if (kind === "greater") return 1;
       return Buffer.compare(Buffer.from(leftId), Buffer.from(rightId));
     };
     // Later steps start from this build. Of the smallest ones with the very same costs that is the
@@ -1747,6 +1691,18 @@ function searchBuild(
       const failed = enterCanonicalFallback();
       if (failed !== undefined) return failed;
     }
+    /** Give every build that takes part, and its row, the cost the mode chooses by. */
+    const useChoiceCosts = () => {
+      for (const [id, entry] of feasible)
+        feasible.set(id, { ...entry, cost: choiceCost(mode, entry.cost, entry.shared.layout) });
+      for (const [index, { id, feasibility }] of evidenceCandidates.entries()) {
+        const vector = feasible.get(id)?.cost;
+        if (feasibility.kind === "feasible" && vector !== undefined)
+          evidenceCandidates[index] = { id, feasibility: { kind: "feasible", vector } };
+      }
+    };
+    // The search is over: from here on the mode's own rule compares what it found.
+    useChoiceCosts();
     // Judge retry admission against the original first attempts. A later rewrite
     // must not turn an already eligible retry into an incomparable extra build.
     refuseOpenRetries(mode, directId, feasible, evidenceCandidates);
@@ -1775,17 +1731,20 @@ function searchBuild(
       const entrant = knownValuesEntrant(base);
       if (entrant === undefined) continue;
       const entrantId = `${id}:known-values${entrant.functionOrder === undefined ? "" : ":function-order"}`;
+      provers.set(entrantId, entrant.prove);
       (lastEntrants.has(id) ? lastEntrants : optionalEntrants).add(entrantId);
       feasible.set(entrantId, {
         ...base,
         shared: entrant.shared,
         cost: entrant.cost,
+        ...(entrant.faster && { gain: { original: id, faster: entrant.faster } }),
       });
       evidenceCandidates.push({
         id: entrantId,
         feasibility: { kind: "feasible", vector: entrant.cost },
       });
     }
+    useChoiceCosts();
     const own = firstAttempts(feasible, directId)
       .filter(([id]) => !optionalEntrants.has(id) && !lastEntrants.has(id))
       .sort(bySize);
@@ -1797,7 +1756,6 @@ function searchBuild(
       feasible,
       optionalEntrants,
       lastEntrants,
-      codeBytes: layoutCodeBytes,
       evidence: evidenceCandidates,
       directId,
       directFeasible: directEntry !== undefined,
@@ -1841,6 +1799,8 @@ function searchBuild(
     selectedPipeline = chosen.pipeline;
     selectedShared = chosen.shared;
     selectedDiagnostics = chosen.diagnostics;
+    proveSelected =
+      outcome.decision.provedGain && provers.get(outcome.decision.selectedCandidateId);
     // Only the selected tuple is published; release every losing tree before
     // artifact assembly and evidence preparation begin.
     feasible.clear();
@@ -1859,7 +1819,7 @@ function searchBuild(
       selectedShared,
       selectedDiagnostics,
       sizeDecision,
-      publishedCanonical,
+      proveSelected,
     },
   };
 }
@@ -1885,7 +1845,9 @@ function searchWithAndWithoutLoopAddresses(
   if (built.kind === "failure" || without === undefined) return built;
   const { recipe, plainBuilds, selectedShared } = built.value;
   const mode = without.snapshot.manifest.optimization;
-  const cost = sizeCostVector(selectedShared.layout, selectedShared.certificate.certificate);
+  const costOf = ({ layout, certificate }: ClosedSizeCandidate["shared"]) =>
+    choiceCost(mode, sizeCostVector(layout, certificate.certificate), layout);
+  const cost = costOf(selectedShared);
   const pointers = loopWalks(source.value.program).some(({ base }) => base !== null);
   if (mode === "none" || recipe === undefined || !couldRankBehindUnprepared(mode, pointers, cost))
     return built;
@@ -1895,16 +1857,23 @@ function searchWithAndWithoutLoopAddresses(
   });
   // It is an extra: where it finds no build, the first one stays.
   if (other.kind === "failure") return built;
-  const { layout, certificate } = other.value.selectedShared;
-  const otherCost = sizeCostVector(layout, certificate.certificate);
-  const lessCode =
-    mode === "size" &&
-    isDeepStrictEqual(otherCost, cost) &&
-    layoutCodeBytes({ shared: other.value.selectedShared }) <
-      layoutCodeBytes({ shared: selectedShared });
-  return lessCode || compareOptimizationCosts(mode, otherCost, cost).kind === "less"
-    ? other
-    : built;
+  const otherCost = costOf(other.value.selectedShared);
+  const unprepared = compareOptimizationCosts(mode, otherCost, cost).kind === "less";
+  const [chosen, lost] = unprepared ? [other, built] : [built, other];
+  const decision = chosen.value.sizeDecision;
+  if (mode !== "size" || decision === undefined || lost.value.sizeDecision === undefined)
+    return chosen;
+  const search = unprepared ? "with-loop-addresses" : "without-loop-addresses";
+  const sizeDecision = withLostSearch(decision, lost.value.sizeDecision, search);
+  return { ...chosen, value: { ...chosen.value, sizeDecision } };
+}
+
+/** The proof that chose the build, with the place that is faster in its new layout. */
+function provedAgain(
+  { provedGain }: SizeEvidenceDecision,
+  faster: FasterPlace | undefined,
+): Pick<SizeEvidenceDecision, "provedGain"> {
+  return provedGain && faster ? { provedGain: Object.freeze({ ...provedGain, faster }) } : {};
 }
 
 /** Compile, assemble, reconcile and publish one fresh generation. */
@@ -1915,10 +1884,33 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
   const mode = snapshot.manifest.optimization;
   const searched = searchWithAndWithoutLoopAddresses(checked, options);
   if (searched.kind === "failure") return searched;
-  const { source, direct, selectedReference, publishedCanonical } = searched.value;
-  const { selectedPipeline, selectedShared, selectedDiagnostics } = searched.value;
-  let { sizeDecision } = searched.value;
+  const {
+    source,
+    direct,
+    selectedReference,
+    selectedPipeline,
+    selectedDiagnostics,
+    proveSelected,
+  } = searched.value;
+  let { sizeDecision, selectedShared } = searched.value;
   if (isCancelled(options.signal)) return { kind: "failure", failure: cancelled() };
+  // A choice that rests on compared routes keeps the blocks those routes were compared on.
+  const shape =
+    sizeDecision === undefined || sizeDecision.routeProof !== undefined
+      ? undefined
+      : finalShape({ pipeline: selectedPipeline, shared: selectedShared, mode });
+  // Nor would a build that a proof chose have been chosen without it. The proof holds for one
+  // layout, so it is made again for the new one, and without it the build keeps the layout it has.
+  const placedFaster = shape && proveSelected?.(shape.shared.layout.program);
+  if (
+    shape !== undefined &&
+    sizeDecision !== undefined &&
+    (proveSelected === undefined || placedFaster !== undefined)
+  ) {
+    selectedShared = shape.shared;
+    const proof = provedAgain(sizeDecision, placedFaster);
+    sizeDecision = laterBuildDecision(sizeDecision, shape.suffix, shape.cost, proof);
+  }
   const { layout: baselineLayout, certificate } = selectedShared;
   // Selection may have chosen a different representation than the one the
   // reference proved, so the exact published pair is checked once more here.
@@ -1950,16 +1942,7 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
       ]),
     };
   }
-  const raster =
-    mode === "size" &&
-    !snapshot.manifest.boundsCheck &&
-    publishedCanonical !== undefined &&
-    selectedPipeline === publishedCanonical.checked &&
-    selectedShared === publishedCanonical.shared
-      ? tryRasterDispatchPublication(source.value, publishedCanonical, baselineSerialization)
-      : undefined;
-  if (raster !== undefined && "kind" in raster) return raster;
-  let placementPublication = raster ?? {
+  let placementPublication = {
     layout: baselineLayout,
     serialization: baselineSerialization,
     shared: selectedShared,
@@ -1977,7 +1960,9 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
     placementFacts.objectOnly !== true
   ) {
     const placementReference = selectedReference;
-    const before = sizeCostVector(placementPublication.layout, certificate.certificate);
+    const costOf = (at: typeof baselineLayout) =>
+      choiceCost(mode, sizeCostVector(at, certificate.certificate), at);
+    const before = costOf(placementPublication.layout);
     let placementFailure: ServiceFailure | undefined;
     const ordered = tryPlacedFunctionOrder(
       placementPublication.shared,
@@ -2014,9 +1999,10 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
     );
     if (placementFailure !== undefined) return { kind: "failure", failure: placementFailure };
     if (ordered !== undefined && sizeDecision !== undefined) {
-      const after = sizeCostVector(ordered.shared.layout, certificate.certificate);
+      const after = costOf(ordered.shared.layout);
       const sameResources =
         before.programBytes === after.programBytes &&
+        before.usedBytes === after.usedBytes &&
         JSON.stringify(before.resources) === JSON.stringify(after.resources);
       const routeProof =
         sizeDecision.routeProof === undefined
@@ -2024,8 +2010,13 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
           : direct.kind === "feasible"
             ? proveRouteAdmission(direct.shared.layout.program, ordered.shared.layout.program)
             : undefined;
+      // Without the proof the image would not have been chosen. Where it does not hold for this
+      // order, the image keeps the order that it was proved in.
+      const faster = proveSelected?.(ordered.shared.layout.program);
       const encoded =
-        sameResources && (sizeDecision.routeProof === undefined || routeProof !== undefined)
+        sameResources &&
+        (sizeDecision.routeProof === undefined || routeProof !== undefined) &&
+        (proveSelected === undefined || faster !== undefined)
           ? serializeAcme({
               layout: ordered.shared.layout,
               certificate: certificate.certificate,
@@ -2038,7 +2029,11 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
           serialization: encoded,
           shared: ordered.shared,
         };
-        sizeDecision = placedFunctionOrderDecision(sizeDecision, after, ordered.proof, routeProof);
+        sizeDecision = laterBuildDecision(sizeDecision, ":function-order", after, {
+          functionOrder: ordered.proof,
+          ...(routeProof === undefined ? {} : { routeProof }),
+          ...provedAgain(sizeDecision, faster),
+        });
       }
     }
   }

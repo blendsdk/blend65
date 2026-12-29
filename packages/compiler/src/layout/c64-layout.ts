@@ -3,11 +3,7 @@ import { isPalKernalPrg } from "../target/profile.js";
 import type { TargetProfile } from "../target/profile.js";
 import { selectC64KernalFacts } from "../profile/c64-kernal.js";
 import { repairMachineBranches, tryPlacedPredicateReturn } from "../machine/block-layout.js";
-import {
-  tryDeferredTargetOrder,
-  tryRasterDispatchFallthrough,
-  trySharedPaletteJoin,
-} from "../machine/branch-order-cost.js";
+import { followFarBranches, tryDeferredTargetOrder } from "../machine/branch-order-cost.js";
 import { validateMachineProgram } from "../machine/bind.js";
 import { asynchronousWritersPossible } from "../machine/fixed-loop-selection.js";
 import { machineInstruction, machineSuccessors } from "../machine/lower-control.js";
@@ -55,6 +51,8 @@ export interface C64LayoutInput {
   readonly profile: TargetProfile;
   /** Draft only: leave RAM function homes out while deriving their trailing free ranges. */
   readonly draftFunctionStorage?: boolean;
+  /** Functions in which a far branch target may stand right behind its branch to save bytes. */
+  readonly followFarBranches?: ReadonlySet<string>;
   /** Replay the draft's VIC-first BSS order against the final occupied map. */
   readonly bssOrder?: "vic-first";
   /** One preferred immutable sprite slot, tested without changing source placement. */
@@ -276,6 +274,12 @@ function finalizeCompactedIntervals(
  * @returns One conflict-free layout with explicit loaded fill.
  */
 export function layoutC64Program(input: C64LayoutInput): C64LayoutResult {
+  const placeBody = (fn: MachineFunction, origin: number) => {
+    const placed = repairMachineBranches(fn, origin);
+    return input.followFarBranches?.has(fn.id) === true && placed.kind === "complete"
+      ? followFarBranches(placed)
+      : placed;
+  };
   if (
     selectC64KernalFacts(input.profile.id) === null ||
     !input.certificate.closed ||
@@ -372,8 +376,7 @@ export function layoutC64Program(input: C64LayoutInput): C64LayoutResult {
   const mainFunction = input.program.functions.find(({ id }) => id === mainTarget);
   const mainBytes = mainFunction === undefined ? null : functionBytes(mainFunction);
   const entryEnd = input.profile.packager.startupAddress + entryBaseBytes;
-  const entryMain =
-    mainFunction === undefined ? null : repairMachineBranches(mainFunction, entryEnd);
+  const entryMain = mainFunction === undefined ? null : placeBody(mainFunction, entryEnd);
   const sfaIntervals = storageIntervals(
     input.draftFunctionStorage
       ? {
@@ -410,7 +413,7 @@ export function layoutC64Program(input: C64LayoutInput): C64LayoutResult {
   >();
   for (const fn of input.program.functions) {
     if (fn.placement?.at == null) continue;
-    const repaired = repairMachineBranches(fn, fn.placement.at);
+    const repaired = placeBody(fn, fn.placement.at);
     if (repaired.kind === "error") {
       return Object.freeze({ kind: "error", reason: "branch-layout", objectId: fn.id });
     }
@@ -526,7 +529,7 @@ export function layoutC64Program(input: C64LayoutInput): C64LayoutResult {
         fixedFunctions.has(next.id)
       )
         return;
-      const repaired = repairMachineBranches(next, at);
+      const repaired = placeBody(next, at);
       if (repaired.kind === "error") return;
       piece.end -= 3;
       if (
@@ -562,7 +565,7 @@ export function layoutC64Program(input: C64LayoutInput): C64LayoutResult {
   }
   for (const fn of orderedFunctions) {
     if (repairedById.has(fn.id)) continue;
-    const estimate = repairMachineBranches(fn, entryEnd);
+    const estimate = placeBody(fn, entryEnd);
     if (estimate.kind === "error") {
       return Object.freeze({ kind: "error", reason: "branch-layout", objectId: fn.id });
     }
@@ -589,7 +592,7 @@ export function layoutC64Program(input: C64LayoutInput): C64LayoutResult {
     if (origin === null || (fn.id === mainTarget && !needsMainJump && origin !== entryEnd)) {
       return Object.freeze({ kind: "error", reason: "source-placement", objectId: fn.id });
     }
-    const repaired = repairMachineBranches(fn, origin);
+    const repaired = placeBody(fn, origin);
     if (repaired.kind === "error" || repaired.byteLength !== estimate.byteLength)
       return Object.freeze({ kind: "error", reason: "branch-layout", objectId: fn.id });
     const piece = { start: origin, end: origin + repaired.byteLength - 1 };
@@ -1121,72 +1124,5 @@ export function reorderC64RasterMain(
   const bytes = functionBytes(baseline);
   if (bytes === null) return layout;
   const next = tryDeferredTargetOrder(original, baseline, bytes, profile.packager.residentEnd);
-  return publishRasterOrder(layout, baseline, next);
-}
-
-/**
- * Try the single raster-dispatch fallthrough on an already accepted final layout.
- * The existing branch order and storage certificate remain the fallback.
- * @param layout Selected final layout after the usual branch-order decision.
- * @param bound Corresponding bound program with the lowering admission.
- * @param profile Selected target, including the ordinary-RAM branch fetch bound.
- * @returns The local alternate or the same accepted input layout.
- */
-export function shortenC64RasterDispatch(
-  layout: CompleteLayout,
-  bound: MachineProgram,
-  profile: TargetProfile,
-): CompleteLayout {
-  const admitted = rasterMain(layout, bound, profile);
-  if (admitted === null) return layout;
-  const { baseline } = admitted;
-  if (observesRasterInterior(layout, baseline)) return layout;
-  const bytes = functionBytes(baseline);
-  if (bytes === null) return layout;
-  const next = tryRasterDispatchFallthrough(baseline, bytes, profile.packager.residentEnd);
-  return publishRasterOrder(layout, baseline, next);
-}
-
-/** Repositioned labels may only be reached by structured edges inside main. */
-function observesRasterInterior(layout: CompleteLayout, baseline: MachineFunction): boolean {
-  const internalLabels = new Set(baseline.blocks.map(({ label }) => label));
-  const { startup } = layout.program;
-  // An unchanged instruction can still emit different data if its operand
-  // names any rebased block. Startup may enter the function, not an internal label.
-  return (
-    startup.blocks.some((block) =>
-      machineSuccessors(block).some((label) => internalLabels.has(label)),
-    ) ||
-    [...startup.blocks, ...baseline.blocks].some(({ instructions }) =>
-      instructions.some(
-        ({ operand, memory }) =>
-          (operand?.kind === "label" && internalLabels.has(operand.label)) ||
-          memory.some(
-            ({ address }) => address.kind === "symbolic" && internalLabels.has(address.label),
-          ),
-      ),
-    )
-  );
-}
-
-/**
- * Share complementary palette writes inside the same accepted code and data envelope.
- * @param layout Exact accepted layout after raster-dispatch fallthrough.
- * @param bound Corresponding bound program with the ordinary raster admission proof.
- * @param profile Selected machine facts for physical branch and placement checks.
- * @returns The proved shared palette layout, or the exact incumbent.
- */
-export function shareC64RasterPalette(
-  layout: CompleteLayout,
-  bound: MachineProgram,
-  profile: TargetProfile,
-): CompleteLayout {
-  const admitted = rasterMain(layout, bound, profile);
-  if (admitted === null) return layout;
-  const { baseline } = admitted;
-  if (observesRasterInterior(layout, baseline)) return layout;
-  const bytes = functionBytes(baseline);
-  if (bytes === null) return layout;
-  const next = trySharedPaletteJoin(baseline, bytes, profile.packager.residentEnd);
   return publishRasterOrder(layout, baseline, next);
 }

@@ -2,7 +2,7 @@ import { bindingIdentityKey } from "../frontend/semantic-types.js";
 import type { StorageClosureCertificate, StorageHome } from "../storage/storage-types.js";
 import type { MachineResultCall } from "../storage/result-backing-types.js";
 import { NMOS_6510, nmosInstructionState } from "../target/nmos6510.js";
-import { machineCost } from "./lower-control.js";
+import { machineCost, retargeted } from "./lower-control.js";
 import { boundAddressByte } from "./bound-address-origins.js";
 import { bindResultStoreFormation, bindStoreRegion } from "./result-store-proofs.js";
 import { remapResultCall } from "./result-backing.js";
@@ -721,23 +721,6 @@ function redirectBoundLabels(
     ...fn,
     blocks: Object.freeze(
       fn.blocks.map((block) => {
-        const terminal = block.terminator;
-        const rewritten =
-          terminal.kind === "jump" || terminal.kind === "fallthrough"
-            ? Object.freeze({ ...terminal, target: target(terminal.target) })
-            : terminal.kind === "branch"
-              ? Object.freeze({
-                  ...terminal,
-                  target: target(terminal.target),
-                  fallthrough: target(terminal.fallthrough),
-                })
-              : terminal.kind === "long-branch"
-                ? Object.freeze({
-                    ...terminal,
-                    fallthrough: target(terminal.fallthrough),
-                    jump: Object.freeze({ ...terminal.jump, target: target(terminal.jump.target) }),
-                  })
-                : terminal;
         return Object.freeze({
           ...block,
           instructions: Object.freeze(
@@ -751,7 +734,7 @@ function redirectBoundLabels(
                 : instruction;
             }),
           ),
-          terminator: rewritten,
+          terminator: retargeted(block.terminator, target),
         });
       }),
     ),

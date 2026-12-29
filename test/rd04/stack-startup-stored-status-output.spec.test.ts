@@ -5,6 +5,7 @@ import { buildProject } from "@blend65/compiler";
 import { describe, expect, it } from "vitest";
 import { profileRecord, profileRecords, readProfileArtifacts } from "../rd05/profile-fixture.js";
 import { sourceLibraryProfiles } from "../rd05/source-library-fixture.js";
+import { expectOnlyClosingJumpGone } from "../rd08/closing-jump-support.js";
 
 /** The direct mode and the three modes that report a candidate decision. */
 type Optimization = "none" | "size" | "balanced" | "speed";
@@ -147,6 +148,8 @@ describe("stored-status startup whole-artifact resource bounds", () => {
         if (typeof selectedCandidateId !== "string") {
           throw new TypeError("Missing selected candidate ID.");
         }
+        // A recipe placed once more keeps its name in front of that ending.
+        const selectedRecipe = selectedCandidateId.replace(/:placed-again$/u, "");
         const candidates = profileRecords(decision.candidates);
         expect(candidates.some((row) => row.id === selectedCandidateId)).toBe(true);
 
@@ -169,6 +172,8 @@ describe("stored-status startup whole-artifact resource bounds", () => {
             expect(feasibility.vector).toStrictEqual({ programBytes, resources, pathCycles });
             if (selectedCandidateId === baselineCandidateId) {
               expect(artifacts.prg).toEqual(direct.prg);
+            } else if (selectedRecipe === baselineCandidateId) {
+              expectOnlyClosingJumpGone(artifacts, direct);
             }
           });
         }
@@ -179,13 +184,15 @@ describe("stored-status startup whole-artifact resource bounds", () => {
           if (typeof candidate.id !== "string") throw new TypeError("Missing candidate ID.");
           // Every mode reports the same rebuilds of each rule's winner (a known-Y or
           // predicate-return image); the recipe they rebuild must still qualify.
-          const recipe = candidate.id.replace(/:(?:known-y|predicate-return)$/u, "");
+          const recipe = candidate.id
+            .replace(/:placed-again$/u, "")
+            .replace(/:(?:known-y|predicate-return)$/u, "");
           expect(recipe.endsWith(":compact-stored")).toBe(false);
           expect(recipe).toMatch(/:(?:none|full|compact-unrolled|compact-looped)$/u);
         }
-        if (mode !== "balanced" || selectedCandidateId !== decision.baselineCandidateId) {
-          expect(selectedCandidateId.endsWith(":compact-stored")).toBe(false);
-          expect(selectedCandidateId).toMatch(/:(?:full|compact-unrolled|compact-looped)$/u);
+        if (mode !== "balanced" || selectedRecipe !== decision.baselineCandidateId) {
+          expect(selectedRecipe.endsWith(":compact-stored")).toBe(false);
+          expect(selectedRecipe).toMatch(/:(?:full|compact-unrolled|compact-looped)$/u);
         }
       });
     }, 120_000);

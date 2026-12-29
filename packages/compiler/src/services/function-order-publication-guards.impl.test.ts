@@ -9,6 +9,7 @@ import * as sharedStorage from "./shared-storage.js";
 import * as observers from "./size-observers.js";
 import * as finalProof from "./final-representation-proof.js";
 import * as evidence from "./evidence.js";
+import * as shape from "./final-shape.js";
 import * as routes from "./route-admission.js";
 import * as selection from "./whole-program-selection.js";
 
@@ -17,8 +18,11 @@ afterEach(() => vi.restoreAllMocks());
 /**
  * Observe the real attestor and restrict fault injection to its final acceptance
  * callback. Earlier construction/selection proofs keep their real behavior.
+ * The step before it would leave no branch across a page here, and so no other
+ * order to accept; it has its own tests.
  */
 function trackPlacement() {
+  vi.spyOn(shape, "finalShape").mockReturnValue(undefined);
   const original = sharedStorage.tryPlacedFunctionOrder;
   const state = {
     accepting: false,
@@ -205,7 +209,7 @@ it("refuses relocation when a required route proof cannot be refreshed", async (
     }
     return prove(...args);
   });
-  const publish = vi.spyOn(evidence, "placedFunctionOrderDecision");
+  const publish = vi.spyOn(evidence, "laterBuildDecision");
   await withFunctionOrderBuild(functionOrderSource(22, "route"), "balanced", async (built) => {
     expect(routeRequired).toBe(true);
     expect(state.completed).toBe(1);

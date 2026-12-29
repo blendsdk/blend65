@@ -17,7 +17,14 @@ function work(): void {
 }
 function main(): void { work(); }
 `;
+// Every other build of this loop is shorter and faster, and needs a byte of zero page for it.
 const REGRESSING = `module Game;
+function main(): void {
+  for (let i: byte = 0; i < 4; i += 1) { poke($D020, i); }
+}
+`;
+// Some builds of this one trade zero page for bytes and cycles; another saves both for nothing.
+const CALLS = `module Game;
 let x: byte;
 let result: byte;
 function add(a: byte, b: byte): byte { return a + b; }
@@ -40,6 +47,7 @@ beforeAll(async () => {
   for (const [name, source] of [
     ["winner", SOURCE],
     ["regressing", REGRESSING],
+    ["calls", CALLS],
   ] as const) {
     for (const optimization of ["none", "balanced"] as const) {
       await withProfileProject(source, PROFILE, async (project) => {
@@ -220,4 +228,15 @@ it("should retain none when every alternative has a proved regression", () => {
   expect(winners).toHaveLength(0);
   expect(decision.selectedCandidateId).toBe(baseline.id);
   expect(artifacts.prg).toEqual(artifactsFor("regressing", "none").prg);
+});
+
+it("should replace none only by a build that is better without any regression", () => {
+  const { artifacts, decision, feasible, baseline, winners } = frontier("calls");
+  expect(
+    feasible.some((candidate) => hasRegression(candidate.components, baseline.components)),
+    "a build that needs more of something must be on offer",
+  ).toBe(true);
+  expect(winners.map((candidate) => candidate.id)).toEqual([decision.selectedCandidateId]);
+  expect(noWorse(winners[0]!.components, baseline.components, true)).toBe(true);
+  expect(artifacts.prg).not.toEqual(artifactsFor("calls", "none").prg);
 });

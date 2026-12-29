@@ -4,7 +4,8 @@ import { machineInstruction } from "../machine/lower-control.js";
 import type { MachineFunction, MachineProgram } from "../machine/machine-types.js";
 import { NMOS_6510 } from "../target/nmos6510.js";
 import { guardedLoopWrites } from "./entry-loop-write-proofs.js";
-import { storedDirectAddress, storedTransferLabel } from "./entry-stored-writers.js";
+import { storedDirectAddress } from "./entry-stored-writers.js";
+import { storedTransferLabel } from "../machine/control-walk.js";
 import { deriveOptimizationFacts } from "../machine/optimization-facts.js";
 import { closeCanonicalReference, closeCanonicalStorage } from "./size-selection.js";
 

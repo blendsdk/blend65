@@ -1,8 +1,10 @@
-import { arrivesInTime, mayShow, rasterPoll } from "../machine/branch-order-cost.js";
+import { arrivesInTime, longestInTime, mayShow, rasterPoll } from "../machine/branch-order-cost.js";
 import { instructionAccessEnvelope } from "../machine/nmos6510-access.js";
+import { blocksByName, reachableFrom, transferLabels } from "../machine/control-walk.js";
 import { machineSuccessors } from "../machine/lower-control.js";
 import { NMOS_6510 } from "../target/nmos6510.js";
 import type { KnownValueEdit } from "../machine/known-values.js";
+import type { EdgeChange } from "../machine/branch-order-cost.js";
 import type {
   MachineBlock,
   MachineFunction,
@@ -10,7 +12,6 @@ import type {
   MachineProgram,
 } from "../machine/machine-types.js";
 import { placedEdges } from "./entry-cycle-edges.js";
-import { storedTransferLabel } from "./entry-stored-writers.js";
 import { createC64Startup } from "../layout/startup.js";
 import { selectTargetProfile } from "../target/profile.js";
 import { isDeepStrictEqual } from "node:util";
@@ -127,12 +128,35 @@ function clockRead(
   );
 }
 
+/**
+ * Find every read of something that changes by itself, such as the raster line, a timer or a
+ * joystick. What start-up reads once to restore it later is left out.
+ * @returns The block and the place of each reading instruction.
+ * @example const waits = clockReads(program).some(([block]) => loop.has(block));
+ */
+export function clockReads(program: MachineProgram): readonly (readonly [MachineBlock, number])[] {
+  const bodies = [program.startup, ...program.functions];
+  const { captures } = startupConfigurationReads(program);
+  const labels = new Map(program.cycleData);
+  for (const [name, { origin }] of blocksByName(bodies))
+    if (origin !== undefined) labels.set(name, origin);
+  return bodies.flatMap(({ blocks }) =>
+    blocks.flatMap((block) => {
+      let pc = block.origin ?? NaN;
+      return block.instructions.flatMap((i, at) => {
+        const found = !captures.has(i) && clockRead(i, labels, pc);
+        pc += i.cost.bytes;
+        return found ? [[block, at] as const] : [];
+      });
+    }),
+  );
+}
+
 /** Classify the complete program, including helper bodies and startup. */
 function timingMode(program: MachineProgram): "cold" | "raster" | "strict" {
   const bodies = [program.startup, ...program.functions];
-  const { captures, loopReads } = startupConfigurationReads(program);
-  if (loopReads.size > 0) return "strict";
   if (
+    startupConfigurationReads(program).loopReads.size > 0 ||
     (program.cycleSource?.interruptRoutes?.length ?? 0) > 0 ||
     program.cycleSource?.roots.some((root) => root.kind === "interrupt") ||
     bodies.some(
@@ -144,94 +168,66 @@ function timingMode(program: MachineProgram): "cold" | "raster" | "strict" {
     )
   )
     return "strict";
-  const labels = new Map(program.cycleData);
   const owners = new Map(
     bodies.flatMap((fn) => [
       [fn.id, fn] as const,
       ...fn.blocks.map((block) => [block.label, fn] as const),
     ]),
   );
-  const code: { start: number; end: number; owner: MachineFunction }[] = [];
-  for (const fn of bodies)
-    for (const block of fn.blocks) {
-      if (block.origin === undefined) continue;
-      labels.set(block.label, block.origin);
-      if (block === fn.blocks[0]) labels.set(fn.id, block.origin);
-      const end = block.terminator;
-      const width =
-        end.kind === "return"
-          ? 1
-          : end.kind === "unreachable"
-            ? 0
-            : end.kind === "fallthrough"
-              ? 0
-              : end.cost.bytes;
-      code.push({
-        start: block.origin,
-        end: block.origin + width + block.instructions.reduce((n, i) => n + i.cost.bytes, 0),
-        owner: fn,
-      });
-    }
+  const waits = new Map(bodies.map((fn) => [fn, recognisedWait(fn)]));
+  const polls = new Set(waits.values());
+  if (clockReads(program).some(([block, at]) => at > 0 || !polls.has(block))) return "strict";
+  const code = bodies.flatMap((owner) =>
+    owner.blocks.flatMap(({ origin: start, instructions, terminator: end }) => {
+      if (start === undefined) return [];
+      const width = end.kind === "return" ? 1 : "cost" in end ? end.cost.bytes : 0;
+      return [
+        { start, end: start + instructions.reduce((n, i) => n + i.cost.bytes, width), owner },
+      ];
+    }),
+  );
   const calls = new Set<MachineFunction>();
   const reaches = new Map(bodies.map((fn) => [fn, new Set<MachineFunction>()]));
-  const waits = new Set<MachineFunction>();
-  let raster = false;
-  for (const fn of bodies) {
-    const wait = recognisedWait(fn);
-    raster ||= wait !== undefined;
-    if (wait !== undefined) waits.add(fn);
+  for (const fn of bodies)
     for (const block of fn.blocks) {
       for (const target of machineSuccessors(block)) {
         const owner = owners.get(target);
         if (owner === undefined) return "strict";
-        if (owner !== fn) reaches.get(fn)!.add(owner);
+        reaches.get(fn)!.add(owner);
       }
-      let pc = block.origin ?? NaN;
       for (const i of block.instructions) {
-        if (i.opcode === "jsr" || i.opcode === "jmp") {
-          const label = storedTransferLabel(i);
-          const target = label === undefined ? undefined : owners.get(label);
-          const numeric =
-            i.mode === "absolute" && i.operand?.kind === "absolute" ? i.operand.value : undefined;
-          const destinations =
-            target !== undefined
-              ? [target]
-              : numeric !== undefined
-                ? code
-                    .filter((range) => numeric >= range.start && numeric < range.end)
-                    .map((range) => range.owner)
-                : i.opcode === "jmp" && i.mode === "indirect" && block.indirectTargets?.length
-                  ? block.indirectTargets.map((label) => owners.get(label))
-                  : [];
-          if (destinations.length === 0 || destinations.some((owner) => owner === undefined))
-            return "strict";
-          for (const owner of destinations) {
-            reaches.get(fn)!.add(owner!);
-            if (i.opcode === "jsr") calls.add(owner!);
-          }
+        if (i.opcode !== "jsr" && i.opcode !== "jmp") continue;
+        const numeric =
+          i.mode === "absolute" && i.operand?.kind === "absolute" ? i.operand.value : undefined;
+        const destinations =
+          numeric === undefined
+            ? transferLabels(i, block).map((label) => owners.get(label))
+            : code
+                .filter(({ start, end }) => numeric >= start && numeric < end)
+                .map(({ owner }) => owner);
+        if (destinations.length === 0) return "strict";
+        for (const owner of destinations) {
+          if (owner === undefined) return "strict";
+          reaches.get(fn)!.add(owner);
+          if (i.opcode === "jsr") calls.add(owner);
         }
-        if (
-          !(block === wait && i === wait.instructions[0]) &&
-          !captures.has(i) &&
-          clockRead(i, labels, pc)
-        )
-          return "strict";
-        pc += i.cost.bytes;
       }
     }
-  }
   // A called wait resets elapsed time inside a different body. Do not carry
   // caller savings across it; tails and wrappers receive the same strict rule.
-  const pending = [...calls];
-  const seen = new Set<MachineFunction>();
-  while (pending.length) {
-    const fn = pending.pop()!;
-    if (seen.has(fn)) continue;
-    seen.add(fn);
-    if (waits.has(fn)) return "strict";
-    pending.push(...reaches.get(fn)!);
-  }
-  return raster ? "raster" : "cold";
+  for (const fn of reachableFrom(calls, (called) => reaches.get(called)!))
+    if (waits.get(fn) !== undefined) return "strict";
+  return [...polls].some((poll) => poll !== undefined) ? "raster" : "cold";
+}
+
+/** How a change of order or shared code may move the times of each function. */
+export interface ShapeTiming {
+  /** Whether `size` chooses: then a single route may get longer, but not the longest one. */
+  readonly size: boolean;
+  /** Functions whose times count; the others may get slower. */
+  readonly timed: ReadonlySet<string>;
+  /** Clocks by which a block's first store can come later without its end coming later. */
+  readonly late: ReadonlyMap<string, number>;
 }
 
 /** Taken inline branch clocks are repriced at their actual instruction address. */
@@ -268,33 +264,67 @@ export function knownValuesTimingSafe(
   after: MachineProgram,
   edits: readonly KnownValueEdit[],
 ): boolean {
+  return slowerFunctions(before, after, edits).length === 0;
+}
+
+/** One place in a block that takes less time than before, whichever way control leaves it. */
+export interface FasterPlace {
+  /** Unchanged identity of the owning function. */
+  readonly functionId: string;
+  /** Unchanged identity of the block. */
+  readonly blockLabel: string;
+  /** Instruction in the new block, or the number of its instructions for an exit. */
+  readonly instructionIndex: number;
+  /** Fewest cycles the old code takes here. */
+  readonly beforeCycles: number;
+  /** Most cycles the new code takes here. */
+  readonly afterCycles: number;
+}
+
+/**
+ * Name every function that breaks the rule above. A branch that starts to cross a page is the
+ * work of all the bytes that left its function, or the functions in front of it, together, so
+ * the function is the smallest part that can be named.
+ *
+ * For another order or shared code the caller passes `shape`, and every timed function is judged by
+ * its own routes: no visible access, call or return may come later on any of them. In `size` the
+ * longest route decides around a raster wait. A program with another clock than that wait is held
+ * to every single edge there as well.
+ * @param always Judge every place by itself, also in a program that reads no clock.
+ * @param faster Receives every place that takes less time than before.
+ * @param shape Passed for another order or shared code; without it, this is about changed values.
+ * @example const slower = slowerFunctions(before, placed, edits);
+ */
+export function slowerFunctions(
+  before: MachineProgram,
+  after: MachineProgram,
+  edits: readonly KnownValueEdit[],
+  always = false,
+  faster: FasterPlace[] = [],
+  shape?: ShapeTiming,
+): readonly string[] {
   const original = [before.startup, ...before.functions];
   const modes = [timingMode(before), timingMode(after)];
-  if (modes.every((mode) => mode === "cold")) return true;
+  if (!always && shape === undefined && modes.every((mode) => mode === "cold")) return [];
   // Inline branches do not belong to the structured deadline graph. The strict
   // rule proves them locally without crediting savings a taken branch can skip.
   const strict =
+    always ||
     modes.includes("strict") ||
     original.some((fn) => fn.blocks.some((b) => b.instructions.some((i) => i.mode === "relative")));
   const selected = new Map([after.startup, ...after.functions].map((fn) => [fn.id, fn]));
-  const allBlocks = (program: MachineProgram) =>
-    new Map(
-      [program.startup, ...program.functions].flatMap((fn) => [
-        [fn.id, fn.blocks[0]!] as const,
-        ...fn.blocks.map((b) => [b.label, b] as const),
-      ]),
-    );
-  const oldBlocks = allBlocks(before),
-    newBlocks = allBlocks(after);
+  const oldBlocks = blocksByName(original),
+    newBlocks = blocksByName([after.startup, ...after.functions]);
   const editMap = new Map(edits.map((e) => [`${e.functionId}\0${e.block}\0${e.index}`, e]));
-  for (const fn of original) {
+  const inTime = (fn: MachineFunction): boolean => {
     const next = selected.get(fn.id);
     if (next === undefined) return false;
     const wait = recognisedWait(fn),
       nextWait = recognisedWait(next);
     if (wait?.label !== nextWait?.label) return false;
+    if (shape !== undefined && !shape.timed.has(fn.id)) return true;
     const own = new Set(fn.blocks.map((b) => b.label));
-    const changes: { from: string; to: string; added: number }[] = [];
+    const changes: EdgeChange[] = [];
     const goals: string[] = [];
     const starts = [`${fn.blocks[0]!.label}:0`];
     for (const block of fn.blocks) {
@@ -302,10 +332,22 @@ export function knownValuesTimingSafe(
       if (current === undefined || block.origin === undefined || current.origin === undefined)
         return false;
       const waiting = block === wait;
+      /** Cycles that one place of this block takes more than before. */
+      const more = (instructionIndex: number, beforeCycles: number, afterCycles: number) => {
+        const place = { functionId: fn.id, blockLabel: block.label, instructionIndex };
+        if (afterCycles < beforeCycles) faster.push({ ...place, beforeCycles, afterCycles });
+        return afterCycles - beforeCycles;
+      };
       let oldPc = block.origin,
         newPc = current.origin;
       let out = 0;
       let previous = `${block.label}:0`;
+      const late = shape?.late.get(block.label) ?? 0;
+      if (strict && late > 0) return false;
+      if (late > 0) {
+        changes.push({ from: previous, to: `${block.label}:late`, clocks: 0, added: late });
+        previous = `${block.label}:late`;
+      }
       if (waiting) goals.push(previous);
       for (let at = 0; at < block.instructions.length; ) {
         const edit = editMap.get(`${fn.id}\0${block.label}\0${at}`);
@@ -316,7 +358,8 @@ export function knownValuesTimingSafe(
           span.reduce((n, i) => n + (maximum ? i.cost.maxCycles : i.cost.minCycles), 0);
         // Unchanged indexed reads have identical data-page penalties: their
         // addresses and live indices were proved equal by the value check.
-        let added = edit === undefined ? 0 : clocks(newSpan, true) - clocks(oldSpan, false);
+        let added =
+          edit === undefined ? 0 : more(out, clocks(oldSpan, false), clocks(newSpan, true));
         if (oldSpan.some((i) => i.mode === "relative")) {
           if (edit !== undefined || newSpan.length !== 1) return false;
           const oldClocks = inlineClocks(oldSpan[0]!, oldPc, oldBlocks);
@@ -328,8 +371,9 @@ export function knownValuesTimingSafe(
         if (strict && added > 0) return false;
         if (waiting && (edit !== undefined || added !== 0)) return false;
         const destination = `${block.label}:${at + oldSpan.length}`;
-        changes.push({ from: previous, to: destination, added });
-        if (oldSpan.some(mayShow)) goals.push(destination);
+        changes.push({ from: previous, to: destination, clocks: clocks(oldSpan, true), added });
+        // Behind a jump that the edges do not show, another routine goes on with the time.
+        if (oldSpan.some((i) => mayShow(i) || i.opcode === "jmp")) goals.push(destination);
         previous = destination;
         at += oldSpan.length;
         out += newSpan.length;
@@ -347,7 +391,7 @@ export function knownValuesTimingSafe(
       for (const edge of oldEdges) {
         const replacement = newEdges.find((e) => e.target === edge.target);
         if (replacement === undefined) return false;
-        const added = replacement.clocks - edge.clocks;
+        const added = more(current.instructions.length, edge.clocks, replacement.clocks) - late;
         if (strict && added > 0) return false;
         if (waiting) {
           if (added !== 0) return false;
@@ -356,16 +400,26 @@ export function knownValuesTimingSafe(
           changes.push({
             from: previous,
             to: `${oldBlocks.get(edge.target)!.label}:0`,
+            clocks: edge.clocks,
             added,
           });
         } else {
           const exit = `${block.label}:exit`;
-          changes.push({ from: previous, to: exit, added });
+          changes.push({ from: previous, to: exit, clocks: edge.clocks, added });
           goals.push(exit);
         }
       }
     }
-    if (!strict && !starts.every((start) => arrivesInTime(start, goals, changes))) return false;
-  }
-  return true;
+    const arrives = (start: string) =>
+      arrivesInTime(start, goals, changes) ||
+      (shape?.size === true && wait !== undefined && longestInTime(start, goals, changes));
+    // Where no single place takes longer, no route does, however control gets there.
+    if (strict || changes.every(({ added }) => added <= 0)) return true;
+    // A goal that no edge leads to has no time of arrival, so nothing is proved about it.
+    const onward = new Map<string, string[]>();
+    for (const { from, to } of changes) onward.set(from, [...(onward.get(from) ?? []), to]);
+    const dated = reachableFrom(starts, (place) => onward.get(place) ?? []);
+    return goals.every((goal) => dated.has(goal)) && starts.every(arrives);
+  };
+  return original.filter((fn) => !inTime(fn)).map((fn) => fn.id);
 }

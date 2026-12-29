@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { buildProfileSource } from "../rd05/profile-fixture.js";
 import { libraryBytes, libraryEntry } from "../rd05/source-library-fixture.js";
+import { expectOnlyClosingJumpGone } from "./closing-jump-support.js";
 
 const SOURCE = `
 module Game;
@@ -55,5 +56,7 @@ it.each(["size", "speed", "balanced"] as const)(
 it("retains direct argument capture in balanced mode when the faster form needs more zero page", async () => {
   const balanced = await buildProfileSource(SOURCE, "c64-pal-prg-kernal-6581", "balanced");
   const reference = await buildProfileSource(SOURCE, "c64-pal-prg-kernal-6581", "none");
-  expect(balanced.prg).toEqual(reference.prg);
+  // Balanced leaves out the jump to the next address that ends main in the reference; the capture and
+  // delivery of both arguments, and all other code, are the same.
+  expectOnlyClosingJumpGone(balanced, reference);
 });

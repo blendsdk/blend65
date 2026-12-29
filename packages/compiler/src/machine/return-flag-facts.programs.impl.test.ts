@@ -2,8 +2,8 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { optimizedSelection } from "../services/boing-ball-output-test-support.js";
 import { buildProject } from "../services/services.js";
+import { buildName, namedBuildSelection } from "../../test-support/named-build-selection.js";
 import * as costs from "./optimization-cost.js";
 
 /** The caller branches on a returned byte and records which arm ran. */
@@ -50,8 +50,37 @@ const DECIMAL = direct("bcd_add(a, b)");
 const MODES = ["none", "balanced", "speed", "size"] as const;
 type Mode = (typeof MODES)[number];
 
+/** What a build costs: the bytes it loads, best and worst cycles of each path, and its resources. */
+interface Cost {
+  readonly programBytes: number;
+  readonly pathCycles: readonly {
+    readonly pathId: string;
+    readonly cycles: { readonly kind: string; readonly [part: string]: unknown };
+  }[];
+  readonly resources: readonly { readonly id: string; readonly value: number }[];
+}
+
+/** One published build: its assembly, its name, its cost, and every build it was chosen from. */
+interface Published {
+  readonly text: string;
+  readonly name: string;
+  readonly cost: Cost;
+  readonly offered: ReadonlyMap<string, Cost>;
+}
+
+/**
+ * The optimized build in which the cleanup pass takes part: it settles the flags with one transfer,
+ * and leaves that out where the call already left them right.
+ */
+const CLEANED = "closed:original:full";
+
 /** Build one source and return its emitted assembly text. */
 async function assembly(source: string, optimization: Mode): Promise<string> {
+  return (await publish(source, optimization)).text;
+}
+
+/** Build one source and read what was published, with the record of the choice. */
+async function publish(source: string, optimization: Mode): Promise<Published> {
   const root = await mkdtemp(join(process.env.CODEOPS_TMPDIR ?? tmpdir(), "returned-flags-"));
   try {
     await mkdir(join(root, "src"));
@@ -72,7 +101,13 @@ async function assembly(source: string, optimization: Mode): Promise<string> {
     );
     const built = await buildProject({ project, optimization });
     if (built.kind !== "success") throw new Error(JSON.stringify(built.diagnostics));
-    return await readFile(join(built.generation.directory, ".asm"), "utf8");
+    const read = (name: string) => readFile(join(built.generation.directory, name), "utf8");
+    const { totals, decisions } = JSON.parse(await read(".costs.json"));
+    const offered = new Map<string, Cost>();
+    for (const { id, feasibility } of decisions[0]?.candidates ?? [])
+      if (feasibility.kind === "feasible") offered.set(buildName(id), feasibility.vector);
+    const name = buildName(decisions[0]?.selectedCandidateId ?? "::none");
+    return { text: await read(".asm"), name, cost: totals, offered };
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -98,10 +133,12 @@ function beforeBranch(text: string, callee: string): readonly string[] {
   if (main < 0 || at < 0) throw new Error(`No call to ${callee} in main`);
   const between: string[] = [];
   for (const line of lines.slice(at + 1)) {
-    const opcode = line.split(/\s/u)[0]!.replace(/\+\d$/u, "");
+    const [mnemonic, operand] = line.split(/\s+/u);
+    const opcode = mnemonic!.replace(/\+\d$/u, "");
     if (BRANCHES.has(opcode)) return between;
     if (line.endsWith(":")) break;
-    between.push(opcode);
+    // Only this mask leaves A as it is, so a test has to see which one it was.
+    between.push(opcode === "and" ? `and ${operand}` : opcode);
   }
   throw new Error(`No branch in the block after the call to ${callee}`);
 }
@@ -109,26 +146,98 @@ function beforeBranch(text: string, callee: string): readonly string[] {
 /** One instruction that restates N and Z from A without changing it. */
 const SETTLES = new Set(["tax", "tay", "ora"]);
 
+/** The mask that keeps every bit: it settles the flags as well, but needs a byte more than a transfer. */
+const FULL_MASK = "and #$ff";
+
 /**
  * Whether the flags are restated from A before the branch: either by one
  * settling instruction, or by the plain store and reload an unoptimized build
- * keeps.
+ * keeps. Where A still holds the stored byte, a mask with all bits set may take
+ * the place of the reload.
  */
 function restated(between: readonly string[]): boolean {
   return (
     (between.length === 1 && SETTLES.has(between[0]!)) ||
-    JSON.stringify(between) === JSON.stringify(["sta", "lda"])
+    (between.length === 2 && between[0] === "sta" && ["lda", FULL_MASK].includes(between[1]!))
   );
 }
 
+/** Best and worst cycles over the one path of these programs, or nothing when they are unknown. */
+function cycles({ pathCycles }: Cost): readonly [number, number] | undefined {
+  expect(pathCycles.map(({ pathId }) => pathId)).toEqual(["program.entry-to-return"]);
+  const { kind, value, minimum = value, maximum = value } = pathCycles[0]!.cycles;
+  return kind === "unknown" ? undefined : [Number(minimum), Number(maximum)];
+}
+
 /**
- * The builds whose selected candidate runs the cleanup pass. Each must restate
- * the flags with exactly one instruction and keep no temporary at all.
+ * Whether one build is better than another as a whole in what its mode promises: `size` needs fewer
+ * bytes, `speed` fewer cycles, and `balanced` less of something and more of nothing.
  */
-const OPTIMIZED: readonly (readonly [string, string, Mode])[] = [
-  [TAIL_SHIFT, "h", "speed"],
-  [TAIL_SHIFT, "h", "size"],
-];
+function better(mode: Mode, cost: Cost, other: Cost): boolean {
+  if (mode === "size") return cost.programBytes < other.programBytes;
+  const [time, limit] = [cycles(cost), cycles(other)];
+  if (time === undefined || limit === undefined) return false;
+  if (mode === "speed") return time[0] < limit[0] && time[1] < limit[1];
+  expect(cost.resources.map(({ id }) => id)).toEqual(other.resources.map(({ id }) => id));
+  const all = (of: Cost, [least, most]: readonly [number, number]) => [
+    of.programBytes,
+    least,
+    most,
+    ...of.resources.map(({ value }) => value),
+  ];
+  const [own, theirs] = [all(cost, time), all(other, limit)];
+  return (
+    own.every((value, at) => value <= theirs[at]!) && own.some((value, at) => value < theirs[at]!)
+  );
+}
+
+/** Require that a published build is better as a whole than the cleaned one that was on offer. */
+function expectBetterThanCleaned(built: Published, mode: Mode): void {
+  const cleaned = built.offered.get(CLEANED);
+  expect(cleaned, "the cleaned build must be on offer").toBeDefined();
+  expect(better(mode, built.cost, cleaned!), `${built.name} against ${CLEANED}`).toBe(true);
+}
+
+/**
+ * Require that a published build settles the flags from A before the branch. A mask on its own is
+ * longer than the transfer that the cleaned build uses, so only a build that is better than that
+ * one as a whole may have it.
+ */
+function expectRestated(built: Published, callee: string, mode: Mode): void {
+  const between = beforeBranch(built.text, callee);
+  if (between.length !== 1 || between[0] !== FULL_MASK) {
+    expect(restated(between), between.join("; ")).toBe(true);
+    return;
+  }
+  expectBetterThanCleaned(built, mode);
+}
+
+/** Require that the cleaned build was published; its ends may be shared or its code placed again. */
+function cleaned(built: Published): string {
+  expect(built.name.replace(/:(?:shared-ends|placed-again)$/u, "")).toBe(CLEANED);
+  return built.text;
+}
+
+/**
+ * The assembly of the cleaned build in `size`, published on purpose: a rebuild of the unoptimized
+ * one may need fewer bytes and then wins, and would hide what the cleanup pass does.
+ */
+async function cleanedForSize(source: string): Promise<string> {
+  // Capture the real rule before the spy replaces the export it is read from.
+  const select = costs.selectOptimizationCandidate;
+  vi.spyOn(costs, "selectOptimizationCandidate").mockImplementation(
+    namedBuildSelection(select, CLEANED),
+  );
+  try {
+    return cleaned(await publish(source, "size"));
+  } finally {
+    vi.restoreAllMocks();
+  }
+}
+
+/** The assembly that `speed` publishes without any help, which has to be the cleaned build. */
+const cleanedBySpeed = async (source: string): Promise<string> =>
+  cleaned(await publish(source, "speed"));
 
 describe("a caller branching on a returned shift", () => {
   // The shift exits with Z describing its loop counter. Reached through a tail
@@ -136,44 +245,39 @@ describe("a caller branching on a returned shift", () => {
   it.each(MODES)(
     "restates the flags before the branch on a tail-called shift in %s",
     async (mode) => {
-      expect(restated(beforeBranch(await assembly(TAIL_SHIFT, mode), "h"))).toBe(true);
+      expectRestated(await publish(TAIL_SHIFT, mode), "h", mode);
     },
   );
 
   it.each(MODES)(
     "restates the flags before the branch on a forwarded shift in %s",
     async (mode) => {
-      expect(restated(beforeBranch(await assembly(FORWARDED_SHIFT, mode), "k"))).toBe(true);
+      expectRestated(await publish(FORWARDED_SHIFT, mode), "k", mode);
     },
   );
 
   // Nothing reads X after the branch in these programs, so the single
   // restatement is a one-byte transfer and the temporary disappears.
-  it.each(OPTIMIZED)(
-    "restates with one transfer and no temporary (%#)",
-    async (source, callee, mode) => {
-      expect(beforeBranch(await assembly(source, mode), callee)).toEqual(["tax"]);
+  it.each([
+    ["tail-called shift in speed", "h", () => cleanedBySpeed(TAIL_SHIFT)],
+    ["tail-called shift in size", "h", () => cleanedForSize(TAIL_SHIFT)],
+    ["forwarded shift in size", "k", () => cleanedForSize(FORWARDED_SHIFT)],
+  ] as const)(
+    "restates with one transfer and no temporary in the cleaned build of a %s",
+    async (_name, callee, build) => {
+      expect(beforeBranch(await build(), callee)).toEqual(["tax"]);
     },
   );
 
-  // The unoptimized build of the forwarded shift is smaller (711 bytes against
-  // 715), uses no zero page and is faster, so size publishes it with its plain
-  // store and reload; the optimized cleanup has nothing to restate there.
-  it("keeps the unoptimized restatement where size publishes the unoptimized build", async () => {
-    expect(beforeBranch(await assembly(FORWARDED_SHIFT, "size"), "k")).toEqual(["sta", "lda"]);
-  });
-
-  // The optimized size construction still runs the cleanup pass, so publish it
-  // on purpose and hold it to the same single transfer.
-  it("restates with one transfer and no temporary on the optimized size build of a forwarded shift", async () => {
-    // Capture the real rule before the spy replaces the export it is read from.
-    const select = costs.selectOptimizationCandidate;
-    vi.spyOn(costs, "selectOptimizationCandidate").mockImplementation(optimizedSelection(select));
-    try {
-      expect(beforeBranch(await assembly(FORWARDED_SHIFT, "size"), "k")).toEqual(["tax"]);
-    } finally {
-      vi.restoreAllMocks();
-    }
+  // The unoptimized build of the forwarded shift is smaller than the optimized
+  // one, uses no zero page and is faster, so size publishes it. A still holds the
+  // returned byte, so a mask is enough to set the flags, and the temporary that
+  // nothing reads is gone.
+  it("restates without a temporary where size publishes the unoptimized build", async () => {
+    const built = await publish(FORWARDED_SHIFT, "size");
+    expect(built.name).toMatch(/^none:known-values(?::|$)/u);
+    expect(beforeBranch(built.text, "k")).toEqual([FULL_MASK]);
+    expectRestated(built, "k", "size");
   });
 
   // Positive control: the multiply's exits load the product byte, so the size
@@ -194,11 +298,23 @@ describe("a caller branching on a returned shift", () => {
   // The internal routine's own `rts` is not an exit of the body, so the body's
   // real exit — the result load — vouches for the flags and no restore is needed.
   it.each([
-    [DIVIDE, "speed"],
-    [DIVIDE, "size"],
-    [REMAINDER, "speed"],
-    [REMAINDER, "size"],
-  ] as const)("branches directly on a divide or remainder (%#)", async (source, mode) => {
-    expect(beforeBranch(await assembly(source, mode), "f")).toEqual([]);
+    ["divide in speed", () => cleanedBySpeed(DIVIDE)],
+    ["divide in size", () => cleanedForSize(DIVIDE)],
+    ["remainder in speed", () => cleanedBySpeed(REMAINDER)],
+    ["remainder in size", () => cleanedForSize(REMAINDER)],
+  ] as const)("branches directly in the cleaned build of a %s", async (_name, build) => {
+    expect(beforeBranch(await build(), "f")).toEqual([]);
+  });
+
+  // A rebuild of the unoptimized build does not know that the call left the right flags. It may set
+  // them once more from A, in whatever way, but only when it is smaller as a whole.
+  it.each([
+    ["divide", DIVIDE],
+    ["remainder", REMAINDER],
+  ])("sets the flags again after a %s only in a smaller build", async (_name, source) => {
+    const built = await publish(source, "size");
+    if (beforeBranch(built.text, "f").length === 0) return;
+    expectRestated(built, "f", "size");
+    expectBetterThanCleaned(built, "size");
   });
 });
