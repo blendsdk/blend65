@@ -88,7 +88,10 @@ export function continuationStateCheck(
     if (cached !== undefined) return cached;
     // The scan admits only structured transfers to these exact entry aliases.
     const sites = directCallSites(bodies, owner, () => true);
-    if (sites === null) return null;
+    if (sites === null) {
+      callers.set(key, null);
+      return null;
+    }
     const returns: (typeof sites)[number][] = [];
     for (const site of sites) {
       if (site.index < site.block.instructions.length) returns.push(site);

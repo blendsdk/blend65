@@ -33,9 +33,7 @@ it.sequential.each(["none", "size"] as const)(
         const costs = JSON.parse(
           await readFile(join(built.generation.directory, ".costs.json"), "utf8"),
         ) as { readonly decisions: readonly { readonly selectedCandidateId?: string }[] };
-        expect(costs.decisions[0]?.selectedCandidateId).not.toMatch(
-          /:canonical(?::known-values)?$/,
-        );
+        expect(costs.decisions[0]?.selectedCandidateId).not.toMatch(/:canonical(?::|$)/u);
       }
       const artifacts = await readProfileArtifacts(built);
       await withLibraryVice(built, artifacts, PROFILE, async (monitor, stopAt) => {

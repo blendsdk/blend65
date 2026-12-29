@@ -2,13 +2,16 @@ import { createHash } from "node:crypto";
 import { expect, it } from "vitest";
 import { buildProfileSource, profileRecord, profileRecords } from "../rd05/profile-fixture.js";
 
+/** The steps that go on from the compact form, in their order. */
+const IMPROVED = ":known-values:register-values:known-values";
+
 /**
  * Why the selected candidate would not be the compact form, or `undefined`
  * when it is: as built, or with values already in a register kept instead of
- * loaded again (a ":known-values" suffix). It must occur exactly once, be
- * feasible, and carry its own costs: the suffixed form is one two-byte
- * instruction shorter than the compact form as built, so 169 program bytes and
- * 205 bytes of resident RAM instead of 171 and 207; both use no zero page, no
+ * loaded again, first across the program and then within each block (the names of
+ * those steps follow). It must occur exactly once, be feasible, and carry its own
+ * costs: the improved form has 158 program bytes and 192 bytes of resident RAM
+ * instead of 171 and 207; both use no zero page, no
  * scratch and three stack bytes, and have one path whose time is unknown.
  */
 function compactSelectionFault(
@@ -17,7 +20,7 @@ function compactSelectionFault(
   compact: Record<string, unknown>,
 ): string | undefined {
   const compactId = String(compact["id"]);
-  if (selectedId !== compactId && selectedId !== `${compactId}:known-values`)
+  if (selectedId !== compactId && selectedId !== `${compactId}${IMPROVED}`)
     return `${String(selectedId)} is not the compact form`;
   const selected = candidates.filter((row) => row["id"] === selectedId);
   if (selected.length !== 1) return `${selected.length} candidates carry the selected id`;
@@ -25,9 +28,9 @@ function compactSelectionFault(
   if (feasibility["kind"] !== "feasible") return "the selection is not feasible";
   const vector = profileRecord(feasibility["vector"]);
   const shorter = selectedId !== compactId;
-  if (vector["programBytes"] !== (shorter ? 169 : 171)) return "wrong program bytes";
+  if (vector["programBytes"] !== (shorter ? 158 : 171)) return "wrong program bytes";
   const resources = Array.isArray(vector["resources"]) ? profileRecords(vector["resources"]) : [];
-  const expected = { zeroPage: 0, residentRam: shorter ? 205 : 207, hardwareStack: 3, scratch: 0 };
+  const expected = { zeroPage: 0, residentRam: shorter ? 192 : 207, hardwareStack: 3, scratch: 0 };
   for (const [id, value] of Object.entries(expected)) {
     const found = resources.filter((resource) => resource["id"] === id);
     if (found.length !== 1 || found[0]!["value"] !== value) return `wrong or missing ${id}`;
@@ -90,13 +93,13 @@ it("ranks inactive compact startup once without tying on unknown timing", async 
   ).toBeUndefined();
   expect(decision).toMatchObject({ tieBreak: { kind: "none" }, incomparableComponents: [] });
   expect(createHash("sha256").update(prg).digest("hex")).toBe(
-    "050cea30c40cfd16789895492dd920d09287c25907c06144c85bfa4070242e43",
+    "0f2104dfaadd8a1acd125e345ba15ec4b0cc044a362826a29c46913ab6a8f978",
   );
 });
 
 it("refuses a selection that is repeated, rejected or carries other costs", () => {
   const id = "p:closed:original:compact-unrolled";
-  const selected = `${id}:known-values`;
+  const selected = `${id}${IMPROVED}`;
   const resources = (residentRam: number) =>
     Object.entries({ zeroPage: 0, residentRam, hardwareStack: 3, scratch: 0 }).map(
       ([resourceId, value]) => ({ id: resourceId, value }),
@@ -111,13 +114,13 @@ it("refuses a selection that is repeated, rejected or carries other costs", () =
     resources: resources(207),
     pathCycles: unknownPath,
   });
-  const known = { programBytes: 169, resources: resources(205), pathCycles: unknownPath };
+  const known = { programBytes: 158, resources: resources(192), pathCycles: unknownPath };
   expect(compactSelectionFault([compact, row(selected, known)], selected, compact)).toBeUndefined();
   for (const candidates of [
     [compact, row(selected, known), row(selected, known)],
     [compact, row(selected, known, "rejected")],
-    [compact, row(selected, { ...known, programBytes: 168 })],
-    [compact, row(selected, { ...known, resources: resources(205).slice(1) })],
+    [compact, row(selected, { ...known, programBytes: 157 })],
+    [compact, row(selected, { ...known, resources: resources(192).slice(1) })],
     [compact, row(selected, { ...known, pathCycles: [] })],
     [compact],
   ])

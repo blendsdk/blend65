@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { buildProfileSource } from "../rd05/profile-fixture.js";
+import { builtAs } from "../rd05/selection-evidence.js";
 
 /** Keep the loops and declarations fixed when switching between indexed reads and writes. */
 function sourceWithAccess(access: string): string {
@@ -38,14 +39,6 @@ function main(): void {
   ${access}
 }
 `;
-}
-
-/** A memory shift changes memory, not the accumulator. */
-function writesA(instruction: string): boolean {
-  return (
-    /^(?:lda|adc|sbc|and|ora|eor|pla|txa|tya)(?:\s|$)/u.test(instruction) ||
-    /^(?:asl|lsr|rol|ror)(?:\s+a)?$/u.test(instruction)
-  );
 }
 
 /**
@@ -105,20 +98,27 @@ describe.each([
     expect(size.costs.decisions).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
-          selectedCandidateId: expect.stringMatching(/:closed:low-byte:full(?::known-values)?$/u),
+          selectedCandidateId: expect.stringMatching(builtAs("closed:low-byte:full")),
         }),
       ]),
     );
   });
 
-  it("feeds the array access from TAY while keeping the index store", () => {
+  it("feeds the array access from TAY", () => {
     const { body, use } = tailAccess(size.assembly, opcode);
-    const { store, defineY } = indexFlow(body, use);
+    const defineY = body.findLastIndex(
+      (line, at) => at < use && /^(?:ldy|tay|iny|dey)\b/u.test(line),
+    );
     expect(body[defineY], "last definition of the Y used by the array access").toBe("tay");
 
-    // The store and transfer may be in either order, but must consume the same A value.
-    const between = body.slice(Math.min(store, defineY) + 1, Math.max(store, defineY));
-    expect(between.filter(writesA), "the store and transfer consume the same index").toEqual([]);
+    // The index goes straight from its calculation to Y. Its own store may stand between them, or be
+    // gone, because nothing reads the index again.
+    const start = body.findLastIndex(
+      (line, at) => at < use && line.startsWith("lda b65_Game_input_"),
+    );
+    expect(start).toBeGreaterThanOrEqual(0);
+    const calculation = body.slice(start + 1, defineY).filter((line) => !/^sta \$/u.test(line));
+    expect(calculation, "the transfer consumes the index").toEqual(["lsr", "lsr", "lsr"]);
   });
 
   it("reloads Y from the stored index with optimization disabled", async () => {

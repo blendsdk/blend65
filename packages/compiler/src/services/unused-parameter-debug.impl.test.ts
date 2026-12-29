@@ -173,7 +173,8 @@ describe("unused parameter entry locations", () => {
 
   it("should report it at a revisited entry when nothing else writes its byte", async () => {
     const { availability, build, prg } = await unusedLoopParameter(OWN_HOME);
-    expect(build).toBe(OWN_HOME);
+    // Other values of that build stay in registers; the parameter keeps its byte.
+    expect(build).toBe(`${OWN_HOME}:register-values`);
     expect(availability).toMatchObject({ kind: "available" });
     const { pieces } = record(availability);
     if (!Array.isArray(pieces)) throw new TypeError("Expected the actual parameter home");

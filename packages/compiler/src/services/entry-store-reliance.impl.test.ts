@@ -275,7 +275,8 @@ let big: word[310]; ${LIST}
 function main(): void { ${around("let w: word = peekw($C003); let a: byte = peek($C002); big[(a & 15) + 1] = w; list[a] = a;")} }`;
     const { decisions, entries, totals } = await balancedCosts(source);
     // The simplified build may be placed once more when that makes it shorter; it is the same build.
-    const simplified = /:simplified(?::placed-again)?$/u;
+    // After that its values may stay in registers, and the published time still needs the store.
+    const simplified = /:simplified(?::placed-again)?(?::register-values)?$/u;
     expect(decisions.map((d) => d.selectedCandidateId)).toEqual([
       expect.stringMatching(simplified),
     ]);

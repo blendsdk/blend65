@@ -6,6 +6,7 @@ import {
   readProfileArtifacts,
   withProfileProject,
 } from "../rd05/profile-fixture.js";
+import { builtAs } from "../rd05/selection-evidence.js";
 import { libraryEntry, libraryStartup, withLibraryVice } from "../rd05/source-library-fixture.js";
 
 const SOURCE = `module Game;
@@ -61,8 +62,8 @@ test("compact startup passes the incoming IRQ mask to main and restores SYS stat
     expect(decision?.mode).toBe("size");
     const selected = decision?.selectedCandidateId;
     if (typeof selected !== "string") throw new Error("Missing selected size candidate ID");
-    // The step that uses known values puts its own name behind that of the short start-up.
-    expect(selected).toMatch(/:closed:original:compact-looped(?::known-values)?$/u);
+    // The later steps put their own names behind that of the short start-up.
+    expect(selected).toMatch(builtAs("closed:original:compact-looped"));
 
     const startup = libraryStartup(artifacts, "startup.entry");
     const main = libraryEntry(artifacts, "src/game.blend::Game.main");

@@ -1,7 +1,7 @@
 import type { MachineBlock, MachineInstruction, MachineProgram } from "../machine/machine-types.js";
 import type { FixedLoopFacts } from "../semantic/fixed-loop-facts.js";
 import { placedEdges } from "./entry-cycle-edges.js";
-import { loopBodyDisjoint, placedWriteDisjoint } from "./entry-loop-memory.js";
+import { loopBodyDisjoint, placedWriteDisjoint, writesMemory } from "./entry-loop-memory.js";
 import { loopCodeVisible, LOOP_INTERRUPT_VECTORS } from "./entry-loop-environment.js";
 import {
   controlBranch,
@@ -181,11 +181,10 @@ function closedEntries(
         // Body pointer stores have their tighter object/counter proof below.
         // Everywhere else, inspect the entire possible indexed/indirect write.
         if (!region.members.has(block.label) || region.update.has(block.label)) {
+          const writes = writesMemory(i) || objectWrites.has(i);
           for (const range of code) {
-            if (
-              !tick(budget) ||
-              !placedWriteDisjoint(i, range.start, range.length, program, objectWrites)
-            )
+            if (!tick(budget)) return false;
+            if (writes && !placedWriteDisjoint(i, range.start, range.length, program, objectWrites))
               return false;
           }
         }

@@ -10,11 +10,21 @@ export interface PublicBuild {
   readonly prg: Uint8Array;
   readonly asm: string;
   readonly debug: Record<string, unknown>;
+  /** What lies where in the published memory record; an end is the first address behind it. */
+  readonly intervals: readonly {
+    readonly id: string;
+    readonly kind: string;
+    readonly addressSpaceId: string;
+    readonly start: number;
+    readonly end: number;
+  }[];
   readonly selected: string;
   /** What the published build costs; absent when the mode compares no builds. */
   readonly cost?: SizeCostVector;
   /** Every build in the record of the choice, also the ones that were refused. */
   readonly candidates: readonly PublishedCandidate[];
+  /** The whole record of the choice, as the artifact has it. */
+  readonly decision: SizeEvidenceDecision;
 }
 
 /** One build in the published record of the choice. */
@@ -79,6 +89,7 @@ export async function publicBuild(
         candidates: PublishedCandidate[];
       }[];
     };
+    const { intervals } = JSON.parse(await text(".memory.json")) as Pick<PublicBuild, "intervals">;
     const decision = costs.decisions.find(({ id }) => id.endsWith("whole-program"));
     const candidates = decision?.candidates ?? [];
     const cost = comparedCost(candidates.find(({ id }) => id === decision?.selectedCandidateId));
@@ -86,9 +97,11 @@ export async function publicBuild(
       prg: await readFile(join(directory, primaryArtifact)),
       asm: await text(".asm"),
       debug: JSON.parse(await text(".debug.json")) as Record<string, unknown>,
+      intervals,
       selected: (decision?.selectedCandidateId ?? "none").replace(/^.*?6581:/u, ""),
       ...(cost === undefined ? {} : { cost }),
       candidates,
+      decision: decision as unknown as SizeEvidenceDecision,
     };
   } finally {
     await rm(root, { recursive: true, force: true });

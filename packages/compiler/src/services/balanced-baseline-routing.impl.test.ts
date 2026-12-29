@@ -1,13 +1,18 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { validateCostsEvidence } from "../artifacts/evidence.js";
 import * as costs from "../machine/optimization-cost.js";
 import * as knownY from "./size-known-y.js";
 import * as knownValues from "./known-values-candidate.js";
+import * as registerValues from "./register-values-candidate.js";
 import { buildProject } from "./services.js";
 
+// Values in registers are only added to the build that these rules have chosen.
+beforeEach(() => {
+  vi.spyOn(registerValues, "registerValuesBuild").mockReturnValue(undefined);
+});
 afterEach(() => vi.restoreAllMocks());
 
 /** Force direct storage beyond capacity while the optimized return chain still fits. */

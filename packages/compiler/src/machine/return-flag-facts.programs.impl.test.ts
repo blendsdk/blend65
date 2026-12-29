@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import * as registerValues from "../services/register-values-candidate.js";
 import { buildProject } from "../services/services.js";
 import { buildName, namedBuildSelection } from "../../test-support/named-build-selection.js";
 import * as costs from "./optimization-cost.js";
@@ -272,12 +273,19 @@ describe("a caller branching on a returned shift", () => {
   // The unoptimized build of the forwarded shift is smaller than the optimized
   // one, uses no zero page and is faster, so size publishes it. A still holds the
   // returned byte, so a mask is enough to set the flags, and the temporary that
-  // nothing reads is gone.
+  // nothing reads is gone. Once the byte may stay in a register, a transfer does the
+  // same with a byte less.
   it("restates without a temporary where size publishes the unoptimized build", async () => {
+    const later = vi.spyOn(registerValues, "registerValuesBuild").mockReturnValue(undefined);
+    const plain = await publish(FORWARDED_SHIFT, "size");
+    later.mockRestore();
+    expect(plain.name).toMatch(/^none:known-values(?::|$)/u);
+    expect(beforeBranch(plain.text, "k")).toEqual([FULL_MASK]);
+    expectRestated(plain, "k", "size");
     const built = await publish(FORWARDED_SHIFT, "size");
-    expect(built.name).toMatch(/^none:known-values(?::|$)/u);
-    expect(beforeBranch(built.text, "k")).toEqual([FULL_MASK]);
-    expectRestated(built, "k", "size");
+    expect(built.name).toMatch(/^none:known-values:(?:.*:)?register-values(?::|$)/u);
+    expect(beforeBranch(built.text, "k")).toEqual(["tax"]);
+    expect(built.cost.programBytes).toBeLessThan(plain.cost.programBytes);
   });
 
   // Positive control: the multiply's exits load the product byte, so the size

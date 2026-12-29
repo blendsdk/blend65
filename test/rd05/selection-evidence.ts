@@ -1,6 +1,22 @@
 import { expect } from "vitest";
 import { profileRecord } from "./profile-fixture.js";
 
+/** Known values used again, maybe with the functions in another order, and then a shorter shape. */
+const IMPROVED = "(?::known-values(?::function-order)?)?(?::(?:placed-again|shared-ends))?";
+
+/**
+ * Match the whole id of a build made with one construction, whichever later steps improved it. Each
+ * step can only follow in its own order: the last new order of the functions, then values in
+ * registers, and after those the known values and the shape once more.
+ *
+ * @param construction Pattern of everything between the target and the later steps.
+ * @example builtAs("closed:low-byte:full").test(selectedCandidateId)
+ */
+export function builtAs(construction: string): RegExp {
+  const steps = `${IMPROVED}(?::function-order)?(?::register-values${IMPROVED})?`;
+  return new RegExp(`^[0-9a-f]{64}:[a-z0-9-]+:(?:${construction})${steps}$`, "u");
+}
+
 /** The optimized modes whose frontier includes the unoptimized build. */
 export type RankedMode = "size" | "speed";
 

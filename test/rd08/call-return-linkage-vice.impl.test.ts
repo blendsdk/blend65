@@ -25,7 +25,7 @@ const target = "c64-pal-prg-kernal-6581";
  *   after the third call and 1 after the fourth, never the high byte.
  * - `drop` discards a byte callee's result through a jump; only the callee's
  *   effect on `ticks` remains.
- * - `next` returns a word in A and X without storing its high byte. Its
+ * - `next` returns a word in A and X without storing any byte of it. Its
  *   results for $12FF and $FFFF need the carry into the high byte and the
  *   wrap past it.
  */
@@ -116,10 +116,8 @@ describe.sequential("call and return linkage computes what the source says", () 
           // Only `next`'s own body: restoration may be placed right after it.
           const nextText = routineText(artifacts.assembly, "next");
           const next = nextText.slice(0, nextText.search(/^\s+rts\s*$/mu));
-          expect(next, `next stores only its low byte:\n${nextText}`).toMatch(/^\s+tax\s*$/mu);
-          expect([...next.matchAll(/^\s+sta\b/gmu)], `next stores once:\n${nextText}`).toHaveLength(
-            1,
-          );
+          expect(next, `next returns its high byte in X:\n${nextText}`).toMatch(/^\s+tax\s*$/mu);
+          expect(next, `next stores nothing:\n${nextText}`).not.toMatch(/^\s+st[axy]\b/mu);
         }
 
         const labels = labelAddresses(artifacts.labels);

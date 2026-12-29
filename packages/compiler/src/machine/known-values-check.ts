@@ -73,8 +73,14 @@ function writes(i: MachineInstruction, a: number, labels: ReadonlyMap<string, nu
   const target = address(i, labels);
   return target === undefined || target < 2 || target === a;
 }
-/** Compare runtime instruction identity; costs and addresses of code blocks may be recomputed. */
-function same(a: MachineInstruction | undefined, b: MachineInstruction | undefined): boolean {
+/**
+ * Compare runtime instruction identity; costs and addresses of code blocks may be recomputed.
+ * @example const kept = same(before.instructions[0], after.instructions[0]);
+ */
+export function same(
+  a: MachineInstruction | undefined,
+  b: MachineInstruction | undefined,
+): boolean {
   return (
     a !== undefined &&
     b !== undefined &&

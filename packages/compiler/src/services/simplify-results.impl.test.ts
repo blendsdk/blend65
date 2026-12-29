@@ -8,6 +8,7 @@ import { machineInstruction } from "../machine/lower-control.js";
 import { instructionAccessEnvelope } from "../machine/nmos6510-access.js";
 import { C64_RESIDENT_PROFILES } from "../profile/c64-kernal.js";
 import { selectTargetProfile } from "../target/profile.js";
+import * as registerValues from "./register-values-candidate.js";
 
 /** One mistake to make on purpose, to see that the comparison notices it. */
 const planted = vi.hoisted(() => ({ fault: "none" }));
@@ -61,6 +62,7 @@ vi.mock("../semantic/split-indexes.js", async (original) => {
 });
 afterEach(() => {
   planted.fault = "none";
+  vi.restoreAllMocks();
 });
 
 /** Fixed places keep an access outside an array visible and equal in every build. */
@@ -270,6 +272,8 @@ function main(): void { let i: word = peekw($C000); list[i - 1] = 1; list[i + 65
     ["a far record", "recs[i + 130].y += w;", "let at: word = i + 130; recs[at].y += w;"],
     ["a far word", "big[i + 240] += w;", "let at: word = i + 240; big[at] += w;"],
   ])("should not cost more than the sum in a variable with %s", async (_name, short, long) => {
+    // Which values fit in registers later differs by chance; this is about the simpler program.
+    vi.spyOn(registerValues, "registerValuesBuild").mockReturnValue(undefined);
     const [start] = records.split("  i = i & 63;");
     const size = async (body: string) =>
       (await publicBuild(`${start}${body} } }`, "size")).prg.length;

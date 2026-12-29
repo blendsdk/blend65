@@ -4,6 +4,7 @@ import { repairMachineBranches } from "../machine/block-layout.js";
 import { machineCost, machineInstruction, machineState } from "../machine/lower-control.js";
 import type { MachineBlock, MachineFunction, MachineProgram } from "../machine/machine-types.js";
 import { buildSource } from "../services/boing-ball-output-test-support.js";
+import * as registerValues from "../services/register-values-candidate.js";
 import * as shape from "../services/final-shape.js";
 import * as knownValues from "../services/known-values-candidate.js";
 import type { SourceSpan } from "../project/types.js";
@@ -311,10 +312,11 @@ describe("compaction of a body that falls into the next one", () => {
 /** The start-up code follows the BASIC `SYS 2061` line of every C64 program. */
 const ENTRY = 0x080d;
 
-/** Leave out the later steps that place the code again and so close the gap a fold leaves behind. */
+/** Leave out the later steps: they place the code again, which closes the gap a fold leaves behind. */
 function withoutPlacingAgain(): void {
   vi.spyOn(knownValues, "knownValuesEntrant").mockReturnValue(undefined);
   vi.spyOn(shape, "finalShape").mockReturnValue(undefined);
+  vi.spyOn(registerValues, "registerValuesBuild").mockReturnValue(undefined);
 }
 
 /** Address of the first occurrence of `bytes` in a loaded file, or -1. */

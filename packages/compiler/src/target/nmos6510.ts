@@ -339,8 +339,25 @@ export function nmosInstructionState(
   mode: string,
 ): NmosInstructionState | null {
   const facts = cpu.opcodes[opcodeName];
-  if (facts === undefined || nmosInstructionForm(cpu, opcodeName, mode) === null) return null;
+  if (facts === undefined) return null;
+  const known = instructionStates.get(facts) ?? new Map<string, NmosInstructionState>();
+  let state = known.get(mode);
+  if (state === undefined) {
+    if (nmosInstructionForm(cpu, opcodeName, mode) === null) return null;
+    state = deriveInstructionState(facts, opcodeName, mode);
+    instructionStates.set(facts, known.set(mode, state));
+  }
+  return state;
+}
 
+/** Every check of every build asks for the same few entries, so each is made once. */
+const instructionStates = new WeakMap<NmosOpcodeFacts, Map<string, NmosInstructionState>>();
+
+function deriveInstructionState(
+  facts: NmosOpcodeFacts,
+  opcodeName: string,
+  mode: string,
+): NmosInstructionState {
   const usesRegisters = new Set(facts.usesRegisters);
   const definesRegisters = new Set(facts.definesRegisters);
   const usesFlags = new Set(facts.usesFlags);

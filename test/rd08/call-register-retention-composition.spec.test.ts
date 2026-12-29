@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { routineBody } from "../rd04/routine-reader.js";
 import { buildProfileSource } from "../rd05/profile-fixture.js";
+import { builtAs } from "../rd05/selection-evidence.js";
 
 /** Keep the loop workload identical when switching the indexed read to an indexed write. */
 function sourceWithAccess(access: string): string {
@@ -65,7 +66,7 @@ describe.each([
     expect(artifacts.costs.decisions).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
-          selectedCandidateId: expect.stringMatching(/:closed:low-byte:full(?::known-values)?$/u),
+          selectedCandidateId: expect.stringMatching(builtAs("closed:low-byte:full")),
         }),
       ]),
     );

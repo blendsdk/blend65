@@ -4,6 +4,7 @@ import { OPEN_DECISION_REFUSAL } from "./size-retry-admission.js";
 import { retryOf } from "./size-selection.js";
 import * as selection from "./whole-program-selection.js";
 import * as knownValues from "./known-values-candidate.js";
+import * as registerValues from "./register-values-candidate.js";
 
 /**
  * A recipe built once more with private values kept apart is an extra build. It may be
@@ -68,8 +69,9 @@ afterEach(() => vi.restoreAllMocks());
 
 describe("a program for which recipes were built once more", () => {
   beforeEach(() => {
-    // Keep retry selection visible instead of selecting a known-values rebuild.
+    // Keep retry selection visible instead of selecting or publishing a later rebuild.
     vi.spyOn(knownValues, "knownValuesEntrant").mockReturnValue(undefined);
+    vi.spyOn(registerValues, "registerValuesBuild").mockReturnValue(undefined);
   });
 
   it.each(["size", "speed"] as const)(

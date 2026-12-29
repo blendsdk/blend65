@@ -57,6 +57,8 @@ import {
 import { tryRetainedAddressFallback } from "./size-fallback-address.js";
 import { tryKnownYCandidate } from "./size-known-y.js";
 import { finalShape } from "./final-shape.js";
+import { registerValuesBuild } from "./register-values-candidate.js";
+import type { OriginalBuild } from "./register-values-candidate.js";
 import { knownValuesEntrant } from "./known-values-candidate.js";
 import type { FasterPlaceProver } from "./known-values-candidate.js";
 import type { FasterPlace } from "./known-values-timing.js";
@@ -162,6 +164,7 @@ interface SearchedBuild {
   readonly selectedShared: ClosedSizeCandidate["shared"];
   readonly selectedDiagnostics: readonly ProjectDiagnostic[];
   readonly sizeDecision: SizeEvidenceDecision | undefined;
+  readonly selectedOriginal: OriginalBuild;
   /** The proof that chose the build, when one did, for the same build in another layout. */
   readonly proveSelected: FasterPlaceProver | undefined;
 }
@@ -760,6 +763,7 @@ function searchBuild(
   if (reference?.kind === "failure") return reference;
   let selectedPipeline = direct.kind === "feasible" ? direct.checked : null;
   let selectedShared = direct.kind === "feasible" ? direct.shared : null;
+  let selectedOriginal: OriginalBuild | undefined;
   let selectedDiagnostics = direct.kind === "feasible" ? direct.diagnostics : null;
   let sizeDecision: SizeEvidenceDecision | undefined;
   // The reference the selected build was proved against; later placement
@@ -782,6 +786,8 @@ function searchBuild(
         readonly proof?: SizeCandidateInput["reference"];
         readonly plain?: true;
         readonly gain?: NonNullable<SelectionEntry["gain"]>;
+        /** What it was made from, when it is an image with known values. */
+        readonly original?: OriginalBuild;
       }
     >();
     if (reference.kind !== "feasible") evidenceCandidates.push(referenceRejection(reference));
@@ -1736,6 +1742,7 @@ function searchBuild(
       feasible.set(entrantId, {
         ...base,
         shared: entrant.shared,
+        original: { shared: base.shared, withheld: entrant.withheld },
         cost: entrant.cost,
         ...(entrant.faster && { gain: { original: id, faster: entrant.faster } }),
       });
@@ -1798,6 +1805,7 @@ function searchBuild(
     selectedReference = chosen.proof ?? reference;
     selectedPipeline = chosen.pipeline;
     selectedShared = chosen.shared;
+    selectedOriginal = chosen.original;
     selectedDiagnostics = chosen.diagnostics;
     proveSelected =
       outcome.decision.provedGain && provers.get(outcome.decision.selectedCandidateId);
@@ -1817,6 +1825,7 @@ function searchBuild(
       selectedReference,
       selectedPipeline,
       selectedShared,
+      selectedOriginal: selectedOriginal ?? { shared: selectedShared, withheld: new Set() },
       selectedDiagnostics,
       sizeDecision,
       proveSelected,
@@ -1884,15 +1893,8 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
   const mode = snapshot.manifest.optimization;
   const searched = searchWithAndWithoutLoopAddresses(checked, options);
   if (searched.kind === "failure") return searched;
-  const {
-    source,
-    direct,
-    selectedReference,
-    selectedPipeline,
-    selectedDiagnostics,
-    proveSelected,
-  } = searched.value;
-  let { sizeDecision, selectedShared } = searched.value;
+  const { source, direct, selectedReference, selectedOriginal, proveSelected } = searched.value;
+  let { sizeDecision, selectedShared, selectedPipeline, selectedDiagnostics } = searched.value;
   if (isCancelled(options.signal)) return { kind: "failure", failure: cancelled() };
   // A choice that rests on compared routes keeps the blocks those routes were compared on.
   const shape =
@@ -1911,7 +1913,8 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
     const proof = provedAgain(sizeDecision, placedFaster);
     sizeDecision = laterBuildDecision(sizeDecision, shape.suffix, shape.cost, proof);
   }
-  const { layout: baselineLayout, certificate } = selectedShared;
+  let { certificate } = selectedShared;
+  const { layout: baselineLayout } = selectedShared;
   // Selection may have chosen a different representation than the one the
   // reference proved, so the exact published pair is checked once more here.
   const publishedProof = validateFinalRepresentation(
@@ -2036,6 +2039,36 @@ async function buildFresh(options: BuildOptions, pinForRun: boolean): Promise<Pr
         });
       }
     }
+  }
+  // Values in registers come last of all, on the lowered program of the build that would be
+  // published now. A choice that rests on compared routes keeps the instructions of those routes.
+  const held =
+    sizeDecision === undefined || sizeDecision.routeProof !== undefined
+      ? undefined
+      : registerValuesBuild({
+          mode,
+          pipeline: selectedPipeline,
+          original: selectedOriginal,
+          shared: placementPublication.shared,
+        });
+  if (held !== undefined && sizeDecision !== undefined) {
+    selectedPipeline = held.pipeline;
+    ({ certificate } = held.shared);
+    const { shared, serialization } = held;
+    placementPublication = { layout: shared.layout, serialization, shared };
+    // The proofs so far are about the build it replaces. It brings its own.
+    const { functionOrder: _order, provedGain: _gain, ...search } = sizeDecision;
+    const decided = held.steps.reduce<SizeEvidenceDecision>(
+      (decision, { suffix, cost, ...proof }) => laterBuildDecision(decision, suffix, cost, proof),
+      search,
+    );
+    const { faster } = held;
+    const originalCandidateId = search.selectedCandidateId;
+    const imageCandidateId = decided.selectedCandidateId;
+    sizeDecision =
+      faster === undefined
+        ? decided
+        : { ...decided, provedGain: { originalCandidateId, imageCandidateId, faster } };
   }
   const { layout, serialization } = placementPublication;
   const diagnostics = Object.freeze([

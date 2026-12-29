@@ -38,11 +38,12 @@ describe.sequential("fixed sprite slot with live C64 coordinates", () => {
       if (build.kind !== "success") throw new Error(JSON.stringify(build.diagnostics));
       const { assembly } = await readProfileArtifacts(build);
       const main = assembly.split('; routine "Game.main"')[1]!.split("\nb65_startup_block")[0]!;
+      // Each coordinate goes straight to its register, from A, X or Y.
       expect(
-        main.match(new RegExp(`^\\s+sta(?:\\+\\d+)? \\$${row.xPort}\\s*$`, "gimu")),
+        main.match(new RegExp(`^\\s+st[axy](?:\\+\\d+)? \\$${row.xPort}\\s*$`, "gimu")),
       ).toHaveLength(2);
       expect(
-        main.match(new RegExp(`^\\s+sta(?:\\+\\d+)? \\$${row.yPort}\\s*$`, "gimu")),
+        main.match(new RegExp(`^\\s+st[axy](?:\\+\\d+)? \\$${row.yPort}\\s*$`, "gimu")),
       ).toHaveLength(2);
       expect(main).not.toMatch(/^\s+sta(?:\+\d+)? \$d00[01],x\s*$/imu);
       expect(main.match(/^\s+lda(?:\+\d+)? \$d010\s*$/gimu)).toHaveLength(4);

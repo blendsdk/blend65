@@ -1,8 +1,15 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as registerValues from "./register-values-candidate.js";
 import { buildProject } from "./services.js";
+
+// Values in registers are only added to the build that the search has chosen.
+beforeEach(() => {
+  vi.spyOn(registerValues, "registerValuesBuild").mockReturnValue(undefined);
+});
+afterEach(() => vi.restoreAllMocks());
 
 /** Narrow generated evidence without treating malformed or missing fields as defaults. */
 function record(value: unknown): Record<string, unknown> {

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { afterEach, expect, it, vi } from "vitest";
 import * as costs from "../machine/optimization-cost.js";
+import * as registerValues from "./register-values-candidate.js";
 import {
   buildSource,
   canonicalSelection,
@@ -138,6 +139,8 @@ it.each(variations)(
     // Capture the real rule before the spy replaces the export it is read from.
     const select = costs.selectOptimizationCandidate;
     vi.spyOn(costs, "selectOptimizationCandidate").mockImplementation(canonicalSelection(select));
+    // The image is pinned as the search leaves it, before any of its values stay in registers.
+    vi.spyOn(registerValues, "registerValuesBuild").mockReturnValue(undefined);
     const optimized = await buildSource(varied, target, "size");
     const decision = wholeProgramDecision(optimized.costs, "size");
     expect(String(decision.selectedCandidateId)).toMatch(/:canonical$/u);

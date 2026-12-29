@@ -1,12 +1,13 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { SizeEvidenceDecision } from "./evidence.js";
 import * as shapes from "./final-shape.js";
 import * as gain from "./known-values-gain.js";
 import * as timing from "./known-values-timing.js";
 import * as storage from "./shared-storage.js";
+import * as registerValues from "./register-values-candidate.js";
 import { buildProject } from "./services.js";
 
 /** No time is known, because the text can go anywhere; a table keeps the file as long as it was. */
@@ -54,6 +55,10 @@ async function decisionFor(
   }
 }
 
+// Values in registers are only added to the build that the search has chosen.
+beforeEach(() => {
+  vi.spyOn(registerValues, "registerValuesBuild").mockReturnValue(undefined);
+});
 afterEach(() => vi.restoreAllMocks());
 
 it("should publish the proved image in speed and record the pair and one faster place", async () => {

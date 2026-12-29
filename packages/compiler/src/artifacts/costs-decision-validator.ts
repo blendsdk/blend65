@@ -1,3 +1,5 @@
+import { compareOptimizationCosts } from "../machine/optimization-cost.js";
+import type { OptimizationCostVector } from "../machine/optimization-cost.js";
 import type { EvidenceFieldFailure } from "./evidence-diagnostics.js";
 import { sourceSites, costVector } from "./costs-value-validation.js";
 import {
@@ -249,16 +251,8 @@ function functionOrder(value: unknown): boolean {
   });
 }
 
-/**
- * Validate that a proved gain names the chosen build, the build it was made from at the very same
- * costs, and one place that takes fewer cycles. Placing the build again, or its functions in another
- * order, may follow that choice.
- */
-function provedGain(
-  value: unknown,
-  selectedId: string,
-  feasible: ReadonlyMap<string, Record<string, unknown>>,
-): boolean {
+/** Validate the form of a proved gain, and that its one place takes fewer cycles. */
+function gainRecord(value: unknown): value is Record<string, unknown> {
   const places = ["functionId", "blockLabel", "instructionIndex", "beforeCycles", "afterCycles"];
   if (
     !isEvidenceRecord(value) ||
@@ -268,17 +262,71 @@ function provedGain(
   )
     return false;
   const { functionId, blockLabel, ...counts } = value.faster;
-  const original = feasible.get(String(value.originalCandidateId));
-  const image = feasible.get(String(value.imageCandidateId));
   return (
     [functionId, blockLabel].every((text) => isEvidenceText(text)) &&
     Object.values(counts).every((count) => isEvidenceCount(count)) &&
-    Number(counts.afterCycles) < Number(counts.beforeCycles) &&
+    Number(counts.afterCycles) < Number(counts.beforeCycles)
+  );
+}
+
+/**
+ * Validate that a proved gain names the chosen build and the build it was made from at the very
+ * same costs. Placing the build again, or its functions in another order, may follow that choice.
+ */
+function provedGain(
+  value: unknown,
+  selectedId: string,
+  feasible: ReadonlyMap<string, Record<string, unknown>>,
+): boolean {
+  if (!gainRecord(value)) return false;
+  const original = feasible.get(String(value.originalCandidateId));
+  const image = feasible.get(String(value.imageCandidateId));
+  return (
     selectedId === value.imageCandidateId &&
     selectedId.startsWith(`${String(value.originalCandidateId)}:known-values`) &&
     original !== undefined &&
     image !== undefined &&
     canonicalEvidenceJson(original.vector) === canonicalEvidenceJson(image.vector)
+  );
+}
+
+/** The name of a build with values in registers, from the build it was made from on. */
+const REGISTER_VALUES =
+  /:register-values(?::known-values(:function-order)?)?(?::(?:placed-again|shared-ends))?$/u;
+
+/** Whether a value is one of the modes that choose between builds. */
+const isMode = (value: unknown): value is "balanced" | "speed" | "size" =>
+  value === "balanced" || value === "speed" || value === "size";
+
+/** Whether a value is a complete cost vector. */
+const isCostVector = (value: unknown): value is OptimizationCostVector => costVector(value);
+
+/**
+ * Choose once more between a build with values in registers and the one it was made from. The
+ * mode's own rule has to prefer it. Only where that rule cannot order them in `speed` does a
+ * proved gain decide, and then the record needs the one about exactly these two builds.
+ */
+function registerValuesChosen(
+  { mode, provedGain: gain }: Record<string, unknown>,
+  originalId: string,
+  chosenId: string,
+  byId: ReadonlyMap<string, Record<string, unknown>>,
+): boolean {
+  const [original, chosen] = [originalId, chosenId].map((id) => {
+    const { feasibility, usedBytes } = byId.get(id) ?? {};
+    const vector = isEvidenceRecord(feasibility) ? feasibility.vector : undefined;
+    if (!isCostVector(vector)) return undefined;
+    return isEvidenceCount(usedBytes) ? { ...vector, usedBytes } : vector;
+  });
+  if (!isMode(mode) || original === undefined || chosen === undefined) return false;
+  const rule = compareOptimizationCosts(mode, chosen, original).kind;
+  if (rule === "less") return gain === undefined;
+  return (
+    mode === "speed" &&
+    rule !== "greater" &&
+    gainRecord(gain) &&
+    gain.originalCandidateId === originalId &&
+    gain.imageCandidateId === chosenId
   );
 }
 
@@ -343,21 +391,29 @@ export function decision(value: unknown, invalid?: EvidenceFieldFailure): boolea
   const compared = candidates.filter((item) => candidateCost(item) !== undefined);
   const used = compared.filter(({ usedBytes }) => usedBytes !== undefined).length;
   if (used !== 0 && (value.mode !== "size" || used !== compared.length)) return false;
+  const chosenId = String(value.selectedCandidateId);
+  const held = REGISTER_VALUES.exec(chosenId);
+  // That step names every new order it made. Only a shorter shape may come after it.
+  if (held !== null && (held[1] === undefined) !== (value.functionOrder === undefined))
+    return false;
   if (value.functionOrder !== undefined) {
-    const selectedId = String(value.selectedCandidateId);
+    const selectedId =
+      held === null ? chosenId : chosenId.replace(/:(?!function-order)[^:]*$/u, "");
     const suffix = ":function-order";
     const incumbentId = selectedId.slice(0, -suffix.length);
     const incumbent = feasible.get(incumbentId);
+    const ordered = feasible.get(selectedId);
     if (
       value.closurePoint !== "postLayout" ||
       value.baselineCandidateId === value.selectedCandidateId ||
       value.tieBreak.kind !== "none" ||
       !selectedId.endsWith(suffix) ||
-      incumbent === undefined
+      incumbent === undefined ||
+      ordered === undefined
     )
       return false;
     const before = incumbent.vector as Record<string, unknown>;
-    const after = selectedFeasible.vector as Record<string, unknown>;
+    const after = ordered.vector as Record<string, unknown>;
     if (
       before.programBytes !== after.programBytes ||
       byId.get(incumbentId)!.usedBytes !== byId.get(selectedId)!.usedBytes ||
@@ -365,8 +421,9 @@ export function decision(value: unknown, invalid?: EvidenceFieldFailure): boolea
     )
       return false;
   }
-  const chosenId = String(value.selectedCandidateId);
-  if (
+  if (held !== null) {
+    if (!registerValuesChosen(value, chosenId.slice(0, held.index), chosenId, byId)) return false;
+  } else if (
     value.provedGain !== undefined &&
     (value.mode !== "speed" ||
       value.closurePoint !== "postLayout" ||

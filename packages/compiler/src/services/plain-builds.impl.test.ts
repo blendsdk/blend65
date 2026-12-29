@@ -8,6 +8,7 @@ import * as borrowedFill from "./borrowed-fill-selection.js";
 import * as evidence from "./evidence.js";
 import type { SizeCostVector } from "./evidence.js";
 import * as knownValues from "./known-values-candidate.js";
+import * as registerValues from "./register-values-candidate.js";
 import { proveRouteAdmission } from "./route-admission.js";
 import { buildProject } from "./services.js";
 import * as selection from "./whole-program-selection.js";
@@ -157,8 +158,11 @@ describe("plain lowering inside an optimized build", () => {
       ram -= 1;
       const less = { zeroPage: 0, residentRam: ram, hardwareStack: 0, scratch: 0 };
       const resources = cost.resources.map((one) => ({ ...one, value: less[one.id] }));
-      return { shared, cost: { ...cost, resources }, functionOrder: undefined };
+      const image = { shared, cost: { ...cost, resources }, functionOrder: undefined };
+      return { ...image, withheld: new Set() };
     });
+    // What is published after this choice does not matter here.
+    vi.spyOn(registerValues, "registerValuesBuild").mockReturnValue(undefined);
     const choose = selection.selectWholeProgram;
     const seen: { plain: string[]; selected: string }[] = [];
     vi.spyOn(selection, "selectWholeProgram").mockImplementation((input) => {

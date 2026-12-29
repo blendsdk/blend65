@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   buildSource,
   record,
@@ -8,7 +8,12 @@ import {
 import * as knownY from "./size-known-y.js";
 import * as ruleWinners from "./size-rule-winners.js";
 import * as knownValues from "./known-values-candidate.js";
+import * as registerValues from "./register-values-candidate.js";
 
+// Values in registers are only added to the build that the search has chosen.
+beforeEach(() => {
+  vi.spyOn(registerValues, "registerValuesBuild").mockReturnValue(undefined);
+});
 afterEach(() => vi.restoreAllMocks());
 
 const MODES = ["balanced", "speed", "size"] as const;

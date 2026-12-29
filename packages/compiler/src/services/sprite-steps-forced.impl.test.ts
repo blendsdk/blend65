@@ -6,6 +6,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import * as costs from "../machine/optimization-cost.js";
 import type { selectOptimizationCandidate } from "../machine/optimization-cost.js";
 import { paddedRoom, record, wholeProgramDecision } from "./boing-ball-output-test-support.js";
+import * as registerValues from "./register-values-candidate.js";
 import { buildProject } from "./services.js";
 
 /**
@@ -117,6 +118,8 @@ async function build(step: Forced): Promise<Published> {
   const spy = vi
     .spyOn(costs, "selectOptimizationCandidate")
     .mockImplementation(forced(select, `:dead-restore${step}`));
+  // The shape under test is the one a step builds, before any of its values stay in registers.
+  vi.spyOn(registerValues, "registerValuesBuild").mockReturnValue(undefined);
   const root = await mkdtemp(join(process.env.CODEOPS_TMPDIR ?? tmpdir(), "sprite-forced-"));
   try {
     await cp(join(LEDGE_ROOM, "src"), join(root, "src"), { recursive: true });

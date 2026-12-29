@@ -58,12 +58,13 @@ function readIndex(code: Instruction[], operand: RegExp): number {
   return indices[0]!;
 }
 
+/** A store of any register. */
+const isStore = ({ operation }: Instruction) => /^st[axy]$/u.test(operation);
+
 /** Both publications must be present in the selected code, not optimized away or indirect. */
 function positionStores(code: Instruction[]): void {
   for (const port of [0xd000, 0xd001, 0xd002, 0xd003]) {
-    expect(code.filter((i) => i.operation === "sta" && address(i.operand) === port)).toHaveLength(
-      1,
-    );
+    expect(code.filter((i) => isStore(i) && address(i.operand) === port)).toHaveLength(1);
   }
 }
 
@@ -73,7 +74,7 @@ function coordinateWindows(code: Instruction[], room: boolean): Instruction[][] 
   const first = readIndex(code, room ? /^b65_game_playercolumn_\w+$/u : /^\$c100$/u);
   const feet = readIndex(code, room ? /^b65_game_feet_\w+$/u : /^\$c102$/u);
   const second = readIndex(code, room ? /^b65_game_enemycolumn_\w+$/u : /^\$c101$/u);
-  const publication = code.findIndex((i) => i.operation === "sta" && address(i.operand) === 0xd000);
+  const publication = code.findIndex((i) => isStore(i) && address(i.operand) === 0xd000);
   expect(first).toBeLessThan(feet);
   expect(feet).toBeLessThan(second);
   expect(second).toBeLessThan(publication);

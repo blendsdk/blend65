@@ -48,7 +48,10 @@ function selected(costs: unknown): string[] {
 describe("register retention keeps the selected construction", () => {
   it("keeps the low-byte construction for adjacent declared-local reloads in size mode", async () => {
     const artifacts = await buildProfileSource(source, target, "size");
-    expect(selected(artifacts.costs)).toEqual(["closed:low-byte:full:known-values"]);
-    expect(artifacts.prg.length).toBe(1060);
+    // Later steps may add their own names behind the construction.
+    expect(selected(artifacts.costs)).toEqual([
+      expect.stringMatching(/^closed:low-byte:full:known-values(?::|$)/u),
+    ]);
+    expect(artifacts.prg.length).toBe(1050);
   }, 180_000);
 });

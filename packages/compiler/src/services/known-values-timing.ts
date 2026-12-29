@@ -152,8 +152,18 @@ export function clockReads(program: MachineProgram): readonly (readonly [Machine
   );
 }
 
+type TimingMode = "cold" | "raster" | "strict";
+/** Every attempt is compared with the same first program, so its answer is kept. */
+const timingModes = new WeakMap<MachineProgram, TimingMode>();
+
 /** Classify the complete program, including helper bodies and startup. */
-function timingMode(program: MachineProgram): "cold" | "raster" | "strict" {
+function timingMode(program: MachineProgram): TimingMode {
+  const mode = timingModes.get(program) ?? deriveTimingMode(program);
+  timingModes.set(program, mode);
+  return mode;
+}
+
+function deriveTimingMode(program: MachineProgram): TimingMode {
   const bodies = [program.startup, ...program.functions];
   if (
     startupConfigurationReads(program).loopReads.size > 0 ||

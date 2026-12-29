@@ -45,7 +45,7 @@ it.each(["canonical", "fill"] as const)(
         );
         expect(costs.decisions[0].functionOrder).toBeUndefined();
         expect(costs.decisions[0].selectedCandidateId).toMatch(
-          kind === "canonical" ? /:canonical$/u : /:none$/u,
+          kind === "canonical" ? /:canonical(?::register-values)?$/u : /:none$/u,
         );
         expect(placement).not.toHaveBeenCalled();
         expect(

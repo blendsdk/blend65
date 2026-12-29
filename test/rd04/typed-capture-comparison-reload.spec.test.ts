@@ -151,47 +151,12 @@ describe("typed capture comparison reload", () => {
         const shiftAt = balanced.indexOf("lsr");
         expect(shiftAt, "expected the guarded shift").toBeGreaterThan(0);
         expect(balanced[shiftAt - 1], balanced.join(" ")).toBe("lda");
-        expect(balanced).toEqual([
-          "lda",
-          "sta",
-          "lda",
-          "sta",
-          "lda",
-          "cmp",
-          "lda",
-          "sbc",
-          "bcc",
-          "lda",
-          "sta",
-          "cmp",
-          "bcs",
-          "lda",
-          "lsr",
-          "lsr",
-          "lsr",
-          "sta",
-          "tay",
-          "lda",
-          "sta",
-          "jmp",
-          "lda",
-          "tay",
-          "sta",
-          "lda",
-          "clc",
-          "adc",
-          "sta",
-          "lda",
-          "adc",
-          "sta",
-          "lda",
-          "sta",
-          "lda",
-          "sta",
-          "jmp",
-          // Main runs on into the code that gives the machine back, so it needs no jump there.
-          ...(KNOWN_VALUE_PROFILES.includes(profile) ? [] : ["jmp"]),
-        ]);
+        // Main runs on into the code that gives the machine back, so it needs no jump there. Values used
+        // within one block stay in a register.
+        const expected = KNOWN_VALUE_PROFILES.includes(profile)
+          ? "lda sta sta lda cmp lda sbc bcc lda sta cmp bcs lda lsr lsr lsr tay lda sta jmp lda tay sta lda clc adc tax lda adc stx sta jmp"
+          : "lda sta lda sta lda cmp lda sbc bcc lda sta cmp bcs lda lsr lsr lsr sta tay lda sta jmp lda tay sta lda clc adc sta lda adc sta lda sta lda sta jmp jmp";
+        expect(balanced.join(" ")).toBe(expected);
         expect(reference.slice(-2), reference.join(" ")).toEqual(["jmp", "jmp"]);
       } else if (source !== GUARDED_SHIFT && KNOWN_VALUE_PROFILES.includes(profile)) {
         expect(beforeGuardComparison(balanced), balanced.join(" ")).toBe("sta");

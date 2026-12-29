@@ -68,9 +68,9 @@ function find(code: Uint8Array, bytes: readonly number[]): number[] {
   return found;
 }
 
-/** Absolute loads (LDA, LDX, LDY) of one address. */
+/** Absolute reads (LDA, LDX, LDY, or ADC as its second operand) of one address. */
 function reads(code: Uint8Array, address: number): number {
-  return [0xad, 0xae, 0xac].reduce(
+  return [0xad, 0xae, 0xac, 0x6d].reduce(
     (sum, opcode) => sum + find(code, [opcode, address & 0xff, address >> 8]).length,
     0,
   );
@@ -104,6 +104,10 @@ function storedImmediate(code: Uint8Array, address: number): number | undefined 
 
 /** CMP #$80 / LDA #0 / SBC #0 / EOR #$FF: the sign byte of A, without a branch. */
 const SIGN_BYTE = [0xc9, 0x80, 0xa9, 0x00, 0xe9, 0x00, 0x49, 0xff];
+
+/** Positions of the sign byte of a value in A, X or Y: only the comparison differs. */
+const signBytes = (code: Uint8Array): number[] =>
+  [0xc9, 0xe0, 0xc0].flatMap((compare) => find(code, [compare, ...SIGN_BYTE.slice(1)]));
 
 /**
  * Run a straight run of immediate-mode CMP, LDA, SBC, EOR, ADC, AND and ORA
@@ -158,7 +162,7 @@ describe("the high byte of a byte", () => {
       );
       expect(reads(code, 0xc001)).toBe(1);
       expect(storedImmediate(code, 0xc000)).toBe(0);
-      expect(find(code, SIGN_BYTE)).toEqual([]);
+      expect(signBytes(code)).toEqual([]);
     });
 
     it("stores zero for a byte variable", async () => {
@@ -201,7 +205,7 @@ describe("the high byte of a byte", () => {
     it.each(SIGNED)("emits the sign byte of %s", async (_name, body) => {
       const code = await build(`module Game;\nfunction main(): void { ${body} }`, mode);
       expect(reads(code, 0xc001)).toBe(1);
-      expect(find(code, SIGN_BYTE)).toHaveLength(1);
+      expect(signBytes(code)).toHaveLength(1);
     });
   });
 
@@ -212,7 +216,7 @@ function put(s: sbyte): void { poke($C000, hi(s)); }
 function main(): void { put(sbyte(peek($C001))); put(sbyte(peek($C002))); }`,
       mode,
     );
-    expect(find(code, SIGN_BYTE)).toHaveLength(1);
+    expect(signBytes(code)).toHaveLength(1);
   });
 
   // Widening a signed byte to a word builds the same sign byte as its high byte.
@@ -223,7 +227,7 @@ function main(): void { let s: sbyte = sbyte(peek($C001)); let w: sword = sword(
       mode,
     );
     expect(reads(code, 0xc001)).toBe(1);
-    expect(find(code, SIGN_BYTE)).toHaveLength(1);
+    expect(signBytes(code)).toHaveLength(1);
   });
 
   it("computes $FF for every negative byte and $00 for every other one", () => {

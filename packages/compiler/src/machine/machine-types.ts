@@ -952,6 +952,11 @@ export interface MachineProgram {
   readonly cycleStorage?: StorageClosureCertificate;
   /** Complete request set covered by the expected final certificate. */
   readonly certifiedStorage?: readonly StorageRequest[];
+  /**
+   * Homes that some value never reaches, because a register holds it all its life. Those that are
+   * not in the certified set have no address any more.
+   */
+  readonly registerHomes?: readonly StorageRequest[];
   /** Expected final inventory certificate identity for compiler-produced programs. */
   readonly storageInventoryHash?: string;
   /** Target profile identity against which final storage must be certified. */

@@ -31,6 +31,7 @@ type Shared = ClosedSizeCandidate["shared"];
  * @param program The same program with changed bodies.
  * @param profile Selected target.
  * @param followFarBranches Functions in which a far branch target may stand behind its branch.
+ * @param dataMoves Lets data move up behind shorter code instead of keeping its address.
  * @returns The new layout, or the reason why there is none.
  * @example const layout = placeAgain(base.shared, changed, profile);
  */
@@ -39,8 +40,9 @@ export function placeAgain(
   program: MachineProgram,
   profile: TargetProfile,
   followFarBranches: ReadonlySet<string> = new Set(),
+  dataMoves = false,
 ) {
-  const dataAddresses = new Map(before.program.cycleData);
+  const dataAddresses = new Map(dataMoves ? [] : before.program.cycleData);
   return layoutC64Program({
     // Placement will recreate valid fall-throughs after the bodies have shrunk.
     program: {
@@ -99,10 +101,14 @@ export type FasterPlaceProver = (placed: MachineProgram) => FasterPlace | undefi
 interface KnownValuesImage extends Pick<KnownValuesBase, "shared"> {
   readonly cost: SizeCostVector;
   readonly functionOrder: C64FunctionOrderProof | undefined;
+  /** The same image before its functions got that order. */
+  readonly unordered?: Shared;
   /** One place where it is faster, when it is proved to be slower nowhere. */
   readonly faster?: FasterPlace;
   /** The same proof once more, for this image in another layout. */
   readonly prove?: FasterPlaceProver;
+  /** What had to keep its code. */
+  readonly withheld: ReadonlySet<string>;
 }
 
 /** Attempts per accepted build. A build that still has a refusal after these keeps its old code. */
@@ -119,14 +125,20 @@ export const KNOWN_VALUE_ATTEMPTS = 8;
  * The first accepted image is what there is without any proof. Only when `speed` finds its cost
  * equal to that of the original can a proof change the choice, so only then the attempts that are
  * left look for an image that is slower nowhere. Without one, the first image stays.
+ * @param base The accepted build.
+ * @param known What had to keep its code in a build with the same functions. It is left out from
+ * the start; everything else is judged as always.
  */
-export function knownValuesEntrant(base: KnownValuesBase): KnownValuesImage | undefined {
+export function knownValuesEntrant(
+  base: KnownValuesBase,
+  known: Iterable<string> = [],
+): KnownValuesImage | undefined {
   const { profile, program: source, snapshot } = base.pipeline;
   if (!isPalKernalPrg(profile) || asynchronousWritersPossible(source)) return;
   const { layout, certificate } = base.shared;
   const memory = knownValueMemory(layout.program, certificate, profile.cpu);
   const oldCost = sizeCostVector(layout, certificate.certificate);
-  const withheld = new Set<string>();
+  const withheld = new Set(known);
   let accepted: KnownValuesImage | undefined;
   for (let attempt = 0; attempt < KNOWN_VALUE_ATTEMPTS; attempt++) {
     const outcome = attemptKnownValues(base, memory, withheld, oldCost);
@@ -134,7 +146,8 @@ export function knownValuesEntrant(base: KnownValuesBase): KnownValuesImage | un
     let refused: readonly string[];
     if (outcome.refused !== undefined) refused = outcome.refused;
     else {
-      const { edits, ...image } = outcome;
+      const { edits, ...rest } = outcome;
+      const image = { ...rest, withheld: new Set(withheld) };
       accepted ??= image;
       if (snapshot.manifest.optimization !== "speed" || !isDeepStrictEqual(image.cost, oldCost))
         return accepted;
@@ -200,13 +213,15 @@ function attemptKnownValues(
   let selected = admit(layout);
   if (selected?.refused !== undefined || selected === undefined) return selected;
   let functionOrder: C64FunctionOrderProof | undefined;
+  let unordered: Shared | undefined;
   const ordered = tryC64FunctionOrder(layout, profile);
   const reordered = ordered === undefined ? undefined : admit(ordered.layout);
   if (reordered !== undefined && reordered.refused === undefined) {
+    unordered = selected.shared;
     selected = reordered;
     functionOrder = ordered!.proof;
   }
   // The ordinary mode comparator ranks this entrant, including honestly
   // unknown paths. This local proof never substitutes a size win for speed.
-  return { ...selected, functionOrder, edits: proposed.edits };
+  return { ...selected, functionOrder, ...(unordered && { unordered }), edits: proposed.edits };
 }

@@ -56,7 +56,7 @@ function main(): void {
   answer = base & 7;
 }`;
 
-/** A live handler can run between the two reads and write the home. */
+/** A live handler can run between the two reads. It cannot reach the local, and it keeps A, X and Y. */
 const installedHandler = `module Game;
 import { setIRQ, restoreIRQ } from c64.system;
 let seed: byte = 7;
@@ -219,9 +219,10 @@ describe.each(sourceLibraryProfiles)("a private home read twice on %s", (profile
     expect(repeatedHomeReads(plain)).toEqual(repeatedHomeReads(reference));
   }, 120_000);
 
-  it("should keep both reads under an installed handler in size mode", async () => {
+  it("should not depend on an installed handler for a local in size mode", async () => {
     const body = await build(installedHandler, profile, "size");
-    expect(repeatedHomeReads(body)).toHaveLength(1);
+    // A handler cannot reach the local and gives every register back, so a register may hold it.
+    expect(repeatedHomeReads(body)).toHaveLength(KNOWN_VALUE_PROFILES.includes(profile) ? 0 : 1);
   }, 120_000);
 
   it("should read the home again after a call stands between the uses in size mode", async () => {

@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { buildCost } from "../../test-support/build-cost-fixture.js";
 import type { SizeCostVector } from "./evidence.js";
 import * as knownValues from "./known-values-candidate.js";
+import * as registerValues from "./register-values-candidate.js";
 import { retryOf } from "./size-selection.js";
 import * as selection from "./whole-program-selection.js";
 
@@ -60,6 +61,8 @@ it("should keep an admitted retry eligible when known-values adds a competing en
     return original(input);
   });
 
+  // Values in registers are only added to the build that the search has chosen.
+  vi.spyOn(registerValues, "registerValuesBuild").mockReturnValue(undefined);
   const disabled = vi.spyOn(knownValues, "knownValuesEntrant").mockReturnValue(undefined);
   const before = await buildCost(SOURCE, "speed");
   disabled.mockRestore();

@@ -158,6 +158,68 @@ describe("function-order cost explanation", () => {
     expect(validDecision(withoutPlacement)).toBe(true);
   });
 
+  it("asks for the order and the gain that a build with values in registers has itself", () => {
+    const made = "closed:register-values:known-values";
+    const placed = `${made}:function-order`;
+    /** The record of a build with values in registers that is one byte shorter. */
+    const chosen = (selectedCandidateId: string, bytes = 9) => {
+      const value = document().decisions[0]!;
+      const [original] = value.candidates;
+      const row = (id: string, programBytes: number) => {
+        const { kind, vector } = original!.feasibility;
+        return { id, feasibility: { kind, vector: { ...vector, programBytes } } };
+      };
+      const ids = [...new Set([made, placed, selectedCandidateId])];
+      const candidates = [row("closed", 10), ...ids.map((id) => row(id, bytes)), row("none", 20)];
+      return { ...value, selectedCandidateId, candidates };
+    };
+    const { functionOrder: _, ...unordered } = chosen(made);
+    expect(validDecision(unordered)).toBe(true);
+    expect(validDecision(chosen(placed))).toBe(true);
+    expect(validDecision(chosen(`${placed}:shared-ends`))).toBe(true);
+    // The order is missing, or it is one that the replaced build had.
+    const { functionOrder: _lost, ...lost } = chosen(placed);
+    expect(validDecision(lost)).toBe(false);
+    expect(validDecision(chosen(made))).toBe(false);
+    const { candidates, ...rest } = chosen(placed);
+    expect(validDecision({ ...rest, candidates: candidates.filter(({ id }) => id !== made) })).toBe(
+      false,
+    );
+    // No rule prefers a build that is as long as the one it replaces, or longer.
+    expect(validDecision(chosen(placed, 10))).toBe(false);
+    expect(validDecision(chosen(placed, 11))).toBe(false);
+  });
+
+  it("refuses a malformed record of a build with values in registers", () => {
+    const made = "closed:register-values";
+    const [original] = document().decisions[0]!.candidates;
+    /** A build that takes this many cycles on its only path. */
+    const row = (id: string, cycles: number) => {
+      const { kind, vector } = original!.feasibility;
+      const pathCycles = [{ pathId: "entry", cycles: { kind: "exact", value: cycles } }];
+      return { id, feasibility: { kind, vector: { ...vector, pathCycles } } };
+    };
+    const { functionOrder: _, ...value } = document().decisions[0]!;
+    const candidates = [row("closed", 10), row(made, 9), row("none", 20)];
+    const good = { ...value, mode: "speed", selectedCandidateId: made, candidates };
+    expect(validDecision(good)).toBe(true);
+    // As text each of these would look like the right value.
+    expect(validDecision({ ...good, mode: ["speed"] })).toBe(false);
+    const broken = (id: string, fields: object) => ({
+      ...good,
+      candidates: candidates.map((one) => (one.id === id ? { ...one, ...fields } : one)),
+    });
+    for (const id of ["closed", made])
+      for (const fields of [
+        { feasibility: null },
+        { feasibility: { kind: "feasible" } },
+        { feasibility: { kind: "feasible", vector: "9" } },
+        { feasibility: { kind: "feasible", vector: { programBytes: 0 } } },
+        { usedBytes: "0" },
+      ])
+        expect(validDecision(broken(id, fields))).toBe(false);
+  });
+
   it("keeps the baseline distinct from the selected relocation", () => {
     const value = document().decisions[0]!;
     value.baselineCandidateId = value.selectedCandidateId;

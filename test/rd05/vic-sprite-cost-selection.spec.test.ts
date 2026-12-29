@@ -9,6 +9,7 @@ import {
   profileRecords,
   readProfileArtifacts,
 } from "./profile-fixture.js";
+import { builtAs } from "./selection-evidence.js";
 
 const PROFILE = "c64-pal-prg-kernal-6581";
 const PRG_HEADER_BYTES = 2;
@@ -278,11 +279,9 @@ function main(): void {
 }`;
     const artifacts = await buildProfileSource(source, PROFILE, "size");
     const { winner, candidates } = wholeProgramChoice(artifacts, "size");
-    // No sprite rewrite took part. Values kept in registers, with another order of the functions, and a
-    // later placement or shared ends leave the sheet alone. Nothing can follow those two.
-    expect(String(winner.id)).toMatch(
-      /^[0-9a-f]{64}:[a-z0-9-]+:(?:canonical|none)(?::known-values(?::function-order)?)?(?::(?:placed-again|shared-ends))?$/u,
-    );
+    // No sprite rewrite took part. The steps that go on from a finished build leave the
+    // sheet alone.
+    expect(String(winner.id)).toMatch(builtAs("canonical|none"));
     expect(spriteAddress(artifacts, payload) + payload.length).toBeLessThanOrEqual(0x1000);
     expect(
       candidates.some((row) => row.id !== winner.id && refusesInSource(row, source)),

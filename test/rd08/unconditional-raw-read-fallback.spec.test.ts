@@ -6,7 +6,7 @@ import {
   readProfileArtifacts,
   withProfileProject,
 } from "../rd05/profile-fixture.js";
-import { unoptimizedPublished } from "../rd05/selection-evidence.js";
+import { builtAs, unoptimizedPublished } from "../rd05/selection-evidence.js";
 
 const target = "c64-pal-prg-kernal-6581";
 const optimization = "size";
@@ -177,11 +177,9 @@ for (const { name, original, replacement, reason } of variations) {
         return;
       }
       // A canonical build that kept a value already in a register instead of loading
-      // it again is named with a ":known-values" suffix; the access-order check
+      // it again is named with the suffix of that step; the access-order check
       // below still proves that no raw-word access moved or disappeared.
-      expect
-        .soft(/:canonical(?::known-values)?$/u.test(selectedCandidateId), selectedCandidateId)
-        .toBe(true);
+      expect.soft(builtAs("canonical").test(selectedCandidateId), selectedCandidateId).toBe(true);
 
       // The canonical build may tidy its own temporaries, but it must access the raw
       // word exactly as the unoptimized build does: same accesses, same order, same

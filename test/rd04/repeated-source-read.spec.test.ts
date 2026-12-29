@@ -197,9 +197,9 @@ async function modelRun(
   });
 }
 
-/** How many times one operand is loaded into the accumulator in a routine. */
+/** How many times one operand is loaded into A, X or Y in a routine. */
 function reads(body: readonly string[], operand: string): number {
-  return body.filter((line) => line === `lda ${operand}`).length;
+  return body.filter((line) => /^ld[axy] /u.test(line) && line.slice(4) === operand).length;
 }
 
 const SEED = "b65_Game_seed_";

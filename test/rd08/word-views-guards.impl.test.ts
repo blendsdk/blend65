@@ -12,9 +12,9 @@ function routineText(assembly: string, name: string): string {
   return assembly.slice(start, next < 0 ? undefined : next);
 }
 
-/** Every operand stored to by an ordinary `sta` in one routine, in order. */
+/** Every operand stored to by `sta`, `stx` or `sty` in one routine, in order. */
 function storedOperands(text: string): string[] {
-  return [...text.matchAll(/^\s+sta\S*\s+(.+?)\s*$/gmu)].map((match) => match[1]!);
+  return [...text.matchAll(/^\s+st[axy]\S*\s+(.+?)\s*$/gmu)].map((match) => match[1]!);
 }
 
 describe("guards on reusing an index byte and forwarding a word update", () => {

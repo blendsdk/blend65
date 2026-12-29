@@ -71,27 +71,29 @@ describe("whole-word assignment forwarding", () => {
   it("should leave a counted loop's output exactly where it was", async () => {
     // Pinned rather than described: a variable the loop advances has a cheaper representation of
     // its own, and taking it here would both undo that and move these numbers. If a future
-    // change starts taking loop indices, this fails with the size it moved to.
+    // change starts taking loop indices, this fails with the size it moved to. The size figure
+    // includes values that stay in a register within one block, which is not about the counter.
     const payloads = {
       none: (await buildProfileSource(countedLoop, target, "none")).prg.length - 2,
       size: (await buildProfileSource(countedLoop, target, "size")).prg.length - 2,
     };
 
-    expect(payloads).toEqual({ none: 796, size: 748 });
+    expect(payloads).toEqual({ none: 796, size: 729 });
   }, 180_000);
 
   it("should leave a nested counted loop's output exactly where it was", async () => {
     // An inner index initialised from an outer one is the case least like a loop update, so it
     // is the one most easily admitted by mistake. A counter is excluded wherever it is written,
     // because its narrowing needs one consistent representation across the whole loop. The size
-    // figure includes one saving outside the loops: the outer counter's two bytes are cleared with
-    // the zero that A still holds from clearing the array.
+    // figure includes two savings that are not about the counters: the outer counter's two bytes are
+    // cleared with the zero that A still holds from clearing the array, and values stay in a register
+    // within one block.
     const payloads = {
       none: (await buildProfileSource(nestedCountedLoop, target, "none")).prg.length - 2,
       size: (await buildProfileSource(nestedCountedLoop, target, "size")).prg.length - 2,
     };
 
-    expect(payloads).toEqual({ none: 869, size: 817 });
+    expect(payloads).toEqual({ none: 869, size: 784 });
   }, 180_000);
 
   it("should still compute an ordinary position update in place", async () => {

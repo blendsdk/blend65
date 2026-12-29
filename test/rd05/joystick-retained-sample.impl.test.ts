@@ -67,6 +67,10 @@ describe("retained joystick sample debug locations", () => {
     ]);
   });
 
+  // Without its own proof this sample is not reported in A. A PAL program file may still keep it in a
+  // register between its read and its last store; it then has no home, and the debug tables say so.
+  const NO_HOME = { kind: "unavailable", reason: "notMaterialized" };
+
   it.each([
     ["a write inside the allocation windows", "$9000", "peek($D020)", ""],
     ["a store to an interrupt vector", "$0318", "peek($D020)", ""],
@@ -83,26 +87,17 @@ describe("retained joystick sample debug locations", () => {
       "init()",
       "function init(): byte { pokew($00D1, $0002); return peek($D020); }",
     ],
-  ])(
-    "keeps memory-backed debug information for %s",
-    async (_reason, firstAddress, probe, helper) => {
-      const { debug } = await build({ firstAddress, displayProbe: probe, helper });
-      expect(sampleLocation(debug).availability).toMatchObject({
-        kind: "available",
-        pieces: [{ kind: "memory", valueOffset: 0, byteLength: 1 }],
-      });
-    },
-  );
+  ])("does not report the sample in A for %s", async (_reason, firstAddress, probe, helper) => {
+    const { debug } = await build({ firstAddress, displayProbe: probe, helper });
+    expect(sampleLocation(debug).availability).toEqual(NO_HOME);
+  });
 
-  it("keeps memory-backed debug information for a different platform read", async () => {
+  it("does not report the sample in A for a different platform read", async () => {
     const { debug } = await build({
       read: "readAndClearSpriteSpriteCollisions",
       module: "c64.vic",
     });
-    expect(sampleLocation(debug).availability).toMatchObject({
-      kind: "available",
-      pieces: [{ kind: "memory", valueOffset: 0, byteLength: 1 }],
-    });
+    expect(sampleLocation(debug).availability).toEqual(NO_HOME);
   });
 
   it("keeps memory-backed debug information for the D64 profile", async () => {

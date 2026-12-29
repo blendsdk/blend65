@@ -9,6 +9,7 @@ import {
   readProfileArtifacts,
   withProfileProject,
 } from "../rd05/profile-fixture.js";
+import { builtAs } from "../rd05/selection-evidence.js";
 import { libraryEntry, withLibraryVice } from "../rd05/source-library-fixture.js";
 
 const PROFILE = "c64-pal-prg-kernal-6581";
@@ -123,7 +124,7 @@ describe.sequential("unconditional fixed-address word reads", () => {
           expect
             .soft(
               typeof candidate === "string" &&
-                /:closed:original:full(?::dead-restore)?(?::known-values)?$/u.test(candidate),
+                builtAs("closed:original:full(?::dead-restore)?").test(candidate),
               `selected whole-program candidate: ${String(candidate)}`,
             )
             .toBe(true);

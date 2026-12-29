@@ -767,13 +767,17 @@ export function deriveDebugRecords(input: DebugDerivationInput): DerivedDebugRec
   const releasedRequests = (input.layout.program.storageSelection?.omitted ?? []).filter(
     ({ id }) => releasedToResidents.has(id) && !homes.has(id),
   );
-  for (const request of [...input.inventory.requests, ...releasedRequests]) {
+  // The same holds for a home that a register replaced, for some of its values or for all.
+  const registerHomes = input.layout.program.registerHomes ?? [];
+  const inRegisters = new Set(registerHomes.map(({ id }) => id));
+  const withoutHome = registerHomes.filter(({ id }) => !homes.has(id));
+  for (const request of [...input.inventory.requests, ...releasedRequests, ...withoutHome]) {
     // A handler-local predecessor has a selected installation lifetime, not a
     // source-variable live range. Its physical home remains in the memory ledger.
     // Existing mainline predecessor records retain their debug locations.
     if (request.activationRoot !== undefined && request.id.startsWith("interrupt-link:")) continue;
     const functionIndex = functionIndexes.get(bindingIdentityKey(request.owner));
-    const released = releasedToResidents.has(request.id);
+    const released = releasedToResidents.has(request.id) || inRegisters.has(request.id);
     // A released home has no address; nothing below reads one for a value
     // that is not materialized.
     const home =
@@ -852,12 +856,13 @@ export function deriveDebugRecords(input: DebugDerivationInput): DerivedDebugRec
       // An index or predicate can survive without a write to its old home.
       // The RAM reservation still belongs in the memory ledger.
       const notMaterialized =
-        machine?.executionContext?.domain === "main" &&
-        (released ||
-          machine.unmaterializedHomes?.includes(request.id) === true ||
-          (request.binding !== null &&
-            unmaterializedBindings.has(bindingIdentityKey(request.binding))) ||
-          (request.value !== null && unmaterializedValues.has(request.value)));
+        inRegisters.has(request.id) ||
+        (machine?.executionContext?.domain === "main" &&
+          (released ||
+            machine.unmaterializedHomes?.includes(request.id) === true ||
+            (request.binding !== null &&
+              unmaterializedBindings.has(bindingIdentityKey(request.binding))) ||
+            (request.value !== null && unmaterializedValues.has(request.value))));
       const retainedCapture =
         machine === undefined ? null : retainedByteCaptureLocations(machine, request);
       let entryNotRepresentable = false;

@@ -31,6 +31,14 @@ export function closedDecimal(instructions: readonly MachineInstruction[], index
   return false;
 }
 
+const WRITES = new Set(["sta", "stx", "sty", "inc", "dec", "asl", "lsr", "rol", "ror"]);
+/**
+ * Whether an instruction writes memory through its operand.
+ * @example if (!writesMemory(instruction)) continue;
+ */
+export const writesMemory = ({ opcode, mode }: MachineInstruction): boolean =>
+  mode !== "accumulator" && WRITES.has(opcode);
+
 /** Indexed absolute accesses wrap in sixteen bits; zero-page indexing wraps in eight. */
 export function disjointWrite(
   i: MachineInstruction,
@@ -39,12 +47,7 @@ export function disjointWrite(
   yLimit: number | undefined,
   program: MachineProgram,
 ): boolean {
-  if (bytes === 0) return true;
-  if (
-    i.mode === "accumulator" ||
-    !["sta", "stx", "sty", "inc", "dec", "asl", "lsr", "rol", "ror"].includes(i.opcode)
-  )
-    return true;
+  if (bytes === 0 || !writesMemory(i)) return true;
   const operand = i.operand;
   if (i.mode === "indirect-indexed-y" || i.mode === "indexed-indirect-x") {
     const address = cycleWriteAddress(program, i);
@@ -73,6 +76,20 @@ export function disjointWrite(
   return true;
 }
 
+type DataAddresses = NonNullable<MachineProgram["cycleData"]>;
+/** Data addresses by name. Every write in every counted loop asks for one, so they are kept. */
+const placedData = new WeakMap<DataAddresses, ReadonlyMap<string, number>>();
+
+/** Address of one data object; a name that occurs twice keeps its first address. */
+function dataAddress(data: DataAddresses, label: string): number | undefined {
+  let addresses = placedData.get(data);
+  if (addresses === undefined) {
+    addresses = new Map([...data].reverse());
+    placedData.set(data, addresses);
+  }
+  return addresses.get(label);
+}
+
 /**
  * Check the complete physical write envelope after label placement. The shared
  * address query distinguishes an unbounded raw destination from a missing typed
@@ -91,9 +108,10 @@ export function placedWriteDisjoint(
     return [object, ...(object.alternatives ?? [])].every(
       (range) => range.start + range.length <= start || range.start >= start + bytes,
     );
+  if (!writesMemory(i)) return true;
   if (i.operand?.kind !== "label") return disjointWrite(i, start, bytes, undefined, program);
   const operand = i.operand;
-  const address = program.cycleData?.find(([id]) => id === operand.label)?.[1];
+  const address = program.cycleData && dataAddress(program.cycleData, operand.label);
   if (address === undefined) return disjointWrite(i, start, bytes, 256, program);
   return disjointWrite(
     {

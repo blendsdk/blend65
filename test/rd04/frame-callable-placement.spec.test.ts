@@ -326,8 +326,10 @@ function scalarBody(write: string) {
 
 describe.each(modes)("frame-stored scalar callable under optimization %s", (mode) => {
   it("should lose the target proof when a raw word replaces the local's own bytes", async () => {
+    // With one target an optimized build calls it directly and needs no storage for the local.
+    const choice = "if (peek($C200) != 0) { hook = &other; }";
     await exercise({
-      test: fixture(scalarLocal, scalarBody("pokew($C100, 0);")),
+      test: fixture(scalarLocal, scalarBody(`${choice}\npokew($C100, 0);`)),
       offset: 0,
       outcome: "refused",
       optimization: mode,
@@ -627,16 +629,20 @@ poke($C001, hook());`,
     "should keep the proof when a non-overlapping function writes the shared home in mode %s",
     async (mode) => {
       const spare = "let spare: fn(): byte = &chosen;";
+      // With one target an optimized build calls it directly and needs no storage for the local.
+      const choice = (name: string) => `if (peek($C200) != 0) { ${name} = &other; }`;
       await exercise({
         test: {
           root: scalarLocal,
           call: "hook()",
           source: `${preamble}function alpha(): byte {
 ${scalarLocal.declaration}
+${choice("hook")}
 return hook();
 }
 function beta(): byte {
 ${spare}
+${choice("spare")}
 let kept: byte = spare();
 pokew($C100, 0);
 return kept;

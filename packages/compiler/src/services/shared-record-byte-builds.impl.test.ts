@@ -3,6 +3,7 @@ import { buildCost } from "../../test-support/build-cost-fixture.js";
 import * as lifetimes from "../semantic/local-storage-lifetimes.js";
 import * as protection from "../storage/run-time-read-protection.js";
 import * as knownValues from "./known-values-candidate.js";
+import * as registerValues from "./register-values-candidate.js";
 
 /**
  * Programs in which a private value can use the byte of a record or an array that is out of
@@ -467,8 +468,10 @@ describe("a private value that can use the byte of an object out of use", () => 
   it.each(CASES.filter(({ saves }) => saves))(
     "should take less memory in a $mode build than when it cannot, with $name",
     async ({ source, mode }) => {
-      // Measure byte sharing itself, without a separate rewrite winning both builds.
+      // Measure byte sharing itself, without a separate rewrite winning both builds. A value in
+      // a register needs no byte to share.
       vi.spyOn(knownValues, "knownValuesEntrant").mockReturnValue(undefined);
+      vi.spyOn(registerValues, "registerValuesBuild").mockReturnValue(undefined);
       const shared = await buildCost(source, mode);
       withoutSharing();
       const apart = await buildCost(source, mode);

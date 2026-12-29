@@ -137,8 +137,11 @@ function main(): void {
         expect(artifacts.prg).toEqual(direct.prg);
         return;
       }
-      expect(selected).toEqual(["closed:original:compact-unrolled:known-values"]);
-      expect(artifacts.prg.length).toBe(171);
+      // Later steps may add their own names behind the construction.
+      expect(selected).toEqual([
+        expect.stringMatching(/^closed:original:compact-unrolled:known-values(?::|$)/u),
+      ]);
+      expect(artifacts.prg.length).toBe(160);
       expect(routineBody(artifacts.assembly, "row")).toContain("lda b65_Game_rows_,y");
     },
     180_000,

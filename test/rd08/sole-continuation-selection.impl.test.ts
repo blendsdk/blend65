@@ -71,9 +71,12 @@ describe("the entry's continuation keeps the selected construction", () => {
     "for a loop in the entry before its last call in %s mode",
     async (mode) => {
       const artifacts = await build(loopInEntry, mode);
-      expect(selected(artifacts.costs)).toEqual(["closed:original:compact-looped:known-values"]);
+      // Later steps may add their own names behind the construction.
+      expect(selected(artifacts.costs)).toEqual([
+        expect.stringMatching(/^closed:original:compact-looped:known-values(?::|$)/u),
+      ]);
       // The eight-byte cooperative handoff preserves the caller's IRQ mask.
-      expect(artifacts.prg.length).toBe(197);
+      expect(artifacts.prg.length).toBe(186);
     },
     180_000,
   );

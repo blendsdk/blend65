@@ -8,13 +8,14 @@ import {
   readProfileArtifacts,
   withProfileProject,
 } from "../rd05/profile-fixture.js";
+import { builtAs } from "../rd05/selection-evidence.js";
 import { libraryEntry } from "../rd05/source-library-fixture.js";
 
 const target = "c64-pal-prg-kernal-6581";
 const modes = ["balanced", "size"] as const;
 const fullSuffix = ":closed:original:full";
 // The full construction, or its successor that omits a restore the program never reaches.
-const fullSelection = /:closed:original:full(?::dead-restore)?(?::known-values)?$/u;
+const fullSelection = builtAs("closed:original:full(?::dead-restore)?");
 const rowsAddress = 0x30fc;
 const inputLowAddress = 0x3200;
 const inputHighAddress = 0x3201;

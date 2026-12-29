@@ -15,7 +15,7 @@ const SOURCE =
   "module Game;let data:byte[8]=[;0];let seed:byte=1;let other:byte=3;let answer:byte=0;function work():byte{for(let i:word=0;i<8;i+=1){data[i]=byte(i);}if(other==0&&seed>=5){return 0;}if(seed==0){if(other>=5){return 0;}}else if(other!=0){return 2;}if(seed>=5){return 0;}return 2;}function main():void{answer=work();}";
 
 // Distances from the start of work, so moving the whole routine changes nothing here.
-const PROVED_EDGE_OFFSET = 0x67;
+const PROVED_EDGE_OFFSET = 0x5c;
 const SHARED_COMPARISON_OFFSET = 0x2c;
 const CASES = [
   { seed: 0, other: 3, answer: 2 },

@@ -79,7 +79,7 @@ describe("a fill whose pointer shares a byte with a record", () => {
     "should be published in %s, from a build that keeps the two apart",
     async (mode) => {
       const { selected, bytes, cycles } = await buildCost(SOURCE, mode);
-      expect(selected).toMatch(/:separate-reference:fill$/u);
+      expect(selected).toMatch(/:separate-reference:fill(?::register-values.*)?$/u);
       // The loop, which was published while the fill stayed refused, takes 195 bytes.
       expect(bytes).toBeLessThanOrEqual(175);
       expect(cycles).toBeLessThanOrEqual(13_483);
@@ -143,7 +143,7 @@ describe("a fill at the end of the program, whose pointer shares a byte with a r
         sharedByte: true,
       });
       expect(seen.at(-1)!.result.kind).toBe("complete");
-      expect(seen.selected).toMatch(/:separate-reference:fill$/u);
+      expect(seen.selected).toMatch(/:separate-reference:fill(?::register-values.*)?$/u);
       const { functions } = seen.at(-1)!.input.candidate.shared.layout.program;
       const filled = functions.find(({ constantFills }) => constantFills?.length)!;
       expect(filled.blocks.at(-1)!.terminator).toMatchObject({
