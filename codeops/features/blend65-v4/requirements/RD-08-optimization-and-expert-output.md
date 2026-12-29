@@ -102,15 +102,27 @@ equivalent 6502 program was searched. (AR-008, AR-023, AR-026, AR-038, AR-045, A
   the ordered `R` vector from R8.5, then `B`. This is frequency-free minimax selection; average,
   guessed-hot, or source-order weighting is forbidden. Statically proved loop counts and explicit
   timing contracts remain semantic/cost facts, not frequency weights. (AR-023, AR-045)
-- [ ] **R8.9 — Apply the exact `size` rule.** Lexicographically minimize `B`, then the ordered `R`
-  vector from R8.5, then the same worst-to-best cycle vector. A one-byte reduction may win
+- [ ] **R8.9 — Apply the exact `size` rule.** Lexicographically minimize `B`, then the loaded
+  bytes that are not padding, then the ordered `R` vector from R8.5, then the same worst-to-best
+  cycle vector. The second measure counts start-up, code, compiler tables and the program's own
+  data and assets, so moving code into a table gains nothing. It exists because data at a fixed or
+  aligned address keeps a file as long as it was when the code in front of it shrinks. The search
+  for builds does not use it; it only chooses between finished builds. A one-byte reduction may win
   even when it is slower, but never when it violates a hard timing or resource contract. (AR-023,
-  AR-045)
+  AR-045; second measure agreed 2026-12-27)
 - [ ] **R8.10 — Break only exact ties mechanically.** When two candidates have identical complete
-  `B`, `T`, and `R` vectors, select the lexicographically smaller stable candidate ID. In `size`
-  only, the smaller number of emitted code bytes is compared directly before that ID, because
-  data at a fixed address can hide it from `B` (Slither recovery, 2026-12-27). Candidate
-  IDs are compiler-internal, deterministic, and independent of discovery order, object identity,
+  `B`, `T`, and `R` vectors, select the lexicographically smaller stable candidate ID. For `size`,
+  identical vectors include the bytes without padding from R8.9. In `speed`, a proved gain on a
+  reachable route comes directly before that ID, and only between builds whose vectors are otherwise
+  equal or equally unknown. A proved gain means: on every route through the program no cycle more,
+  and on at least one reachable route fewer. It says nothing about when the program is finished or
+  how many turns a wait loop makes. The proof compares a rewrite with the exact build it was made
+  from, at the final addresses, and is made again when the layout or the order of functions changes;
+  if it no longer holds, that layout or order is not used. Fewer cycles inside a wait loop, or in
+  code it calls, are not a gain. A wait loop reads something that changes by itself, such as the
+  raster line, a timer or a joystick, whether it can be left or not. A main loop that passes a whole
+  inner wait loop on every way round, as in a game that waits for the next frame, is work and not a
+  wait. Code that control cannot reach never counts. Candidate IDs are compiler-internal, deterministic, and independent of discovery order, object identity,
   host timing, filesystem traversal, or hash-map iteration. Stable ID never resolves a real cost
   tradeoff. (AR-022, AR-023, AR-045)
 - [ ] **R8.11 — Keep source legality mode-independent.** All modes accept and reject the same

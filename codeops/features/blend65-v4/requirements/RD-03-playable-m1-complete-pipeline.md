@@ -855,11 +855,14 @@ the corresponding final memory/stack ledger values; and each path cycle equals t
 entries for that path. Profile resources define their entry mapping in the selected profile.
 
 `OptimizationDecisionRecord` contains exactly
-`{ id: string, scope: string, mode: "balanced" | "speed" | "size", sourceSites: SourceSiteRecord[], closurePoint: ClosurePoint, baselineCandidateId: string, selectedCandidateId: string, candidates: CandidateRecord[], incomparableComponents: CostComponentRef[], tieBreak: TieBreakRecord, routeProof?: RouteProofRecord }`.
+`{ id: string, scope: string, mode: "balanced" | "speed" | "size", sourceSites: SourceSiteRecord[], closurePoint: ClosurePoint, baselineCandidateId: string, selectedCandidateId: string, candidates: CandidateRecord[], incomparableComponents: CostComponentRef[], tieBreak: TieBreakRecord, routeProof?: RouteProofRecord, provedGain?: ProvedGainRecord }`.
 `ClosurePoint` is `"local"`, `"function"`, `"wholeProgram"`, `"postLayout"`, or
 `"postPackaging"`. A `CandidateRecord` is exactly
-`{ id: string, feasibility: { kind: "feasible", vector: CostVectorRecord } }` or
-`{ id: string, feasibility: { kind: "rejected", reasons: HardRejectionRecord[] } }`.
+`{ id: string, usedBytes?: integer, feasibility: { kind: "feasible", vector: CostVectorRecord } }` or
+`{ id: string, usedBytes?: integer, cost?: CostVectorRecord, feasibility: { kind: "rejected", reasons: HardRejectionRecord[] } }`.
+`usedBytes` counts the loaded bytes that are not padding. In a `size` decision every candidate with
+a vector or a `cost` has it; in the other modes none has. A rejected candidate has a `cost` when it
+was a finished build that `size` compared and left out.
 `HardRejectionRecord` is exactly
 `{ kind: "semantics" | "timing" | "memory" | "zeroPage" | "stack" | "sfa" | "scratch" | "layout" | "banking" | "loading" | "packaging" | "cpu" | "safety" | "unknownCost", detail: string, sourceSites: SourceSiteRecord[] }`.
 `CostComponentRef` is exactly `"B"`, `"T:<pathId>"`, or `"R:<resourceId>"`.
@@ -885,7 +888,12 @@ path's `maxDelta`. Alternative source arms are not added together: each path
 records an upper bound on the worst summed difference along one route, with
 counted repetitions and early exits included.
 
-The optional record occurs only on a post-layout `balanced` decision whose
+`ProvedGainRecord` is exactly
+`{ originalCandidateId: string, imageCandidateId: string, faster: { functionId: string, blockLabel: string, instructionIndex: integer, beforeCycles: integer, afterCycles: integer } }`.
+It occurs only on a `speed` decision that the proof from RD-08 R8.10 decided, with
+`afterCycles < beforeCycles`, and describes the published layout.
+
+The optional route proof occurs only on a post-layout `balanced` decision whose
 selected candidate was admitted using that relative proof against the feasible
 published `none` construction. It never occurs on a retained baseline or merely
 because a proof was attempted. Both candidates retain known absolute exact/range
