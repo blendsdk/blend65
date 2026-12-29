@@ -1,0 +1,1683 @@
+--- a/packages/compiler/src/machine/lower-aggregate-index.ts	2026-12-28 15:01:58.133643212 +0100
++++ b/packages/compiler/src/machine/lower-aggregate-index.ts	2026-12-29 14:29:51.838414841 +0100
+@@ -1,4 +1,5 @@
+ import type { SourceSpan } from "../project/types.js";
++import { signByteOfA } from "./lower-conversion.js";
+ import {
+   machineInstruction,
+   modeForValue,
+@@ -14,6 +15,7 @@
+   storeA,
+   type FunctionLoweringState,
+ } from "./lower-state.js";
++import { shiftChoice, shiftHome, shiftWord, trailingZeros } from "./lower-shift.js";
+ 
+ /** One dynamic packed offset selected while walking an aggregate place. */
+ export interface AggregateIndexTerm {
+@@ -67,121 +69,55 @@
+       return Object.freeze({ instructions: Object.freeze([]), value: index });
+     }
+   }
+-  const candidateRequest = requestStorage(
+-    state,
+-    "aggregate-index-candidate",
+-    "temporary",
+-    2,
+-    "ram",
+-    source,
+-    "Widened and shifted aggregate index",
+-  );
+-  const candidate: LoweredValue = Object.freeze({
+-    kind: "storage",
+-    requestId: candidateRequest.id,
+-    bytes: 2,
+-    signed: false,
+-  });
++  const home = (): Extract<LoweredValue, { readonly kind: "storage" }> =>
++    Object.freeze({
++      kind: "storage",
++      requestId: requestStorage(
++        state,
++        "aggregate-index-candidate",
++        "temporary",
++        2,
++        "ram",
++        source,
++        "Widened and shifted aggregate index",
++      ).id,
++      bytes: 2,
++      signed: false,
++    });
++  const powerOfTwo = (term.stride & (term.stride - 1)) === 0;
++  // Five times a byte is four times the byte plus the byte itself.
++  const timesFive =
++    term.stride === 5 && index.bytes === 1 && index.signed !== true && index.kind !== "register";
++  const signed = index.bytes === 1 && index.signed === true;
++  const choice = signed ? null : shiftChoice(state, term.value, null);
++  const count = timesFive ? 2 : powerOfTwo || choice !== null ? trailingZeros(term.stride) : 0;
+   const instructions: MachineInstruction[] = [];
+-  appendLoadA(instructions, index, 0, state, source);
+-  instructions.push(storeA(candidate, 0, state, source));
+-  if (index.bytes === 2) {
+-    appendLoadA(instructions, index, 1, state, source);
+-    instructions.push(storeA(candidate, 1, state, source));
+-  } else if (index.signed === true) {
++  const candidate = home();
++  if (signed) {
+     appendLoadA(instructions, index, 0, state, source);
+-    instructions.push(
+-      machineInstruction(
+-        state.input.profile.cpu,
+-        "cmp",
+-        "immediate",
+-        Object.freeze({ kind: "immediate", value: 0x80 }),
+-        [],
+-        source,
+-      ),
+-      machineInstruction(
+-        state.input.profile.cpu,
+-        "lda",
+-        "immediate",
+-        Object.freeze({ kind: "immediate", value: 0 }),
+-        [],
+-        source,
+-      ),
+-      machineInstruction(
+-        state.input.profile.cpu,
+-        "sbc",
+-        "immediate",
+-        Object.freeze({ kind: "immediate", value: 0 }),
+-        [],
+-        source,
+-      ),
+-      machineInstruction(
+-        state.input.profile.cpu,
+-        "eor",
+-        "immediate",
+-        Object.freeze({ kind: "immediate", value: 0xff }),
+-        [],
++    instructions.push(storeA(candidate, 0, state, source));
++    appendLoadA(instructions, index, 0, state, source);
++    instructions.push(...signByteOfA(state, source), storeA(candidate, 1, state, source));
++    for (let shift = 0; shift < count; shift += 1)
++      instructions.push(...shiftHome(candidate, "left", state, source));
++  } else {
++    const shifted = shiftWord(
++      {
++        value: index,
++        kind: "left",
++        count,
++        signed: false,
++        choice,
++        home,
+         source,
+-      ),
+-      storeA(candidate, 1, state, source),
++      },
++      state,
+     );
+-  } else {
+-    appendImmediateStore(instructions, 0, candidate, 1, state, source);
+-  }
+-
+-  if (term.stride === 1) {
+-    return Object.freeze({ instructions: Object.freeze(instructions), value: candidate });
++    instructions.push(...shifted.instructions);
+   }
+-  if ((term.stride & (term.stride - 1)) === 0) {
+-    for (let shift = 0; shift < Math.log2(term.stride); shift += 1) {
+-      instructions.push(
+-        machineInstruction(
+-          state.input.profile.cpu,
+-          "asl",
+-          "storage",
+-          operandForValue(candidate, 0),
+-          [],
+-          source,
+-        ),
+-        machineInstruction(
+-          state.input.profile.cpu,
+-          "rol",
+-          "storage",
+-          operandForValue(candidate, 1),
+-          [],
+-          source,
+-        ),
+-      );
+-    }
++  if (powerOfTwo)
+     return Object.freeze({ instructions: Object.freeze(instructions), value: candidate });
+-  }
+-
+-  if (
+-    term.stride === 5 &&
+-    index.bytes === 1 &&
+-    index.signed !== true &&
+-    index.kind !== "register"
+-  ) {
+-    for (let shift = 0; shift < 2; shift += 1) {
+-      instructions.push(
+-        machineInstruction(
+-          state.input.profile.cpu,
+-          "asl",
+-          "storage",
+-          operandForValue(candidate, 0),
+-          [],
+-          source,
+-        ),
+-        machineInstruction(
+-          state.input.profile.cpu,
+-          "rol",
+-          "storage",
+-          operandForValue(candidate, 1),
+-          [],
+-          source,
+-        ),
+-      );
+-    }
++  if (timesFive) {
+     instructions.push(
+       loadA(candidate, 0, state, source),
+       machineInstruction(state.input.profile.cpu, "clc", "implied", null, [], source),
+@@ -225,7 +161,7 @@
+   });
+   appendImmediateStore(instructions, 0, result, 0, state, source);
+   appendImmediateStore(instructions, 0, result, 1, state, source);
+-  let factor = term.stride;
++  let factor = term.stride / (choice === null ? 1 : 2 ** count);
+   while (factor !== 0) {
+     if ((factor & 1) !== 0) {
+       instructions.push(
+@@ -254,24 +190,7 @@
+     }
+     factor = Math.floor(factor / 2);
+     if (factor !== 0) {
+-      instructions.push(
+-        machineInstruction(
+-          state.input.profile.cpu,
+-          "asl",
+-          "storage",
+-          operandForValue(candidate, 0),
+-          [],
+-          source,
+-        ),
+-        machineInstruction(
+-          state.input.profile.cpu,
+-          "rol",
+-          "storage",
+-          operandForValue(candidate, 1),
+-          [],
+-          source,
+-        ),
+-      );
++      instructions.push(...shiftHome(candidate, "left", state, source));
+     }
+   }
+   return Object.freeze({ instructions: Object.freeze(instructions), value: result });
+--- a/packages/compiler/src/machine/lower-conversion.ts	2026-12-28 15:01:58.134643215 +0100
++++ b/packages/compiler/src/machine/lower-conversion.ts	2026-12-29 14:54:00.110258825 +0100
+@@ -60,14 +60,16 @@
+   }
+   const bytes = typeBytes(operation.type);
+   const signed = isSignedType(operation.type);
++  // A shift delivers only the low byte of its word when nothing reads the other one.
++  const lowAlone = operand.bytes === 1 && state.valueBytes?.read(operation.operand) === "low";
+   if (operation.conversion === "identity" || operation.conversion === "reinterpret") {
+-    if (operand.bytes !== bytes) {
++    if (operand.bytes !== bytes && !lowAlone) {
+       throw loweringFailure("Integer reinterpretation changed width", operation.span);
+     }
+     return retainConvertedValue(operation, Object.freeze({ ...operand, signed }), [], state);
+   }
+   if (operation.conversion === "truncate") {
+-    if (bytes !== 1 || operand.bytes !== 2) {
++    if (bytes !== 1 || (operand.bytes !== 2 && !lowAlone)) {
+       throw loweringFailure("Integer truncation has unsupported widths", operation.span);
+     }
+     if (operand.kind === "masked-word" || operand.kind === "word-aligned")
+--- a/packages/compiler/src/machine/lower-function.ts	2026-12-28 15:01:58.126643192 +0100
++++ b/packages/compiler/src/machine/lower-function.ts	2026-12-29 18:45:25.979266612 +0100
+@@ -11,6 +11,7 @@
+ } from "./word-assignment-forwarding.js";
+ import { lowerWordUnitStep, wordUnitStepHome } from "./lower-word-unit-step.js";
+ import { valueDefinitions } from "../semantic/aggregate-place-proof.js";
++import { valueBytes } from "../semantic/value-bytes.js";
+ import { deriveFixedLoopFacts } from "../semantic/fixed-loop-facts.js";
+ import { splitSums } from "../semantic/split-indexes.js";
+ import type { BindingId } from "../frontend/semantic-types.js";
+@@ -65,7 +66,7 @@
+ } from "./lower-register-forwarding.js";
+ import { calleeNeverReturns } from "./call-returning-facts.js";
+ import { lowerIndirectCall, lowerInterruptSink } from "./lower-indirect.js";
+-import { potentialValueInputs } from "../semantic/value-lifetimes.js";
++import { potentialValueInputs, reachableBlocks } from "../semantic/value-lifetimes.js";
+ import { constantValue } from "../semantic/raw-write-kills.js";
+ import { vicFieldAcceptsModuleStorage, vicFieldTransformOf } from "../target/vic-fetch.js";
+ import type { VicFieldAddressRefusal } from "./vic-fields.js";
+@@ -655,6 +656,10 @@
+     wordAddLeftHighInY,
+     wordSubtractLeftHighInY,
+     wordSubtractRightLowStaged,
++    valueBytes:
++      sourceFunction === undefined || (input.optimizationFacts ?? input.shiftsSave) === undefined
++        ? undefined
++        : valueBytes(reachableBlocks(sourceFunction.entry, sourceFunction.blocks)),
+     singleUseValues,
+     retainedAggregateResults,
+     addressValues,
+--- a/packages/compiler/src/machine/lower-scalar.ts	2026-12-28 15:01:58.135643218 +0100
++++ b/packages/compiler/src/machine/lower-scalar.ts	2026-12-29 15:14:48.928843131 +0100
+@@ -1,6 +1,6 @@
+ import { bindingIdentityKey } from "../frontend/semantic-types.js";
+ import { declaredStorage } from "../storage/selection.js";
+-import type { SemanticBlock, SemanticOperation } from "../semantic/operations.js";
++import type { SemanticBlock, SemanticOperation, ValueId } from "../semantic/operations.js";
+ import type { CpuFacts } from "../target/nmos6510.js";
+ import {
+   machineInstruction,
+@@ -22,6 +22,7 @@
+   type FunctionLoweringState,
+   typeBytes,
+ } from "./lower-state.js";
++import { shiftChoice, shiftHome, shiftWord, trailingZeros } from "./lower-shift.js";
+ import { lowerWordMultiplyBy320 } from "./lower-word-stride.js";
+ 
+ /** Recognize one official immediate byte operation without a memory effect. */
+@@ -535,6 +536,15 @@
+   return Object.freeze({ instructions: Object.freeze(instructions), result });
+ }
+ 
++/** Name the operand that is shifted; a multiplication may have its constant on the left. */
++function shiftedOperand(
++  operation: Extract<SemanticOperation, { readonly kind: "binary" }>,
++  value: LoweredValue,
++  state: FunctionLoweringState,
++): ValueId {
++  return state.values.get(operation.left) === value ? operation.left : operation.right;
++}
++
+ /** Lower one compile-time shift count with saturated language semantics. */
+ export function lowerFixedShift(
+   operation: Extract<SemanticOperation, { readonly kind: "binary" }>,
+@@ -602,92 +612,33 @@
+     });
+   }
+ 
+-  const request = requestStorage(
++  return shiftWord(
++    {
++      value,
++      kind: signedRight ? "signed-right" : direction,
++      count,
++      signed: isSignedType(operation.type),
++      choice: shiftChoice(state, shiftedOperand(operation, value, state), operation.result),
++      home: (bytes) =>
++        Object.freeze({
++          kind: "storage",
++          requestId: requestStorage(
++            state,
++            `shift:${operation.result}`,
++            "temporary",
++            bytes,
++            "ram",
++            operation.span,
++            "Multi-byte shifted result",
++            operation.type,
++          ).id,
++          bytes,
++          signed: isSignedType(operation.type),
++        }),
++      source: operation.span,
++    },
+     state,
+-    `shift:${operation.result}`,
+-    "temporary",
+-    width,
+-    "ram",
+-    operation.span,
+-    "Multi-byte shifted result",
+-    operation.type,
+   );
+-  const result: LoweredValue = Object.freeze({
+-    kind: "storage",
+-    requestId: request.id,
+-    bytes: width,
+-    signed: isSignedType(operation.type),
+-  });
+-  for (let offset = 0; offset < width; offset += 1) {
+-    appendLoadA(instructions, value, offset, state, operation.span);
+-    instructions.push(storeA(result, offset, state, operation.span));
+-  }
+-  for (let step = 0; step < count; step += 1) {
+-    if (direction === "left") {
+-      instructions.push(
+-        machineInstruction(
+-          state.input.profile.cpu,
+-          "asl",
+-          "storage",
+-          operandForValue(result, 0),
+-          [],
+-          operation.span,
+-        ),
+-        machineInstruction(
+-          state.input.profile.cpu,
+-          "rol",
+-          "storage",
+-          operandForValue(result, 1),
+-          [],
+-          operation.span,
+-        ),
+-      );
+-    } else {
+-      if (signedRight) {
+-        instructions.push(
+-          loadA(result, 1, state, operation.span),
+-          machineInstruction(
+-            state.input.profile.cpu,
+-            "cmp",
+-            "immediate",
+-            Object.freeze({ kind: "immediate", value: 0x80 }),
+-            [],
+-            operation.span,
+-          ),
+-          machineInstruction(
+-            state.input.profile.cpu,
+-            "ror",
+-            "storage",
+-            operandForValue(result, 1),
+-            [],
+-            operation.span,
+-          ),
+-        );
+-      } else {
+-        instructions.push(
+-          machineInstruction(
+-            state.input.profile.cpu,
+-            "lsr",
+-            "storage",
+-            operandForValue(result, 1),
+-            [],
+-            operation.span,
+-          ),
+-        );
+-      }
+-      instructions.push(
+-        machineInstruction(
+-          state.input.profile.cpu,
+-          "ror",
+-          "storage",
+-          operandForValue(result, 0),
+-          [],
+-          operation.span,
+-        ),
+-      );
+-    }
+-  }
+-  return Object.freeze({ instructions: Object.freeze(instructions), result });
+ }
+ 
+ /** Lower one constant multiply as direct modulo-width shift and add operations. */
+@@ -829,8 +780,8 @@
+     "Constant-scale accumulator",
+     operation.type,
+   );
+-  const candidate: LoweredValue = Object.freeze({
+-    kind: "storage",
++  const candidate = Object.freeze({
++    kind: "storage" as const,
+     requestId: candidateRequest.id,
+     bytes: width,
+     signed: isSignedType(operation.type),
+@@ -842,20 +793,44 @@
+     signed: isSignedType(operation.type),
+   });
+   const instructions: MachineInstruction[] = [];
+-  for (let offset = 0; offset < width; offset += 1) {
+-    appendLoadA(instructions, value, offset, state, operation.span);
++  const zeroResult = (offset: number) => [
++    machineInstruction(
++      state.input.profile.cpu,
++      "lda",
++      "immediate",
++      Object.freeze({ kind: "immediate", value: 0 }),
++      [],
++      operation.span,
++    ),
++    storeA(result, offset, state, operation.span),
++  ];
++  // The zero bits at the end of a factor are one shift; the additions start after it.
++  const count = width === 2 ? trailingZeros(factor) : 0;
++  const choice =
++    count === 0 ? null : shiftChoice(state, shiftedOperand(operation, value, state), null);
++  if (choice === null)
++    for (let offset = 0; offset < width; offset += 1) {
++      appendLoadA(instructions, value, offset, state, operation.span);
++      instructions.push(storeA(candidate, offset, state, operation.span), ...zeroResult(offset));
++    }
++  else {
+     instructions.push(
+-      storeA(candidate, offset, state, operation.span),
+-      machineInstruction(
+-        state.input.profile.cpu,
+-        "lda",
+-        "immediate",
+-        Object.freeze({ kind: "immediate", value: 0 }),
+-        [],
+-        operation.span,
+-      ),
+-      storeA(result, offset, state, operation.span),
++      ...shiftWord(
++        {
++          value,
++          kind: "left",
++          count,
++          signed: isSignedType(operation.type),
++          choice,
++          home: () => candidate,
++          source: operation.span,
++        },
++        state,
++      ).instructions,
++      ...zeroResult(0),
++      ...zeroResult(1),
+     );
++    factor /= 2 ** count;
+   }
+   while (factor !== 0) {
+     if ((factor & 1) !== 0) {
+@@ -889,28 +864,7 @@
+     }
+     factor = Math.floor(factor / 2);
+     if (factor !== 0) {
+-      instructions.push(
+-        machineInstruction(
+-          state.input.profile.cpu,
+-          "asl",
+-          "storage",
+-          operandForValue(candidate, 0),
+-          [],
+-          operation.span,
+-        ),
+-      );
+-      if (width === 2) {
+-        instructions.push(
+-          machineInstruction(
+-            state.input.profile.cpu,
+-            "rol",
+-            "storage",
+-            operandForValue(candidate, 1),
+-            [],
+-            operation.span,
+-          ),
+-        );
+-      }
++      instructions.push(...shiftHome(candidate, "left", state, operation.span));
+     }
+   }
+   return Object.freeze({ instructions: Object.freeze(instructions), result });
+--- a/packages/compiler/src/machine/lower-shift.impl.test.ts	1970-01-01 01:00:00.000000000 +0100
++++ b/packages/compiler/src/machine/lower-shift.impl.test.ts	2026-12-29 15:54:04.778275719 +0100
+@@ -0,0 +1,195 @@
++import { describe, expect, it } from "vitest";
++import {
++  chooseShift,
++  plainShift,
++  readsFit,
++  shiftCost,
++  shiftForms,
++  trailingZeros,
++  type ShiftChoice,
++  type ShiftForm,
++  type ShiftKind,
++} from "./lower-shift.js";
++
++const KINDS: readonly ShiftKind[] = ["left", "right", "signed-right"];
++const COUNTS = Array.from({ length: 16 }, (_, index) => index + 1);
++
++/** The shifted word as the language defines it. */
++function shifted(kind: ShiftKind, count: number, word: number): number {
++  if (kind === "left") return (word * 2 ** count) & 0xffff;
++  const value = kind === "signed-right" && word > 0x7fff ? word - 0x10000 : word;
++  return Math.floor(value / 2 ** count) & 0xffff;
++}
++
++/**
++ * Do the steps the way the CPU does, on all words at once.
++ * @returns The first word for which the form is wrong, or undefined.
++ */
++function wrongAt(kind: ShiftKind, count: number, form: ShiftForm, byteInput: boolean) {
++  const size = byteInput ? 0x100 : 0x10000;
++  const [a, carry] = [new Uint8Array(size).fill(0xcc), new Uint8Array(size).fill(1)];
++  const home = [new Uint8Array(size).fill(0xaa), new Uint8Array(size).fill(0x55)];
++  const input = [a.map((_, word) => word), a.map((_, word) => word >> 8)];
++  for (const step of form.steps.split(" ")) {
++    const name = step.replace(/\d$/u, "");
++    const byte = Number(step.slice(name.length));
++    if (step === "zero") a.fill(0);
++    else if (step === "sign") a.forEach((value, word) => (carry[word] = value >> 7));
++    else if (step === "fill") carry.forEach((bit, word) => (a[word] = bit * 0xff));
++    else if (name === "x") a.set(input[byte]!);
++    else if (name === "load") a.set(home[byte]!);
++    else if (name === "store") home[byte]!.set(a);
++    else {
++      const place = name === step ? a : home[byte]!;
++      const enters = name === "rol" || name === "ror" ? 1 : 0;
++      const left = name === "asl" || name === "rol";
++      place.forEach((before, word) => {
++        const bit = enters * carry[word]!;
++        carry[word] = left ? before >> 7 : before & 1;
++        place[word] = left ? (before << 1) | bit : (before >> 1) | (bit << 7);
++      });
++    }
++  }
++  for (let word = 0; word < size; word += 1) {
++    const expected = shifted(kind, count, word);
++    const low = form.result === "home" ? home[0]![word] : a[word];
++    const high = form.result === "home" ? home[1]![word] : 0;
++    if (low !== (expected & 0xff) || (form.result !== "low" && high !== expected >> 8)) return word;
++  }
++  return undefined;
++}
++
++/** Every question the lowering can ask. */
++const QUESTIONS = KINDS.flatMap((kind) =>
++  COUNTS.flatMap((count) =>
++    (["low", "both"] as const).flatMap((read) =>
++      [false, true].flatMap((byteInput) =>
++        (["bytes", "cycles"] as const).map((first) => ({
++          kind,
++          count,
++          choice: { read, byteInput, first } satisfies ShiftChoice,
++        })),
++      ),
++    ),
++  ),
++);
++
++const homeSteps = (form: ShiftForm) => form.steps.match(/[a-wyz]\w*\d/gu)?.length ?? 0;
++
++describe("the ways to shift a word by a constant", () => {
++  it("should all give the word that the language defines, for every word and count", () => {
++    const wrong: string[] = [];
++    for (const { kind, count, choice } of QUESTIONS.filter(
++      ({ choice: { first } }) => first === "bytes",
++    ))
++      for (const form of [plainShift(kind, count), ...shiftForms(kind, count, choice)]) {
++        const word = wrongAt(kind, count, form, choice.byteInput);
++        if (word !== undefined) wrong.push(`${kind} ${count} ${form.steps} at ${word}`);
++      }
++    expect(wrong).toEqual([]);
++  }, 120_000);
++
++  it("should leave out the other byte only when nothing reads it", () => {
++    for (const { kind, count, choice } of QUESTIONS)
++      for (const { result } of shiftForms(kind, count, choice))
++        expect(result === "low").toBe(choice.read === "low" && result !== "home");
++  });
++
++  it("should never cost more bytes or cycles than shifting in the home", () => {
++    for (const { kind, count, choice } of QUESTIONS) {
++      const plain = plainShift(kind, count);
++      const best = chooseShift(kind, count, choice);
++      const [bytes, cycles] = shiftCost(best, choice.byteInput);
++      const [mostBytes, mostCycles] = shiftCost(plain, choice.byteInput);
++      const about = `${kind} ${count} ${JSON.stringify(choice)}: ${best.steps}`;
++      expect(bytes, about).toBeLessThanOrEqual(mostBytes);
++      expect(cycles, about).toBeLessThanOrEqual(mostCycles);
++      // An access of the home costs a byte and a cycle more outside zero page.
++      expect(homeSteps(best) + (best.result === "home" ? 0 : 1), about).toBeLessThanOrEqual(
++        homeSteps(plain),
++      );
++    }
++  });
++
++  it.each([
++    ["one bit too few", (steps: string) => steps.replace(" lsr1 ror", "")],
++    ["one bit too many", (steps: string) => steps.replace(" lsr1 ror", " lsr1 ror lsr1 ror")],
++    ["the bytes swapped", (steps: string) => steps.replace(/[01]/gu, (byte) => `${1 - +byte}`)],
++    ["the carry lost", (steps: string) => steps.replace("ror", "lsr")],
++  ])("should be noticed by these tests with %s", (_, spoil) => {
++    const [form] = shiftForms("right", 4, { read: "both", byteInput: false, first: "bytes" });
++    const spoiled = { ...form!, steps: spoil(form!.steps) };
++    expect(spoiled.steps).not.toBe(form!.steps);
++    expect(wrongAt("right", 4, form!, false)).toBeUndefined();
++    expect(wrongAt("right", 4, spoiled, false)).toBeDefined();
++  });
++
++  it("should be noticed by these tests with zeros in the place of the sign", () => {
++    const [form] = shiftForms("signed-right", 9, {
++      read: "both",
++      byteInput: false,
++      first: "bytes",
++    });
++    expect(wrongAt("signed-right", 9, form!, false)).toBeUndefined();
++    const zero = { ...form!, steps: form!.steps.replace("fill", "zero") };
++    expect(wrongAt("signed-right", 9, zero, false)).toBe(0x8000);
++  });
++
++  it("should take the short ways an expert takes", () => {
++    const steps = (kind: ShiftKind, count: number, read: "low" | "both", byteInput = false) =>
++      chooseShift(kind, count, { read, byteInput, first: "bytes" }).steps;
++    expect(steps("right", 7, "low")).toBe("x0 asl x1 rol");
++    expect(steps("right", 8, "both")).toBe("x1");
++    expect(steps("left", 8, "both")).toBe("x0 store1 zero store0");
++    expect(steps("left", 6, "both")).toBe(
++      "x1 lsr store0 x0 ror store1 zero ror lsr0 ror1 ror store0",
++    );
++    expect(steps("right", 3, "both", true)).toBe("x0 lsr lsr lsr");
++    expect(steps("left", 3, "low")).toBe("x0 asl asl asl");
++  });
++});
++
++describe("what the input of a shift allows", () => {
++  const shared = { twice: false, highFirst: false, held: false };
++  const own = { twice: true, highFirst: true, held: false };
++
++  it.each([
++    ["the high byte first", "x1 lsr x0 ror", false],
++    ["a byte twice", "x0 lsr store1 x0 asl store0", true],
++  ])("should allow %s only for a value in its own home", (_, steps, byteInput) => {
++    expect(readsFit(steps, own, byteInput)).toBe(true);
++    expect(readsFit(steps, shared, byteInput)).toBe(false);
++  });
++
++  it("should always allow each byte once, low byte first", () => {
++    expect(readsFit("x0 store0 x1 store1 asl0 rol1", shared, false)).toBe(true);
++    expect(readsFit("x1", shared, false)).toBe(true);
++    expect(readsFit("x1 lsr x0 ror", shared, true)).toBe(true);
++  });
++
++  it("should read a value in A before anything else gets into A", () => {
++    const held = { ...shared, held: true };
++    expect(readsFit("x0 store0 x1 store1", held, false)).toBe(true);
++    expect(readsFit("x1 store1 x0 asl rol1 store0", held, true)).toBe(false);
++    expect(readsFit("zero", held, true)).toBe(true);
++  });
++
++  it("should leave a way to shift for every input", () => {
++    for (const { kind, count, choice } of QUESTIONS)
++      for (const held of [false, true])
++        expect(readsFit(plainShift(kind, count).steps, { ...shared, held }, choice.byteInput)).toBe(
++          true,
++        );
++  });
++});
++
++describe("the zero bits at the end of a factor", () => {
++  it.each([
++    [1, 0],
++    [40, 3],
++    [96, 5],
++    [0x8000, 15],
++  ])("should be counted in %i", (factor, count) => {
++    expect(trailingZeros(factor)).toBe(count);
++  });
++});
+--- a/packages/compiler/src/machine/lower-shift.programs.impl.test.ts	1970-01-01 01:00:00.000000000 +0100
++++ b/packages/compiler/src/machine/lower-shift.programs.impl.test.ts	2026-12-29 18:12:01.520733302 +0100
+@@ -0,0 +1,319 @@
++import { beforeAll, describe, expect, it } from "vitest";
++import { publicBuild, visibleTrace } from "../../test-support/model-comparison.js";
++
++/** Words around every place where a byte, a sign or a carry changes. */
++const WORDS = [
++  0, 1, 2, 0x7f, 0x80, 0x81, 0xff, 0x100, 0x101, 0x180, 0x1ff, 0x55aa, 0xaa55, 0x7fff, 0x8000,
++  0x8001, 0x80ff, 0xff00, 0xff7f, 0xfffe, 0xffff, 0x1234, 0xc3a5,
++];
++const COUNTS = Array.from({ length: 17 }, (_, count) => count);
++const MODES = ["none", "size", "speed"] as const;
++const PASSES = WORDS.map((word) => [1, word & 0xff, word >> 8]);
++
++/** What the program leaves in memory from `$C100` on after one pass with this word. */
++function results(prg: Uint8Array, word: number): number[] {
++  const memory: number[] = Array.from({ length: 0x100 }, () => 0);
++  const passes = [[1, word & 0xff, word >> 8]];
++  for (const [kind, address, value] of visibleTrace(prg, passes))
++    if (kind === "memory" && address < 0xc200) memory[address - 0xc100] = value;
++  return memory;
++}
++
++/** Build one source in every mode. */
++const inEveryMode = async (source: string) =>
++  new Map(
++    await Promise.all(MODES.map(async (mode) => [mode, await publicBuild(source, mode)] as const)),
++  );
++
++/** One line that writes a word result, or only one of its bytes, to its own place. */
++interface Line {
++  readonly text: string;
++  readonly expected: (word: number) => number;
++  readonly bytes: 1 | 2;
++}
++
++const signed = (word: number) => (word > 0x7fff ? word - 0x10000 : word);
++const mathematical = (word: number, count: number) => Math.floor(word / 2 ** count);
++
++/** Every count of one shift, with both bytes read, only the low one, and only the high one. */
++function shiftLines(operator: "<<" | ">>", type: "word" | "sword", count: number): Line[] {
++  const value = (word: number) =>
++    operator === "<<"
++      ? (word * 2 ** count) & 0xffff
++      : mathematical(type === "sword" ? signed(word) : word, count) & 0xffff;
++  const shift = `(${type === "sword" ? "sword(x)" : "x"} ${operator} ${count})`;
++  return [
++    { text: `word${shift}`, expected: value, bytes: 2 },
++    { text: `byte${shift}`, expected: (word) => value(word) & 0xff, bytes: 1 },
++    { text: `hi(word${shift})`, expected: (word) => value(word) >> 8, bytes: 1 },
++  ];
++}
++
++const program = (lines: readonly Line[], input: string) => `module Game;
++let shared: word = 0;
++function next(value: word): word { return value + 1; }
++function main(): void {
++  while (true) {
++    let go: byte = peek($C000);
++    ${input}
++${lines.map(({ text, bytes }, index) => `    ${bytes === 2 ? "pokew" : "poke"}($${(0xc100 + 2 * index).toString(16)}, ${text});`).join("\n")}
++  }
++}
++`;
++
++/** Compare each line of a program with the definition of the language, in every mode. */
++async function check(
++  lines: readonly Line[],
++  input = "let x: word = peekw($C001);",
++  limit = 0xffff,
++) {
++  for (const [mode, { prg }] of await inEveryMode(program(lines, input)))
++    for (const word of WORDS.filter((one) => one <= limit)) {
++      const memory = results(prg, word);
++      const wrong = lines.flatMap(({ text, expected, bytes }, index) => {
++        const found = memory[2 * index]! | (bytes === 2 ? memory[2 * index + 1]! << 8 : 0);
++        return found === expected(word) ? [] : [`${mode}: ${text} of ${word} gave ${found}`];
++      });
++      expect(wrong).toEqual([]);
++    }
++}
++
++describe("constant shifts in built programs", () => {
++  for (const [operator, type] of [
++    ["<<", "word"],
++    [">>", "word"],
++    [">>", "sword"],
++  ] as const)
++    for (const half of [COUNTS.slice(0, 9), COUNTS.slice(9)])
++      it(`should follow the language for ${type} ${operator} ${half[0]} to ${half.at(-1)}`, async () => {
++        await check(half.flatMap((count) => shiftLines(operator, type, count)));
++      }, 240_000);
++
++  it("should follow the language for a byte that was widened", async () => {
++    const lines = [1, 3, 7, 8, 9].flatMap((count) => [
++      ...shiftLines("<<", "word", count),
++      ...shiftLines(">>", "sword", count),
++    ]);
++    await check(lines, "let x: word = word(peek($C001));", 0xff);
++  }, 240_000);
++
++  it("should follow the language for a variable, masked words, a sum and the result of a call", async () => {
++    const of = (text: string, change: (word: number) => number): Line[] =>
++      [2, 5, 8].flatMap((count) => [
++        {
++          text: `(${text}) << ${count}`,
++          expected: (word) => (change(word) << count) & 0xffff,
++          bytes: 2,
++        },
++        { text: `(${text}) >> ${count}`, expected: (word) => change(word) >> count, bytes: 2 },
++        {
++          text: `byte((${text}) >> ${count})`,
++          expected: (word) => (change(word) >> count) & 0xff,
++          bytes: 1,
++        },
++      ]);
++    await check(
++      [
++        ...of("shared", (word) => word),
++        ...of("x & 200", (word) => word & 200),
++        ...of("x & 300", (word) => word & 300),
++        ...of("next(x)", (word) => (word + 1) & 0xffff),
++        ...of("x + 300", (word) => (word + 300) & 0xffff),
++      ],
++      "let x: word = peekw($C001); shared = x;",
++    );
++  }, 240_000);
++
++  it("should follow the language when the sign goes before the other byte does", async () => {
++    await check(
++      [1, 4, 7, 9].map((count) => ({
++        text: `byte(word(sword(x) >> ${count}))`,
++        expected: (word) => mathematical(signed(word), count) & 0xff,
++        bytes: 1,
++      })),
++    );
++  }, 240_000);
++
++  it("should keep both bytes when a calculation shares a shift with a byte", async () => {
++    await check(
++      [2, 7, 9].flatMap((count): Line[] => [
++        { text: `byte(x >> ${count})`, expected: (word) => (word >> count) & 0xff, bytes: 1 },
++        {
++          text: `(x >> ${count}) + 5`,
++          expected: (word) => ((word >> count) + 5) & 0xffff,
++          bytes: 2,
++        },
++      ]),
++    );
++  }, 240_000);
++
++  it("should follow the language for multiplications and divisions", async () => {
++    await check([
++      ...[2, 3, 5, 6, 7, 10, 12, 20, 24, 40, 96, 128, 256, 300, 512, 640, 1000, 0x8000].map(
++        (factor): Line => ({
++          text: `x * ${factor}`,
++          expected: (word) => (word * factor) & 0xffff,
++          bytes: 2,
++        }),
++      ),
++      ...[2, 8, 128, 256, 1024].flatMap((divisor): Line[] => [
++        { text: `x / ${divisor}`, expected: (word) => Math.floor(word / divisor), bytes: 2 },
++        {
++          text: `byte(x / ${divisor})`,
++          expected: (word) => Math.floor(word / divisor) & 0xff,
++          bytes: 1,
++        },
++      ]),
++    ]);
++  }, 240_000);
++});
++
++describe("scaled indexes in built programs", () => {
++  it.each([2, 3, 4, 5, 6, 8, 12, 24])(
++    "should find the elements of %i bytes",
++    async (stride) => {
++      const source = `module Game;
++struct Item { first: byte; rest: byte[${stride - 1}]; }
++place(at: $C200) let items: Item[90];
++function set(at: byte, value: byte): void { items[at].first = value; }
++function setWord(at: word, value: byte): void { items[at].rest[0] = value; }
++function setSigned(at: sbyte, value: byte): void { if (at >= 0) { items[at].first = value; } }
++function main(): void {
++  while (true) {
++    let at: byte = peek($C000);
++    set(at, peek($C001)); setWord(word(at), peek($C002)); setSigned(sbyte(at), 7);
++  }
++}
++`;
++      const passes = [0, 1, 7, 42, 63, 64, 89].map((at, index) => [at, index + 1, index + 100]);
++      const builds = await inEveryMode(source);
++      const expected = passes.map(([at, , value]) => [0xc200 + stride * at! + 1, value]);
++      for (const { prg } of builds.values()) {
++        const trace = visibleTrace(prg, passes);
++        const written = trace
++          .filter(([kind]) => kind === "memory")
++          .map(([, at, value]) => [at, value]);
++        for (const [at, value] of expected) expect(written).toContainEqual([at, value]);
++        for (const [at] of expected) expect(written).toContainEqual([at! - 1, 7]);
++        expect(trace).toEqual(visibleTrace(builds.get("none")!.prg, passes));
++      }
++    },
++    240_000,
++  );
++});
++
++describe("the reads of a shifted word", () => {
++  it("should read a device once per byte and in order", async () => {
++    const lines = ["<< 3", ">> 3", ">> 7", "<< 7", ">> 8", ">> 11"].map((shift) => [
++      `pokew($D800, peekw($C001) ${shift});`,
++      `poke($D802, byte(peekw($C001) ${shift}));`,
++    ]);
++    // One byte of a device, widened: the short forms for a high byte of 0 use it twice.
++    const widened = [3, 5, 7].map((count) => `pokew($D800, word(peek($C001)) << ${count});`);
++    const source = `module Game;
++function main(): void { while (true) { poke($D803, peek($C000)); ${[...lines.flat(), ...widened].join(" ")} } }
++`;
++    const builds = await inEveryMode(source);
++    const plain = visibleTrace(builds.get("none")!.prg, PASSES);
++    expect(plain.filter(([kind, at]) => kind === "read" && at === 0xc001)).toHaveLength(
++      15 * WORDS.length,
++    );
++    for (const mode of ["size", "speed"] as const)
++      expect(visibleTrace(builds.get(mode)!.prg, PASSES), mode).toEqual(plain);
++  }, 240_000);
++
++  describe("that an interrupt handler changes", () => {
++    let builds: Awaited<ReturnType<typeof inEveryMode>>;
++    beforeAll(async () => {
++      builds = await inEveryMode(`module Game;
++import { setIRQ, restoreIRQ } from c64.system;
++let level: word = 0;
++let fine: byte = 0;
++interrupt function onIRQ(): void { level += 257; fine += 1; }
++function right(): void { pokew($C800, level >> 3); }
++function low(): void { poke($C802, byte(level >> 7)); }
++function left(): void { pokew($C804, level << 7); }
++function wide(): void { pokew($C806, word(fine) << 3); }
++function main(): void { setIRQ(&onIRQ); while (peek($C000) != 0) { right(); low(); left(); wide(); } restoreIRQ(); }
++`);
++    }, 240_000);
++
++    it.each(["size", "speed"] as const)(
++      "should happen once per byte, low byte first, in %s",
++      (mode) => {
++        const routines = new Map(
++          builds
++            .get(mode)!
++            .asm.split(/^; routine "/mu)
++            .map((text) => [text.slice(0, text.indexOf('"')), text]),
++        );
++        const code = ["main", "right", "low", "left", "wide"].map((name) =>
++          routines.get(`Game.${name}`),
++        );
++        const loads = code
++          .join("\n")
++          .matchAll(/^\s+ld[axy]\S*\s+b65_Game_(level|fine)\w*(\s*\+\s*\$0001)?\s*$/gmu);
++        const word = ["level low", "level high"];
++        expect([...loads].map(([, name, high]) => `${name} ${high ? "high" : "low"}`)).toEqual([
++          ...[word, word, word].flat(),
++          "fine low",
++        ]);
++      },
++    );
++  });
++});
++
++describe("a simpler program that is built without the other choices", () => {
++  /** What the build of the simpler program saves on the program as written. */
++  async function saved(source: string): Promise<number> {
++    const { candidates } = await publicBuild(source, "size");
++    const [written, simpler] = ["none", "simplified"].map((name) => {
++      const found = candidates.find(({ id }) => id.endsWith(`-6581:${name}`));
++      return (found?.cost ?? found?.feasibility.vector)?.programBytes ?? NaN;
++    });
++    return written! - simpler!;
++  }
++
++  it.each([
++    [
++      "a plain function",
++      (value: string) => `module Game;
++function main(): void {
++  while (true) { let x: word = peekw($C001); poke($C100, ${value}); poke($C101, byte(x) & 15 & 7); }
++}
++`,
++    ],
++    [
++      "a function whose result is built in its caller",
++      (value: string) => `module Game;
++struct Packet { rows: byte[8]; marker: word; }
++let data: byte[8];
++function make(): Packet {
++  let local: Packet = { rows: [17, 34, 51, 68, 85, 102, 119, 136], marker: $1234 };
++  local.rows[0] += 1;
++  return local;
++}
++function scan(p: const Packet): void {
++  for (let i: word = 0; i < 8; i += 1) { data[i] = p.rows[i]; }
++  pokew($C210, p.marker);
++}
++function main(): void {
++  let made: Packet = make();
++  scan(made);
++  let x: word = peekw($C001);
++  poke($C100, ${value});
++  poke($C101, data[byte(x) & 7]);
++  poke($C102, data[byte(x) & 7]);
++}
++`,
++    ],
++  ])(
++    "should have the short shifts in %s",
++    async (_, source) => {
++      // As written the shift is a loop of seven rounds over two bytes; the short form is `asl`, `rol`.
++      const others = await saved(source("byte(x)"));
++      expect(await saved(source("byte(x >> 7)"))).toBeGreaterThanOrEqual(others + 30);
++    },
++    240_000,
++  );
++});
+--- a/packages/compiler/src/machine/lower-shift.ts	1970-01-01 01:00:00.000000000 +0100
++++ b/packages/compiler/src/machine/lower-shift.ts	2026-12-29 17:22:43.314194984 +0100
+@@ -0,0 +1,338 @@
++import type { SourceSpan } from "../project/types.js";
++import type { ValueId } from "../semantic/operations.js";
++import type { BytesRead } from "../semantic/value-bytes.js";
++import { machineInstruction, operandForValue, type LoweredValue } from "./lower-control.js";
++import { appendLoadA, type FunctionLoweringState } from "./lower-state.js";
++import type { MachineInstruction } from "./machine-types.js";
++
++/** A shift direction; a right shift of a signed word brings in copies of the sign. */
++export type ShiftKind = "left" | "right" | "signed-right";
++
++/**
++ * One way to shift a word.
++ *
++ * The steps are words: `x0` and `x1` load a byte of the input, `load0` and `load1` a byte of the
++ * home, `store0` and `store1` write it. `asl`, `lsr`, `rol` and `ror` work on A, with a digit on
++ * that byte of the home. `sign` copies bit 7 of A to the carry, `zero` loads 0, and `fill` loads
++ * eight copies of the carry.
++ */
++export interface ShiftForm {
++  readonly steps: string;
++  /**
++   * Where the result is: both bytes in the home, the low byte alone in A because nothing reads
++   * the other one, or the low byte in A with a high byte of 0.
++   */
++  readonly result: "home" | "low" | "widened";
++}
++
++/** What decides between the forms: two facts of the source, and what the mode puts first. */
++export interface ShiftChoice {
++  readonly read: BytesRead;
++  /** The high byte of the input is known to be 0. */
++  readonly byteInput: boolean;
++  readonly first: "bytes" | "cycles";
++}
++
++/** How often a positive factor can be halved: the part of a multiplication that is one shift. */
++export const trailingZeros = (factor: number): number => 31 - Math.clz32(factor & -factor);
++
++const times = (count: number, steps: string): string => ` ${steps}`.repeat(Math.max(count, 0));
++
++/** One bit in the home, for a byte or a word. */
++function homeStep(kind: ShiftKind, width: number): string {
++  if (kind === "left") return width === 1 ? "asl0" : "asl0 rol1";
++  const high = width - 1;
++  const top = kind === "right" ? `lsr${high}` : `load${high} sign ror${high}`;
++  return width === 1 ? top : `${top} ror0`;
++}
++
++/** The plain form: copy the word to its home and shift it there bit by bit. */
++export function plainShift(kind: ShiftKind, count: number): ShiftForm {
++  return { steps: `x0 store0 x1 store1${times(count, homeStep(kind, 2))}`, result: "home" };
++}
++
++/**
++ * List the other ways to shift a word by a constant from 1 to 16.
++ *
++ * Three ideas: eight bits are a whole byte, so that byte moves and only the rest is shifted; a
++ * shift by seven or six is one or two steps the other way, one byte further; and one byte can be
++ * shifted in A while the other waits in the home. Forms that end with the low byte in A come
++ * first, because most readers start with that byte.
++ */
++export function shiftForms(kind: ShiftKind, count: number, choice: ShiftChoice): ShiftForm[] {
++  const { byteInput } = choice;
++  const low = choice.read === "low";
++  const back = 8 - count;
++  const wait = (byte: number): string => (back > 1 ? ` store${byte}` : "");
++  const home = (steps: string): ShiftForm => ({ steps, result: "home" });
++  const inA = (steps: string): ShiftForm => ({ steps, result: low ? "low" : "widened" });
++  if (kind === "left") {
++    if (low) return [inA(count < 8 ? `x0${times(count, "asl")}` : "zero")];
++    if (count >= 8) return [home(`x0${times(count - 8, "asl")} store1 zero store0`)];
++    const forms = [
++      home(`x1 store1 x0${times(count, "asl rol1")} store0`),
++      home(`x0 asl store0 x1 rol${times(count - 1, "asl0 rol")} store1`),
++    ];
++    forms.push(
++      home(`x1 lsr${wait(0)} x0 ror store1 zero ror${times(back - 1, "lsr0 ror1 ror")} store0`),
++    );
++    if (count === 7 && byteInput) forms.push(home("x0 lsr store1 zero ror store0"));
++    if (byteInput)
++      forms.push(
++        home(`x0${times(back, "lsr")} store1 x0${times(count, "asl")} store0`),
++        home(`x0 store0${times(back, "lsr")} store1 load0${times(count, "asl")} store0`),
++      );
++    return forms;
++  }
++  if (byteInput) return [inA(count < 8 ? `x0${times(count, "lsr")}` : "zero")];
++  const signed = kind === "signed-right";
++  if (count >= 8) {
++    const high = `x1${times(count - 8, signed ? "sign ror" : "lsr")}`;
++    return [signed && !low ? home(`${high} store0 sign fill store1`) : inA(high)];
++  }
++  // The low result byte ends below the sign, so it never needs a copy of it.
++  if (low)
++    return [
++      inA(count === 1 ? "x1 lsr x0 ror" : `x1 lsr store1 x0 ror${times(count - 1, "lsr1 ror")}`),
++      inA(`x0 asl${wait(0)} x1 rol${times(back - 1, "asl0 rol")}`),
++    ];
++  const forms = signed
++    ? [home(`x0 store0 x1${times(count, "sign ror ror0")} store1`)]
++    : [
++        home(`x1 lsr store1 x0 ror${times(count - 1, "lsr1 ror")} store0`),
++        home(`x0 store0 x1${times(count, "lsr ror0")} store1`),
++      ];
++  const top = signed ? "fill" : "zero rol";
++  forms.push(
++    home(`x0 asl${wait(1)} x1 rol store0 ${top}${times(back - 1, "asl1 rol0 rol")} store1`),
++  );
++  return forms;
++}
++
++/**
++ * Bytes and cycles of a form with its home in zero page and its input in ordinary memory, the
++ * case in which leaving the plain form gains least. A result in A counts one store, because its
++ * reader may come later.
++ */
++export function shiftCost(form: ShiftForm, byteInput: boolean): readonly [number, number] {
++  let bytes = form.result === "home" ? 0 : 2;
++  let cycles = form.result === "home" ? 0 : 3;
++  for (const step of form.steps.split(" ")) {
++    const [size, time] =
++      step === "fill"
++        ? [6, 6]
++        : step === "zero" || step === "sign" || (step === "x1" && byteInput)
++          ? [2, 2]
++          : step.startsWith("x")
++            ? [3, 4]
++            : /^(?:load|store)/u.test(step)
++              ? [2, 3]
++              : /\d$/u.test(step)
++                ? [2, 5]
++                : [1, 2];
++    bytes += size!;
++    cycles += time!;
++  }
++  return [bytes, cycles];
++}
++
++/**
++ * Take the form that costs least, bytes or cycles first as the mode asks.
++ *
++ * A form counts only when neither its bytes nor its cycles are above those of the plain one, so
++ * the choice cannot lose anywhere.
++ * @param fits Whether the input allows the form, see {@link shiftWord}.
++ */
++export function chooseShift(
++  kind: ShiftKind,
++  count: number,
++  choice: ShiftChoice,
++  fits: (form: ShiftForm) => boolean = () => true,
++): ShiftForm {
++  const plain = plainShift(kind, count);
++  const limit = shiftCost(plain, choice.byteInput);
++  const [major, minor] = choice.first === "bytes" ? [0, 1] : [1, 0];
++  let best = plain;
++  let least = limit;
++  for (const form of count === 0 ? [] : shiftForms(kind, count, choice)) {
++    const cost = shiftCost(form, choice.byteInput);
++    if (!fits(form) || cost[0] > limit[0] || cost[1] > limit[1]) continue;
++    if (
++      cost[major]! < least[major]! ||
++      (cost[major] === least[major] && cost[minor]! < least[minor]!)
++    )
++      [best, least] = [form, cost];
++  }
++  return best;
++}
++
++/**
++ * Ask the source's facts for one shift.
++ * @param operand The value that is shifted.
++ * @param result The shifted value, or null when the reader needs both bytes.
++ * @returns What {@link shiftWord} may use, or null in a build without optimization.
++ */
++export function shiftChoice(
++  state: FunctionLoweringState,
++  operand: ValueId,
++  result: ValueId | null,
++): ShiftChoice | null {
++  const { valueBytes, input } = state;
++  if (valueBytes === undefined) return null;
++  const maximum = valueBytes.maximum(operand);
++  return Object.freeze({
++    read: result === null ? "both" : valueBytes.read(result),
++    byteInput: maximum !== undefined && maximum <= 0xffn,
++    first: input.shiftsSave ?? (input.optimizationFacts?.mode === "speed" ? "cycles" : "bytes"),
++  });
++}
++
++/** How the input of a shift may be read. */
++export interface InputReads {
++  /** The same byte twice: nobody else can change the value in between. */
++  readonly twice: boolean;
++  /** The high byte first. */
++  readonly highFirst: boolean;
++  /** The value is in A or on top of the stack, so nothing may get into A before it is read. */
++  readonly held: boolean;
++}
++
++/**
++ * Whether a form reads its input only in a way the input allows.
++ * @param byteInput The high byte is known to be 0, so no step reads it.
++ * @example readsFit("x1 lsr x0 ror", { twice: false, highFirst: false, held: false }, false) // false
++ */
++export function readsFit(steps: string, may: InputReads, byteInput: boolean): boolean {
++  const all = steps.split(" ");
++  const reads = all.filter((step) => step === "x0" || (step === "x1" && !byteInput)).join(" ");
++  return (
++    (reads !== "x0 x0" || may.twice) &&
++    (reads !== "x1 x0" || may.highFirst) &&
++    (!may.held || all.indexOf("x0") <= 0)
++  );
++}
++
++/** Write the instructions of some steps; a home of one byte holds whichever byte is in it. */
++function emit(
++  steps: string,
++  value: LoweredValue | null,
++  byteInput: boolean,
++  home: Extract<LoweredValue, { readonly kind: "storage" }> | null,
++  state: FunctionLoweringState,
++  source: SourceSpan,
++): MachineInstruction[] {
++  const { cpu } = state.input.profile;
++  const instructions: MachineInstruction[] = [];
++  const immediate = (opcode: string, operand: number) =>
++    instructions.push(
++      machineInstruction(
++        cpu,
++        opcode,
++        "immediate",
++        { kind: "immediate", value: operand },
++        [],
++        source,
++      ),
++    );
++  for (const step of steps.split(" ")) {
++    const name = step.replace(/\d$/u, "");
++    const byte = Number(step.slice(name.length));
++    if (step === "zero" || (step === "x1" && byteInput)) immediate("lda", 0);
++    else if (step === "sign") immediate("cmp", 0x80);
++    else if (step === "fill") {
++      immediate("lda", 0);
++      immediate("sbc", 0);
++      immediate("eor", 0xff);
++    } else if (name === "x") appendLoadA(instructions, value!, byte, state, source);
++    else if (name === step)
++      instructions.push(machineInstruction(cpu, name, "accumulator", null, [], source));
++    else {
++      const operand = operandForValue(home!, home!.bytes === 1 ? 0 : byte);
++      const opcode = name === "load" ? "lda" : name === "store" ? "sta" : name;
++      instructions.push(machineInstruction(cpu, opcode, "storage", operand, [], source));
++    }
++  }
++  return instructions;
++}
++
++/**
++ * Shift a byte or word in a home by one bit, where it is.
++ * @returns The instructions; a signed right shift goes through A.
++ * @example instructions.push(...shiftHome(candidate, "left", state, source));
++ */
++export function shiftHome(
++  home: Extract<LoweredValue, { readonly kind: "storage" }>,
++  kind: ShiftKind,
++  state: FunctionLoweringState,
++  source: SourceSpan,
++): readonly MachineInstruction[] {
++  return emit(homeStep(kind, home.bytes), null, false, home, state, source);
++}
++
++/** A word shift by a constant from 0 to 16; a count of 0 only copies the word to its home. */
++export interface WordShift {
++  /** The word, or an unsigned byte that stands for one. */
++  readonly value: Exclude<LoweredValue, { readonly kind: "condition" }>;
++  readonly kind: ShiftKind;
++  readonly count: number;
++  /** Whether the result's type is signed. */
++  readonly signed: boolean;
++  /** What allows a shorter form; without it the word is shifted in its home. */
++  readonly choice: ShiftChoice | null;
++  /** Ask for the home; not called when the form needs none. */
++  readonly home: (bytes: 1 | 2) => Extract<LoweredValue, { readonly kind: "storage" }>;
++  readonly source: SourceSpan;
++}
++
++/**
++ * Shift a word by a constant: the one routine behind `<<`, `>>`, a multiplication or division by
++ * a power of two, and the scaling of an index.
++ *
++ * The input keeps its reads. Only an unnamed value in a home of its own may be read twice,
++ * because nobody else can change it in between, and only one in a home of this function high byte
++ * first. Any other input, such as a variable that an interrupt handler also writes, is read once
++ * per byte with the low byte first, and one in A is used before anything else gets into A.
++ */
++export function shiftWord(
++  shift: WordShift,
++  state: FunctionLoweringState,
++): { readonly instructions: readonly MachineInstruction[]; readonly result: LoweredValue } {
++  const { value, kind, count, signed, choice, source } = shift;
++  const input = value.kind === "zero-extended" ? value.low : value;
++  const byteInput =
++    value.bytes === 1 || value.kind === "zero-extended" || choice?.byteInput === true;
++  const may: InputReads = {
++    twice:
++      input.kind === "storage" &&
++      state.requests.some(
++        ({ id, storageClass, binding }) =>
++          id === input.requestId && storageClass === "temporary" && binding === null,
++      ),
++    highFirst: input.kind === "storage",
++    held: input.kind === "register" || input.kind === "stack",
++  };
++  const form =
++    choice === null
++      ? plainShift(kind, count)
++      : chooseShift(kind, count, { ...choice, byteInput }, ({ steps }) =>
++          readsFit(steps, may, byteInput),
++        );
++  const home = /(?:load|store)/u.test(form.steps)
++    ? shift.home(form.result === "home" ? 2 : 1)
++    : null;
++  const instructions = Object.freeze(emit(form.steps, value, byteInput, home, state, source));
++  if (form.result === "home") return Object.freeze({ instructions, result: home! });
++  const low = Object.freeze({
++    kind: "register" as const,
++    registers: "a" as const,
++    bytes: 1 as const,
++    signed: false,
++  });
++  return Object.freeze({
++    instructions,
++    result:
++      form.result === "low"
++        ? low
++        : Object.freeze({ kind: "zero-extended" as const, low, bytes: 2 as const, signed }),
++  });
++}
+--- a/packages/compiler/src/machine/lower-state.ts	2026-12-28 15:01:58.126643192 +0100
++++ b/packages/compiler/src/machine/lower-state.ts	2026-12-29 14:11:45.036283467 +0100
+@@ -1,6 +1,7 @@
+ import { bindingIdentityKey } from "../frontend/semantic-types.js";
+ import type { BindingId, SemanticType } from "../frontend/semantic-types.js";
+ import type { ProjectDiagnostic, SourceSpan } from "../project/types.js";
++import type { ValueBytes } from "../semantic/value-bytes.js";
+ import {
+   literalResolver,
+   ordinalBoundResolver,
+@@ -266,6 +267,8 @@
+   readonly wordSubtractLeftHighInY: ReadonlySet<string>;
+   /** Later word's low byte is staged while its high byte stays in X. */
+   readonly wordSubtractRightLowStaged: ReadonlySet<string>;
++  /** Which bytes of each value are read and how large it can get; absent keeps plain code. */
++  readonly valueBytes?: ValueBytes | undefined;
+   /** Values consumed once may donate their address pair to a terminal aggregate copy. */
+   readonly singleUseValues: ReadonlySet<string>;
+   /** Aggregate results whose pointer is consumed beyond a redundant same-place store. */
+--- a/packages/compiler/src/machine/lower-variable-shift.ts	2026-12-28 15:01:58.135643218 +0100
++++ b/packages/compiler/src/machine/lower-variable-shift.ts	2026-12-29 15:20:35.214834593 +0100
+@@ -18,6 +18,7 @@
+   type FunctionLoweringState,
+   typeBytes,
+ } from "./lower-state.js";
++import { shiftHome } from "./lower-shift.js";
+ 
+ /** Make one branch with its actual flag use and selected NMOS cost. */
+ function branch(
+@@ -36,44 +37,6 @@
+   });
+ }
+ 
+-/** Select one bit shift in place, with signed right shifts taking the old sign into carry. */
+-function shiftOne(
+-  operation: BinaryOperation,
+-  result: LoweredValue,
+-  width: number,
+-  state: FunctionLoweringState,
+-): readonly MachineInstruction[] {
+-  const cpu = state.input.profile.cpu;
+-  const source = operation.span;
+-  const instruction = (opcode: string, mode: string, offset: number) =>
+-    machineInstruction(cpu, opcode, mode, operandForValue(result, offset), [], source);
+-  if (operation.operator === "<<") {
+-    return width === 1
+-      ? Object.freeze([instruction("asl", "storage", 0)])
+-      : Object.freeze([instruction("asl", "storage", 0), instruction("rol", "storage", 1)]);
+-  }
+-  const high = width - 1;
+-  const instructions: MachineInstruction[] = [];
+-  if (isSignedType(operation.type)) {
+-    appendLoadA(instructions, result, high, state, source);
+-    instructions.push(
+-      machineInstruction(
+-        cpu,
+-        "cmp",
+-        "immediate",
+-        Object.freeze({ kind: "immediate", value: 0x80 }),
+-        [],
+-        source,
+-      ),
+-      instruction("ror", "storage", high),
+-    );
+-  } else {
+-    instructions.push(instruction("lsr", "storage", high));
+-  }
+-  if (width === 2) instructions.push(instruction("ror", "storage", 0));
+-  return Object.freeze(instructions);
+-}
+-
+ /** Build a saturated fixed-width result without repeating a potentially huge shift count. */
+ function saturatedShift(
+   operation: BinaryOperation,
+@@ -391,8 +354,8 @@
+     "Retain a runtime-count shifted value",
+     operation.type,
+   );
+-  const result: LoweredValue = Object.freeze({
+-    kind: "storage",
++  const result = Object.freeze({
++    kind: "storage" as const,
+     requestId: request.id,
+     bytes: width,
+     signed: isSignedType(operation.type),
+@@ -425,6 +388,8 @@
+     appendLoadA(entryInstructions, left, offset, state, source);
+     entryInstructions.push(storeA(result, offset, state, source));
+   }
++  const kind =
++    operation.operator === "<<" ? "left" : isSignedType(operation.type) ? "signed-right" : "right";
+   const blocks: MachineBlock[] = [];
+   if (count.bytes === 2) {
+     appendLoadA(entryInstructions, count, 1, state, source);
+@@ -484,7 +449,7 @@
+     Object.freeze({
+       label: loopLabel,
+       instructions: Object.freeze([
+-        ...shiftOne(operation, result, width, state),
++        ...shiftHome(result, kind, state, source),
+         machineInstruction(cpu, "dex", "implied", null, [], source),
+       ]),
+       terminator: branch("bne", loopLabel, continuation, state),
+--- a/packages/compiler/src/machine/machine-types.ts	2026-12-28 15:08:13.167627674 +0100
++++ b/packages/compiler/src/machine/machine-types.ts	2026-12-29 17:22:43.313194981 +0100
+@@ -992,6 +992,8 @@
+   readonly startupPolicy?: C64StartupPolicy;
+   /** Optimized-candidate facts; absent keeps the canonical direct lowering path inert. */
+   readonly optimizationFacts?: OptimizationFacts;
++  /** Lets lowering without those facts choose shorter shifts, and says what they save first. */
++  readonly shiftsSave?: "bytes" | "cycles";
+   /** Actual provisional physical facts, absent during allocation-independent construction. */
+   readonly placement?: StoragePlacement;
+   /**
+--- a/packages/compiler/src/semantic/value-bytes.impl.test.ts	1970-01-01 01:00:00.000000000 +0100
++++ b/packages/compiler/src/semantic/value-bytes.impl.test.ts	2026-12-29 15:55:53.320665886 +0100
+@@ -0,0 +1,73 @@
++import { describe, expect, it } from "vitest";
++import { functionNamed, semanticSource } from "../../test-support/semantic-source-fixture.js";
++import { valueBytes } from "./value-bytes.js";
++
++/** Answers for the only shift in a function with this body. */
++function answers(body: string) {
++  const { program } = semanticSource(`module Game;
++let w: word = 0; let b: byte = 0; let s: sword = 0;
++function take(value: word): void { w = value; }
++function subject(): void { ${body} }
++function main(): void { subject(); take(1); }
++`);
++  const { blocks } = functionNamed(program, "subject");
++  const facts = valueBytes(blocks);
++  const shift = blocks
++    .flatMap(({ operations }) => operations)
++    .find((one) => one.kind === "binary" && (one.operator === ">>" || one.operator === "<<"));
++  if (shift?.kind !== "binary") throw new Error("No shift");
++  return { read: facts.read(shift.result), maximum: facts.maximum(shift.left) };
++}
++
++describe("the bytes of a value that are read", () => {
++  it.each([
++    ["b = byte(w >> 3);", "low"],
++    ["b = lo(w >> 3);", "low"],
++    ["b = hi(w << 3);", "high"],
++    ["b = byte(word(s >> 3));", "low"],
++    ["w = w >> 3;", "both"],
++    ["take(w >> 3);", "both"],
++    ["if ((w >> 3) > 5) { b = 1; }", "both"],
++    ["let k: word = w >> 3; b = byte(k); w = k;", "both"],
++    ["let k: word = w >> 3; b = lo(k) + hi(k);", "both"],
++  ])("should be known for %s", (body, expected) => {
++    expect(answers(body).read).toBe(expected);
++  });
++});
++
++describe("the bytes of a value with more than one reader", () => {
++  it.each([
++    ["lo(w >> 3)", "hi(w >> 3)", "both"],
++    ["byte(w >> 3)", "lo(w >> 3)", "low"],
++    ["hi(w >> 3)", "byte(w >> 3)", "both"],
++  ])("should be known when %s and %s share it", (first, second, expected) => {
++    const { program } = semanticSource(`module Game;
++let w: word = 0; let b: byte = 0; let c: byte = 0;
++function main(): void { b = ${first}; c = ${second}; }
++`);
++    const { blocks } = functionNamed(program, "main");
++    const [kept, other] = blocks
++      .flatMap(({ operations }) => operations)
++      .flatMap((one) => (one.kind === "binary" && one.operator === ">>" ? [one.result] : []));
++    const shared = blocks.map((block) => ({
++      ...block,
++      operations: block.operations.map((one) =>
++        "operand" in one && one.operand === other ? { ...one, operand: kept! } : one,
++      ),
++    }));
++    expect(valueBytes(shared).read(kept!)).toBe(expected);
++  });
++});
++
++describe("the largest value a word can have", () => {
++  it.each([
++    ["w = word(b) >> 3;", 255n],
++    ["w = (w & 31) << 3;", 31n],
++    ["w = (w & 300) << 3;", 300n],
++    ["w = w << 3;", undefined],
++    ["s = s >> 3;", undefined],
++    ["s = sword(sbyte(b)) >> 3;", undefined],
++  ])("should be known for %s", (body, expected) => {
++    expect(answers(body).maximum).toBe(expected);
++  });
++});
+--- a/packages/compiler/src/semantic/value-bytes.ts	1970-01-01 01:00:00.000000000 +0100
++++ b/packages/compiler/src/semantic/value-bytes.ts	2026-12-29 14:09:15.236824143 +0100
+@@ -0,0 +1,60 @@
++import {
++  literalResolver,
++  rawAddressBoundResolver,
++  valueDefinitions,
++} from "./aggregate-place-proof.js";
++import type { SemanticBlock, SemanticOperation, ValueId } from "./operations.js";
++import { valueReaders } from "./value-rewrite.js";
++
++/** Which bytes of a word are read: only the low one, only the high one, or both. */
++export type BytesRead = "low" | "high" | "both";
++
++/**
++ * What the bytes of a value are used for and how large it can get.
++ *
++ * Both answers come from the checked source and name no register, home or address, so every
++ * lowering step may ask them.
++ */
++export interface ValueBytes {
++  /** Bytes that some reader uses; a value without a known narrower use answers "both". */
++  readonly read: (value: ValueId) => BytesRead;
++  /** Largest value it can have, when known. At most 255 also says that a high byte is 0. */
++  readonly maximum: (value: ValueId) => bigint | undefined;
++}
++
++/**
++ * Work out both facts for one body.
++ *
++ * A reader counts as reading one byte only when its own meaning says so: a conversion to a byte,
++ * `lo` or `hi`. Conversions that keep the width pass the question on to their own readers.
++ * @param blocks Reachable blocks of one function.
++ * @returns The two questions; answers are kept, so asking again is free.
++ * @example valueBytes(fn.blocks).read(shift.result) === "low" // byte(y >> 7)
++ */
++export function valueBytes(blocks: readonly SemanticBlock[]): ValueBytes {
++  const readers = valueReaders(blocks);
++  const known = new Map<ValueId, BytesRead>();
++  const usedBy = (reader: SemanticOperation | null): BytesRead => {
++    if (reader?.kind === "unary" && reader.operator === "lo") return "low";
++    if (reader?.kind === "unary" && reader.operator === "hi") return "high";
++    if (reader?.kind !== "convert") return "both";
++    if (reader.conversion === "truncate") return "low";
++    return reader.conversion === "identity" || reader.conversion === "reinterpret"
++      ? read(reader.result)
++      : "both";
++  };
++  const read = (value: ValueId): BytesRead => {
++    const before = known.get(value);
++    if (before !== undefined) return before;
++    known.set(value, "both");
++    const uses = new Set((readers.get(value) ?? [null]).map(usedBy));
++    const answer = uses.size === 1 ? [...uses][0]! : "both";
++    known.set(value, answer);
++    return answer;
++  };
++  const definitions = valueDefinitions(blocks);
++  return Object.freeze({
++    read,
++    maximum: rawAddressBoundResolver(definitions, literalResolver(definitions)),
++  });
++}
+--- a/packages/compiler/src/services/services.ts	2026-12-29 08:00:52.490185639 +0100
++++ b/packages/compiler/src/services/services.ts	2026-12-29 17:22:43.315194988 +0100
+@@ -426,6 +426,7 @@
+   source: CheckedSourceInput,
+ ): readonly (readonly [string, CheckedSourceInput])[] {
+   const { program, written, withoutLoopAddresses } = source;
++  const shiftsSave = source.snapshot.manifest.optimization === "speed" ? "cycles" : "bytes";
+   const names = new Map<WholeProgram, string>();
+   const add = (name: string, own: WholeProgram): void => {
+     if (!names.has(own)) names.set(own, name);
+@@ -433,10 +434,10 @@
+   add("none", written ?? program);
+   if (withoutLoopAddresses !== undefined) add("simplified", withoutLoopAddresses.program);
+   add(withoutLoopAddresses === undefined ? "simplified" : LOOP_ADDRESSES, program);
+-  return [...names].map(([own, name]) => [
+-    name,
+-    own === program ? source : withProgram(source, own),
+-  ]);
++  return [...names].map(([own, name]) => {
++    const input = own === program ? source : withProgram(source, own);
++    return [name, name === "none" ? input : Object.freeze({ ...input, shiftsSave })];
++  });
+ }
+ 
+ /** Checking keeps the direct pre-layout storage proof regardless of manifest preference. */
+--- a/packages/compiler/src/services/size-selection.ts	2026-12-28 15:01:58.153643271 +0100
++++ b/packages/compiler/src/services/size-selection.ts	2026-12-29 17:22:57.097242768 +0100
+@@ -95,6 +95,8 @@
+   readonly written?: WholeProgram;
+   /** The same source without addresses prepared for loops, only when `program` has some. */
+   readonly withoutLoopAddresses?: CheckedSourceInput;
++  /** What plain lowering of a simpler program saves first in a shift; absent for one as written. */
++  readonly shiftsSave?: "bytes" | "cycles";
+   /** Source-only lexical context stamped with this original checked program. */
+   readonly loopNesting?: SourceLoopNesting;
+   /** Display names carried to lowering without changing semantic identity. */
+@@ -455,6 +457,7 @@
+       ...(metadataOnly ? { metadataOnly: true as const } : {}),
+       ...(narrowLifetimes ? { narrowLifetimes: true as const } : {}),
+       ...(facts === undefined ? {} : { optimizationFacts: facts }),
++      ...(input.shiftsSave === undefined ? {} : { shiftsSave: input.shiftsSave }),
+       preferZeroPage: input.snapshot.manifest.optimization !== "none",
+       bindingNames: input.bindingNames,
+       program: reserved.program,
+@@ -868,6 +871,7 @@
+     profile: allocationProfile,
+     logicalStorage: inventory,
+     sourceFacts,
++    ...(input.shiftsSave === undefined ? {} : { shiftsSave: input.shiftsSave }),
+     preferZeroPage: false,
+     boundsCheck: input.snapshot.manifest.boundsCheck,
+     divisionZeroCheck: input.snapshot.manifest.divisionZeroCheck,

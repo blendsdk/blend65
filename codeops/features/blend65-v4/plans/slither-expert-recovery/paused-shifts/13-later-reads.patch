@@ -1,0 +1,157 @@
+--- a/packages/compiler/src/machine/block-registers.impl.test.ts	2026-12-29 08:43:50.997283443 +0100
++++ b/packages/compiler/src/machine/block-registers.impl.test.ts	2026-12-29 18:45:25.094264124 +0100
+@@ -334,6 +334,50 @@
+     expect(accepts(`${again}; sta [t]`, again)).toBe(false);
+   });
+ 
++  it("should give a value a register when other blocks set its home before they read it", () => {
++    const text = "lda $c000; sta [t]; lda $c001; sta $c002; ldx [t]; stx $c003";
++    const short = "ldx $c000; lda $c001; sta $c002; stx $c003";
++    // The branch behind the block asks for the flags of the value.
++    const tested = "ldx $c000; lda $c001; sta $c002; txa; stx $c003";
++    const sets = "lda $c004; sta [t]; lda [t]; sta $c005";
++    const reads = "lda [t]; sta $c005";
++    // `text` stands for a program in which only another block has changed.
++    for (const [last, code] of [
++      [`-> f.a\nf.a: ${sets}; rts`, short],
++      [`bne f.a else f.b\nf.a: ${sets}; rts\nf.b: rts`, tested],
++      [`bne f.a else f.b\nf.a: ${sets}; -> f.b\nf.b: ${reads}; rts`, "unchanged"],
++      [`bne f.a else f.b\nf.a: ${sets}; rts\nf.b: ${reads}; rts`, text],
++      [`-> f.a\nf.a: inc $c006; -> f.b\nf.b: ${reads}; rts`, "unchanged"],
++      [`-> f.a\nf.a: inc [t]; rts`, "unchanged"],
++      // The reader stands before the block that leads to it, so one round over the blocks misses it.
++      [`-> f.b\nf.a: ${reads}; rts\nf.b: inc $c006; -> f.a`, "unchanged"],
++      // A route around both blocks: only the third block says whether the last value counts.
++      [`-> f.a\nf.a: inc $c006; bne f.a else f.b\nf.b: ${sets}; -> f.a`, short],
++      [`-> f.a\nf.a: inc $c006; bne f.a else f.b\nf.b: ${reads}; -> f.a`, "unchanged"],
++    ] as const)
++      expect(chosen(program(text, last)), last).toBe(code);
++  });
++
++  it("should keep the last value where the next call reads the home first", () => {
++    const text = "lda [t]; sta $c001; lda $c000; sta [t]; lda $c004; sta $c002; ldx [t]; stx $c003";
++    expect(chosen(program(text, "-> f.a\nf.a: lda #1; sta [t]; lda [t]; sta $c005; -> f.a"))).toBe(
++      "unchanged",
++    );
++  });
++
++  it("should count a home as read where control leaves the next block in the middle", () => {
++    // Registers and flags are the same with and without the store, so only the home can tell.
++    const next = "-> f.a\nf.a: lda $c004; sta [t]; rts\nf.b: lda [t]; sta $c005; rts";
++    const input = program("lda $c000; sta [t]; sta $c001", next);
++    const skip = machineInstruction(cpu, "bne", "relative", { kind: "label", label: "f.b" });
++    const [fn] = input.functions;
++    const blocks = fn!.blocks.map((block) =>
++      block.label === "f.a" ? { ...block, instructions: [skip, ...block.instructions] } : block,
++    );
++    expect(chosen(input)).toBe("lda $c000; sta $c001");
++    expect(chosen({ ...input, functions: [{ ...fn!, blocks }] })).toBe("unchanged");
++  });
++
+   it("should not count on zero page when it weighs a register against a home", () => {
+     // In zero page the home costs four bytes for its store and its load, as the transfers do here.
+     const text = "lda $c000; sta [t]; sta $c001; lda $c002; sta $c003; lda [t]; eor #1; sta $c004";
+--- a/packages/compiler/src/machine/block-registers.ts	2026-12-29 07:32:16.884295128 +0100
++++ b/packages/compiler/src/machine/block-registers.ts	2026-12-29 18:20:31.196191429 +0100
+@@ -1,7 +1,12 @@
+ import { nmosInstructionForm } from "../target/nmos6510.js";
+ import type { CpuFacts } from "../target/nmos6510.js";
+ import { continuationStateCheck } from "./byte-update-continuations.js";
+-import { BYTE_WINDOW_CHANGED, byteWindowStateMask, machineInstruction } from "./lower-control.js";
++import {
++  BYTE_WINDOW_CHANGED,
++  byteWindowStateMask,
++  machineInstruction,
++  machineSuccessors,
++} from "./lower-control.js";
+ import type {
+   MachineBlock,
+   MachineFunction,
+@@ -71,16 +76,49 @@
+ }
+ 
+ /**
+- * The values that may leave their home: read in this block only, and before anything it calls. What
+- * the last store leaves behind may be read by another block that names the home, or by this one when
+- * it comes back here and starts with a read.
++ * Work out backwards which homes some route behind a block still reads before it sets them. The
++ * check of the result asks this in its own way for one home at a time, so no mistake is made twice.
++ * @returns For each block, the homes whose last value has to stay where it is.
++ */
++function readBehind({ blocks }: MachineFunction): (block: MachineBlock) => ReadonlySet<string> {
++  const own = new Map(blocks.map((block) => [block.label, block]));
++  const all = blocks.flatMap((b) => b.instructions.flatMap((i) => directHome(i) ?? []));
++  const atStart = new Map<MachineBlock, ReadonlySet<string>>();
++  // The next call starts at the first block, and nothing says that it finds a home empty.
++  const behind = (block: MachineBlock): ReadonlySet<string> => {
++    const next = machineSuccessors(block).flatMap((label) => own.get(label) ?? []);
++    return new Set([blocks[0]!, ...next].flatMap((one) => [...(atStart.get(one) ?? [])]));
++  };
++  for (let changed = true; changed; ) {
++    changed = false;
++    for (const block of [...blocks].reverse()) {
++      // Where control can leave in the middle, a later store says nothing.
++      const leaves = block.instructions.some(
++        ({ opcode, mode }) => mode === "relative" || (TRANSFERS.has(opcode) && opcode !== "jsr"),
++      );
++      const read = new Set(leaves ? all : behind(block));
++      for (const one of leaves ? [] : [...block.instructions].reverse()) {
++        const home = directHome(one);
++        if (home === undefined) continue;
++        if (STORES.has(one.opcode)) read.delete(home);
++        else read.add(home);
++      }
++      changed ||= read.size !== (atStart.get(block)?.size ?? 0);
++      atStart.set(block, read);
++    }
++  }
++  return behind;
++}
++
++/**
++ * The values that may leave their home: read in this block only, and before anything it calls.
+  * @param open Homes that take part.
+- * @param elsewhere Whether another block names a home too.
++ * @param behind Homes whose last value is still read behind this block.
+  */
+ function valuesIn(
+   code: Code,
+   open: ReadonlySet<string>,
+-  elsewhere: (home: string) => boolean,
++  behind: ReadonlySet<string>,
+ ): readonly Value[] {
+   const places = new Map<string, number[]>();
+   for (const [index, one] of code.entries()) {
+@@ -90,14 +128,13 @@
+   }
+   const isStore = (index: number) => STORES.has(code[index]!.opcode);
+   return [...places].flatMap(([home, all]) => {
+-    const lasting = elsewhere(home) || !isStore(all[0]!);
+     return all.flatMap((from, which): Value[] => {
+       if (!isStore(from)) return [];
+       const rest = all.slice(which + 1);
+       const end = rest.findIndex(isStore);
+       const reads = end < 0 ? rest : rest.slice(0, end);
+       const called = code.slice(from, reads.at(-1) ?? from).some((i) => TRANSFERS.has(i.opcode));
+-      return called || (end < 0 && lasting) ? [] : [{ from, reads }];
++      return called || (end < 0 && behind.has(home)) ? [] : [{ from, reads }];
+     });
+   });
+ }
+@@ -295,13 +332,10 @@
+   const ignored = continuationStateCheck(program, { programExit: true });
+   const changed = new Map<string, MachineBlock>();
+   for (const fn of program.functions) {
+-    /** The only block that names a home, if there is just one. */
+-    const owners = new Map<string, MachineBlock | undefined>();
+-    for (const block of fn.blocks)
+-      for (const home of new Set(block.instructions.flatMap((i) => directHome(i) ?? [])))
+-        owners.set(home, owners.has(home) ? undefined : block);
++    const behind = readBehind(fn);
+     for (const block of fn.blocks) {
+-      const values = (code: Code) => valuesIn(code, open, (home) => owners.get(home) !== block);
++      const last = behind(block);
++      const values = (code: Code) => valuesIn(code, open, last);
+       const now = chooseInBlock(block, values, ignored, speed, cpu);
+       if (now !== block) changed.set(block.label, now);
+     }

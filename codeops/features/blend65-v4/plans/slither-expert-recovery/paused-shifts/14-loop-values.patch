@@ -1,0 +1,1156 @@
+--- a/packages/compiler/src/machine/block-registers-check.ts	2026-12-29 07:53:56.674113570 +0100
++++ b/packages/compiler/src/machine/block-registers-check.ts	2026-12-29 18:52:40.596495254 +0100
+@@ -46,20 +46,26 @@
+     : undefined;
+ }
+ 
++/** The name of what a register, a flag or a home holds where a block starts. */
++const atEntry = (part: string) => `${part}@entry`;
++const valueOf = (values: Values, part: string) => values.get(part) ?? atEntry(part);
++
+ /**
+  * Run a block on names instead of numbers. Equal names always mean equal values; the other way
+  * round is not promised, so a difference in names alone proves nothing.
+  * @param name Gives the same short name to the same text, for every trace that is compared.
++ * @param held Registers that hold the value of a home at the start, instead of their own.
+  */
+ function traceBlock(
+   block: MachineBlock,
+   isPrivate: (requestId: string) => boolean,
+   name: (text: string) => string,
++  held: ReadonlyMap<string, string> = new Map(),
+ ): Trace | undefined {
+-  const values: Values = new Map();
++  const values: Values = new Map([...held].map(([register, home]) => [register, atEntry(home)]));
+   const events: string[] = [];
+   const states: { index: number; values: Values }[] = [];
+-  const get = (part: string) => values.get(part) ?? `${part}@entry`;
++  const get = (part: string) => valueOf(values, part);
+   /** Put a value in a register or a home; the flags N and Z describe it. */
+   const result = (part: string | undefined, value: string) => {
+     if (part !== undefined) values.set(part, value);
+@@ -212,14 +218,38 @@
+   return from;
+ }
+ 
++/** What registers hold where blocks start, by label: the home whose old value it has to be. */
++export type HeldHomes = ReadonlyMap<string, ReadonlyMap<string, string>>;
++
++/** Labels that something other than the blocks of their own function leads to. */
++function enteredFromOutside(program: MachineProgram): ReadonlySet<string> {
++  const labels = new Set<string>();
++  for (const { blocks } of [program.startup, ...program.functions]) {
++    const own = new Set(blocks.map(({ label }) => label));
++    labels.add(blocks[0]!.label);
++    for (const block of blocks) {
++      for (const label of machineSuccessors(block)) if (!own.has(label)) labels.add(label);
++      for (const label of block.indirectTargets ?? []) labels.add(label);
++      for (const { operand, memory } of block.instructions)
++        for (const place of [operand, ...memory.map(({ address }) => address)])
++          if (place !== null && "label" in place) labels.add(place.label);
++    }
++  }
++  return labels;
++}
++
+ /**
+  * Compare a program with values kept in registers with the one it was made from, without asking
+  * the rewrite why. Every changed block has to make the same accesses with the same values in the
+  * same order, to all memory but the homes that only its own function uses. Where a register, a
+  * flag or such a home holds something else afterwards, no route may still look at it.
++ *
++ * A register may also hold the old value of a home over the end of a block. Nothing is taken on
++ * trust there: every block that leads to such a start has to end with that value in the register.
+  * @param before Lowered program with every value in its home.
+  * @param after The same program with some of them in registers.
+  * @param kept Homes that something other than these instructions relies on.
++ * @param held What the choice says of registers where blocks start.
+  * @returns Labels of the blocks that are not proved, or undefined when the rest differs as well.
+  * @example if (refusedRegisterBlocks(program, changed, kept)?.size !== 0) return program;
+  */
+@@ -227,10 +257,29 @@
+   before: MachineProgram,
+   after: MachineProgram,
+   kept: ReadonlySet<string>,
++  held: HeldHomes = new Map(),
+ ): ReadonlySet<string> | undefined {
+   const refused = new Set<string>();
+   const everywhere = blocksByName([after.startup, ...after.functions]);
+   const stillRead = stateStillRead(after);
++  const outside = held.size === 0 ? new Set<string>() : enteredFromOutside(after);
++  /** Whether what follows a block looks at a changed register that is not said to hold a home. */
++  const seenBehind = (block: MachineBlock, changed: number): boolean => {
++    const { terminator: end, instructions } = block;
++    const next = machineSuccessors(block);
++    if (next.every((label) => !held.has(label)))
++      return (stillRead(block, instructions.length) & changed) !== 0;
++    const tested = end.kind === "branch" || end.kind === "long-branch" ? end.uses : undefined;
++    if (tested !== undefined && (byteWindowStateMask(tested) & changed) !== 0) return true;
++    return next.some((label) => {
++      const [to, homes] = [everywhere.get(label), held.get(label)];
++      const said = [...(homes?.keys() ?? [])].reduce(
++        (mask, register) => mask | Reflect.get(BYTE_WINDOW_CHANGED, register),
++        0,
++      );
++      return to === undefined || (stillRead(to, 0) & changed & ~said) !== 0;
++    });
++  };
+   const users = new Map<string, Set<string>>();
+   for (const program of [before, after])
+     for (const fn of [program.startup, ...program.functions])
+@@ -264,11 +313,14 @@
+     if (!same || oldBlocks.length !== newBlocks.length) return undefined;
+     for (const [place, oldBlock] of oldBlocks.entries()) {
+       const block = newBlocks[place]!;
+-      if (oldBlock === block) continue;
+       const { label, terminator } = block;
++      const next = machineSuccessors(block).flatMap((to) => [...(held.get(to) ?? [])]);
++      if (oldBlock === block && next.length === 0 && !held.has(label)) continue;
+       if (oldBlock.label !== label || oldBlock.terminator !== terminator) return undefined;
+-      const [left, right] = [oldBlock, block].map((one) => traceBlock(one, isPrivate, name));
++      const left = traceBlock(oldBlock, isPrivate, name);
++      const right = traceBlock(block, isPrivate, name, held.get(label));
+       const proved =
++        !(held.has(label) && outside.has(label)) &&
+         left !== undefined &&
+         right !== undefined &&
+         left.events.join() === right.events.join() &&
+@@ -277,8 +329,7 @@
+           const expected = left.states[state]!.values;
+           let changed = 0;
+           for (const part of new Set([...values.keys(), ...expected.keys()])) {
+-            if ((values.get(part) ?? `${part}@entry`) === (expected.get(part) ?? `${part}@entry`))
+-              continue;
++            if (valueOf(values, part) === valueOf(expected, part)) continue;
+             const bit = Reflect.get(BYTE_WINDOW_CHANGED, part) as number | undefined;
+             if (bit !== undefined) changed |= bit;
+             else if (part === "d" || part === "i") return false;
+@@ -291,7 +342,11 @@
+               if (later(block, block.instructions.length) || later(now.blocks[0]!, 0)) return false;
+             }
+           }
+-          return (stillRead(block, index) & changed) === 0;
++          if (state < right.states.length - 1) return (stillRead(block, index) & changed) === 0;
++          const holds = next.every(
++            ([register, home]) => valueOf(values, register) === valueOf(expected, home),
++          );
++          return holds && !seenBehind(block, changed);
+         });
+       if (!proved) refused.add(label);
+     }
+--- a/packages/compiler/src/machine/block-registers.ts	2026-12-29 18:20:31.196191429 +0100
++++ b/packages/compiler/src/machine/block-registers.ts	2026-12-29 18:52:40.976496333 +0100
+@@ -14,10 +14,10 @@
+   MachineProgram,
+ } from "./machine-types.js";
+ 
+-type Register = "a" | "x" | "y";
+-type Code = readonly MachineInstruction[];
++export type Register = "a" | "x" | "y";
++export type Code = readonly MachineInstruction[];
+ 
+-const STORES = new Set(["sta", "stx", "sty"]);
++export const STORES: ReadonlySet<string> = new Set(["sta", "stx", "sty"]);
+ /** Operations whose two operands can change places, also in decimal mode. */
+ const COMMUTING = new Set(["adc", "and", "ora", "eor"]);
+ /** Control leaves the instruction list here, for a while or for good. */
+@@ -31,13 +31,16 @@
+ }
+ 
+ /** The request behind a byte of a home. */
+-const requestOf = (home: string) => home.slice(0, home.indexOf("\0"));
++export const requestOf = (home: string) => home.slice(0, home.indexOf("\0"));
+ 
+ /**
+  * Homes that one function alone uses, and only by their name. An interrupt entry for the NMI saves
+  * the registers its handler was lowered with, so nothing in that domain takes part.
+  */
+-function privateHomes(program: MachineProgram, kept: ReadonlySet<string>): ReadonlySet<string> {
++export function privateHomes(
++  program: MachineProgram,
++  kept: ReadonlySet<string>,
++): ReadonlySet<string> {
+   const users = new Map<string, string>();
+   const shared = new Set(kept);
+   for (const fn of [program.startup, ...program.functions])
+@@ -59,7 +62,7 @@
+  * Bytes and cycles of some code. A home may end up in zero page or not, so an access to one counts
+  * as the shorter form: a register is then never chosen for a gain that may not be there.
+  */
+-function costOf(code: Code): { readonly bytes: number; readonly cycles: number } {
++export function costOf(code: Code): { readonly bytes: number; readonly cycles: number } {
+   let [bytes, cycles] = [0, 0];
+   for (const one of code) {
+     const short = directHome(one) === undefined ? 0 : 1;
+@@ -70,17 +73,24 @@
+ }
+ 
+ /** One value of a home: the place of its store and those that use it, up to the next store. */
+-interface Value {
++export interface Value {
++  /** The store, or -1 when a register holds the value where the block starts. */
+   readonly from: number;
+   readonly reads: readonly number[];
++  /** Whether the register has to hold it at the end of the block as well. */
++  readonly lasts?: true;
+ }
+ 
+ /**
+  * Work out backwards which homes some route behind a block still reads before it sets them. The
+  * check of the result asks this in its own way for one home at a time, so no mistake is made twice.
+- * @returns For each block, the homes whose last value has to stay where it is.
++ * @returns For each block, the homes whose last value has to stay where it is, and the homes whose
++ * value is read when the block starts.
+  */
+-function readBehind({ blocks }: MachineFunction): (block: MachineBlock) => ReadonlySet<string> {
++export function readBehind({ blocks }: MachineFunction): {
++  readonly behind: (block: MachineBlock) => ReadonlySet<string>;
++  readonly atStart: ReadonlyMap<MachineBlock, ReadonlySet<string>>;
++} {
+   const own = new Map(blocks.map((block) => [block.label, block]));
+   const all = blocks.flatMap((b) => b.instructions.flatMap((i) => directHome(i) ?? []));
+   const atStart = new Map<MachineBlock, ReadonlySet<string>>();
+@@ -107,7 +117,7 @@
+       atStart.set(block, read);
+     }
+   }
+-  return behind;
++  return { behind, atStart };
+ }
+ 
+ /**
+@@ -144,10 +154,10 @@
+  * register is not free for all that time or an instruction on the way has no form for it.
+  * @param needed Whether registers or flags are still needed behind an instruction.
+  */
+-function keepIn(
++export function keepIn(
+   register: Register,
+   code: Code,
+-  { from, reads }: Value,
++  { from, reads, lasts }: Value,
+   needed: (index: number, mask: number) => boolean,
+   cpu: CpuFacts,
+ ): Code | undefined {
+@@ -173,17 +183,19 @@
+       ? at
+       : undefined;
+   };
+-  const last = reads.at(-1)!;
++  const last = lasts ? code.length - 1 : reads.at(-1)!;
+   const swapped = register === "a" ? partner(last) : undefined;
+   for (let index = from + 1; index <= last; index += 1)
+-    if (!reads.includes(index) && index !== swapped)
+-      if (code[index]!.defines.registers.includes(register)) return undefined;
++    if (!reads.includes(index) && index !== swapped) {
++      const { opcode, defines } = code[index]!;
++      if (defines.registers.includes(register) || TRANSFERS.has(opcode)) return undefined;
++    }
+ 
+-  const store = code[from]!;
+-  const held = store.opcode.slice(2);
++  const store = code[from];
++  const held = store?.opcode.slice(2);
+   const before = code[from - 1];
+   if (held === register) out[from] = [];
+-  else {
++  else if (store !== undefined) {
+     if (register === "a" || held !== "a" || needed(from, bits[register])) return undefined;
+     const direct =
+       before?.opcode === "lda" && !needed(from, bits.a)
+@@ -249,19 +261,17 @@
+   return out.flatMap((part) => part ?? []);
+ }
+ 
+-/** Choose for the values of one block, the largest saving first, until nothing is left to gain. */
+-function chooseInBlock(
++/**
++ * Make the question whether registers or flags are still needed behind a place in changed code.
++ * No change touches a call or the end, so for what follows those the block as it was gives the
++ * answer.
++ * @param ignored The same question for the whole program, about the block as it was.
++ * @example const needed = neededIn(block, ignored); needed(code, 3, BYTE_WINDOW_CHANGED.a);
++ */
++export function neededIn(
+   block: MachineBlock,
+-  valuesOf: (code: Code) => readonly Value[],
+   ignored: ReturnType<typeof continuationStateCheck>,
+-  speed: boolean,
+-  cpu: CpuFacts,
+-): MachineBlock {
+-  let code = block.instructions;
+-  // A branch into the middle has no place in this order, and the setup of a returned object is
+-  // proved by its exact instructions.
+-  if (block.resultCalls !== undefined || code.some((i) => i.mode === "relative" || i.resultCalls))
+-    return block;
++): (code: Code, from: number, mask: number) => boolean {
+   const known = new Map<string, boolean>();
+   /** Whether what follows a call or the block looks at it; the same question comes back often. */
+   const seenBehind = (index: number, changed: number): boolean => {
+@@ -270,9 +280,8 @@
+     known.set(key, seen);
+     return seen;
+   };
+-  const needed = (from: number, mask: number): boolean => {
++  return (code, from, mask) => {
+     let changed = mask;
+-    // No change touches a call or the end, so for what follows the block as it was gives the answer.
+     let index = block.instructions.length;
+     for (const one of code.slice(from + 1)) {
+       if (TRANSFERS.has(one.opcode)) {
+@@ -285,6 +294,23 @@
+     }
+     return seenBehind(index, changed);
+   };
++}
++
++/** Choose for the values of one block, the largest saving first, until nothing is left to gain. */
++function chooseInBlock(
++  block: MachineBlock,
++  valuesOf: (code: Code) => readonly Value[],
++  ignored: ReturnType<typeof continuationStateCheck>,
++  speed: boolean,
++  cpu: CpuFacts,
++): MachineBlock {
++  let code = block.instructions;
++  // A branch into the middle has no place in this order, and the setup of a returned object is
++  // proved by its exact instructions.
++  if (block.resultCalls !== undefined || code.some((i) => i.mode === "relative" || i.resultCalls))
++    return block;
++  const neededAfter = neededIn(block, ignored);
++  const needed = (from: number, mask: number) => neededAfter(code, from, mask);
+   for (;;) {
+     const old = costOf(code);
+     let best: { readonly gain: number; readonly code: Code } | undefined;
+@@ -314,7 +340,8 @@
+  * a register for that whole stretch, or it keeps its home; it never has both. Its uses decide which
+  * register fits: an index, an operand, a comparison or a plain copy. Nothing stays in a register
+  * over a call. The result is a proposal: `refusedRegisterBlocks` checks it without this reasoning.
+- * No block depends on what another one does, so any of them can be left out later.
++ * No block depends on what another one does, so any of them can be left out later. Values that live
++ * over the end of a block come after this, see `chooseRegisters`.
+  * @param program Lowered program before its homes have addresses.
+  * @param kept Homes that something other than its instructions relies on.
+  * @param speed Whether cycles count before bytes.
+@@ -332,7 +359,7 @@
+   const ignored = continuationStateCheck(program, { programExit: true });
+   const changed = new Map<string, MachineBlock>();
+   for (const fn of program.functions) {
+-    const behind = readBehind(fn);
++    const { behind } = readBehind(fn);
+     for (const block of fn.blocks) {
+       const last = behind(block);
+       const values = (code: Code) => valuesIn(code, open, last);
+--- a/packages/compiler/src/machine/home-registers.impl.test.ts	1970-01-01 01:00:00.000000000 +0100
++++ b/packages/compiler/src/machine/home-registers.impl.test.ts	2026-12-29 19:05:35.698198864 +0100
+@@ -0,0 +1,276 @@
++import { describe, expect, it } from "vitest";
++import { publicBuild, visibleTrace } from "../../test-support/model-comparison.js";
++import { body, instruction } from "../../test-support/placed-program.js";
++import { withBlocks } from "./block-registers.js";
++import { refusedRegisterBlocks } from "./block-registers-check.js";
++import type { HeldHomes } from "./block-registers-check.js";
++import { chooseRegisters, leaveOut } from "./home-registers.js";
++import { machineInstruction } from "./lower-control.js";
++import { selectedProfile } from "./lowering-test-support.js";
++import type { MachineFunction, MachineInstruction, MachineProgram } from "./machine-types.js";
++
++const { cpu } = selectedProfile();
++const NONE: ReadonlySet<string> = new Set();
++
++/** One instruction; `sta [t]` uses the home `t`, everything else is written as in the fixture. */
++function one(text: string): MachineInstruction {
++  const [, opcode, home] = /^\s*(\w+) \[(\w+)\]\s*$/u.exec(text) ?? [];
++  if (opcode === undefined || home === undefined) return instruction(text);
++  const address = { kind: "storage", requestId: home, offset: 0 } as const;
++  const kind = opcode.startsWith("st") ? "write" : "read";
++  const memory = [{ kind, address, width: 1, volatile: false, order: 0 }] as const;
++  return machineInstruction(cpu, opcode, "storage", address, memory);
++}
++
++/** Blocks written as in the fixture, with homes in brackets. */
++const fn = (id: string, text: string): MachineFunction => ({
++  id,
++  blocks: body(id, text).blocks.map((block) => ({
++    ...block,
++    instructions: block.instructions.map((i) =>
++      i.operand?.kind === "label" && i.operand.label.startsWith("[")
++        ? one(`${i.opcode} ${i.operand.label}`)
++        : i,
++    ),
++  })),
++});
++
++function program(text: string, others: readonly MachineFunction[] = []): MachineProgram {
++  const reset = ["jsr f", "lda #0", "ldx #0", "ldy #0", "clc", "clv", "cld"].map(one);
++  const blocks = [{ label: "go", instructions: reset, terminator: { kind: "return" } as const }];
++  const functions = [fn("f", text), ...others];
++  return { functions, startup: { id: "startup", blocks }, data: [], requiredStorage: [] };
++}
++
++const code = (instructions: readonly MachineInstruction[]) =>
++  instructions
++    .map(({ opcode, mode, operand }) => {
++      if (operand === null) return opcode;
++      if (operand.kind === "storage") return `${opcode} [${operand.requestId}]`;
++      if (operand.kind === "immediate") return `${opcode} #${String(operand.value)}`;
++      if (operand.kind !== "absolute")
++        return `${opcode} ${"label" in operand ? operand.label : ""}`;
++      return `${opcode} $${operand.value.toString(16)}${/-[xy]$/u.test(mode) ? `,${mode.at(-1)}` : ""}`;
++    })
++    .join("; ");
++
++/** The first function after the choice, block by block; the check has to accept it as well. */
++function chosen(input: MachineProgram, kept = NONE) {
++  const choice = chooseRegisters(input, kept, false, cpu);
++  const after = { ...input, functions: withBlocks(input, choice.blocks).functions };
++  expect(refusedRegisterBlocks(input, after, kept, choice.held)).toEqual(new Set());
++  return after.functions[0]!.blocks.map(({ instructions }) => code(instructions));
++}
++const written = (input: MachineProgram) =>
++  input.functions[0]!.blocks.map(({ instructions }) => code(instructions));
++
++/** What the check refuses when the first function becomes this one and registers hold that. */
++function refused(before: string, after: string, held: HeldHomes, others?: MachineFunction[]) {
++  const [old, now] = [program(before, others), program(after, others)];
++  // A block that stays as it was is the very same object, as it is in the compiler.
++  const blocks = now.functions[0]!.blocks.map((block, at) => {
++    const was = old.functions[0]!.blocks[at]!;
++    return code(was.instructions) === code(block.instructions)
++      ? was
++      : { ...was, instructions: block.instructions };
++  });
++  const functions = [{ ...old.functions[0]!, blocks }, ...old.functions.slice(1)];
++  return refusedRegisterBlocks(old, { ...old, functions }, NONE, held);
++}
++const inX = (...labels: string[]): HeldHomes =>
++  new Map(labels.map((label) => [label, new Map([["x", "i+0"]])]));
++
++const LOOP = `
++  f.entry: lda #0; sta [i]; -> f.test
++  f.test: lda [i]; cmp #8; bcc f.body else f.end
++  f.body: ldx [i]; lda $c000,x; sta $c100,x; lda [i]; clc; adc #1; sta [i]; jmp f.test
++  f.end: rts`;
++const SHORT = ["ldx #0", "cpx #8", "lda $c000,x; sta $c100,x; txa; clc; adc #1; tax", ""];
++
++describe("a register for a home over the ends of its blocks", () => {
++  it("should keep a loop variable in the register that indexes with it", () => {
++    expect(chosen(program(LOOP))).toEqual(SHORT);
++  });
++
++  it("should take the other register when the first one is in use", () => {
++    const text = `
++      f.entry: lda $c000; sta [t]; ldx $c001; bne f.a else f.b
++      f.a: inc $c002; -> f.b
++      f.b: lda [t]; sta $c100,x; rts`;
++    expect(chosen(program(text))).toEqual([
++      "ldy $c000; ldx $c001",
++      "inc $c002",
++      "tya; sta $c100,x",
++    ]);
++  });
++
++  it("should give two homes a register each", () => {
++    const text = `
++      f.entry: lda $c000; sta [t]; lda $c001; sta [u]; -> f.a
++      f.a: lda $c002; bne f.a else f.b
++      f.b: lda [t]; sta $c003; lda [u]; sta $c004; rts`;
++    const [entry, wait, end] = chosen(program(text));
++    expect(wait).toBe("lda $c002");
++    expect([entry, end]).toEqual([
++      expect.stringMatching(/^ld([xy]) \$c000; ld(?!\1)[xy] \$c001$/u),
++      expect.stringMatching(/^st([xy]) \$c003; st(?!\1)[xy] \$c004$/u),
++    ]);
++  });
++
++  it.each([
++    ["a call", "jsr help", [fn("help", "help: rts")]],
++    ["other work in both registers", "ldx $c005; ldy $c006; tya; sta $c007,x", []],
++    ["a branch in the middle", "bne", []],
++  ])("should leave the home alone where there is %s on the way", (_, between, others) => {
++    const text = `
++      f.entry: lda $c000; sta [t]; -> f.a
++      f.a: ${between === "bne" ? "inc $c002" : between}; -> f.b
++      f.b: lda [t]; sta $c003; rts`;
++    const input = program(text, others);
++    const [first] = input.functions;
++    const skip = machineInstruction(cpu, "bne", "relative", { kind: "label", label: "f.b" });
++    const blocks = first!.blocks.map((block) =>
++      between === "bne" && block.label === "f.a"
++        ? { ...block, instructions: [skip, ...block.instructions] }
++        : block,
++    );
++    const changed = { ...input, functions: [{ ...first!, blocks }, ...input.functions.slice(1)] };
++    expect(chosen(changed)).toEqual(written(changed));
++  });
++
++  it("should leave a home alone that is read before it is set, or that something else uses", () => {
++    const late = `
++      f.entry: lda [t]; sta $c001; lda $c000; sta [t]; -> f.a
++      f.a: lda [t]; sta $c003; rts`;
++    expect(chosen(program(late))).toEqual(written(program(late)));
++    expect(chosen(program(LOOP), new Set(["i"]))).toEqual(written(program(LOOP)));
++    const handler = fn("handler", "handler: lda [i]; sta $d020; rts");
++    expect(chosen(program(LOOP, [handler]))).toEqual(written(program(LOOP, [handler])));
++  });
++
++  it("should leave a value alone that does not get over the end of its block", () => {
++    // The first value goes on to the next block, the second one is a pointer step in between.
++    const text = `
++      f.entry: lda $c000; sta [t]; -> f.a
++      f.a: ldx [t]; lda $c100,x; ldy $c001; sta [t]; ldx $c002; inc $c100,x; lda [t]; cmp [t]; bne f.b else f.b
++      f.b: rts`;
++    const [entry, next] = chosen(program(text));
++    expect(entry).toBe("ldx $c000");
++    expect(next).toContain("lda $c100,x; ldy $c001; sta [t]; ldx $c002");
++  });
++
++  it("should take back all blocks that share a register, and no others", () => {
++    const text = `${LOOP.replace("rts", "lda $c200; sta [u]; sta $c201; rts")}`;
++    const input = program(text);
++    const choice = chooseRegisters(input, NONE, false, cpu);
++    expect([...choice.held.keys()]).toEqual(["f.test", "f.body"]);
++    expect(leaveOut(choice, "f.test")).toBe(true);
++    expect(choice.held.size + choice.together.size).toBe(0);
++    const now = withBlocks(input, choice.blocks).functions[0]!.blocks;
++    expect(now.map(({ instructions }) => code(instructions))).toEqual([
++      "lda #0; sta [i]",
++      "lda [i]; cmp #8",
++      expect.stringContaining("sta [i]"),
++      "lda $c200; sta $c201",
++    ]);
++    expect(leaveOut(choice, "f.end")).toBe(true);
++    expect(leaveOut(choice, "f.end")).toBe(false);
++  });
++});
++
++describe("the check of what registers hold where a block starts", () => {
++  const after = (blocks: readonly string[]) =>
++    ["f.entry", "f.test", "f.body", "f.end"]
++      .map((label, at) => {
++        const end = ["-> f.test", "bcc f.body else f.end", "jmp f.test", "rts"][at]!;
++        return `${label}: ${[blocks[at]!, end].filter((part) => part !== "").join("; ")}`;
++      })
++      .join("\n");
++  const [entry, test, loop, end] = SHORT as [string, string, string, string];
++
++  it("should accept the loop, and refuse it without what it is told", () => {
++    expect(refused(LOOP, after(SHORT), inX("f.test", "f.body"))).toEqual(new Set());
++    expect(refused(LOOP, after(SHORT), new Map())?.size).toBeGreaterThan(0);
++    expect(refused(LOOP, after(SHORT), inX("f.test"))?.size).toBeGreaterThan(0);
++  });
++
++  it.each([
++    ["one way in brings another value", ["ldx #1", test, loop, end], "f.entry"],
++    ["one way in brings nothing", ["lda #0; sta [i]", test, loop, end], "f.entry"],
++    ["the loop brings the value before the step", [entry, test, loop.slice(0, -5), end], "f.body"],
++    [
++      "another register gets the new value",
++      [entry, test, loop.replace("tax", "tay"), end],
++      "f.body",
++    ],
++    ["the home is read again without its store", [entry, "lda [i]; cmp #8", loop, end], "f.entry"],
++  ])("should refuse the loop when %s", (_, blocks, place) => {
++    expect(refused(LOOP, after(blocks), inX("f.test", "f.body"))).toContain(place);
++  });
++
++  it("should refuse a block on the way that uses the register itself", () => {
++    const text = (between: string) => `
++      f.entry: lda $c000; sta [i]; -> f.a
++      f.a: ${between}; -> f.b
++      f.b: ldx [i]; stx $c003; rts`;
++    const now = (between: string) => `
++      f.entry: ldx $c000; -> f.a
++      f.a: ${between}; -> f.b
++      f.b: stx $c003; rts`;
++    const held = inX("f.a", "f.b");
++    expect(refused(text("inc $c001"), now("inc $c001"), held)).toEqual(new Set());
++    // Neither block has changed, so only what is said of its start and its end can tell.
++    expect(refused(text("ldx $c001"), now("ldx $c001"), held)).toContain("f.a");
++    expect(refused(text("stx $c001"), now("stx $c001"), held)?.size).toBeGreaterThan(0);
++  });
++
++  it("should refuse a start that something else can lead to", () => {
++    const held = inX("f.test", "f.body");
++    const caller = fn("other", "other: jsr f.body; rts");
++    const tail = fn("other", "other: jmp f.test");
++    for (const others of [[caller], [tail]])
++      expect(refused(LOOP, after(SHORT), held, others)?.size).toBeGreaterThan(0);
++    // Nor does a call of the function bring a value.
++    const text = "f.entry: lda [i]; sta $c001; lda #1; sta [i]; rts";
++    const now = "f.entry: stx $c001; ldx #1; rts";
++    expect(refused(text, now, inX("f.entry"))).toContain("f.entry");
++  });
++});
++
++describe("loops in built programs", () => {
++  it("should do the same as without optimization", async () => {
++    const source = `module Game;
++let rows: byte[8] = [3, 1, 4, 1, 5, 9, 2, 6];
++let out: byte[8];
++function copy(limit: byte): void {
++  for (let i: byte = 0; i < limit; i += 1) { out[i] = rows[i]; }
++}
++function last(value: byte): byte {
++  let found: byte = 255;
++  for (let i: byte = 0; i < 8; i += 1) { if (out[i] == value) { found = i; } }
++  return found;
++}
++function flag(value: byte): void {
++  let odd: byte = value & 1;
++  if (value > 100) { poke($C100, value); } else { poke($C101, value); }
++  poke($C102, odd);
++}
++function main(): void {
++  while (true) {
++    let limit: byte = peek($C000);
++    copy(limit & 7); poke($C103, last(peek($C001))); flag(peek($C002)); rows[limit & 7] = peek($C001);
++  }
++}
++`;
++    const passes = Array.from({ length: 40 }, (_, at) => [
++      1 + ((at * 7) % 9),
++      at % 11,
++      (at * 53) & 255,
++    ]);
++    const plain = visibleTrace((await publicBuild(source, "none")).prg, passes);
++    for (const mode of ["size", "speed", "balanced"] as const) {
++      const built = await publicBuild(source, mode);
++      expect(visibleTrace(built.prg, passes), mode).toEqual(plain);
++    }
++  }, 240_000);
++});
+--- a/packages/compiler/src/machine/home-registers.ts	1970-01-01 01:00:00.000000000 +0100
++++ b/packages/compiler/src/machine/home-registers.ts	2026-12-29 18:52:41.191496943 +0100
+@@ -0,0 +1,168 @@
++import type { CpuFacts } from "../target/nmos6510.js";
++import {
++  STORES,
++  chooseBlockRegisters,
++  costOf,
++  directHome,
++  keepIn,
++  neededIn,
++  privateHomes,
++  readBehind,
++  requestOf,
++  withBlocks,
++} from "./block-registers.js";
++import type { Code, Register, Value } from "./block-registers.js";
++import { continuationStateCheck } from "./byte-update-continuations.js";
++import type { MachineBlock, MachineFunction, MachineProgram } from "./machine-types.js";
++
++/** Blocks with values in registers, and which of them only work together. */
++export interface RegisterBlocks {
++  /** Changed blocks by their label. */
++  readonly blocks: Map<string, MachineBlock>;
++  /** By block: registers that hold a byte of a home where it starts, named `request+byte`. */
++  readonly held: Map<string, ReadonlyMap<Register, string>>;
++  /** By block: all blocks that share a register with it, itself included. */
++  readonly together: Map<string, ReadonlySet<string>>;
++  /** The same blocks when no value leaves its block in a register. */
++  readonly alone: ReadonlyMap<string, MachineBlock>;
++}
++
++/** One home in one register for as long as it has a value that is read. */
++interface Trial {
++  readonly home: string;
++  readonly register: Register;
++  readonly gain: number;
++  readonly changed: ReadonlyMap<string, MachineBlock>;
++  /** Blocks that start with the value in the register. */
++  readonly through: readonly string[];
++}
++
++/**
++ * Put one home in one register over the ends of its blocks, or nothing when the register is not
++ * free all the way. A value that is set and read within one block stays as it is.
++ * @param facts What is read behind each block.
++ */
++function keepThroughout(
++  { blocks }: MachineFunction,
++  home: string,
++  register: Register,
++  { atStart, behind }: ReturnType<typeof readBehind>,
++  ignored: ReturnType<typeof continuationStateCheck>,
++  speed: boolean,
++  cpu: CpuFacts,
++): Trial | undefined {
++  const starts = (block: MachineBlock) => atStart.get(block)!.has(home);
++  const through = blocks.filter(starts);
++  // Whoever calls the function puts nothing in a register for it.
++  if (through.length === 0 || starts(blocks[0]!)) return undefined;
++  const changed = new Map<string, MachineBlock>();
++  let gain = 0;
++  for (const block of blocks) {
++    const { instructions } = block;
++    const places = [...instructions.keys()].filter((at) => directHome(instructions[at]!) === home);
++    const first = places.findIndex((at) => STORES.has(instructions[at]!.opcode));
++    const last = places.findLastIndex((at) => STORES.has(instructions[at]!.opcode));
++    const stays = behind(block).has(home);
++    const values: Value[] = [];
++    // From the last value to the first, so that no change moves a place that is still needed.
++    if (last >= 0 && stays)
++      values.push({ from: places[last]!, reads: places.slice(last + 1), lasts: true });
++    if (starts(block)) {
++      const reads = first < 0 ? places : places.slice(0, first);
++      values.push({ from: -1, reads, ...(first < 0 && stays && { lasts: true }) });
++    }
++    if (values.length === 0) continue;
++    if (
++      block.resultCalls !== undefined ||
++      instructions.some((i) => i.mode === "relative" || i.resultCalls)
++    )
++      return undefined;
++    const needed = neededIn(block, ignored);
++    let code: Code = instructions;
++    for (const value of values) {
++      const now = code;
++      const next = keepIn(register, now, value, (from, mask) => needed(now, from, mask), cpu);
++      if (next === undefined) return undefined;
++      code = next;
++    }
++    const [old, cost] = [costOf(instructions), costOf(code)];
++    const [bytes, cycles] = [old.bytes - cost.bytes, old.cycles - cost.cycles];
++    if (bytes < 0 || cycles < 0) return undefined;
++    gain += speed ? cycles * 256 + bytes : bytes * 256 + cycles;
++    if (code.length !== instructions.length || code.some((one, at) => one !== instructions[at]))
++      changed.set(block.label, Object.freeze({ ...block, instructions: code }));
++  }
++  return { home, register, gain, changed, through: through.map(({ label }) => label) };
++}
++
++/**
++ * Decide which values stay in A, X or Y, first within each block and then over their ends.
++ *
++ * The second part gives a home to X or Y when that register is free wherever a value of the home
++ * is still read: a loop variable, a limit, a flag that is set in one block and tested in another.
++ * No call may come in between. The result is a proposal: `refusedRegisterBlocks` checks it, and
++ * what each register holds where a block starts, without this reasoning.
++ * @param program Lowered program before its homes have addresses.
++ * @param kept Homes that something other than its instructions relies on.
++ * @param speed Whether cycles count before bytes.
++ * @example const choice = chooseRegisters(program, kept, false, cpu);
++ */
++export function chooseRegisters(
++  program: MachineProgram,
++  kept: ReadonlySet<string>,
++  speed: boolean,
++  cpu: CpuFacts,
++): RegisterBlocks {
++  const alone = chooseBlockRegisters(program, kept, speed, cpu);
++  const [blocks, held] = [new Map(alone), new Map<string, ReadonlyMap<Register, string>>()];
++  const together = new Map<string, ReadonlySet<string>>();
++  const open = privateHomes(program, kept);
++  const functions = [...withBlocks(program, blocks).functions];
++  for (let at = 0; at < functions.length; ) {
++    const fn = functions[at]!;
++    const facts = readBehind(fn);
++    const homes = new Set([...facts.atStart.values()].flatMap((some) => [...some]));
++    const ignored = continuationStateCheck({ ...program, functions }, { programExit: true });
++    let best: Trial | undefined;
++    for (const home of homes)
++      for (const register of open.has(requestOf(home)) ? (["x", "y"] as const) : []) {
++        const trial = keepThroughout(fn, home, register, facts, ignored, speed, cpu);
++        if (trial !== undefined && trial.gain > (best?.gain ?? 0)) best = trial;
++      }
++    if (best === undefined) {
++      at += 1;
++      continue;
++    }
++    const { home, register, changed, through } = best;
++    functions[at] = { ...fn, blocks: fn.blocks.map((block) => changed.get(block.label) ?? block) };
++    for (const [label, block] of changed) blocks.set(label, block);
++    for (const label of through)
++      held.set(label, new Map([...(held.get(label) ?? []), [register, home.replace(" ", "+")]]));
++    const some = [...changed.keys(), ...through];
++    const all = new Set(some.flatMap((label) => [label, ...(together.get(label) ?? [])]));
++    for (const label of all) together.set(label, all);
++  }
++  return { blocks, held, together, alone };
++}
++
++/**
++ * Let a block keep its homes. Blocks that share a register with it go back with it, to what each of
++ * them does on its own.
++ * @returns Whether that changed anything.
++ * @example if (!leaveOut(choice, label)) return undefined;
++ */
++export function leaveOut(
++  { blocks, held, together, alone }: RegisterBlocks,
++  label: string,
++): boolean {
++  const all = together.get(label);
++  if (all === undefined) return blocks.delete(label);
++  for (const one of all) {
++    const own = alone.get(one);
++    if (own === undefined) blocks.delete(one);
++    else blocks.set(one, own);
++    held.delete(one);
++    together.delete(one);
++  }
++  return true;
++}
+--- a/packages/compiler/src/services/entry-loop-cycles.ts	2026-12-28 22:09:49.922177017 +0100
++++ b/packages/compiler/src/services/entry-loop-cycles.ts	2026-12-29 19:35:05.280203295 +0100
+@@ -253,7 +253,7 @@
+  * @param fact Source recurrence with its constant initializer.
+  * @param blocks Actual placed blocks.
+  * @param program Program used by the existing preheader memory query.
+- * @param low Certified counter's first byte.
++ * @param low Certified counter's first byte, or the index register that holds a counter of one byte.
+  * @param mapping Proved read visibility, or unbanked RAM only.
+  * @param budget Shared finite proof-work allowance.
+  * @returns Control clocks, or null when the emitted recurrence contradicts the source.
+@@ -264,7 +264,7 @@
+   fact: FixedLoopFacts,
+   blocks: ReadonlyMap<string, MachineBlock>,
+   program: MachineProgram,
+-  low: number,
++  low: number | "x" | "y",
+   mapping: number | undefined,
+   budget: LoopEvaluationBudget,
+ ): LoopControlCycles | null {
+@@ -279,6 +279,9 @@
+   )
+     return null;
+   const width = fact.type.kind === "scalar" && fact.type.name === "byte" ? 1 : 2;
++  if (typeof low === "string" && width !== 1) return null;
++  const byteOf = (state: LoopMachineState, byte: number) =>
++    typeof low === "string" ? state[low] : state.memory.get(low + byte);
+   const initial = fact.initial.value;
+   const step = fact.step ?? 1;
+   if (
+@@ -294,26 +297,17 @@
+   const seeded = preheaderState(seed.instructions, mapping, (i, byte) =>
+     cycleWritePreservesByte(program, i, byte),
+   );
+-  if (
+-    seeded.memory.get(low) !== (initial & 255) ||
+-    (width === 2 && seeded.memory.get(low + 1) !== initial >> 8)
+-  )
++  if (byteOf(seeded, 0) !== (initial & 255) || (width === 2 && byteOf(seeded, 1) !== initial >> 8))
+     return null;
+-  const stateAt = (value: number): LoopMachineState => ({
+-    d: 0,
+-    mapping,
+-    memory: new Map(
+-      width === 1
+-        ? [[low, value]]
+-        : [
+-            [low, value & 255],
+-            [low + 1, value >> 8],
+-          ],
+-    ),
+-  });
++  const stateAt = (value: number): LoopMachineState => {
++    if (typeof low === "string") return { d: 0, mapping, memory: new Map(), [low]: value };
++    const bytes: [number, number][] = [[low, value & 255]];
++    if (width === 2) bytes.push([low + 1, value >> 8]);
++    return { d: 0, mapping, memory: new Map(bytes) };
++  };
+   const valueOf = (state: LoopMachineState) => {
+-    const lo = state.memory.get(low);
+-    const hi = width === 1 ? 0 : state.memory.get(low + 1);
++    const lo = byteOf(state, 0);
++    const hi = width === 1 ? 0 : byteOf(state, 1);
+     return lo === undefined || hi === undefined ? undefined : lo + hi * 256;
+   };
+   let total = 0;
+@@ -353,8 +347,10 @@
+  * Authenticate seed bytes, then evaluate the final test and update at every
+  * source counter value. This is intentionally not an emulator: unsupported
+  * operations, unproved pointers, unknown consumed state and exhausted work all
+- * yield no proof. After an omitted body only counter bytes and the proved
+- * binary-mode contract survive; temporary bytes and A/X/Y/C/Z/N/V do not.
++ * yield no proof. After an omitted body only the counter and the proved
++ * binary-mode contract survive; temporary bytes, flags and other registers do not.
++ * The counter is a home that no body store reaches, or one byte in X or Y when
++ * the body neither sets that register nor calls anything.
+  *
+  * @param binary True only after startup and all intervening decimal/status regions close.
+  * @returns Control-only clocks, or null when any premise remains unproved.
+@@ -429,6 +425,22 @@
+   const seeded = preheaderState(seed.instructions, mapping, (i, byte) =>
+     cycleWritePreservesByte(program, i, byte),
+   );
++  for (const register of width === 1 ? (["x", "y"] as const) : []) {
++    if (seeded[register] !== (initial & 255)) continue;
++    let kept = true;
++    for (const label of body) {
++      const block = blocks.get(label);
++      if (!block || !spendLoopEvaluationWork(budget, 1 + block.instructions.length)) return null;
++      kept &&= block.instructions.every(
++        ({ opcode, defines }) =>
++          !defines.registers.includes(register) &&
++          !["jsr", "jmp", "rts", "rti", "brk"].includes(opcode),
++      );
++    }
++    const recurrence =
++      kept && evaluateLoopRecurrence(region, fact, blocks, program, register, mapping, budget);
++    if (recurrence) return recurrence;
++  }
+   const addresses = new Set<number>();
+   for (const label of region.headers)
+     for (const i of blocks.get(label)!.instructions) {
+--- a/packages/compiler/src/services/entry-loop-index-counter.impl.test.ts	1970-01-01 01:00:00.000000000 +0100
++++ b/packages/compiler/src/services/entry-loop-index-counter.impl.test.ts	2026-12-29 20:00:56.540100704 +0100
+@@ -0,0 +1,72 @@
++import { expect, it } from "vitest";
++import {
++  changeLoopBlock,
++  placedLoopFixture,
++} from "../../test-support/entry-loop-control-fixture.js";
++import { machineInstruction } from "../machine/lower-control.js";
++import type { MachineInstruction } from "../machine/machine-types.js";
++
++/** Clocks of `ldx #n`, `cpx #n`, `inx`, and a branch not taken, taken and a jump back. */
++const [LOAD, COMPARE, STEP, NOT_TAKEN, TAKEN, JUMP] = [2, 2, 2, 2, 3, 3];
++
++/** The loop `for i in 0..<8` with its counter only in X, or with one part of that replaced. */
++function loop(
++  parts: Partial<Record<"seed" | "test" | "body" | "step", string>> = {},
++  type: "byte" | "word" = "byte",
++) {
++  const f = placedLoopFixture(0, 8, 1, "none", type);
++  const code = (text: string): MachineInstruction[] =>
++    text.split("; ").map((one) => {
++      const [opcode, value] = one.split(" #");
++      return value === undefined
++        ? machineInstruction(f.cpu, opcode!, "implied", null)
++        : machineInstruction(f.cpu, opcode!, "immediate", {
++            kind: "immediate",
++            value: Number(value),
++          });
++    });
++  const { seed, header, body, update } = f.region;
++  const texts = [
++    [seed, parts.seed ?? "ldx #0"],
++    [header, parts.test ?? "cpx #8"],
++    [body, parts.body ?? "nop"],
++    [[...update][0]!, parts.step ?? "inx"],
++  ] as const;
++  const program = texts.reduce(
++    (now, [label, text]) =>
++      changeLoopBlock(now, label, (block) => ({ ...block, instructions: code(text) })),
++    f.program,
++  );
++  return f.evaluate(program).result;
++}
++
++it("should know the time of a loop that counts in an index register", () => {
++  // Every pass tests, goes into the body and comes back with a jump; the last test leaves.
++  const found = loop()!;
++  const [into, out] = [found.first - COMPARE, 8 * STEP + 8 * JUMP];
++  expect([NOT_TAKEN, TAKEN]).toContain(into);
++  const leave = into === TAKEN ? NOT_TAKEN : TAKEN;
++  expect(found.normal).toBe(8 * (COMPARE + into) + out + COMPARE + leave);
++  expect(found.last).toBe(found.normal - (COMPARE + leave) - STEP - JUMP);
++  expect(LOAD).toBe(2);
++  // Y counts as well, and the body may use the other register.
++  const inY = { seed: "ldy #0", test: "cpy #8", step: "iny" };
++  expect(loop({ ...inY, body: "ldx #3; dex" })).toEqual(found);
++});
++
++it.each([
++  ["another start", { seed: "ldx #1" }],
++  ["a start in another register", { seed: "ldy #0" }],
++  ["another limit", { test: "cpx #9" }],
++  ["another step", { step: "inx; inx" }],
++  ["a step of another register", { step: "iny" }],
++  ["a body that sets the register", { body: "ldx #0" }],
++  ["a body that steps the register and back", { body: "inx; dex" }],
++  ["a body that leaves in the middle", { body: "rts" }],
++])("should not know the time with %s", (_, parts) => {
++  expect(loop(parts)).toBeNull();
++});
++
++it("should not take one register for a counter of two bytes", () => {
++  expect(loop({}, "word")).toBeNull();
++});
+--- a/packages/compiler/src/services/register-values-candidate.ts	2026-12-29 08:01:29.898284892 +0100
++++ b/packages/compiler/src/services/register-values-candidate.ts	2026-12-29 19:41:21.258870011 +0100
+@@ -1,11 +1,13 @@
+ import { serializeAcme } from "../artifacts/acme-serializer.js";
+ import { bindMachineProgram, validateMachineProgram } from "../machine/bind.js";
+ import { boundAddressOrigin } from "../machine/bound-address-origins.js";
+-import { chooseBlockRegisters, withBlocks } from "../machine/block-registers.js";
++import { withBlocks } from "../machine/block-registers.js";
+ import { refusedRegisterBlocks } from "../machine/block-registers-check.js";
++import { chooseRegisters, leaveOut } from "../machine/home-registers.js";
++import type { RegisterBlocks } from "../machine/home-registers.js";
+ import { same } from "../machine/known-values-check.js";
+ import type { KnownValueEdit } from "../machine/known-values.js";
+-import type { MachineBlock, MachineInstruction, MachineProgram } from "../machine/machine-types.js";
++import type { MachineInstruction, MachineProgram } from "../machine/machine-types.js";
+ import { mayShow } from "../machine/branch-order-cost.js";
+ import { machineSuccessors } from "../machine/lower-control.js";
+ import { compareOptimizationCosts } from "../machine/optimization-cost.js";
+@@ -98,25 +100,26 @@
+ /**
+  * Put the changed blocks in the lowered program, and close its storage once more without the homes
+  * that nothing uses any more. Whatever takes part is checked as a whole.
+- * @param blocks Changed blocks. Those that the check refuses are taken out.
++ * @param chosen Changed blocks. Those that the check refuses are taken out.
+  * @param placed The chosen build as it was placed.
+  */
+ function withRegisterValues(
+   { lowered }: CanonicalPipeline,
+   kept: ReadonlySet<string>,
+-  blocks: Map<string, MachineBlock>,
++  chosen: RegisterBlocks,
+   { storageProfile }: MachineProgram,
+ ): BoundBuild | undefined {
+   const { program, inventory, binder } = lowered;
++  const { blocks, held } = chosen;
+   if (storageProfile === undefined) return undefined;
+   let choice = withBlocks(program, blocks);
+   for (;;) {
+     if (blocks.size === 0) return undefined;
+     const trial = { ...program, functions: choice.functions };
+-    const refused = refusedRegisterBlocks(program, trial, kept);
++    const refused = refusedRegisterBlocks(program, trial, kept, held);
+     if (refused === undefined) return undefined;
+     if (refused.size === 0) break;
+-    for (const label of refused) blocks.delete(label);
++    if ([...refused].filter((label) => leaveOut(chosen, label)).length === 0) return undefined;
+     choice = withBlocks(program, blocks);
+   }
+   const { emptied, changedHomes } = choice;
+@@ -389,10 +392,23 @@
+   return edits;
+ }
+ 
++/** Changed places in these functions that take longer than what they replace. */
++function longerEdits(
++  edits: readonly KnownValueEdit[],
++  functions: readonly string[],
++): readonly KnownValueEdit[] {
++  const clocks = (code: readonly MachineInstruction[], which: "minCycles" | "maxCycles") =>
++    code.reduce((sum, { cost }) => sum + cost[which], 0);
++  return edits.filter(
++    ({ functionId, before, after }) =>
++      functions.includes(functionId) && clocks(after, "maxCycles") > clocks(before, "minCycles"),
++  );
++}
++
+ /** What the build does to the chosen one, after what comes too late has been taken out. */
+ interface Changes {
+-  /** Changed blocks by their label. */
+-  readonly blocks: Map<string, MachineBlock>;
++  /** Blocks with values in registers. */
++  readonly registers: RegisterBlocks;
+   /** Functions that keep their address. */
+   readonly functions: Set<string>;
+   /** Whether data may get another address. */
+@@ -416,16 +432,14 @@
+   timed: ReadonlySet<string>,
+   changes: Changes,
+ ): boolean | undefined {
+-  const { blocks, functions } = changes;
++  const { registers, functions } = changes;
+   const edits = replacements(before, after);
+   if (edits === undefined) return undefined;
+   const rule = { size: mode === "size", timed, late: new Map() };
+   const late = slowerFunctions(before, after, edits, mode === "speed", [], rule);
+-  const clocks = (code: readonly MachineInstruction[], which: "minCycles" | "maxCycles") =>
+-    code.reduce((sum, { cost }) => sum + cost[which], 0);
+   /** Let some blocks keep their homes; whether that is anything new. */
+   const keepHomes = (some: readonly KnownValueEdit[]) =>
+-    some.filter(({ block }) => blocks.delete(block)).length > 0;
++    some.filter(({ block }) => leaveOut(registers, block)).length > 0;
+   if (late.length === 0) return true;
+   if (changes.dataMoves) {
+     changes.dataMoves = false;
+@@ -436,10 +450,7 @@
+   const jumping: string[] = [];
+   for (const id of late) {
+     const own = edits.filter(({ functionId }) => functionId === id);
+-    const longer = own.filter(
+-      (edit) => clocks(edit.after, "maxCycles") > clocks(edit.before, "minCycles"),
+-    );
+-    if (keepHomes(longer)) progress = true;
++    if (keepHomes(longerEdits(own, [id]))) progress = true;
+     else if (functions.has(id)) progress = keepHomes(own) || progress;
+     else if (place.has(id)) jumping.push(id);
+   }
+@@ -467,8 +478,9 @@
+   if (mode === "none" || !isPalKernalPrg(profile)) return undefined;
+   const { program: placed } = original.layout;
+   const kept = keptHomes(lowered);
+-  const blocks = chooseBlockRegisters(lowered.program, kept, mode === "speed", profile.cpu);
+-  const changes: Changes = { blocks, functions: new Set(), dataMoves: true };
++  const registers = chooseRegisters(lowered.program, kept, mode === "speed", profile.cpu);
++  const { blocks } = registers;
++  const changes: Changes = { registers, functions: new Set(), dataMoves: true };
+   const all = [placed.startup, ...placed.functions].map(({ id }) => id);
+   const timed = mode === "size" ? timedFunctions(placed) : new Set(all);
+   // Around the changed blocks, reusing known values ends as it did before.
+@@ -482,11 +494,13 @@
+   const later = laterEdits(base, original);
+   if (blocks.size === 0 || later === undefined) return undefined;
+   let bound: BoundBuild | undefined;
+-  let size = -1;
++  let parts: readonly unknown[] = [];
+   for (let attempt = 0; attempt < KNOWN_VALUE_ATTEMPTS; attempt += 1) {
+     // Storage is closed again only when other blocks take part, not when a function just stays.
+-    if (size !== blocks.size) bound = withRegisterValues(base, kept, blocks, placed);
+-    size = blocks.size;
++    const now = [...blocks.values()];
++    if (now.length !== parts.length || now.some((block, at) => block !== parts[at]))
++      bound = withRegisterValues(base, kept, registers, placed);
++    parts = [...blocks.values()];
+     const build = bound && placedAgain(base, original, bound, changes, later);
+     if (build === undefined) return undefined;
+     const { shared } = build;
+@@ -494,7 +508,10 @@
+     if (inTime === undefined) return undefined;
+     if (!inTime) continue;
+     if (!keepsKnownPaths(vectorOf(original), vectorOf(shared))) return undefined;
+-    return finished(build, today, mode, withheld);
++    const result = finished(build, today, mode, withheld);
++    if (!("slower" in result)) return result;
++    // Today's build reuses known values and may be faster in a few places; only those go back.
++    if (result.slower.filter((label) => leaveOut(registers, label)).length === 0) return undefined;
+   }
+   return undefined;
+ }
+@@ -507,13 +524,16 @@
+   return vector;
+ }
+ 
+-/** Reuse known values and shorten the shape, as for any other build, and compare with today's. */
++/**
++ * Reuse known values and shorten the shape, as for any other build, and compare with today's.
++ * @returns The build, or the blocks where `speed` finds it slower when the mode does not prefer it.
++ */
+ function finished(
+   { pipeline, shared: plain }: ClosedBuild,
+   today: Shared,
+   mode: Exclude<Mode, "none">,
+   withheld: Iterable<string>,
+-): RegisterValuesBuild | undefined {
++): RegisterValuesBuild | { readonly slower: readonly string[] } {
+   const costOf = (build: Shared) => choiceCost(mode, vectorOf(build), build.layout);
+   /** Why the mode prefers one build to another: its own rule, or in `speed` a faster place. */
+   const preferred = (
+@@ -552,12 +572,17 @@
+     suffix += shape.suffix;
+   }
+   const { faster } = preferred(shared, today) ?? { faster: null };
+-  if (faster === null) return undefined;
++  if (faster === null) {
++    const [before, after] = [today.layout.program, shared.layout.program];
++    const edits = mode === "speed" ? (replacements(before, after) ?? []) : [];
++    const slower = longerEdits(edits, slowerFunctions(before, after, edits, true));
++    return { slower: slower.map(({ block }) => block) };
++  }
+   name(shared, "", shape === undefined ? order : undefined);
+   const { layout, certificate } = shared;
+   const input = { layout, certificate: certificate.certificate, profile: pipeline.profile };
+   const serialization = serializeAcme(input);
+   return serialization.kind === "complete"
+     ? { pipeline, shared, serialization, steps, ...(faster && { faster }) }
+-    : undefined;
++    : { slower: [] };
+ }
